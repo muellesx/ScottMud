@@ -90,6 +90,8 @@ export class Vitals {
 
   /** More to say in a bar's tooltip (what the game's arithmetic makes of its word): set by the app. */
   tipFor: (key: string, word: string) => string | undefined = () => undefined;
+  /** What a bar says in place of the game's word, if anything (the load bar: kilograms carried and what he can carry): set by the app. */
+  labelFor: (key: string, word: string) => string | undefined = () => undefined;
 
   /** Called with the game's latest words whenever one changes (kept, so a reload doesn't lose them). */
   onChange: (words: Record<string, string>) => void = () => {};
@@ -189,7 +191,7 @@ export class Vitals {
       const v = this.gmcp.get(s.key);
       const g = v ? this.gauge(s.key) : null;
       // the game's own word in the bar ("feeling very well", "slightly tired"); its name in the tooltip
-      (this.sides.find(x => x.keys.has(s.key))?.el ?? this.el).append(this.bar(v?.word ?? s.label, g?.shown ?? v?.fill ?? 0, typeof s.color === 'function' ? s.color(v?.fill ?? 0) : s.color, v ? [`${s.label}: ${v.word}`, g && g.est < g.shown ? `Yellow: about ${Math.round((g.shown - g.est) * 100)}% of his hit points taken by blows since, by what they said (the game confirms with its next word)` : '', this.tipFor(s.key, v.word)].filter(Boolean).join('\n') : `${s.label}: not heard from the game yet`, g?.est));
+      (this.sides.find(x => x.keys.has(s.key))?.el ?? this.el).append(this.bar((v ? this.labelFor(s.key, v.word) ?? v.word : undefined) ?? s.label, g?.shown ?? v?.fill ?? 0, typeof s.color === 'function' ? s.color(v?.fill ?? 0) : s.color, v ? [`${s.label}: ${v.word}`, g && g.est < g.shown ? `Yellow: about ${Math.round((g.shown - g.est) * 100)}% of his hit points taken by blows since, by what they said (the game confirms with its next word)` : '', this.tipFor(s.key, v.word)].filter(Boolean).join('\n') : `${s.label}: not heard from the game yet`, g?.est));
     }
     for (const [name, v] of this.custom) {
       const fill = v.cur !== null && v.max ? v.cur / v.max : v.cur !== null ? 1 : 0;

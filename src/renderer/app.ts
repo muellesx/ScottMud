@@ -239,7 +239,9 @@ function renderMapHealth() {
 function fatigueBar(word: string): HTMLElement {
   return vitalBar(vitalFill('fatigue', word) ?? 0.5, word, '#e0a526', ['Fatigue: ' + word, vitalTip('fatigue', word)].filter(Boolean).join('\n'));
 }
-vitals.tipFor = (k, w) => vitalTip(k, w);
+vitals.tipFor = (k, w) => (k === 'encumbrance' ? scarLoad(w)?.tip : undefined) ?? vitalTip(k, w);
+// the inventory's load bar: kilograms carried / what he can carry, not the game's word (that's in its tooltip)
+vitals.labelFor = (k, w) => (k === 'encumbrance' ? scarLoad(w)?.text : undefined);
 let automation: Automation;
 let mapper: Mapper;
 let mapView: MapView;
@@ -5943,6 +5945,36 @@ function packFillDue(cn: string) {
   quietly(`appraise ${cn.split(' ').pop()}`, reply => { if (/\bIt is closed\b/i.test(reply) && !/appears to be/i.test(reply)) sessionStorage.setItem(key, String(Date.now() + 50 * 60_000)); renderInventory(); });
 }
 /** What's in a container by weight: the Codex's weights of what's in it (things not weighed yet left out, and counted), and what it holds if learnt. */
+/**
+ * What Scar carries in kg and what he can carry, for the load bar. Carried: everything on him by the Codex's weights
+ * (worn and wielded things are in the inventory's list too), what's in each container, and his coins (sys/money.h).
+ * That's checked against the game's word, which puts it in an eighth of his capacity (SD_ENC_WEIGHT): if the Codex's
+ * sum falls outside it (things not weighed yet, a stale inventory), the word's range is shown instead, as "~".
+ * Capacity: (STR + 10) kg (std/living/inventory.c), STR from the stats words.
+ */
+function scarLoad(word: string): { text: string; tip: string } | null {
+  const str = statBounds('strength');
+  if (!str || !supplies) return null;
+  const cap = (capacityKg(str.lo) + capacityKg(str.hi)) / 2;
+  let kg = 0, unweighed = 0;
+  for (const c of supplies.data.carried ?? []) {
+    const it = equipment?.find(oneOfItem(c.name.replace(/^(?:open|closed)\s+/, '')));
+    const w = it ? equipment!.weight(it) : null;
+    if (w) kg += w.kg * c.count; else unweighed += c.count;
+  }
+  for (const cn of Object.keys(supplies.data.containers ?? {})) { const l = packLoad(cn); kg += l.kg; unweighed += l.unweighed; }
+  const coins = finances?.data.held.coins;
+  if (coins) kg += Object.entries(COIN_GRAMS).reduce((g, [d, w]) => g + (coins[d as keyof typeof coins] ?? 0) * w, 0) / 1000;
+  const b = encBand(word);
+  const lo = b ? b[0] * capacityKg(str.lo) : null, hi = b ? b[1] * capacityKg(str.hi) : null;
+  const fits = lo === null || hi === null || (kg >= lo - 0.5 && kg <= hi + 0.5);
+  const shown = fits ? kg : (lo! + hi!) / 2;
+  const capText = str.lo === str.hi ? `${cap.toFixed(0)}` : `${capacityKg(str.lo)}–${capacityKg(str.hi)}`;
+  return {
+    text: `${fits ? '' : '~'}${shown.toFixed(shown < 10 ? 1 : 0)} / ${capText} kg`,
+    tip: `${fits ? `Carrying ${kg.toFixed(1)} kg by the Codex's weights` : `Carrying about ${lo!.toFixed(0)}–${hi!.toFixed(0)} kg by the game's word (the Codex's weights add up to ${kg.toFixed(1)} kg, outside it)`}${unweighed ? `; ${unweighed} thing${unweighed === 1 ? '' : 's'} not weighed yet left out` : ''}. He can carry ${capText} kg ((STR + 10) kg, std/living/inventory.c). The game says: ${word}.`,
+  };
+}
 function packLoad(cn: string): { kg: number; unweighed: number; capKg: number | null } {
   let kg = 0, unweighed = 0;
   for (const c of supplies?.data.containers?.[cn]?.contents ?? []) {
@@ -6201,9 +6233,12 @@ function renderFoodHead() {
   const head = document.getElementById('food-head');
   if (head) head.title = `${vitals.words().food ? `Stuffed: he can ${vitals.words().food}. ` : ''}His food and drink, carried or in his containers. Double-click one to eat or drink it. Click the title to fold.`;
 }
+let loadLabelShown = '';
 function renderInventory() {
   renderSlots();
   renderHerbs();
+  // the load bar's kilograms follow what he carries (it redraws by itself only when the game's word changes)
+  { const w = vitals.words().encumbrance; const t = w ? scarLoad(w)?.text ?? '' : ''; if (t !== loadLabelShown) { loadLabelShown = t; vitals.refresh(); } }
   const box = document.getElementById('my-inventory');
   if (!box || !supplies) return;
   const carried = supplies.data.carried ?? [];
