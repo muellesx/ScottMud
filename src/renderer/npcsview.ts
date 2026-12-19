@@ -5,7 +5,7 @@
 
 import { TITLES, TITLE_LEVELS, titleFor } from './character';
 import type { Npcs, Npc } from './npcs';
-import { withoutState } from './npcs';
+import { withoutState, RANK_LABELS, spreadText } from './npcs';
 import type { Person } from './players';
 
 export interface NpcsViewDeps {
@@ -294,7 +294,13 @@ export class NpcsView {
     }
     // how many of it Scar has killed, beside the XP confidence
     { const k = n.fights.filter(x => x.outcome === 'won').length; stat('Kills', `${k}`, 'How many of it Scar has killed.'); }
-    if (d) stat('Danger', d.label, `How hard a fight it looked when sized up${d.stale || d.outgrown ? ' (a while ago: compare stats again)' : ''}:\n${d.lines.join('\n')}`, d.level >= 3 ? 'eq-stat-low' : d.level === 2 ? 'eq-stat-mid' : 'eq-stat-good');
+    // copies of a kind can roll their own stats: then Danger is the range its fights met, the tooltip how often each
+    const sp = N.spread(n);
+    const spLevels = sp ? sp.count.map((k, i) => (k ? i : -1)).filter(i => i >= 0) : [];
+    if (sp && spLevels.length > 1) {
+      const lo = spLevels[0], hi = spLevels[spLevels.length - 1];
+      stat('Danger', `${RANK_LABELS[lo]}–${RANK_LABELS[hi]}`, `${spreadText(sp)}\n\nA card in the room shows that very one's reading once Scar has sized it up there.${d ? `\n\nIts last sizing up: ${d.label}.\n${d.lines.join('\n')}` : ''}`, hi >= 3 ? 'eq-stat-low' : hi === 2 ? 'eq-stat-mid' : '');
+    } else if (d) stat('Danger', d.label, `How hard a fight it looked when sized up${d.stale || d.outgrown ? ' (a while ago: compare stats again)' : ''}:\n${d.lines.join('\n')}`, d.level >= 3 ? 'eq-stat-low' : d.level === 2 ? 'eq-stat-mid' : 'eq-stat-good');
     if (big.childElementCount) numbers.append(big);
     // its place among every mob, for the experience a kill gives (the best at the right)
     if (f?.xp && this.d.facts) {

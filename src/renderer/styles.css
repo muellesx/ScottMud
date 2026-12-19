@@ -743,6 +743,9 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 .here-diff.d3 span.on { background: #f08a32; }
 .here-diff.d4 span.on { background: #e5483d; }
 .here-diff.rough { opacity: 0.75; }
+/* not sized up yet: how its kind's copies have varied, each step as strong as it is common */
+.here-diff.spread span.s0 { background: #4caf50; } .here-diff.spread span.s1 { background: #8bc34a; } .here-diff.spread span.s2 { background: #e0c341; }
+.here-diff.spread span.s3 { background: #f08a32; } .here-diff.spread span.s4 { background: #e5483d; }
 #cc-row { flex-wrap: wrap; }
 #cc-status { display: block; }
 

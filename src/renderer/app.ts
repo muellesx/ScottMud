@@ -25,7 +25,7 @@ import { PAGER_RE, isAttackLine, LOOK_ONLY } from './agent';
 import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
-import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED } from './npcs';
+import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankLevel, RANK_LABELS, spreadText } from './npcs';
 import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, judgeCompare, counted } from './combat';
 import { EncounterView, healthFill, manaBar, vitalBar } from './encounterview';
 import { LOOTED, DEPOSITED, parseLoot, coinWords } from './loot';
@@ -735,6 +735,7 @@ function finishCompare() {
   if (f && text) { f.compare = text; f.size = judgeCompare(text); encounterView?.render(); }
   const n = f ? foeNpc(f) : undefined;
   if (n && text) npcs!.appraised(n.id, text, mapper.current?.id);
+  if (text) rankFoe(c.desc, text); // (this very foe's reading, on its fight)
   if (n && text && c.word && c.word !== 'enemy') npcs!.learnWords(n.id, c.word, true); // (the game took that word for it)
   if (f) void foePicture(f); // (waited for this, to paint it in the right tone)
   const next = encounter.list.find(x => !compared.has(x.desc));
@@ -1909,6 +1910,7 @@ function attackNext() {
     if (exitsAt < 0) return;
     const NUM = /^(?:an?|one|two|three|four|five|six|seven|eight|nine|ten)\s/i;
     const mobs: string[] = [];
+    const counts = new Map<string, number>(); // (for each one's ordinal among those of its description)
     for (const l of lines.slice(exitsAt + 1)) for (const part of splitContents(l)) {
       const p = part.trim();
       if (!NUM.test(p) || /\bcorpse\b|\bremains\b/i.test(p)) continue;
@@ -1917,13 +1919,23 @@ function attackNext() {
       const n = npcs ? npcs.find(desc) ?? npcHere(desc, here) : undefined; // (a new adjective on a known kind counts: "sickly male kobold")
       if (!n || !n.fights.some(f => f.outcome === 'won') || players.find(desc)?.status === 'player') continue;
       if (npcs!.classify(n).cls === 'npc') continue; // (a shopkeeper, a guard, anyone with a part to play: never)
-      const last = n?.appraisals?.at(-1)?.text;
-      if (last && judgeCompare(last) === 'stronger') continue; // (sized up as stronger than him: his call, not ScottMud's)
-      mobs.push(desc);
+      // never one that's hard for him (his call, not ScottMud's): that very one, as it sized up here (sizeUpRoom); one
+      // not sized up yet, by its kind: passed over when most of its kind's copies were hard, or, with no fights sized
+      // up, when the last one of it sized up anywhere was stronger
+      const { n: of } = counted(p), before = counts.get(desc) ?? 0;
+      counts.set(desc, before + of);
+      const s = npcs!.spread(n), last = n.appraisals?.at(-1)?.text;
+      const kindHard = s ? (s.count[3] + s.count[4]) * 2 > s.fights : !!last && judgeCompare(last) === 'stronger';
+      for (let k = before + 1; k <= before + of; k++) {
+        const r = here ? copyRank(here, desc, k) : undefined;
+        if (r !== undefined ? rankLevel(r) >= 3 : kindHard) continue;
+        mobs.push(copyWord(desc, k, before + of));
+        break;
+      }
     }
     const next = mobs[0];
     if (!next) return;
-    claudeSend(`kill ${npcWord(next)}`);
+    claudeSend(`kill ${next}`);
   });
 }
 
@@ -2968,8 +2980,17 @@ function handleInput(line: string) {
   if (/^\s*kill\s*$/i.test(line)) { const mob = firstMobHere(); if (mob) line = `kill ${mob}`; else output.system('No mob here that the Codex knows for one: "kill" goes to the game as it is.'); }
   // a fight with something sized up as hard or deadly: one line first, once a session for each (dying costs a
   // quarter of his experience: sys/formulas.h F_DIE_REDUCE_XP). It isn't stopped: it's his call.
-  { const k = /^\s*(?:kill|attack)\s+(.+?)\s*$/i.exec(line); const n = k && npcs ? npcHere(k[1], mapper.current?.id) : undefined; const d = n ? npcs!.difficulty(n) : null;
-    if (n && d && d.level >= 3 && !riskTold.has(n.id)) { riskTold.add(n.id); output.system(`⚠ The ${n.descs[0] ?? n.kind} looked ${d.label} for Scar when he sized it up${d.stale || d.outgrown ? ' (a while ago)' : ''}. Dying costs ${DEATH_COST}.`); } }
+  // (that very one's reading here when there is one; else by its kind: how its copies have varied, or its last sizing up)
+  { const k = /^\s*(?:kill|attack)\s+(.+?)\s*$/i.exec(line); const n = k && npcs ? npcHere(k[1], mapper.current?.id) : undefined;
+    if (n && !riskTold.has(n.id)) {
+      const here = mapper.current?.id, desc = here ? [...livingCounts(here)].find(([d2]) => npcs!.find(d2) === n || n.descs.includes(d2)) : undefined;
+      const own = here && desc && desc[1] === 1 ? copyRank(here, desc[0], 1) : undefined;
+      const s = npcs!.spread(n), d = npcs!.difficulty(n);
+      const say = own !== undefined ? (rankLevel(own) >= 3 ? `looked ${RANK_LABELS[rankLevel(own)]} for Scar when he sized it up just now` : null)
+        : s ? ((s.count[3] + s.count[4]) * 4 >= s.fights ? `can be hard: ${s.count[3] + s.count[4]} of its last ${s.fights} sized up were hard or worse, and this one hasn't been sized up` : null)
+        : d && d.level >= 3 ? `looked ${d.label} for Scar when he sized it up${d.stale || d.outgrown ? ' (a while ago)' : ''}` : null;
+      if (say) { riskTold.add(n.id); output.system(`⚠ The ${desc?.[0] ?? n.descs[0] ?? n.kind} ${say}. Dying costs ${DEATH_COST}.`); }
+    } }
   if (line.trim()) lastTypedAt = Date.now();
   if (line.trim()) { agent?.playerCommand(line); if (!LOOK_ONLY.test(line.trim())) agent?.playerTyped(line); }
   // typing takes over from an automatic walk or voyage (but only looking, like examining, doesn't)
@@ -3780,6 +3801,105 @@ function dossierFromReply(e: TranscriptEntry) {
  * card finds it); else one here the name's words fit. Never just whichever NPC anywhere the typed word fits.
  */
 let lastExamined: { id: string; roomId?: string; at: number } | null = null;
+/**
+ * Each one in the room sized up on its own, once Scar stops there. Copies of one kind can roll different stats
+ * (Westfold's orcs: most weaker than Scar, some stronger, with nothing in their looks to tell), so the meter on a card
+ * goes by that very one's "compare stats with", not by the last of its kind sized up anywhere. Two with the same
+ * description are told apart by ordinal ("compare stats with second brutal orc": the game's parser counts
+ * them in the room's order; confirmed live, "kill second orc" attacked the second). An ordinal is a place in that
+ * order, not a name: when the room's living change, readings of a description that has more than one copy are dropped
+ * (and taken again while he stays). Until a copy is sized up, its card shows how its kind's copies have varied.
+ */
+/**
+ * The word for the k-th of `of` with a description: alone, its usual word; one of several, an ordinal with its first
+ * adjective and its noun ("second brutal orc"). The game counts an ordinal among everything the words fit, so never a
+ * bare noun ("second orc" would count the other orcs too).
+ */
+function copyWord(desc: string, k: number, of: number): string {
+  if (of <= 1) return npcWord(desc);
+  const w = desc.split(' ');
+  return `${ORDINALS[k - 1] ?? k} ${w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]}`;
+}
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+const sizedHere = { roomId: '', roster: '', copies: new Map<string, { rank: number; text: string; of: number }>() };
+/** A foe's reading taken before its fight began (alone of its description in the room): for that fight, when it starts. */
+const foeRank = new Map<string, { rank: number; roomId?: string; at: number }>();
+function foeRankFor(desc: string): number | undefined {
+  const r = foeRank.get(desc);
+  return r && r.roomId === mapper.current?.id && Date.now() - r.at < 5 * 60_000 ? r.rank : undefined;
+}
+/** The living in a room, by description, and how many of each (in the game's order). */
+function livingCounts(roomId: string): Map<string, number> {
+  const seen = lastContents.get(roomId), out = new Map<string, number>();
+  if (!seen) return out;
+  const living = seen.living ?? [];
+  for (const p of seen.parts) { if (/\bcorpses?\b/i.test(p)) continue; const c = counted(p); if (living.includes(c.desc)) out.set(c.desc, (out.get(c.desc) ?? 0) + c.n); }
+  return out;
+}
+function rosterSync(roomId: string, counts: Map<string, number>) {
+  const sig = [...counts].map(([d, k]) => `${d}×${k}`).sort().join('|');
+  if (sizedHere.roomId !== roomId) { sizedHere.roomId = roomId; sizedHere.roster = sig; sizedHere.copies.clear(); return; }
+  if (sizedHere.roster === sig) return;
+  sizedHere.roster = sig;
+  // (one of a description, then and now: still that one; two or more: the ordinals may point elsewhere now)
+  for (const [key, v] of [...sizedHere.copies]) { const desc = key.replace(/#\d+$/, ''); if (v.of > 1 || (counts.get(desc) ?? 0) !== 1) sizedHere.copies.delete(key); }
+}
+/** A copy's reading here, if it's been taken since the room last changed. */
+function copyRank(roomId: string, desc: string, k: number): number | undefined {
+  return sizedHere.roomId === roomId ? sizedHere.copies.get(`${desc}#${k}`)?.rank : undefined;
+}
+/** A kind whose copies have always been easy (five fights or more): not worth a size-up each time. */
+function alwaysEasy(n: import('./npcs').Npc): boolean {
+  const s = npcs?.spread(n);
+  return !!s && s.fights >= 5 && s.count[2] + s.count[3] + s.count[4] === 0;
+}
+let sizeUpT = 0, sizingUp = false;
+function sizeUpSoon() {
+  if (REPLAY || !connected || !npcs) return;
+  window.clearTimeout(sizeUpT);
+  sizeUpT = window.setTimeout(sizeUpRoom, 1500); // (only where he stops: never every room walked through)
+}
+function sizeUpRoom() {
+  const roomId = mapper.current?.id;
+  if (!roomId || !npcs || sizingUp || !connected) return;
+  const counts = livingCounts(roomId);
+  rosterSync(roomId, counts);
+  // (walking on, a fight, Claude at work or another compare out: not now; the next change in the room asks again)
+  if (walk.active || encounter.active || claudePanel?.running || compareAsk) return;
+  const due: { desc: string; k: number; of: number; n: import('./npcs').Npc }[] = [];
+  for (const [desc, of] of counts) {
+    if (playerDesc(desc)) continue;
+    const n = npcs.find(desc) ?? npcHere(desc, roomId);
+    if (!n || npcs.classify(n).cls === 'npc' || alwaysEasy(n)) continue;
+    for (let k = 1; k <= Math.min(of, ORDINALS.length); k++) if (!sizedHere.copies.has(`${desc}#${k}`)) due.push({ desc, k, of, n });
+  }
+  if (!due.length) return;
+  sizingUp = true;
+  const go = (i: number) => {
+    if (i >= Math.min(due.length, 8) || mapper.current?.id !== roomId || encounter.active || !connected) { sizingUp = false; renderHere(); return; }
+    const d = due[i];
+    quietly(`compare stats with ${copyWord(d.desc, d.k, d.of)}`, reply => {
+      const rank = rankOfCompare(reply);
+      // (its reply names whom it sized up: only kept if that's the one asked about)
+      if (rank !== null && mapper.current?.id === roomId && reply.toLowerCase().includes(d.desc)) {
+        sizedHere.copies.set(`${d.desc}#${d.k}`, { rank, text: reply.trim(), of: d.of });
+        if (d.of === 1) foeRank.set(d.desc, { rank, roomId, at: Date.now() });
+        npcs!.appraised(d.n.id, reply, roomId);
+      }
+      window.setTimeout(() => go(i + 1), 300);
+    });
+  };
+  go(0);
+}
+/** A size-up just read: on its fight, if one is on with it; else kept for the fight it may start. */
+function rankFoe(desc: string, text: string) {
+  const rank = rankOfCompare(text);
+  if (rank === null || !npcs) return;
+  const id = fightsOpen.get(desc);
+  if (id) npcs.rankFight(id, rank);
+  else foeRank.set(desc, { rank, roomId: mapper.current?.id, at: Date.now() });
+}
+
 function fileCompare(reply: string, roomId: string | undefined, justExamined?: import('./npcs').Npc, typed?: string) {
   if (!npcs || !reply.trim() || !/\bthan\b/i.test(reply)) return;
   const full = (/^The (.+?) (?:is|are|seems?) .*\bthan you\b/im.exec(reply) ?? /\bthan the (.+?)\.?$/im.exec(reply))?.[1]?.toLowerCase();
@@ -3789,6 +3909,7 @@ function fileCompare(reply: string, roomId: string | undefined, justExamined?: i
   if (!n) return;
   if (full && full.split(' ').length >= 2 && !n.descs.includes(full)) n.descs.push(full); // (the room's name for it)
   npcs.appraised(n.id, reply, roomId);
+  if (full) rankFoe(full, reply);
   npcsChanged();
   renderHere();
 }
@@ -3913,7 +4034,11 @@ function npcFight(desc: string, what: 'joined' | 'killed' | 'fled' | 'lost' | 'e
   if (!npcs) return;
   const room = mapper.current?.id;
   const find = () => npcHere(desc, room)?.id ?? null;
-  if (what === 'joined') { const id = find(); fightsOpen.set(desc, id); if (id) npcs.fight(id, 'started', room); return; }
+  if (what === 'joined') {
+    const id = find(); fightsOpen.set(desc, id);
+    if (id) { npcs.fight(id, 'started', room); const r = foeRankFor(desc); if (r !== undefined) npcs.rankFight(id, r); } // (sized up before it began)
+    return;
+  }
   const id = fightsOpen.get(desc) ?? find();
   fightsOpen.delete(desc);
   if (!id) return;
@@ -4368,6 +4493,7 @@ function splitKind(desc: string): { kind: string; rest: string } {
 }
 function renderHere() {
   if (REPLAY) return;
+  sizeUpSoon(); // (the room's living, each sized up once he stops here)
   const box = document.getElementById('room-here');
   if (!box) return;
   const r = shownRoom();
@@ -4376,6 +4502,7 @@ function renderHere() {
   if (!r || !seen || !seen.parts.length) { box.hidden = true; return; }
   box.hidden = false;
   const live = connected && mapper.current?.id === r.id && Date.now() - Date.parse(seen.at) < 30 * 60_000;
+  if (live) rosterSync(r.id, livingCounts(r.id)); // (readings of copies whose place in the room may have changed: dropped)
   const mins = Math.round((Date.now() - Date.parse(seen.at)) / 60000);
   const when = mins < 60 ? `${mins} min ago` : mins < 2880 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} days ago`;
   const head = document.createElement('div'); head.className = 'here-head'; head.textContent = live ? 'In this room' : `Last seen here (${when})`;
@@ -4520,14 +4647,37 @@ function renderHere() {
       }
     }
     card.append(thumb, label);
-    // how hard a fight it looks (its last "compare stats with"): a five-step meter across the bottom of its picture
+    // how hard a fight it looks: a five-step meter across the bottom of its picture. Each copy here sized up on its own
+    // (sizeUpRoom): the hardest of them. None yet: how its kind's copies have varied (a faint bar at each step, as
+    // strong as that step is common). Never fought sized up: its kind's last "compare stats with", as before.
     const diff = npc && npcs ? npcs.difficulty(npc) : null;
-    if (diff) {
+    const copies: { name: string; rank?: number }[] = [];
+    if (npc && live) for (const m of tplOf.get(part)?.members ?? [part]) {
+      const cm = counted(m);
+      for (let k = 1; k <= cm.n; k++) copies.push({ name: cm.n > 1 ? `${cm.desc} (${ORDINALS[k - 1] ?? k})` : cm.desc, rank: copyRank(r.id, cm.desc, k) });
+    }
+    const known = copies.filter(x => x.rank !== undefined);
+    const spread = npc && npcs ? npcs.spread(npc) : null;
+    const meterOf = (level: number, rough: boolean) => {
       const meter = document.createElement('div');
-      meter.className = `here-diff d${diff.level}${diff.rough || diff.stale || diff.outgrown ? ' rough' : ''}`;
-      for (let i = 0; i < 5; i++) { const pip = document.createElement('span'); if (i <= diff.level) pip.className = 'on'; meter.append(pip); }
+      meter.className = `here-diff d${level}${rough ? ' rough' : ''}`;
+      for (let i = 0; i < 5; i++) { const pip = document.createElement('span'); if (i <= level) pip.className = 'on'; meter.append(pip); }
       card.append(meter);
-      card.title += `\n\nLooks ${diff.label === 'even match' ? 'like an even match' : diff.label} for Scar${diff.grown ? ` (adjusted for his growth since it was sized up: ${diff.grown} step${diff.grown === 1 ? '' : 's'}${diff.outgrown ? '; worth comparing stats again' : ''})` : ''}${diff.rough ? ' (rough: his appraise enemy is untrained)' : ''}${diff.stale ? ' (sized up before his appraise improved: compare stats again)' : ''}:\n${diff.lines.join('\n')}`;
+    };
+    if (known.length) {
+      const level = Math.max(...known.map(x => rankLevel(x.rank!)));
+      meterOf(level, known.length < copies.length);
+      card.title += `\n\nSized up just now${copies.length > 1 ? ' (the meter shows the hardest)' : ''}:\n${copies.map(x => `${x.name}: ${x.rank === undefined ? 'not yet' : RANK_LABELS[rankLevel(x.rank)]}`).join('\n')}`;
+    } else if (spread) {
+      const meter = document.createElement('div');
+      meter.className = 'here-diff spread';
+      const most = Math.max(...spread.count);
+      for (let i = 0; i < 5; i++) { const pip = document.createElement('span'); pip.className = `s${i}`; pip.style.opacity = spread.count[i] ? `${0.25 + 0.75 * (spread.count[i] / most)}` : '0'; meter.append(pip); }
+      card.append(meter);
+      card.title += `\n\nNot sized up yet: ${live ? 'it will be in a moment' : 'Scar isn\'t here'}. ${spreadText(spread)}`;
+    } else if (diff) meterOf(diff.level, diff.rough || diff.stale || diff.outgrown);
+    if (diff && !known.length && !spread) card.title += `\n\nLooks ${diff.label === 'even match' ? 'like an even match' : diff.label} for Scar${diff.grown ? ` (adjusted for his growth since it was sized up: ${diff.grown} step${diff.grown === 1 ? '' : 's'}${diff.outgrown ? '; worth comparing stats again' : ''})` : ''}${diff.rough ? ' (rough: his appraise enemy is untrained)' : ''}${diff.stale ? ' (sized up before his appraise improved: compare stats again)' : ''}:\n${diff.lines.join('\n')}`;
+    if (npc && (diff || known.length || spread)) {
       const xp = killXpText(npc!);
       if (xp) card.title += `\n\nA kill: ${xp}`;
       const sp = combatLog?.specialsOf(npcs!.kindKey(npc!)) ?? [];

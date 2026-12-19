@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Npcs, bodyOf, kindOf } from '../src/renderer/npcs';
+import { Npcs, bodyOf, kindOf, rankOfCompare, rankLevel, spreadText } from '../src/renderer/npcs';
 
 const goblinA = 'He is a jaw-gnashing slovenly male goblin.\nHe is tall and lean for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling very well.\nHe is wielding a rusty scimitar.';
 const goblinB = 'He is a long-toothed lean male goblin.\nHe is short and fat for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling well.\nHe is wielding a notched club.';
@@ -189,4 +189,26 @@ test('kinds: what fights are filed under is the template for one of many, else t
   assert.equal(N.kindLabel('t1'), 'Fort Sybarus Dwarf Guard');
   // an older store isn't read
   assert.equal(new Npcs({ version: 1, next: 9, npcs: [{ id: 'npc1' }] } as never, () => {}).all.length, 0);
+});
+
+test('npcs: copies of one kind that roll different stats: each fight keeps its own foe\'s reading, and the kind shows the spread', () => {
+  const N = new Npcs(null);
+  const weak = 'You are stronger than the grim male orc.\nYou are more agile than the grim male orc.\nYou are healthier than the grim male orc.\nYou are smarter than the grim male orc.\nYou are wiser than the grim male orc.\nThe grim male orc is braver than you.';
+  const strong = 'The brutal male orc is a bit stronger than you.\nThe brutal male orc is a bit better coordinated than you.\nThe brutal male orc is a bit healthier than you.\nYou are smarter than the brutal male orc.\nYou are wiser than the brutal male orc.\nThe brutal male orc is braver than you.';
+  const w = rankOfCompare(weak)!, s = rankOfCompare(strong)!;
+  assert.ok(w < -0.75 && rankLevel(w) === 1, `a weaker one reads easy (${w})`);
+  assert.ok(s > 0 && rankLevel(s) >= 2, `a stronger one reads even or hard (${s})`);
+  assert.equal(rankOfCompare('You find no such living creature.'), null);
+  const o = N.examined('orc', 'He is a grim male orc.\nA big and strong orc.\nHe is wearing a dirty studded leather armour.\nHe seems to be feeling very well.', 'r1')!;
+  assert.ok(o, 'an orc entry');
+  assert.equal(N.spread(o), null, 'nothing sized up yet');
+  const fight = (rank: number, ms: number) => { N.fight(o.id, 'started', 'r1'); N.rankFight(o.id, rank); N.fight(o.id, 'won', 'r1', undefined, ms); };
+  fight(w, 40_000); fight(w, 44_000); fight(s, 90_000); fight(w, 36_000);
+  const sp = N.spread(o)!;
+  assert.equal(sp.fights, 4);
+  assert.equal(sp.count[1], 3);
+  assert.equal(sp.count[rankLevel(s)], 1);
+  assert.equal(Math.round(sp.killMs[1]! / 1000), 40, 'the easy ones: their own kill time');
+  assert.equal(sp.killMs[rankLevel(s)], 90_000, 'the hard one: its own');
+  assert.match(spreadText(sp), /^Copies of it roll their own stats\. Of its last 4 fights/);
 });

@@ -22,10 +22,55 @@ import { compareRatio } from './mechanics';
 import { LADDERS } from './stats';
 export interface NpcLook { at: string; roomId?: string; text: string; possessions: string[] }
 export interface NpcPlace { roomId: string; first: string; last: string }
-export interface NpcFight { at: string; roomId?: string; outcome: 'started' | 'won' | 'lost' | 'fled' | 'it fled'; text?: string; /** how long it took to kill (ms with Scar's focus on it) */ ms?: number }
+export interface NpcFight { at: string; roomId?: string; outcome: 'started' | 'won' | 'lost' | 'fled' | 'it fled'; text?: string; /** how long it took to kill (ms with Scar's focus on it) */ ms?: number; /**
+   * How this very one sized up against Scar then (rankOfCompare: -3 far weaker … +3 far stronger). Copies of one
+   * kind can roll different stats (Westfold's orcs), so each fight keeps its own foe's reading.
+   */
+  rank?: number }
 export interface NpcNote { at: string; text: string; by: 'claude' | 'player' | 'auto'; roomId?: string; source?: string }
 /** "compare stats with <it>": what Scar made of it, and how good his appraise enemy skill was then. */
 export interface NpcAppraisal { at: string; roomId?: string; text: string; skill: string; rev: number; /** Scar's growth in each stat then (steps counted), to allow for his growth since */ steps?: Record<string, number> }
+
+/**
+ * One "compare stats with" reply read stat by stat (cmd/live/state.c words each line): the step (0 about the same,
+ * 1 "a bit", 2 plain, 3 "much") signed + when it's ahead of Scar, and the stat it's about.
+ */
+function compareSteps(text: string): { stat: (typeof STAT_KEYS)[number]; deg: number; line: string }[] {
+  const out: { stat: (typeof STAT_KEYS)[number]; deg: number; line: string }[] = [];
+  for (const raw of text.split('\n')) {
+    const l = raw.trim();
+    const stat = statOfLine(l);
+    if (!stat) continue;
+    let deg = /\b(?:about (?:as|the same)|equal(?:ly)?|similar)\b/i.test(l) ? 0 : /\b(?:a (?:little )?bit|slightly|a little|somewhat)\b/i.test(l) ? 1 : /\b(?:much|far|a lot|way|considerably|vastly|incredibly)\b/i.test(l) ? 3 : 2;
+    // "You are … than it": Scar ahead; "It is … than you": it is. ("weaker"/"clumsier"/"dumber" turn it round)
+    const worse = /\b(?:weaker|clumsier|clumsy|slower|frailer|sicklier|dumber|stupider|more foolish|more cowardly|more fearful|less)\b/i.test(l);
+    const itAhead = /^you are\b/i.test(l) ? worse : !worse;
+    if (deg) deg = itAhead ? deg : -deg;
+    out.push({ stat, deg, line: l });
+  }
+  return out;
+}
+/** Strength, agility and health decide a fight: they count double. */
+const fightWeight = (stat: string) => (stat === 'strength' || stat === 'dexterity' || stat === 'constitution' ? 2 : 1);
+/** A size-up as one number, -3 (far weaker than Scar) to +3 (far stronger), as Scar stood then. Null: no stat lines in it. */
+export function rankOfCompare(text: string): number | null {
+  const st = compareSteps(text);
+  const w = st.reduce((a, x) => a + fightWeight(x.stat), 0);
+  return w ? st.reduce((a, x) => a + x.deg * fightWeight(x.stat), 0) / w : null;
+}
+/** A rank's place on the five-step meter: trivial, easy, even match, hard, deadly. */
+export function rankLevel(score: number): 0 | 1 | 2 | 3 | 4 { return (score <= -2.5 ? 0 : score <= -0.75 ? 1 : score < 0.75 ? 2 : score < 2.5 ? 3 : 4); }
+export const RANK_LABELS = ['trivial', 'easy', 'even match', 'hard', 'deadly'] as const;
+/** What the fights with one kind came to, by how each foe sized up (NpcFight.rank). */
+export interface RankSpread { fights: number; count: number[]; killMs: (number | null)[]; kills: number[] }
+
+/** A spread in words: "Of its last 24 fights sized up: 15 easy (a kill about 40 s), 6 even match (55 s), 3 hard (1 min 30 s)." */
+export function spreadText(s: RankSpread): string {
+  const t = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
+  const parts = s.count.map((k, i) => (k ? `${k} ${RANK_LABELS[i]}${s.killMs[i] !== null ? ` (a kill about ${t(s.killMs[i]!)})` : ''}` : '')).filter(Boolean);
+  const hard = s.count[3] + s.count[4];
+  return `Copies of it roll their own stats. Of its last ${s.fights} fights where the foe was sized up: ${parts.join(', ')}.${hard ? ` About 1 in ${Math.max(1, Math.round(s.fights / hard))} was hard or worse.` : ''}`;
+}
 
 /** The six stats, as the game's compare lines word them ("stronger", "more agile"…), and Char.Status keys. */
 export const STAT_KEYS = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'discipline'] as const;
@@ -680,29 +725,19 @@ export class Npcs {
     const g = this.growthSince(last);
     let sum = 0, weight = 0;
     const lines: string[] = [];
-    for (const raw of last.text.split('\n')) {
-      const l = raw.trim();
-      const stat = statOfLine(l);
-      if (!stat) continue;
-      const w = stat === 'strength' || stat === 'dexterity' || stat === 'constitution' ? 2 : 1;
-      let deg = /\b(?:about (?:as|the same)|equal(?:ly)?|similar)\b/i.test(l) ? 0 : /\b(?:a (?:little )?bit|slightly|a little|somewhat)\b/i.test(l) ? 1 : /\b(?:much|far|a lot|way|considerably|vastly|incredibly)\b/i.test(l) ? 3 : 2;
-      // "You are … than it": Scar ahead; "It is … than you": it is. ("weaker"/"clumsier"/"dumber" turn it round)
-      const youFirst = /^you are\b/i.test(l);
-      const worse = /\b(?:weaker|clumsier|clumsy|slower|frailer|sicklier|dumber|stupider|more foolish|more cowardly|more fearful|less)\b/i.test(l);
-      const itAhead = youFirst ? worse : !worse;
-      if (deg) deg = itAhead ? deg : -deg;
+    for (const { stat, deg: d0, line } of compareSteps(last.text)) {
       // Scar has grown in this stat since: each step of his counts about one step of the game's wording in his favour
       // (shrunk by a death since: as many steps the other way)
-      deg = Math.max(-3, Math.min(3, deg - (g.by[stat] ?? 0)));
-      sum += deg * w; weight += w;
-      lines.push(l);
+      const deg = Math.max(-3, Math.min(3, d0 - (g.by[stat] ?? 0)));
+      sum += deg * fightWeight(stat); weight += fightWeight(stat);
+      lines.push(line);
     }
     if (!weight) return null;
     const toll = this.specialToll?.(n) ?? null;
     if (toll && toll.perFight >= 1) lines.push(`Its special moves take about ${Math.round(toll.perFight)}% ±${Math.round(toll.sd)} of Scar's health a fight (${toll.uses} learnt use${toll.uses === 1 ? '' : 's'} over ${toll.fights} fight${toll.fights === 1 ? '' : 's'}), counted on top.`);
     const score = Math.max(-3, Math.min(3, sum / weight + (toll ? toll.perFight / 25 : 0)));
-    const level = (score <= -2.5 ? 0 : score <= -0.75 ? 1 : score < 0.75 ? 2 : score < 2.5 ? 3 : 4) as 0 | 1 | 2 | 3 | 4;
-    const label = ['trivial', 'easy', 'even match', 'hard', 'deadly'][level];
+    const level = rankLevel(score);
+    const label = RANK_LABELS[level];
     return { score, level, label, lines, rough: /^(?:untrained|novice|beginner|amateur|awkward|poor|apprentice)/i.test(this.appraise.level ?? 'untrained'), stale: last.rev < this.appraise.rev, grown: g.total, outgrown: g.fight >= 2 };
   }
 
@@ -1005,6 +1040,28 @@ export class Npcs {
     if (open && outcome !== 'started') { open.outcome = outcome; open.text = text ?? open.text; if (ms) open.ms = ms; }
     else n.fights.push({ at: now(), roomId, outcome, text, ...(ms ? { ms } : {}) });
     this.notify();
+  }
+
+  /** How the foe of its open fight (or one just ended) sized up: kept on that fight. */
+  rankFight(id: string, rank: number) {
+    const n = this.get(id);
+    const f = n ? [...n.fights].reverse().find(x => Date.now() - Date.parse(x.at) < 10 * 60_000 && (x.outcome === 'started' || x.rank === undefined)) : undefined;
+    if (!f) return;
+    f.rank = rank;
+    this.notify();
+  }
+
+  /**
+   * Its last 40 sized-up fights by how each foe sized up: how many at each step of the meter, and how long one took
+   * to kill there. Copies of a kind can roll stats of their own; this is how widely, and what each sort costs.
+   * Null: fewer than three fights had their foe sized up.
+   */
+  spread(n: Npc): RankSpread | null {
+    const fs = n.fights.filter(f => f.rank !== undefined).slice(-40);
+    if (fs.length < 3) return null;
+    const count = [0, 0, 0, 0, 0], ms = [0, 0, 0, 0, 0], kills = [0, 0, 0, 0, 0];
+    for (const f of fs) { const l = rankLevel(f.rank!); count[l]++; if (f.outcome === 'won' && f.ms) { ms[l] += f.ms; kills[l]++; } }
+    return { fights: fs.length, count, killMs: ms.map((t, i) => (kills[i] ? t / kills[i] : null)), kills };
   }
 
   note(id: string, text: string, by: NpcNote['by'], roomId?: string): Npc {
