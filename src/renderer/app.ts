@@ -32,7 +32,8 @@ import { CombatLog, isMissLine, blowShare } from './combatlog';
 import { HealthGauge } from './healthgauge';
 import { describeImbuements } from './imbuements';
 import { armourBreakChance, ARMOUR_DAMAGED, GEAR_BROKE } from './mechanics';
-import { penMod, strFactor, unarmedAttack, attackPen, meanBlow, penLoss, breakChance, weaponWear, armourWear, armourCut, conForHp, capacityKg, encBand, COIN_GRAMS, maxHp, maxMana, hpPerTick, fleeAt, restMinutes, expOnKill, statToExp, DEATH_COST } from './mechanics';
+import { penLoss, breakChance, weaponWear, armourWear, capacityKg, encBand, COIN_GRAMS, maxHp, maxMana, hpPerTick, fleeAt, restMinutes, expOnKill, statToExp, DEATH_COST } from './mechanics';
+import { CombatModel } from './combatmodel';
 import { Equipment, skillLevel, ARMOUR_COMPARE, Item, LOOT, notAPickup, COMPARE_REPLY, OFFER, NOT_INTERESTING, coinsToCc } from './equipment';
 import { EquipmentView } from './equipmentview';
 import { NpcsView } from './npcsview';
@@ -848,40 +849,6 @@ function xpFits(): Map<string, import('./xpmeter').XpFit> {
   return fits;
 }
 /** Scar now, for a fight's record: his strength (the Stats panel's middle) and his skill with a weapon's type. */
-/**
- * What wear took off a weapon's penetration when it was used at `at` (std/weapon.c query_modified_pen), from his own
- * one's wear log (each appraise or examine of it). The game dulls a weapon a landed blow at a time
- * (F_WEAPON_CONDITION_DULL), so between two readings the wear is spread over his landed blows with it between them;
- * after the last, it's the last; before the first, the first. A repair between two readings (the wear went down):
- * the earlier one's, until the later. 0 when no reading.
- */
-const wearCache = new Map<string, { key: string; at: number[]; cum: number[] }>();
-function wearPen(gear: string, at: string): number {
-  const it = equipment?.find(gear);
-  const log = it?.wear;
-  if (!it || it.slot !== 'weapon' || !log?.length) return 0;
-  const t = Date.parse(at);
-  const loss = (w: { dull: number; corr: number }) => penLoss(w.dull, w.corr, it.damage);
-  let i = log.length - 1;
-  while (i >= 0 && Date.parse(log[i].at) > t) i--;
-  if (i < 0) return loss(log[0]);
-  const prev = log[i], next = log[i + 1];
-  if (!next || next.dull + next.corr <= prev.dull + prev.corr) return loss(prev);
-  // his landed blows with it, in time order (cached until the fights or the log change)
-  const fights = combatLog?.data.fights ?? [];
-  const key = `${fights.length}:${log.length}`;
-  let c = wearCache.get(gear);
-  if (!c || c.key !== key) {
-    const rs = fights.filter(r => r.dir === 'out' && r.gear === gear && r.hits).map(r => ({ t: Date.parse(r.at), n: r.hits })).sort((a, b) => a.t - b.t);
-    let s = 0; c = { key, at: rs.map(r => r.t), cum: rs.map(r => (s += r.n)) };
-    wearCache.set(gear, c);
-  }
-  const hitsBy = (tt: number) => { let lo = 0, hi = c!.at.length; while (lo < hi) { const m = (lo + hi) >> 1; if (c!.at[m] <= tt) lo = m + 1; else hi = m; } return lo ? c!.cum[lo - 1] : 0; };
-  const t0 = Date.parse(prev.at), t1 = Date.parse(next.at);
-  const span = hitsBy(t1) - hitsBy(t0);
-  const frac = span > 0 ? (hitsBy(t) - hitsBy(t0)) / span : (t - t0) / Math.max(1, t1 - t0);
-  return loss({ dull: prev.dull + (next.dull - prev.dull) * frac, corr: prev.corr + (next.corr - prev.corr) * frac });
-}
 
 /**
  * What the game says when his gear takes harm in a fight. Armour: "The X took the full brunt of that last hit and looks
@@ -930,7 +897,7 @@ function ownWear(name: string, text: string) {
   if (!it || !mine.includes(it.name.toLowerCase())) return;
   const w = equipment.noteWear(it.name, text);
   if (!w) return;
-  penScaleCache = null; mobFactsDirty(); // (hit points worked out from his blows: with the wear they were really dealt with)
+  combatModel.dirty(); mobFactsDirty(); // (hit points worked out from his blows: with the wear they were really dealt with)
   const cond = /It looks like it is ([^.]+)\./i.exec(text)?.[1] ?? /(?:is|looks) (in [^.]+|a little [^.]+|likely to [^.]+)\./i.exec(text)?.[1];
   const said = (k: string) => { const prev = localStorage.getItem(`wearWarned:${it.name}`); if (prev === k) return false; localStorage.setItem(`wearWarned:${it.name}`, k); return true; };
   if (it.slot === 'weapon') {
@@ -984,10 +951,7 @@ window.setInterval(() => {
   quietly(`appraise ${equipment.wordFor(it.name) ?? itemWord(it.name)}`, reply => { if (equipment!.appraised(it.name, reply)) ownWear(it.name, reply); });
 }, 60_000);
 
-function scarForFights() {
-  const str = statBounds('strength');
-  return { str: str ? Math.round((str.lo + str.hi) / 2) : undefined, skill: (weapon: string) => { const it = equipment?.find(weapon); const w = it ? equipment!.weaponSkill(it) : undefined; return w ? skillLevel(w) ?? undefined : undefined; } };
-}
+const scarForFights = () => combatModel.scarNow();
 /**
  * What Scar is as a fight begins, for its record (combatlog.ts FightContext): his stats' middles, his skill with the
  * weapon in hand, his defence and parry, how loaded and how tired he is, whether he can see, how drunk, and whether
@@ -1010,164 +974,13 @@ function fightNow(): import('./combatlog').FightNow {
   };
 }
 const scarStatsNow = () => Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }]));
-/** A weapon's penetration as appraisals and comparisons put it (never what fights made of it), and its doubt. */
-/** A bare hand's pen: from his unarmed combat and strength (the mudlib's own numbers; only his STR band in doubt). */
-function handPen(gear: string, str?: number): { pen: number; sd: number; skill: number } | null {
-  const us = skillLevel(equipment?.data.skills?.['unarmed combat']);
-  const s = str ?? (() => { const b = statBounds('strength'); return b ? (b.lo + b.hi) / 2 : undefined; })();
-  if (us === null || s === undefined) return null;
-  const u = unarmedAttack(gear, us, s);
-  return u ? { pen: u.pen, sd: u.pen * 0.05, skill: u.skill } : null;
-}
-/** A weapon's penetration as appraisals and comparisons put it, uncorrected, and its doubt. */
-function appraisedPen(gear: string): { pen: number; sd: number } | null {
-  const it = equipment?.find(gear);
-  if (!it || it.slot !== 'weapon') return null;
-  const split = equipment!.weaponSplit(it);
-  if (split) return { pen: split.pen, sd: split.pen * (split.compares ? 0.2 : 0.35) };
-  const w = equipment!.worth(it);
-  if (!w || w.cc <= 21) return null;
-  const pen = Math.sqrt(w.cc - 20); // (hit and pen even: an even guess)
-  return { pen, sd: pen * 0.5 };
-}
-let penScaleCache: { at: number; per: Map<string, { s: number; blows: number }>; all: { s: number; n: number; spread: number } | null } | null = null;
-/**
- * How far appraisals put each weapon's penetration off, by the bare-hand yardstick: on a kind of foe whose maximum hit
- * points Scar's fists and feet have pinned (30 or more of their blows: their pen is the mudlib's own), what a weapon's
- * blows did there in hit points against what its appraised pen predicts. Per weapon fought with on such foes (20 or more
- * blows there), and for the rest the middle one's, with their spread as doubt (one weapon's odd price, a cutlass priced
- * at three times its bite, mustn't move every other).
- */
-function penScales() {
-  const len = combatLog?.data.fights.length ?? 0;
-  if (penScaleCache && penScaleCache.at === len) return penScaleCache;
-  const per = new Map<string, { s: number; blows: number }>();
-  const str = statBounds('strength');
-  const scar = str ? { str: (str.lo + str.hi) / 2, skill: scarForFights().skill } : null;
-  const base = { acAt: foeAcAt, attackPen, meanBlow, scar, wear: wearPen };
-  const foes = new Set((combatLog?.data.fights ?? []).filter(r => r.dir === 'out' && /\b(?:fist|foot)$/.test(r.gear)).map(r => r.foe));
-  const acc = new Map<string, { logS: number; w: number; blows: number }>();
-  for (const f of foes) {
-    const hands = combatLog!.foeHp(f, { ...base, pen: (g, st) => handPen(g, st) });
-    if (!hands || hands.blows < 30) continue;
-    for (const g of new Set(combatLog!.data.fights.filter(r => r.dir === 'out' && r.foe === f).map(r => r.gear))) {
-      const ap = appraisedPen(g);
-      if (!ap) continue;
-      const byIt = combatLog!.foeHp(f, { ...base, pen: x => (x === g ? ap : null) });
-      if (!byIt || byIt.blows < 20) continue;
-      // what one of its blows should do for the foe's hit points to come out as the hands say: the pen that does that
-      const sk = scar?.skill(g) ?? 30, st = scar?.str ?? 40;
-      const want = meanBlow(attackPen(ap.pen, sk, st)) * hands.hp / byIt.hp;
-      let lo = 0.2, hi = 3;
-      for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (meanBlow(attackPen(ap.pen * m, sk, st)) < want) lo = m; else hi = m; }
-      const sc = (lo + hi) / 2, w = Math.min(hands.blows, byIt.blows);
-      if (sc < 0.21 || sc > 2.9) continue; // (at the search's edge: something else is wrong with those fights)
-      const a = acc.get(g) ?? { logS: 0, w: 0, blows: 0 };
-      a.logS += w * Math.log(sc); a.w += w; a.blows += byIt.blows; acc.set(g, a);
-    }
-  }
-  for (const [g, a] of acc) per.set(g, { s: Math.exp(a.logS / a.w), blows: a.blows });
-  // (for the rest: the middle weapon's, and how far they spread, as doubt; one weapon's odd price doesn't move it)
-  const ls = [...per.values()].map(x => Math.log(x.s)).sort((a, b) => a - b);
-  const mid = ls.length ? ls[Math.floor(ls.length / 2)] : 0;
-  const spread = ls.length > 1 ? Math.sqrt(ls.reduce((t, x) => t + (x - mid) ** 2, 0) / (ls.length - 1)) : 0.3;
-  penScaleCache = { at: len, per, all: ls.length ? { s: Math.exp(mid), n: ls.length, spread } : null };
-  return penScaleCache;
-}
-/** A weapon's penetration as his fights measured it (the bare-hand yardstick), for the Codex: null until measured. */
-function measuredPen(name: string): { pen: number; appraised: number; blows: number } | null {
-  const ap = appraisedPen(name), own = penScales().per.get(name.toLowerCase());
-  return ap && own ? { pen: ap.pen * own.s, appraised: ap.pen, blows: own.blows } : null;
-}
-/**
- * A weapon's penetration for the fight arithmetic, and its doubt: a bare hand's from the mudlib; a weapon's as
- * appraised, corrected by the bare-hand yardstick (its own where measured, else all weapons' together).
- */
-function penOf(gear: string, str?: number): { pen: number; sd: number; skill?: number } | null {
-  const h = handPen(gear, str);
-  if (h) return h;
-  const ap = appraisedPen(gear);
-  if (!ap) return null;
-  const sc = penScales(), own = sc.per.get(gear.toLowerCase());
-  if (own) return { pen: ap.pen * own.s, sd: ap.pen * own.s * 0.1 };
-  if (sc.all) { const pen = ap.pen * sc.all.s; return { pen, sd: pen * Math.hypot(ap.sd / ap.pen, sc.all.spread) }; }
-  return ap;
-}
-/** The armour class a foe has where a blow landed: as its armour stopped Scar's blows there (20 or more), else its piece's Codex entry. */
-function foeAcAt(foe: string, where: string): number | null {
-  const m = combatLog?.foeAcAt(foe)[where];
-  if (m && m.blows >= 20) return m.ac;
-  const piece = combatLog?.armourOf(foe)[where];
-  const a = piece ? equipment?.find(piece) : undefined;
-  const cb = a ? equipment!.combat(a) : null;
-  return cb ? cb.value : m?.ac ?? null;
-}
-let foeHpCache = new Map<string, ReturnType<typeof foeHpEstimate>>(), foeHpAt = -1;
-/**
- * A foe's maximum hit points, both ways: F_MAX_HP from its CON as "compare stats" put it against Scar's, and what
- * his blows did to it (combatlog.ts foeHp; `except` leaves out the weapon being judged), each by how sure it is.
- */
-function foeHpEstimate(foe: string, except?: string): { hp: number; margin: number; con: number; fights?: { hp: number; margin: number; blows: number; weapons: number }; compared?: { lo: number; hi: number } } | null {
-  const n = npcs?.get(foe);
-  const con = n ? npcs!.statOf(n, 'constitution', scarStatsNow()) : null;
-  const str = statBounds('strength');
-  const fights = combatLog?.foeHp(foe, { pen: penOf, acAt: foeAcAt, attackPen, meanBlow, except, wear: wearPen, scar: str ? { str: (str.lo + str.hi) / 2, skill: scarForFights().skill } : null }) ?? null;
-  const parts: { hp: number; sd: number }[] = [];
-  if (con) { const lo = maxHp(con.lo), hi = maxHp(con.hi), mid = (lo + hi) / 2; parts.push({ hp: mid, sd: Math.max(mid * 0.1, (hi - lo) / Math.sqrt(12)) }); }
-  if (fights && fights.blows >= 5) parts.push({ hp: fights.hp, sd: Math.max(fights.margin, fights.hp * 0.05) });
-  if (!parts.length) return null;
-  const p = parts.reduce((s, x) => s + 1 / x.sd ** 2, 0), hp = parts.reduce((s, x) => s + x.hp / x.sd ** 2, 0) / p;
-  return { hp, margin: 1 / Math.sqrt(p), con: conForHp(hp), ...(fights && fights.blows >= 5 ? { fights } : {}), ...(con ? { compared: con } : {}) };
-}
-/** A foe's maximum hit points (both ways, above): for fights' damage in hit points. */
-function foeMaxHp(foe: string, except?: string): number | null {
-  const len = combatLog?.data.fights.length ?? 0;
-  if (len !== foeHpAt) { foeHpCache = new Map(); foeHpAt = len; }
-  const key = `${foe}|${except ?? ''}`;
-  if (!foeHpCache.has(key)) foeHpCache.set(key, foeHpEstimate(foe, except));
-  return foeHpCache.get(key)?.hp ?? null;
-}
-const erf = (x: number) => { const t = 1 / (1 + 0.3275911 * x); return 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); };
-/**
- * How many of Scar's landed blows with a weapon kill a kind of foe, and how sure (within 15%): from his fights with
- * that weapon against it (the share of its health a landed blow took, its armour's stops counted in), once there are
- * ten blows; else predicted from its maximum hit points and the weapon's damage a blow as he delivers it today (what
- * his fights with it measured, else its penetration), less what its armour stops and cuts.
- */
-function blowsToKill(foe: string, gear: string): { blows: number; landed: number; sure: number; how: 'fights' | 'predicted' } | null {
-  const seen = combatLog?.record(gear, 'out').find(r => r.foe === foe);
-  if (seen && seen.blows >= 10 && seen.perHit > 0) {
-    const sd = seen.margin * Math.sqrt(Math.max(1, seen.blows)); // (a blow's spread)
-    const z = 0.15 * seen.perHit / Math.max(1e-6, sd / Math.sqrt(seen.blows));
-    return { blows: 100 / seen.perHit, landed: seen.blows, sure: Math.round(100 * erf(z / Math.SQRT2)), how: 'fights' };
-  }
-  const it = equipment?.find(gear);
-  const hpEst = foeHpEstimate(foe);
-  if (!it || !hpEst) return null;
-  const str = statBounds('strength'), sk = skillLevel(equipment!.weaponSkill(it));
-  let per = weaponFights(it)?.now ?? null, rel = 0.35;
-  if (per === null) { const p = penOf(gear); if (!p || !str || sk === null) return null; per = meanBlow(attackPen(p.pen, sk, (str.lo + str.hi) / 2)); rel = Math.max(rel, p.sd / p.pen); }
-  // its armour where his blows land, as many as landed there
-  const acs = Object.values(combatLog?.foeAcAt(foe) ?? {}), tot = acs.reduce((s, x) => s + x.blows, 0);
-  const ac = tot ? acs.reduce((s, x) => s + x.ac * x.blows, 0) / tot : 0;
-  const landedHp = per * (1 - ac / 200) * armourCut(ac);
-  if (landedHp <= 0) return null;
-  const doubt = Math.sqrt(rel ** 2 + (hpEst.margin / hpEst.hp) ** 2);
-  return { blows: hpEst.hp / landedHp, landed: seen?.blows ?? 0, sure: Math.round(100 * erf(0.15 / doubt / Math.SQRT2)), how: 'predicted' };
-}
-/** A weapon's damage from fights, Scar's part and the foe's taken out (combatlog.ts weaponDamage). */
-function weaponFights(it: Item) {
-  if (!combatLog || !equipment || it.slot !== 'weapon') return null;
-  const E = equipment;
-  const w = E.worth(it), split = E.weaponSplit(it);
-  const pen = split?.pen ?? (w ? Math.sqrt(Math.max(1, w.cc - 20)) : null);
-  const str = statBounds('strength'), sk = skillLevel(E.weaponSkill(it));
-  return combatLog.weaponDamage(it.name, {
-    foeMaxHp, pen, penMod, strFactor,
-    acAt: foeAcAt,
-    scar: str && sk !== null ? { str: (str.lo + str.hi) / 2, skill: sk } : null,
-  });
-}
+// The combat model (combatmodel.ts): what the fights say of weapons, foes and Scar. Kept apart from the window so it
+// can be tested by itself; these names are how the rest of the app asks it.
+const combatModel = new CombatModel({ log: () => combatLog, equipment: () => equipment, npcs: () => npcs, stat: k => statBounds(k) });
+const measuredPen = (name: string) => combatModel.measuredPen(name);
+const foeHpEstimate = (foe: string, except?: string) => combatModel.foeHp(foe, except);
+const blowsToKill = (foe: string, gear: string) => combatModel.blowsToKill(foe, gear);
+const weaponFights = (it: Item) => combatModel.weaponFights(it);
 function fightFoeKey(desc: string): string { return (npcs ? npcHere(desc, mapper.current?.id)?.id : undefined) ?? desc; }
 function foeLabel(key: string): string { const n = npcs?.get(key); return n ? (n.descs[0] ?? n.kind) : key; }
 let equipmentView: EquipmentView | undefined;

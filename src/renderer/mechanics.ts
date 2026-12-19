@@ -234,3 +234,40 @@ export function bruteBand(phrase: string): [number, number] | null {
   const i = main * 5 + sub;
   return [i / 25, (i + 1) / 25];
 }
+
+// ------------------------------------------------------------------ to-hit (std/combat/cbase.c cb_tohit)
+/** fixnorm: an offence against a defence, normalised to -50…+50 (cbase.c). */
+export const fixnorm = (offence: number, defence: number) => (offence + defence === 0 ? 0 : Math.trunc((100 * offence) / (offence + defence)) - 50);
+/** F_DEFENSIVE_TOHIT_MODIFIER: what the defender's skills (parry or unarmed, plus defence, plus acrobat) come to in a to-hit. */
+export const defensiveToHit = (skills: number) => 50 + (skills * 3) / 4;
+/**
+ * The part of a to-hit that isn't rolled (cb_update_tohit_val): twice the DEX comparison, less a quarter of how much
+ * more encumbered the attacker is than the defender (encumbrance: weight % plus volume %, each 0–100).
+ */
+export const toHitTerm = (dexAttacker: number, dexDefender: number, encAttacker = 0, encDefender = 0) =>
+  2 * fixnorm(dexAttacker, dexDefender) - (encAttacker - encDefender) / 4;
+/** Sum of four uniform draws on 0…1 (Irwin–Hall, n = 4): its density at x (0…4). */
+const ih4 = (x: number) => { let s = 0; for (let k = 0; k <= 4; k++) { if (x - k <= 0) break; s += (k % 2 ? -1 : 1) * [1, 4, 6, 4, 1][k] * (x - k) ** 3; } return s / 6; };
+/**
+ * The chance a swing lands (cb_tohit): four rolls of the attack's hit class against one roll of the defender's
+ * skills, normalised and weighted by four, plus the unrolled term (toHitTerm). It lands when that's above nothing:
+ *   4 × fixnorm(Σ4 random(wchit), random(def)) + term > 0.
+ * Fighting blind scales the hit class (attacker) or the defence (defender) by blind combat / 100 before the rolls.
+ * Worked out by integrating over the rolls (not sampled): the same inputs always give the same chance.
+ */
+export function hitChance(wchit: number, defence: number, term = 0, blind?: { attacker?: number; defender?: number }): number {
+  let w = wchit, d = defence;
+  if (blind?.attacker !== undefined) w = (blind.attacker * w) / 100;
+  if (blind?.defender !== undefined) d = (blind.defender * d) / 100;
+  if (w <= 0) return 0;
+  // lands when 4 × (⌊100 S / (S + D)⌋ − 50) + term > 0: the whole-number share must reach m = ⌊50 − term / 4⌋ + 1,
+  // so S / (S + D) ≥ q = m / 100, which is D ≤ S (1 − q) / q (the game's arithmetic is in whole numbers)
+  const q = (Math.floor(50 - term / 4) + 1) / 100;
+  if (q <= 0) return 1;
+  if (q >= 1) return 0;
+  if (d <= 0) return 1;
+  const N = 400;
+  let p = 0;
+  for (let i = 0; i < N; i++) { const x = ((i + 0.5) / N) * 4; p += ih4(x) * Math.min(1, (x * w * (1 - q)) / q / d) * (4 / N); }
+  return Math.max(0, Math.min(1, p));
+}

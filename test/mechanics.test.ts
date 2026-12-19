@@ -70,3 +70,22 @@ test('penLoss: the game\'s many words for a blow map to its kind (impale 2/3, sl
   assert.equal(penLoss(2, 1, ['impale', 'slash']), 2.5, 'two kinds: the average');
   assert.equal(penLoss(2, 0, undefined), 2, 'unknown kind: all of it');
 });
+
+test('to-hit: the mudlib\'s rule (cb_tohit): hit class against defence, DEX and load', async () => {
+  const { fixnorm, defensiveToHit, toHitTerm, hitChance } = await import('../src/renderer/mechanics');
+  assert.equal(fixnorm(50, 50), 0); assert.equal(fixnorm(100, 0), 50); assert.equal(fixnorm(0, 0), 0);
+  assert.equal(defensiveToHit(40), 80);
+  assert.equal(toHitTerm(40, 40), 0);
+  assert.equal(toHitTerm(40, 40, 80, 0), -20, 'four fifths loaded: twenty off');
+  const even = hitChance(30, defensiveToHit(30));
+  assert.ok(even > 0.7 && even < 0.9, `equal skill and hit class: about four swings in five land: ${even}`);
+  assert.ok(hitChance(30, defensiveToHit(30), toHitTerm(40, 40, 90, 0)) < even - 0.03, 'loaded down, he lands fewer');
+  assert.ok(hitChance(30, defensiveToHit(30), toHitTerm(60, 30)) > even + 0.05, 'the nimbler lands more');
+  assert.ok(hitChance(30, defensiveToHit(30), 0, { attacker: 20 }) < even / 2, 'blind with little blind combat');
+  assert.equal(hitChance(30, defensiveToHit(30), 250), 1); assert.equal(hitChance(30, 80, -250), 0);
+  // it agrees with rolling the dice as the game does
+  let hits = 0, seed = 12345; const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+  const T = toHitTerm(45, 35, 40, 0);
+  for (let i = 0; i < 40000; i++) { const s = rnd(28) + rnd(28) + rnd(28) + rnd(28), d = rnd(72); if (4 * fixnorm(s, d) + T > 0) hits++; }
+  assert.ok(Math.abs(hits / 40000 - hitChance(28, 72, T)) < 0.02, `${hits / 40000} against ${hitChance(28, 72, T)}`);
+});
