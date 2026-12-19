@@ -194,7 +194,20 @@ export function isMissLine(raw: string): boolean {
 const SPECIAL_HURT = /^You (?:are (?:(?:barely|slightly|lightly|somewhat|very|badly|seriously|severely|terribly|gravely|mortally) )?hurt|are hit (?:hard|with a crushing blow|[a-z ]{1,25})|have been (?:poisoned|burned|frozen|stunned|blinded|knocked down|wounded)|are (?:stunned|knocked down|blinded|poisoned))[.!]*$/i;
 /** How hard each "hurt" word is, least first (the order the words say; the area's code gives no numbers). */
 export const HURT_ORDER = ['barely hurt', 'slightly hurt', 'lightly hurt', 'somewhat hurt', 'hurt', 'hit hard', 'very hurt', 'hit with a crushing blow', 'badly hurt', 'seriously hurt', 'severely hurt', 'terribly hurt', 'gravely hurt', 'mortally hurt'];
-const NOT_SPECIAL = /\b(?:says|asks|shouts|exclaims|whispers|tells you|sings|growls|snarls|mutters):|\b(?:is|are) [\w ]+? (?:than|as) you\.?$|as if ready to attack, though you see fear|was at rest until you disturbed it|as your attack was\b|\bwith your\b/i;
+const NOT_SPECIAL = new RegExp([
+  // anything said ("says to you: I will kill you!", "mumbles: Me pulps you now!", "shoves you away … shouting: Not think so!")
+  String.raw`\w: `,
+  // its compare stats reply
+  String.raw`\b(?:is|are) [\w ]+? (?:than|as) you\.?$`,
+  String.raw`as if ready to attack, though you see fear|was at rest until you disturbed it|as your attack was\b|\bwith your\b`,
+  // the room's contents in a fight: "A grim male orc is fighting you.", "A muscular ugly male orc and two … are fighting you."
+  String.raw`\b(?:is|are) fighting you\.?$`,
+  // a look or a sound at him, an emote rather than a blow: "growls menacingly at you", "looks at you suspiciously"
+  String.raw`^(?:the |an? )?[\w'{} -]+? (?:growls|snarls|stares|looks|glares|grins|smiles|frowns|leers|sneers|scowls|peers|gazes|winks|nods|hisses|barks|howls|roars|bellows|laughs|cackles|giggles|points|eyes)(?: \w+ly)? at you(?: \w+ly)?[.!]*$`,
+  // standing in his way or letting go, not hurting him: "steps in front of you as you head toward the stairs",
+  // "dodges into you as you try to flee", "releases his grip on you"
+  String.raw`\bas you (?:try|attempt|head|leave|go)\b|\breleases (?:his|her|its|their) grip\b`,
+].join('|'), 'i');
 /** A foe that didn't dare attack him (it lacks the discipline: cmd/live/social.c). */
 const DARE = /looks at you as if ready to attack, though you see fear/i;
 
@@ -231,6 +244,9 @@ export class CombatLog {
     this.rolled = this.rollUp(Date.parse(this.clock()) || Date.now());
     // (lines that were filed as special moves but aren't: out, a failed dare kept as a trait)
     for (const [f, sp] of Object.entries(this.data.specials ?? {})) for (const [k, n] of Object.entries(sp)) if (NOT_SPECIAL.test(k)) { if (DARE.test(k)) { const t = ((this.data.traits ??= {})[f] ??= {}); t['lacks the discipline to attack'] = (t['lacks the discipline to attack'] ?? 0) + n; } delete sp[k]; }
+    // (and what such a line was said to have done to him, and its place in his health readings' fit)
+    for (const sh of Object.values(this.data.specialHurt ?? {})) for (const k of Object.keys(sh)) if (NOT_SPECIAL.test(k)) delete sh[k];
+    for (const smp of this.data.mySamples ?? []) for (const k of Object.keys(smp.c)) { const key = k.split('|')[1]; if (key && NOT_SPECIAL.test(key)) delete smp.c[k]; }
   }
   /** Set while fights are being rebuilt from session logs: what such a record can't know, kept on it (FightRecord.limited). */
   limitedNote?: string;
