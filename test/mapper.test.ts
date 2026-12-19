@@ -1483,3 +1483,64 @@ test('a reply matched to the wrong command (a prompt lost) is set right by the e
   m.noteCommand('northeast'); R(1, ['north', 'east', 'southwest']); m.feedLine('> ', true);
   assert.equal(m.data.rooms.g3.exits.northeast, 'g1', 'an unlisted way whose room lists no way back, but nothing known leads there either: kept as hidden');
 });
+
+// ---- Arrange, rule 1: never two things on one square, the rest of the map included
+const noStacking = (m: Mapper) => {
+  const keys = Object.values(m.data.rooms).map(r => `${r.zone}|${r.x},${r.y},${r.z}`);
+  for (const z of Object.values(m.data.zones ?? {})) if (z.kind === 'interior' && z.at) keys.push(`${z.parent}|${z.at.x},${z.at.y},${z.at.z}`);
+  assert.equal(keys.length - new Set(keys).size, 0, 'nothing shares a square');
+};
+
+test('arrange: makes way for a room it isn\'t arranging, instead of landing on it', () => {
+  const { m } = mk();
+  m.roomSeen({ name: 'Road one', desc: 'Road 1.', exits: ['east'] });
+  const a = m.current!;
+  m.roomSeen({ name: 'Road two', desc: 'Road 2.', exits: ['west', 'east'] }, 'east');
+  const b = m.current!;
+  m.roomSeen({ name: 'Road three', desc: 'Road 3.', exits: ['west'] }, 'east');
+  const c = m.current!;
+  assert.ok(m.moveRooms([c.id], 5, 0)); // a stretched link: Arrange pulls Road three in
+  // a room of the same map, not linked to the road, on the square Road three would want
+  const lone = { ...a, id: 'lone', name: 'Lonely field', exits: {}, x: b.x + 1, y: b.y, z: b.z, sig: 'lone', visits: 1 };
+  m.data.rooms.lone = lone;
+  m.arrange(a.id);
+  assert.deepEqual([lone.x, lone.y], [b.x + 1, b.y], 'the room not being arranged stays put');
+  assert.deepEqual([a.x, a.y, b.x - a.x, b.y - a.y], [0, 0, 1, 0], 'the anchor stays, its neighbour lines up');
+  assert.ok(c.x > b.x, 'Road three still lies east of Road two');
+  noStacking(m);
+});
+
+test('arrange: a locked block that would land on another room moves aside whole', () => {
+  const { m } = mk();
+  m.roomSeen({ name: 'A', desc: 'Room a.', exits: ['east'] });
+  const a = m.current!;
+  m.roomSeen({ name: 'B', desc: 'Room b.', exits: ['west', 'east'] }, 'east');
+  const b = m.current!;
+  m.roomSeen({ name: 'C', desc: 'Room c.', exits: ['west', 'east'] }, 'east');
+  const c = m.current!;
+  m.roomSeen({ name: 'D', desc: 'Room d.', exits: ['west'] }, 'east');
+  const d = m.current!;
+  assert.ok(m.moveRooms([c.id, d.id], 4, 0));
+  m.lockRooms([c.id, d.id]);
+  const shape = () => [d.x - c.x, d.y - c.y];
+  const before = shape();
+  m.data.rooms.lone = { ...a, id: 'lone', name: 'In the way', exits: {}, x: b.x + 1, y: b.y, z: b.z, sig: 'lone', visits: 1 };
+  m.arrange(a.id);
+  assert.deepEqual(shape(), before, 'the block keeps its shape');
+  noStacking(m);
+});
+
+test('arrange: never puts a room on a sub-map tile that isn\'t part of it', () => {
+  const { m } = mk();
+  m.roomSeen({ name: 'A', desc: 'Room a.', exits: ['east'] });
+  const a = m.current!;
+  m.roomSeen({ name: 'B', desc: 'Room b.', exits: ['west'] }, 'east');
+  const b = m.current!;
+  assert.ok(m.moveRooms([b.id], 3, 0));
+  // a sub-map of this map, its door elsewhere (not linked to A and B), its tile right where B belongs
+  m.data.zones ??= {};
+  m.data.zones.zt = { id: 'zt', name: 'Hut', kind: 'interior', parent: a.zone, at: { x: a.x + 1, y: a.y, z: a.z } } as never;
+  m.arrange(a.id);
+  assert.deepEqual(m.data.zones.zt.at, { x: a.x + 1, y: a.y, z: a.z }, 'the tile stays');
+  noStacking(m);
+});

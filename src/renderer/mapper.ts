@@ -2185,6 +2185,18 @@ export class Mapper {
    * starting rooms (exits point the way they say, space is opened where rooms collide), keep the
    * one with the fewest stretched or wrong-way links, straighten what it can room by room,
    * squeeze out empty rows/columns, and leave the anchor room where it was.
+   *
+   * The rules, in order: where two conflict, the earlier one wins.
+   *  1. Never two things on one square. Not with each other, and not with anything else on this map:
+   *     rooms and sub-map tiles not connected to the anchor stay where they are, and the arranged
+   *     rooms make way for them (`settle`, the last step, which every position goes through).
+   *  2. Locked rooms keep their shape: a locked block moves only as a whole.
+   *  3. Nothing changes level.
+   *  4. Exits point the way they say (a layout with fewer wrong-way links always wins).
+   *  5. Links are as short as possible (the lower cost wins among equals).
+   *  6. A map already laid out well is only tidied, never swung round (the current layout, tidied,
+   *     has to be beaten to be replaced).
+   *  7. The anchor room stays where it was, so the view doesn't jump.
    */
   arrange(anchorId: string): number {
     const anchor = this.data.rooms[anchorId];
@@ -2272,20 +2284,32 @@ export class Mapper {
     }
     // (laid out again round the locked blocks, it can come out worse than what's there: then keep that)
     if (current && pos !== current.pos && (w => w > current!.wrong || w === current!.wrong && layoutCost(pos, adj) > current!.cost)(wrongWay(pos, adj))) pos = current.pos;
+    // Keep the anchor where it was so the view doesn't jump: from here on, positions are the map's own.
+    {
+      const a = pos.get(anchorId)!;
+      const d: P3 = [anchor.x - a[0], anchor.y - a[1], anchor.z - a[2]];
+      pos = new Map([...pos].map(([id, p]) => [id, [p[0] + d[0], p[1] + d[1], p[2] + d[2]] as P3]));
+    }
+    // Everything else on this map: the squares the arranged rooms must keep off (rule 1).
+    const inComp = new Set(comp);
+    const blocked = new Set<string>();
+    for (const r of Object.values(this.data.rooms)) if (r.zone === anchor.zone && !inComp.has(r.id)) blocked.add(pkey([r.x, r.y, r.z]));
+    for (const z of this.subMapsOf(anchor.zone)) { if (inComp.has(tileNode(z.id))) continue; const at = this.subTile(z.id); if (at) blocked.add(pkey([at.x, at.y, at.z])); }
     for (const [zid, { door, dz }] of levelOff) {
       const dp = pos.get(door), tn = tileNode(zid);
       if (!dp || !pos.has(tn) || Math.abs(dz) <= 1) continue;
       // more than one level away: keep the whole distance, right over (or under) the door, if free
       const want: P3 = [dp[0], dp[1], dp[2] + dz];
-      if (![...pos.values()].some(p => p[0] === want[0] && p[1] === want[1] && p[2] === want[2])) pos.set(tn, want);
+      if (!blocked.has(pkey(want)) && ![...pos].some(([id, p]) => id !== tn && pkey(p) === pkey(want))) pos.set(tn, want);
     }
-    // Keep the anchor where it was so the view doesn't jump.
-    const a = pos.get(anchorId)!;
-    const d: P3 = [anchor.x - a[0], anchor.y - a[1], anchor.z - a[2]];
+    const lockOf = (id: string) => this.data.rooms[id]?.lock;
+    settle(pos, adj, blocked, anchorId, lockOf);
+    // a last tidy now that the rest of the map is in view (the anchor and locked rooms stay)
+    improve(pos, adj, 2, new Set([anchorId, ...comp.filter(id => lockOf(id))]), blocked);
     this.snapshot();
     let n = 0;
     for (const [id, p] of pos) {
-      const at = { x: p[0] + d[0], y: p[1] + d[1], z: p[2] + d[2] };
+      const at = { x: p[0], y: p[1], z: p[2] };
       if (id.startsWith('tile:')) { const z = this.zone(id.slice(5)); if (z) { z.at = at; delete z.atGuess; } continue; }
       const r = this.data.rooms[id]; r.x = at.x; r.y = at.y; r.z = at.z; n++;
     }
@@ -2811,7 +2835,7 @@ function layoutFrom(start: string, adj: Adj, zOf: (id: string) => number, fixed:
 }
 
 /** Greedy clean-up: move single rooms to free squares where their links look better. */
-function improve(pos: Map<string, P3>, adj: Adj, rounds: number, fixed: Set<string> = new Set()) {
+function improve(pos: Map<string, P3>, adj: Adj, rounds: number, fixed: Set<string> = new Set(), blocked: Set<string> = new Set()) {
   const occ = new Map([...pos].map(([id, p]) => [pkey(p), id]));
   const roomCost = (id: string, p: P3) => {
     let c = 0;
@@ -2834,7 +2858,7 @@ function improve(pos: Map<string, P3>, adj: Adj, rounds: number, fixed: Set<stri
       }
       let best: P3 | null = null, bestCost = now - 0.01;
       for (const c of cands) {
-        if (occ.has(pkey(c))) continue;
+        if (occ.has(pkey(c)) || blocked.has(pkey(c))) continue;
         const cc = roomCost(id, c);
         if (cc < bestCost) { bestCost = cc; best = c; }
       }
@@ -2842,6 +2866,53 @@ function improve(pos: Map<string, P3>, adj: Adj, rounds: number, fixed: Set<stri
     }
     if (!moved) break;
   }
+}
+
+/**
+ * Rule 1 of arrange, enforced last: every arranged room and tile gets a square of its own, off `blocked` (what
+ * else is on the map). The anchor goes first, then outward by links, so rooms near it keep their places; a room
+ * whose square is taken goes to the free square where its links look best, a locked block (rule 2) to the
+ * nearest offset where all of it fits. Nothing changes level (rule 3).
+ */
+function settle(pos: Map<string, P3>, adj: Adj, blocked: Set<string>, anchorId: string, lockOf: (id: string) => string | undefined) {
+  const order: string[] = [];
+  { const seen = new Set([anchorId]); const q = [anchorId]; while (q.length) { const id = q.shift()!; order.push(id); for (const n of adj.get(id) ?? []) if (pos.has(n.id) && !seen.has(n.id)) { seen.add(n.id); q.push(n.id); } } for (const id of pos.keys()) if (!seen.has(id)) order.push(id); }
+  const taken = new Set(blocked);
+  const placed = new Map<string, P3>();
+  const cost = (id: string, p: P3) => { let c = 0; for (const n of adj.get(id) ?? []) { const q = placed.get(n.id); if (q) c += linkCost(p, q, n.v); } return c; };
+  const put = (id: string, p: P3) => { placed.set(id, p); taken.add(pkey(p)); };
+  const blocks = new Map<string, string[]>();
+  for (const id of pos.keys()) { const l = lockOf(id); if (l) { if (!blocks.has(l)) blocks.set(l, []); blocks.get(l)!.push(id); } }
+  for (const id of order) {
+    if (placed.has(id)) continue;
+    const l = lockOf(id), block = l ? blocks.get(l)! : null;
+    if (block && block.length > 1) {
+      const fits = (dx: number, dy: number) => block.every(b => { const p = pos.get(b)!; return !taken.has(pkey([p[0] + dx, p[1] + dy, p[2]])); });
+      let off: [number, number] = [0, 0];
+      search: for (let r = 0; r < 200; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        if (fits(dx, dy)) { off = [dx, dy]; break search; }
+      }
+      for (const b of block) { const p = pos.get(b)!; put(b, [p[0] + off[0], p[1] + off[1], p[2]]); }
+      continue;
+    }
+    const p = pos.get(id)!;
+    if (!taken.has(pkey(p))) { put(id, p); continue; }
+    // where its placed neighbours want it, and the squares around those
+    let best: P3 | null = null, bestCost = Infinity;
+    for (const n of adj.get(id) ?? []) {
+      const q = placed.get(n.id); if (!q) continue;
+      const ideal: P3 = n.v ? [q[0] - n.v[0], q[1] - n.v[1], p[2]] : [q[0], q[1], p[2]];
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const c: P3 = [ideal[0] + dx, ideal[1] + dy, p[2]];
+        if (taken.has(pkey(c))) continue;
+        const cc = cost(id, c) + Math.max(Math.abs(c[0] - p[0]), Math.abs(c[1] - p[1])) * 0.01;
+        if (cc < bestCost) { bestCost = cc; best = c; }
+      }
+    }
+    put(id, best ?? nearestFree(p, x => taken.has(pkey(x))));
+  }
+  for (const [id, p] of placed) pos.set(id, p);
 }
 
 /** Remove empty rows and columns (but not the gaps inside a locked block). Levels are left alone. */
