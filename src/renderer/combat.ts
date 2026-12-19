@@ -9,6 +9,7 @@
 // reply uses the same words as Scar's own health ("in a bad shape", "barely alive"…).
 
 import { HEALTH_LADDER } from './vitals';
+import { singular } from './plural';
 import { blowShare } from './combatlog';
 import { HealthGauge } from './healthgauge';
 
@@ -264,7 +265,7 @@ export function counted(text: string): { n: number; desc: string } {
   if (n === 1) return { n: 1, desc: m[2] };
   const w = m[2].split(' ');
   // the plural is on the head noun: the last word, or the one before "of" ("two corpses of orcish runts")
-  const sing = (x: string) => (x === 'men' ? 'man' : /wolves$/.test(x) ? x.replace(/wolves$/, 'wolf') : x.replace(/ies$/, 'y').replace(/(ch|sh|x|ss)es$/, '$1').replace(/([^s])s$/, '$1'));
+  const sing = singular; // (the game's own plural undone: "bracerses" is bracers, not "bracerse")
   const of = w.indexOf('of');
   if (of > 0) { w[of - 1] = sing(w[of - 1]); return { n, desc: w.join(' ').replace(/\bof (?!an? |the )(\w)/, (_, c: string) => `of ${/[aeiou]/.test(c) ? 'an' : 'a'} ${c}`).replace(/ (\w+)s$/, (m0, x: string) => ` ${sing(`${x}s`)}`) }; }
   w[w.length - 1] = sing(w[w.length - 1]);

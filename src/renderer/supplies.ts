@@ -119,27 +119,10 @@ export interface SupplyData {
 
 const EMPTY: SupplyData = { version: 1, lamp: null, lit: false, flasks: null, empties: 0, low: false, suppliers: [], food: null, foods: {} };
 
+export { singular } from './plural';
+import { singular } from './plural';
+
 /** One of a food, from the game's words for some of it: "ten cups of creamed oats" -> "cup of creamed oats". */
-/** Plurals in -ves that aren't the word plus s (gloves, sleeves and cloves are). */
-const VES: Record<string, string> = { knives: 'knife', wives: 'wife', lives: 'life', halves: 'half', wolves: 'wolf', elves: 'elf', dwarves: 'dwarf', scarves: 'scarf', shelves: 'shelf', leaves: 'leaf', thieves: 'thief', loaves: 'loaf', calves: 'calf', hooves: 'hoof', staves: 'staff', sheaves: 'sheaf' };
-
-/**
- * One of a word the game made plural (sys/global/language.c plural_word): -s, but -es after s, x or h, -ies after a
- * consonant and y, -ves for -fe. "-ses" is either: "horses" is horse + s, "greaveses" greaves + es. Things named as if
- * plural already (greaves, bracers, gauntlets, leggings, socks, boots, sleeves) get the -es: those are told by the
- * shape of the word before its last s (…ve, …er, …et, …ing, …ck, …ot, …nt; not …ee: "cheeses").
- */
-export function singular(w: string): string {
-  const low = w.toLowerCase();
-  if (VES[low]) return VES[low];
-  if (/ses$/i.test(w) && !/sses$/i.test(w)) {
-    const stem = w.slice(0, -2); // (greaves)
-    if (/(?:[^e]e|er|et|ing|ck|ot|nt)s$/i.test(stem)) return stem;
-  }
-  if (/axes$/i.test(w)) return w.slice(0, -1); // (an axe, a battleaxe: not "ax")
-  return w.replace(/ies$/i, 'y').replace(/(ch|sh|x|ss)es$/i, '$1').replace(/([^s])s$/i, '$1');
-}
-
 export function oneOf(text: string): { name: string; count: number; atLeast?: boolean } {
   const t = text.trim().replace(/\.$/, '').replace(/^a dozen\s+/i, 'dozen ');
   const m = /^(a|an|the|dozen|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|many|several|some|\d+)\s+(.*)$/i.exec(t);

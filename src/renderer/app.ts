@@ -1441,9 +1441,10 @@ function equipLoot(line: string) {
   const m = LOOT.exec(line.replace(/^(?:>\s*)+/, '').trim());
   if (m && notAPickup(m[1])) return;
   if (!m) return;
-  for (const raw of m[1].split(/,\s*|\s+and\s+/).map(x => x.trim().replace(/^(?:an?|the|one|two|three|four|five|\d+)\s+/i, ''))) {
-    if (!RARE.test(raw)) continue;
-    const name = raw.replace(/s$/, '').toLowerCase();
+  for (const part of m[1].split(/,\s*|\s+and\s+/).map(x => x.trim())) {
+    if (!RARE.test(part)) continue;
+    // (one of them, by the game's own plural: "a black iron greaves" stays greaves; "two ... bracerses" is bracers)
+    const name = counted(part).desc.replace(/^(?:an?|the)\s+/i, '');
     claudeSend(`keep ${itemWord(name)}`);
     celebrate();
     output.system(`A rare find: the ${name}! Kept, so it's never sold or dropped by mistake.`);
