@@ -5803,6 +5803,12 @@ function renderHerbCooldown() {
 const HERB_VERBS: Record<string, string> = { eat: '🌿', apply: '🩹', chew: '🦷', smoke: '💨', inhale: '👃', drink: '💧' };
 /** A herb's name as the game takes it: "[green onion] little green onion" is the little green onion. */
 const herbKey = (name: string) => name.replace(/^\[[^\]]*\]\s*/, '').trim().toLowerCase();
+/**
+ * The word to name a herb by in a command: its true name once he can identify it (std/herb.c parse_command_id_list
+ * adds it; "exa rushwash" seen working through the closed qarraba), which no other herb shares, unlike "red berry"
+ * (the game took the frosty red berry for it); else its own name.
+ */
+const herbWord = (name: string) => bracketName(name)?.toLowerCase() ?? herbKey(name);
 const herbVerb = (name: string) => supplies?.data.herbVerbProven?.[herbKey(name)] ?? supplies?.data.herbVerbs?.[herbKey(name)] ?? 'eat';
 /**
  * The ways a herb can be taken, as far as the game has shown (std/herb.c): "eat" always goes down, and the herb's own
@@ -5863,19 +5869,19 @@ async function useHerb(rawName: string, loose: boolean) {
   try {
     if (!loose) {
       await step('open qarraba');
-      const g = await itemCmd(step, w => `get ${w} from qarraba`, name);
+      const g = await itemCmd(step, w => `get ${w} from qarraba`, herbWord(rawName));
       await step('close qarraba');
       if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${name} out of the qarraba: ${first(g) || 'no reply'}`); return; }
     }
     herbUseStart(rawName, verb);
-    const r = await itemCmd(step, w => `${verb} ${w}`, name);
+    const r = await itemCmd(step, w => `${verb} ${w}`, herbWord(rawName));
     for (const l of r.split('\n')) herbEffectLine(l); // (a quiet command's reply may not pass the line reader)
     herbVerbResult(name, verb, r);
     const refused = !r.trim() || NOT_UNDERSTOOD.test(r) || /\b(?:You can(?:no|')t|You are unable|unable to|You don't have|You have no|too soon|can't stomach|is too much for you)\b/i.test(r);
     output.system(`${verb[0].toUpperCase()}${verb.slice(1)} ${name}: ${first(r) || 'no reply'}`);
     if (refused) {
       // (still in his hands: back into the qarraba)
-      if (!loose) { await step('open qarraba'); await itemCmd(step, w => `put ${w} in qarraba`, name); await step('close qarraba'); }
+      if (!loose) { await step('open qarraba'); await itemCmd(step, w => `put ${w} in qarraba`, herbWord(rawName)); await step('close qarraba'); }
       return;
     }
     const none = sp.data.herbNoEffect ??= [];
@@ -5989,7 +5995,10 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
   // to search." or a smell in the room, isn't saved as what the herb is)
   { const head = herbKey(name).split(/\s+/).pop()!, br = bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name)?.toLowerCase();
     const low = text.toLowerCase();
-    if (BUSY.test(text) || /^You (?:start to search|search everywhere|find)\b/.test(text) || !(/^(?:This|These|It)\b/.test(text) || low.includes(head) || (br && low.includes(br)))) return; }
+    if (BUSY.test(text) || /^You (?:start to search|search everywhere|find)\b/.test(text) || !(/^(?:This|These|It)\b/.test(text) || low.includes(head) || (br && low.includes(br)))) return;
+    // (one he can identify is described by its true name: a description naming none of it is another herb's, which
+    // the word sent also fitted)
+    if (br && !low.includes(br) && !low.includes(br.split(/\s+/).pop()!)) return; }
   const boxed = (supplies.data.containers?.qarraba?.contents ?? []).some(h => herbKey(h.name) === herbKey(name!));
   const r = readHerb(text, bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name), { listed: boxed, short: herbKey(name) });
   const key = herbKey(name), was = supplies.data.herbInfo?.[key];
@@ -6143,7 +6152,7 @@ function renderSpells() {
       out.push(r);
     }
   }
-  box.replaceChildren(...out);
+  replaceIfChanged(box, out);
 }
 let castBusy = false;
 /** The map's bar in a fight: a button for each combat spell, greyed out while one of its components is missing. */
@@ -6179,7 +6188,7 @@ async function castSpell(s: Spell) {
       const x = stock[0], box = x.box!.split(/\s+/).pop()!;
       const shut = HERB_BOX.test(x.box!);
       if (shut) await step(`open ${box}`);
-      await itemCmd(step, w => `get ${w} from ${box}`, herbKey(x.name));
+      await itemCmd(step, w => `get ${w} from ${box}`, herbWord(x.name));
       if (shut) await step(`close ${box}`);
     }
     sendCommand(s.name);
@@ -6260,6 +6269,15 @@ function stashFoundHerb(name: string, tries = 0) {
   }, tries ? 5000 : 800);
 }
 /**
+ * A panel's rows put in, unless they're the same as what's there: rebuilt rows lose the pointer's hover, so a
+ * tooltip waiting to open never would (the Herbs panel was drawn again every few seconds in play).
+ */
+function replaceIfChanged(box: HTMLElement, rows: HTMLElement[]) {
+  const now = [...box.children] as HTMLElement[];
+  if (now.length === rows.length && now.every((e, i) => e.outerHTML === rows[i].outerHTML)) return;
+  box.replaceChildren(...rows);
+}
+/**
  * A herb just put away: its row (in Herbs, or under its spell in Spell Components) scrolled into view if it's out
  * of sight, and lit yellow, fading over a second.
  */
@@ -6311,7 +6329,7 @@ function herbsDue(): { name: string; loose: boolean }[] {
   const due = (n: string, boxed = false) => {
     const i = info[herbKey(n)], br = bracketName(n)?.toLowerCase();
     if (!i) return true;
-    if (br) return i.trueName !== br;
+    if (br) return i.trueName !== br || !i.text.toLowerCase().includes(br.split(/\s+/).pop()!);
     return (!i.identified || boxed) && i.rev < rev;
   };
   return [...(supplies.data.containers?.qarraba?.contents ?? []).filter(h => due(h.name, true)).map(h => ({ name: h.name, loose: false })), ...supplies.looseHerbs().filter(h => due(h.name)).map(h => ({ name: h.name, loose: true }))];
@@ -6338,17 +6356,19 @@ async function herbCheck() {
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   output.system(`Herbalism: examining ${due.length} herb${due.length === 1 ? '' : 's'} not identified yet.`);
   try {
-    for (const h of due.filter(x => x.loose)) { herbTried.set(herbKey(h.name), rev); herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbKey(h.name)), h.name); }
-    const boxed = due.filter(x => !x.loose);
+    for (const h of due.filter(x => x.loose)) { herbTried.set(herbKey(h.name), rev); herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbWord(h.name)), h.name); }
+    // (one he can identify is examined where it is, by its true name: the game looks into the closed qarraba for it)
+    for (const h of due.filter(x => !x.loose && bracketName(x.name))) { if (encounter.active) break; herbTried.set(herbKey(h.name), rev); herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbWord(h.name)), h.name); }
+    const boxed = due.filter(x => !x.loose && !bracketName(x.name));
     if (boxed.length) {
       await step('open qarraba');
       for (const h of boxed) {
         if (encounter.active) break;
         herbTried.set(herbKey(h.name), rev);
-        const g = await itemCmd(step, w => `get ${w} from qarraba`, herbKey(h.name));
+        const g = await itemCmd(step, w => `get ${w} from qarraba`, herbWord(h.name));
         if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) continue;
-        herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbKey(h.name)), h.name);
-        await itemCmd(step, w => `put ${w} in qarraba`, herbKey(h.name));
+        herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbWord(h.name)), h.name);
+        await itemCmd(step, w => `put ${w} in qarraba`, herbWord(h.name));
       }
       await step('close qarraba');
     }
@@ -6400,7 +6420,7 @@ function renderHerbs() {
     const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', hi = info[key];
     const trueName = hi?.trueName ?? bracketName(name);
     const flag = supplies!.data.herbNoEffect?.includes(key) ? ' (last time it did nothing eaten)' : '';
-    r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}\n\n${hi ? hi.text : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
+    r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}\n\n${hi ? hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '') : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
     r.onclick = () => void useHerb(name, loose);
     r.oncontextmenu = ev => herbMenu(ev, name);
     const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = HERB_VERBS[verb] ?? '🌿';
@@ -6427,7 +6447,7 @@ function renderHerbs() {
     h.title = `${g.about}\n\nRead from the words of each herb's identified description (the game doesn't state an herb's effect): hover an herb for its whole description.`;
     out.push(h, ...of.map(x => x.el));
   }
-  box.replaceChildren(...out);
+  replaceIfChanged(box, out);
 }
 /** Something Scar could put on: a weapon or armour in the Codex, or a name that says where it's worn (boots, a cloak…). */
 function canEquip(name: string): boolean {
