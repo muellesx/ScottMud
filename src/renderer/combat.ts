@@ -1,0 +1,275 @@
+// Encounters: who Scar is fighting, in aggro order, and how hurt each one is.
+//
+// The aggro list: the mob you attack goes on top; mobs that join in ("The mangy grey wolf attacks you!")
+// go on the bottom; attacking another mob mid-fight puts it on top and moves the one you were fighting
+// down one; when the one on top dies, you turn to the next one down. The top one has your focus.
+//
+// From the game's words: "You attack the orcish warrior." / "The X attacks you!" (and hits, bites…) /
+// "You killed the X." / "The X died." / fleeing, dying. A foe's health comes from "health <it>", whose
+// reply uses the same words as Scar's own health ("in a bad shape", "barely alive"…).
+
+import { HEALTH_LADDER } from './vitals';
+import { blowShare } from './combatlog';
+import { HealthGauge } from './healthgauge';
+
+export interface Foe {
+  /** Its short description as the game names it in combat ("orcish warrior"). */
+  desc: string;
+  /** How healthy (1 = feeling very well, 0 = at death's door), and the game's word; undefined until asked. */
+  health?: number;
+  word?: string;
+  /** Its bar: what was last confirmed, and the estimate after Scar's blows since (drawn yellow between). */
+  gauge?: HealthGauge;
+  /** When it joined the fight. */
+  since: number;
+  /** The last time it was seen fighting (a blow either way, its health): a foe gone quiet has left the fight. */
+  active?: number;
+  /** How long it has had Scar's focus (ms), and since when it has it now. */
+  focusMs?: number;
+  focusSince?: number;
+  /** It announced itself ("The X attacks you!"): a second announcement under the same description is a second foe. */
+  announced?: boolean;
+  /** "compare stats with <it>": the game's words, and what they add up to. */
+  compare?: string;
+  size?: 'weaker' | 'even' | 'stronger';
+}
+
+/**
+ * What "compare stats with <it>" adds up to: is it weaker than Scar, about even, or stronger? Each
+ * phrase putting Scar ahead ("you are stronger", "he is weaker") counts one way, the reverse the other.
+ */
+export function judgeCompare(text: string): Foe['size'] | undefined {
+  const t = text.toLowerCase();
+  const UP = '(?:stronger|bigger|tougher|larger|heavier|better|superior|mightier|more \\w+|healthier|quicker|faster|smarter|wiser|braver)';
+  const DOWN = '(?:weaker|smaller|frailer|lighter|worse|inferior|less \\w+|feebler|slower|dumber|duller)';
+  const count = (re: string) => (t.match(new RegExp(re, 'g')) ?? []).length;
+  const ahead = count(`\\byou(?: are|'re| seem| look)[^.;,]*\\b${UP}`) + count(`\\b(?:he|she|it|they|the [a-z' -]+?) (?:is|are|seems?|looks?)[^.;,]*\\b${DOWN}`) + count('\\b(?:no match for you|easy prey|easy kill|pushover)\\b');
+  const behind = count(`\\byou(?: are|'re| seem| look)[^.;,]*\\b${DOWN}`) + count(`\\b(?:he|she|it|they|the [a-z' -]+?) (?:is|are|seems?|looks?)[^.;,]*\\b${UP}`) + count('\\b(?:no match for (?:him|her|it)|outclass)\\b');
+  if (!ahead && !behind) return /\b(?:equal|evenly matched|about the same|similar)\b/.test(t) ? 'even' : undefined;
+  return ahead > behind ? 'weaker' : behind > ahead ? 'stronger' : 'even';
+}
+
+const the = (s: string) => s.trim().replace(/^(?:the|an?)\s+/i, '').replace(/[.!]+$/, '').toLowerCase();
+
+export const YOU_ATTACK = /^You attack ([^,.!]+?)(?:,.*)?[.!]?$/; // ("You attack the small legion guard, while a small legion guard is also fighting you.")
+/** A mob joining in, or hitting you: on the list if it isn't yet. */
+export const ATTACKS_YOU = /^(?:The |An? )?([a-z][\w' -]{2,60}?) attacks you!?$/;
+export const HITS_YOU = /^The ([a-z][\w' -]{2,60}?) (?:hits?|hurts?|kicks?|bites?|claws?|stabs?|slashes|smashes|strikes?|wounds?|tackles?|punches?|misses|swings? at) you\b/;
+export const YOU_KILLED = /^You killed (.+?)\.?$/;
+export const IT_DIED = /^The (.+?) died\.?$/;
+export const SCAR_GONE = /^You (?:flee|panic and flee|die|are dead)\b/i;
+/** A foe running off or leaving: "The half-frozen male kobold panics and flees northwest." */
+export const FOE_GONE = /^The ([a-z][\w' -]{2,60}?) (?:panics and flees|flees|runs away|escapes|leaves|has left|disappears)\b/;
+/** In a room's contents, or on looking: "A puny male kobold is fighting you." / "You are in combat with the stunted male kobold." */
+export const FIGHTING_YOU = /^(?:The |An? )?([a-z][\w' -]{2,60}?) is fighting you\.?$/;
+/** "You are in combat with the lethargic male kobold, while a meager male kobold and a puny male kobold are also fighting you." */
+export const IN_COMBAT_WITH = /^You are in combat with ([^,.]+?)(?:, while (.+?) (?:is|are) also fighting you)?\.?$/;
+/** After a kill, Scar turns to the next one: "You turn to attack the lethargic male kobold." */
+export const TURN_TO = /^You turn to attack ([^,.!]+?)[.!]?$/;
+/** Any blow on Scar by a foe ("The puny male kobold barely scrapes your body…", "… lightly bruises your head…"): it's fighting him. */
+export const BLOWS_YOU = /^The ([a-z][\w' -]{2,60}?) (?:[a-z]+ly |just |barely |nearly |almost )?(?:[a-z]+s) your\b/;
+/** One of Scar's blows on a foe: "You stab the stunted male kobold's body with…", "You swing at the X's …". */
+export const YOU_HIT = /^You (?:[\w-]+ ){1,4}?the ([a-z][\w' -]{2,60}?)'s\b/;
+/** The reply to "health <it>": "The lethargic male kobold is feeling very well." */
+export const HEALTH_REPLY = /^The ([a-z][\w' -]{2,60}?) (?:is|seems to be|looks) (.+?)\.?$/;
+
+export class Encounter {
+  list: Foe[] = [];
+  private lastDeath: { desc: string; kind: 'killed' | 'died'; at: number } | null = null;
+  /** The last time anything was said about the fight (it's over when nothing has been for a while). */
+  lastAt = 0;
+
+  constructor(private changed: () => void = () => {}) {}
+
+  /** A foe joined the fight, or left it and how: killed, fled (it ran), lost (Scar died), escaped (Scar fled). */
+  onFoe: (desc: string, what: 'joined' | 'killed' | 'fled' | 'lost' | 'escaped', focusMs?: number) => void = () => {};
+
+  /** Keep each foe's time with Scar's focus: the one on top is being fought, the others wait their turn. */
+  private refocus() {
+    const t = Date.now();
+    for (const f of this.list) if (f.focusSince && f !== this.list[0]) { f.focusMs = (f.focusMs ?? 0) + (t - f.focusSince); f.focusSince = undefined; }
+    const top = this.list[0];
+    if (top && !top.focusSince) top.focusSince = t;
+  }
+  private focusTime(f: Foe) { return (f.focusMs ?? 0) + (f.focusSince ? Date.now() - f.focusSince : 0); }
+
+  get active() { return this.list.length > 0; }
+  get focus(): Foe | undefined { return this.list[0]; }
+
+  /**
+   * The foe with this description: the one with Scar's focus if it has it (two "thin male orcs" are two
+   * foes; the game's words for either are the same, and the one he's fighting is the one they're about).
+   */
+  private find(desc: string) { const d = the(desc); return this.list[0]?.desc === d ? this.list[0] : this.list.find(f => f.desc === d); }
+  /** How many foes have this description. */
+  count(desc: string) { const d = the(desc); return this.list.filter(f => f.desc === d).length; }
+  private add(desc: string, announced = false) {
+    const f: Foe = { desc: the(desc), since: Date.now(), active: Date.now(), announced };
+    this.list.push(f);
+    this.onFoe(f.desc, 'joined');
+    return f;
+  }
+
+  /** A line of game text. Returns true when the list changed. */
+  onLine(raw: string): boolean {
+    const changed = this.read(raw);
+    // one of his blows landed: its share comes off that foe's estimate until "health <it>" confirms it
+    const b = blowShare(raw);
+    if (b?.dir === 'out') {
+      const f = this.find(b.who);
+      if (f) { (f.gauge ??= new HealthGauge()).hit(b.pct); if (!changed) this.changed(); }
+    }
+    return changed;
+  }
+
+  private read(raw: string): boolean {
+    const l = raw.replace(/^(?:>\s*)+/, '').trim();
+    if (!l) return false;
+    let m: RegExpExecArray | null;
+    if ((m = YOU_ATTACK.exec(l))) return this.attack(m[1]);
+    if ((m = IN_COMBAT_WITH.exec(l))) {
+      // what the game says Scar is fighting: that one has his focus; the others named are on the list too
+      let changed = false;
+      const others = (m[2] ?? '').split(/,\s*|\s+and\s+/).map(x => x.trim()).filter(Boolean);
+      for (const o of others) {
+        const { n, desc } = counted(o);
+        // as many of them as the game says (one is on top if it's the one he fights: counted too)
+        const have = this.list.filter(f => f.desc === desc);
+        for (const f of have) f.active = Date.now();
+        const need = n + (the(m[1]) === desc ? 1 : 0);
+        for (let i = have.length; i < need; i++) { this.add(desc); changed = true; }
+      }
+      const f = this.find(m[1]);
+      if (f && this.list[0] === f) { f.active = Date.now(); this.lastAt = Date.now(); if (changed) this.changed(); return changed; }
+      return this.attack(m[1]) || changed;
+    }
+    if ((m = TURN_TO.exec(l))) return this.attack(m[1]);
+    if ((m = FOE_GONE.exec(l))) {
+      const f = this.find(m[1]);
+      if (!f) return false;
+      this.list = this.list.filter(x => x !== f); // (it fled: not fighting any more, even if it comes back later)
+      this.onFoe(f.desc, 'fled');
+      this.refocus();
+      this.lastAt = Date.now();
+      this.changed();
+      return true;
+    }
+    if ((m = YOU_HIT.exec(l))) {
+      // Scar's own blows name the one he's fighting: that one has his focus, whatever the list thought
+      // (a mob that was already "fighting you" in the room can be listed first while Scar answers another that attacked)
+      const f = this.find(m[1]);
+      this.lastAt = Date.now();
+      if (f) { f.active = Date.now(); if (this.list[0] === f) return false; }
+      else if (!this.list.length) return false; // (outside a fight, "You pat the dog's head." isn't a blow)
+      return this.attack(m[1]);
+    }
+    // any line of a foe doing something to Scar ("The skinny male kobold lightly bruises your legs…"): still in it
+    if (/^The /.test(l) && /\byour?\b/i.test(l)) { const f = this.list.find(x => l.toLowerCase().startsWith(`the ${x.desc} `)); if (f && !ATTACKS_YOU.test(l) && !HITS_YOU.test(l)) { f.active = Date.now(); this.lastAt = Date.now(); return false; } }
+    if ((m = ATTACKS_YOU.exec(l))) {
+      // "The thin male orc attacks you!": one not yet announced under that description is this one; if all have, it's another
+      this.lastAt = Date.now();
+      const d = the(m[1]);
+      const quiet = this.list.find(f => f.desc === d && !f.announced);
+      if (quiet) { quiet.announced = true; quiet.active = Date.now(); return false; }
+      this.add(d, true);
+      this.refocus();
+      this.changed();
+      return true;
+    }
+    if ((m = HITS_YOU.exec(l)) || (m = FIGHTING_YOU.exec(l)) || (this.list.length && (m = BLOWS_YOU.exec(l)))) {
+      this.lastAt = Date.now();
+      const had = this.find(m[1]);
+      if (had) { had.active = Date.now(); return false; }
+      this.add(m[1]);
+      this.refocus();
+      this.changed();
+      return true;
+    }
+    if ((m = YOU_KILLED.exec(l)) || (m = IT_DIED.exec(l))) {
+      // "The thin male orc died." then "You killed the thin male orc.": one death told twice (with two of them, not both gone)
+      const d = the(m[1]), kind = YOU_KILLED.test(l) ? 'killed' : 'died';
+      if (this.lastDeath && this.lastDeath.desc === d && this.lastDeath.kind !== kind && Date.now() - this.lastDeath.at < 2000) { this.lastDeath = null; return false; }
+      this.lastDeath = { desc: d, kind, at: Date.now() };
+      const f = this.find(m[1]);
+      if (!f) return false;
+      this.list = this.list.filter(x => x !== f); // the next one down has your focus now
+      this.onFoe(f.desc, 'killed', this.focusTime(f));
+      this.refocus();
+      this.lastAt = Date.now();
+      this.prune(12_000); // anyone left who hasn't been in it for a while isn't fighting (it fled unseen, or wandered off)
+      this.changed();
+      return true;
+    }
+    if (SCAR_GONE.test(l)) { const what = /\b(?:die|dead)\b/i.test(l) ? 'lost' : 'escaped'; for (const f of this.list) this.onFoe(f.desc, what); return this.end(); }
+    return false;
+  }
+
+  /** Foes not seen fighting for `ms` are off the list. True when any went. */
+  prune(ms: number): boolean {
+    const keep = this.list.filter(f => Date.now() - (f.active ?? f.since) < ms);
+    if (keep.length === this.list.length) return false;
+    this.list = keep;
+    return true;
+  }
+
+  /** You attacked it: on top (moving whoever was there down one). */
+  attack(desc: string): boolean {
+    const d = the(desc);
+    const had = this.find(d);
+    if (had) had.active = Date.now();
+    this.list = [had ?? { desc: d, since: Date.now(), active: Date.now() }, ...this.list.filter(x => x !== had)];
+    if (!had) this.onFoe(d, 'joined');
+    this.refocus();
+    this.lastAt = Date.now();
+    this.changed();
+    return true;
+  }
+
+  /** "health <it>": its condition in the game's words, from the reply (which must name it: the game answers about whichever matches first). */
+  health(desc: string, reply: string, nth = 0): boolean {
+    const d = the(desc);
+    const same = [...(this.list[0]?.desc === d ? [this.list[0]] : []), ...this.list.filter((f, i) => f.desc === d && !(i === 0))];
+    const f = same[Math.min(nth, same.length - 1)];
+    if (!f) return false;
+    const m = HEALTH_REPLY.exec(reply.replace(/^(?:>\s*)+/, '').trim());
+    if (!m || the(m[1]) !== f.desc) return false;
+    const text = m[2].toLowerCase();
+    // the longest of Scar's own health words found in the reply ("very hurt" before "hurt")
+    const word = [...HEALTH_LADDER].sort((a, b) => b.length - a.length).find(w => text.includes(w));
+    if (!word) return false;
+    f.word = word;
+    f.active = Date.now();
+    f.health = HEALTH_LADDER.indexOf(word) / (HEALTH_LADDER.length - 1);
+    (f.gauge ??= new HealthGauge()).confirm(word);
+    this.changed();
+    return true;
+  }
+
+  /** The fight is over (Scar fled, died, left, or nothing has happened for a while). */
+  end(): boolean {
+    if (!this.list.length) return false;
+    this.list = [];
+    this.changed();
+    return true;
+  }
+}
+
+const COUNT: Record<string, number> = { a: 1, an: 1, one: 1, the: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+/** "two thin male orcs" -> 2 × "thin male orc"; "a meager male kobold" -> 1 × "meager male kobold". */
+export function counted(text: string): { n: number; desc: string } {
+  const t = text.trim().toLowerCase().replace(/[.!]+$/, '');
+  const m = /^(\w+)\s+(.+)$/.exec(t);
+  const n = m ? COUNT[m[1]] : undefined;
+  if (!m || !n) return { n: 1, desc: the(t) };
+  if (n === 1) return { n: 1, desc: m[2] };
+  const w = m[2].split(' ');
+  // the plural is on the head noun: the last word, or the one before "of" ("two corpses of orcish runts")
+  const sing = (x: string) => (x === 'men' ? 'man' : /wolves$/.test(x) ? x.replace(/wolves$/, 'wolf') : x.replace(/ies$/, 'y').replace(/(ch|sh|x|ss)es$/, '$1').replace(/([^s])s$/, '$1'));
+  const of = w.indexOf('of');
+  if (of > 0) { w[of - 1] = sing(w[of - 1]); return { n, desc: w.join(' ').replace(/\bof (?!an? |the )(\w)/, (_, c: string) => `of ${/[aeiou]/.test(c) ? 'an' : 'a'} ${c}`).replace(/ (\w+)s$/, (m0, x: string) => ` ${sing(`${x}s`)}`) }; }
+  w[w.length - 1] = sing(w[w.length - 1]);
+  return { n, desc: w.join(' ') };
+}
+
+/** How to name a foe in a command so the game picks that one: its first adjective and its noun ("stunted male kobold" -> "stunted kobold"). */
+export const foeWord = (f: Foe) => { const w = f.desc.split(' '); return w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]; };

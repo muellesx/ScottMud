@@ -1,0 +1,157 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Npcs, bodyOf, kindOf } from '../src/renderer/npcs';
+
+const goblinA = 'He is a jaw-gnashing slovenly male goblin.\nHe is tall and lean for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling very well.\nHe is wielding a rusty scimitar.';
+const goblinB = 'He is a long-toothed lean male goblin.\nHe is short and fat for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling well.\nHe is wielding a notched club.';
+const player = 'He is a weather-beaten rugged male elf.\nHe has scars on his left arm.\nHe has the air of one who has seen much.\nHe seems to be feeling very well.';
+
+test('npcs: the same mob under random adjectives is one entry; its kind and unchanging text identify it', () => {
+  const N = new Npcs(null);
+  assert.equal(kindOf('jaw-gnashing slovenly male goblin'), 'male goblin');
+  assert.ok(bodyOf(goblinA).includes('red fang clan') && !bodyOf(goblinA).includes('scimitar'));
+  const a = N.examined('goblin', goblinA, 'r1', 'z1')!;
+  const b = N.examined('goblin', goblinB, 'r9', 'z2')!;
+  assert.equal(a.id, b.id, 'one goblin, wherever it turns up');
+  assert.deepEqual(a.descs, ['jaw-gnashing slovenly male goblin', 'long-toothed lean male goblin']);
+  assert.equal(a.looks.length, 2, 'its gear differed');
+  assert.equal(N.all.length, 1);
+});
+
+test('npcs: one examine tells a player from an NPC; objects are not NPCs', () => {
+  const N = new Npcs(null);
+  assert.equal(N.examined('elf', player, 'r1'), null);
+  assert.equal(N.examined('altar', 'A blood-stained stone altar stands in the middle of the room, carved with runes.', 'r1'), null);
+  assert.equal(N.all.length, 0);
+});
+
+test('npcs: generated mobs with nothing fixed: the same kind met again in the same room is one; elsewhere another', () => {
+  const N = new Npcs(null);
+  const g = (d: string) => `He is a ${d}.\nHe is tall for a goblin.\nHe seems to be feeling very well.`;
+  const a = N.examined('goblin', g('foul menacing male goblin'), 'r1', 'z1')!;
+  const b = N.examined('goblin', g('flabby reeking male goblin'), 'r1', 'z1')!;
+  const c = N.examined('goblin', g('scrawny sneaky male goblin'), 'r2', 'z1')!;
+  assert.equal(a.id, b.id);
+  assert.notEqual(a.id, c.id);
+  assert.equal(N.examined('floor', 'It is carved into the stone floor and says: beware.', 'r1'), null, 'a thing, not a creature');
+});
+
+test('npcs: Claude\'s write-ups join the entry; sightings add places; fights are kept', () => {
+  const N = new Npcs(null);
+  // not examined yet: no entry; the write-up waits, and joins it once it's examined
+  assert.equal(N.fromFinding('gruff bearded male dwarf', 'Sells torches and flasks of oil; asked about "lamp": points at the sign.', 'shop1'), undefined);
+  assert.equal(N.all.length, 0);
+  const n = N.examined('dwarf', 'He is a gruff bearded male dwarf.\nHe is short and stocky for a dwarf.\nHe seems to be feeling very well.', 'shop1', 'z1')!;
+  assert.equal(n.talk.length, 1);
+  const again = N.fromFinding('gruff bearded male dwarf', 'Knows the Rockfriend guild.', 'shop1')!;
+  assert.equal(again.id, n.id);
+  assert.equal(n.talk.length, 2);
+  const gob = N.examined('goblin', goblinA, 'r1', 'z1')!;
+  N.seen('Jaw-gnashing slovenly male goblin.', 'r2'); N.seen('jaw-gnashing slovenly male goblin', 'r3');
+  assert.ok(N.roams(gob));
+  N.fight(gob.id, 'started', 'r3'); N.fight(gob.id, 'won', 'r3', 'You killed the goblin.');
+  assert.deepEqual(gob.fights.map(f => f.outcome), ['won']);
+});
+
+test('npcs: an NPC introducing itself names its entry; a player-like stranger is left to the Players side', () => {
+  const N = new Npcs(null);
+  const w = N.examined('wizard', 'He is a tall grey-haired male wizard.\nHe is tall and lean for a human.\nHe seems to be feeling very well.', 'deck', 'z1')!;
+  assert.ok(N.introduced('tall grey-haired male wizard', 'Gandor the Wind-caller, male human', 'deck'));
+  assert.equal(w.name, 'Gandor');
+  assert.equal(w.title, 'Gandor the Wind-caller, male human');
+  assert.ok(N.introduced('ancient red dragon', 'Pyrax the Undying, dragon', 'lair'), 'plainly no player: kept for its examine');
+  assert.equal(N.find('Pyrax'), undefined, 'not in the Codex until examined');
+  const d = N.examined('dragon', 'It is an ancient red dragon.\nIt is huge for a dragon.\nIt seems to be feeling very well.', 'lair', 'z1')!;
+  assert.equal(d.name, 'Pyrax');
+  assert.equal(N.introduced('cheery leather-skinned male half-elf', 'Volin the Untalented, beginner, male half-elf', 'pier'), false);
+});
+
+test('npcs: comparing stats is kept with Scar\'s appraise skill then; a lesson makes older ones due again', async () => {
+  const { APPRAISE_NEXT } = await import('../src/renderer/npcs');
+  assert.equal(APPRAISE_NEXT.exec('Appraise enemy                   1 c  novice student       superior layman')?.[1], 'novice student');
+  assert.equal(APPRAISE_NEXT.exec('Appraise enemy         3 g  2 s  4 c  eminent amateur      superior layman')?.[1], 'eminent amateur');
+  assert.equal(APPRAISE_NEXT.exec('Appraise object        3 g  2 s  4 c  eminent amateur      superior layman'), null);
+  const N = new Npcs(null);
+  const h = N.examined('human', 'He is an impressive male human.\nHe is very tall and broad for a human.\nHe seems to be feeling very well.', 'hall', 'z1')!;
+  N.appraised(h.id, 'You estimate that he is much stronger than you.', 'hall');
+  assert.equal(h.appraisals![0].skill, 'untrained');
+  assert.ok(!N.needsReappraisal(h));
+  N.appraiseImproved('novice student');
+  assert.ok(N.needsReappraisal(h), 'his skill improved since: size it up again');
+  N.appraised(h.id, 'You estimate that he is somewhat stronger than you.', 'hall');
+  assert.ok(!N.needsReappraisal(h));
+  assert.equal(h.appraisals!.at(-1)!.skill, 'novice student');
+});
+
+test('npcs: only examined NPCs are kept in the Codex', () => {
+  const N = new Npcs({ version: 1, next: 3, npcs: [
+    { id: 'npc1', kind: 'crier', descs: ['town crier'], looks: [], places: [], fights: [], talk: [], firstSeen: '', lastSeen: '' },
+    { id: 'npc2', kind: 'goblin', descs: ['foul goblin'], looks: [{ at: '', text: 'He is a foul goblin.', possessions: [] }], places: [], fights: [], talk: [], firstSeen: '', lastSeen: '' },
+  ] });
+  assert.deepEqual(N.all.map(n => n.id), ['npc2']);
+  assert.equal(N.dropped, 1);
+});
+
+test('npcs: what an NPC sells is read from its examine', () => {
+  const N = new Npcs(null);
+  const n = N.examined('seadog', 'This old seadog sits on the docks mending nets. He sells fishing rods and bait to aspiring anglers. He also sells nets and gnomish spyglasses to sailors and fishermen for a fair price.\nHe is short and fat for a human.\nHe seems to be feeling very well.', 'r1', 'z1')!;
+  assert.deepEqual(n.sells, ['fishing rods', 'bait', 'nets', 'gnomish spyglasses']);
+});
+
+test('npcs: mobs and NPCs, from what has been seen of them', () => {
+  const N = new Npcs(null);
+  const smith = N.examined('dwarf', 'He is a rough-bearded male dwarf.\nThis rough-bearded dwarf is the blacksmith of the town, hammering at his anvil.\nHe seems to be feeling very well.', 'forge', 'z1')!;
+  assert.equal(N.classify(smith).cls, 'npc');
+  assert.equal(N.classify(smith).role, 'smith');
+  const k = N.examined('kobold', 'He is a stunted male kobold.\nHe is short for a kobold.\nHe seems to be feeling very well.', 'r1', 'z1')!;
+  N.markAggressive(k.id); N.fight(k.id, 'started', 'r1'); N.fight(k.id, 'won', 'r1');
+  assert.equal(N.classify(k).cls, 'mob');
+  N.learnWords(k.id, 'stunted kobold', true); N.learnWords(k.id, 'kobold', true);
+  assert.equal(N.wordFor(k, 'stunted male kobold'), 'stunted kobold');
+  assert.equal(N.wordFor(k, 'lethargic male kobold'), 'kobold', 'only words that fit this one');
+});
+
+test('talking to a mob never makes it look like an NPC; silence to help, quest and task marks it mute', () => {
+  const N = new Npcs(null);
+  const n = N.examined('goblin', goblinA, 'r1')!;
+  n.talk.push({ at: '2026-12-14T00:00:00Z', text: 'The goblin didn\'t answer help, quest or task.', by: 'claude', roomId: 'r1', source: 'goblin' });
+  assert.ok(!N.classify(n).why.includes('answers when asked'));
+  N.markTalk(n.id, false);
+  assert.equal(N.classify(n).cls, 'mob');
+  N.markTalk(n.id, true); // (it did answer after all: it talks)
+  assert.ok(N.classify(n).why.includes('answers when asked'));
+  assert.ok(!n.mute);
+});
+
+test('npcs: background lines in an examine don\'t make a second NPC; a duplicate is merged back, and its fights follow', async () => {
+  const { Npcs, withoutAmbient } = await import('../src/renderer/npcs');
+  const KNIGHT = 'The knight guards the stairs and stops anyone that wants to go to the next floor.\nHe is wearing a suit of shining platemail.\nHe is tall and lean for a human.';
+  assert.equal(withoutAmbient('A black rat arrives from the south.\n' + KNIGHT), KNIGHT);
+  const N = new Npcs(null);
+  const moved: string[] = [];
+  N.onMerged = (a, b) => moved.push(`${a}>${b}`);
+  const a = N.examined('knight', 'A strong knight.\n' + KNIGHT, 'r1')!;
+  const b = N.examined('knight', 'A strong knight.\nA black rat arrives from the south.\n' + KNIGHT + '\nHe seems to be sore.', 'r1')!;
+  assert.equal(a.id, b.id, 'one knight, background noise or not');
+  assert.equal(N.all.length, 1);
+  assert.deepEqual(moved, []);
+});
+
+test('npcs: a made-up mob whose examine is one of a few random texts is one kind in its area, and other areas keep theirs', () => {
+  const zones: Record<string, string> = { emnet1: 'z11', emnet2: 'z11', sarn: 'z382' };
+  const N = new Npcs(null);
+  N.zoneOf = id => zones[id];
+  const evil = 'A most evil creature. He is big and strong, and he looks at you with death in his eyes.\nHe seems to be feeling very well.\nHe is wearing a dirty studded leather armour.';
+  const big = 'Yes, yes.\n> A big and strong orc.\nHe looks handsome.\nHe is fighting you.\nHe seems to be feeling very well.\nHe is wearing a dirty studded leather armour.';
+  const camp = 'This is probably one of the most worthless creatures ever put upon this world.\nShe seems to be feeling very well.\nShe is wielding a dented orc knife.';
+  const sarn = N.examined('grim female orc', camp, 'sarn')!;
+  const a = N.examined('grumpy male orc', evil, 'emnet1')!;
+  const b = N.examined('savage male orc', big, 'emnet2')!;
+  assert.equal(b, a, 'the other random text, same gear, same area: the same kind');
+  assert.notEqual(a, sarn);
+  assert.ok(a.variants?.includes('a big and strong orc'), 'the stray "Yes, yes." before the prompt is not part of it');
+  // the camp's words met in the Emnet: the Emnet's orcs, not the camp's
+  assert.equal(N.find('grim female orc', 'emnet1'), a);
+  assert.equal(N.find('grim female orc', 'sarn'), sarn);
+  assert.equal(N.find('grim female orc'), sarn, 'nowhere to tell by: as before');
+});

@@ -1,0 +1,1412 @@
+:root {
+  --bg: #090b0e; --panel: #1b2029; --panel-2: #262c37; --border: #323a46;
+  --fg: #d7dde4; --muted: #8b95a1; --accent: #e0a526; --accent-2: #4a90e2; --error: #f14c4c;
+  --map-bg: #0d1014; --map-room: #3b4654; --map-hover: #59687a; --map-border: #6c7a8a;
+  --map-link: #6c7a8a; --map-stub: #4a5462; --map-mark: #d7dde4; --map-blocked: #e05252; --st-described: #4cd07d; --st-partial: #9fd8b4; --st-nothing: #8b95a1;
+  --st-described-fill: #9fd4ae; --map-mark-dark: #1d2630; --map-interest: #c678dd;
+  --font-mono: "SF Mono", Menlo, Monaco, Consolas, monospace;
+  --font-size: 14px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+button { background: var(--panel-2); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; font: inherit; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); color: #1a1204; border-color: var(--accent); font-weight: 600; }
+button.active { border-color: var(--accent); color: var(--accent); }
+input, textarea, select { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
+input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
+.muted { color: var(--muted); }
+.error { color: var(--error); }
+.spacer { flex: 1; }
+.badge { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #1f3b2c; color: #5cd68f; }
+[hidden] { display: none !important; }
+
+#toolbar { height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--border); -webkit-app-region: drag; }
+#toolbar > * { -webkit-app-region: no-drag; }
+
+#layout { display: flex; height: calc(100% - 42px); }
+#left { flex: 1; display: flex; flex-direction: column; min-width: 300px; }
+#right { width: 40vw; min-width: 240px; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); }
+#divider { width: 5px; cursor: col-resize; background: transparent; }
+#divider:hover { background: var(--border); }
+
+#vitals { display: flex; gap: 6px; padding: 4px 10px; background: var(--panel); border-top: 1px solid var(--border); flex-wrap: nowrap; overflow: hidden; }
+.vital { position: relative; flex: 1 1 0; min-width: 0; height: 16px; background: var(--panel-2); border-radius: 4px; overflow: hidden; cursor: default; }
+.vital-fill { position: absolute; inset: 0 auto 0 0; opacity: 0.75; transition: width .25s; }
+.vital-label { position: relative; font-size: 10.5px; line-height: 16px; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000; }
+
+#search-bar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border); }
+#search-input { flex: 1; }
+
+#output-wrap { flex: 1; position: relative; min-height: 0; display: flex; flex-direction: column; }
+#output { flex: 1; overflow-y: auto; padding: 6px 10px; font: var(--font-size)/1.35 var(--font-mono); white-space: pre-wrap; word-break: break-word; user-select: text; }
+#tail { height: 32%; overflow: hidden; padding: 6px 10px; border-top: 2px solid var(--accent); background: var(--bg); font: var(--font-size)/1.35 var(--font-mono); white-space: pre-wrap; word-break: break-word; }
+.line.system, .line.echo { font-size: 0.92em; }
+.echo-inline, .line.echo { color: #c5a3ff; }
+.line.hit { background: #3a3317; }
+.line.hit-current { background: #6b5a12; }
+
+#input-row { padding: 8px 10px; border-top: 1px solid var(--border); background: var(--panel); }
+#input { width: 100%; font: var(--font-size) var(--font-mono); padding: 8px 10px; }
+#input.secret { -webkit-text-security: disc; }
+
+#map-tools { display: flex; align-items: center; gap: 4px; padding: 6px; flex-wrap: wrap; }
+#map-tools button { padding: 3px 8px; }
+#map-tools button.icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; }
+#map-tools button:disabled { opacity: 0.35; cursor: default; }
+#map-tools button[hidden] { display: none; }
+/* during an encounter: the bar stays, empty for now */
+#map-tools.in-encounter > * { visibility: hidden; }
+#room-picture-make.busy svg { animation: pic-pulse 1.2s ease-in-out infinite; }
+.check { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
+#map-wrap { flex: 1; position: relative; min-height: 0; }
+#map { position: absolute; inset: 0; cursor: default; }
+#map-tooltip { position: absolute; pointer-events: none; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; white-space: pre; font-size: 12px; max-width: 320px; }
+#room-exits { display: flex; flex-wrap: wrap; gap: 4px; }
+#room-exits button.blocked { border-color: var(--map-blocked); color: var(--map-blocked); }
+#room-notes { width: 100%; display: block; margin-top: 4px; }
+
+dialog#settings { width: min(900px, 92vw); height: min(680px, 88vh); padding: 0; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; }
+dialog::backdrop { background: rgba(0,0,0,.55); }
+#settings-form { display: flex; flex-direction: column; height: 100%; }
+.dlg-head { padding: 12px 16px 0; border-bottom: 1px solid var(--border); }
+.dlg-head h2 { margin: 0 0 8px; font-size: 16px; }
+#settings-tabs { display: flex; gap: 4px; padding-bottom: 8px; }
+#settings-body { flex: 1; overflow: auto; padding: 14px 16px; }
+.dlg-foot { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); }
+.form-grid { display: grid; grid-template-columns: 180px 1fr; gap: 10px 12px; align-items: center; }
+.form-grid .hint { grid-column: 2; font-size: 12px; color: var(--muted); margin-top: -6px; }
+table.edit { width: 100%; border-collapse: collapse; }
+table.edit th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px; }
+table.edit td { padding: 3px 4px; vertical-align: middle; }
+table.edit input[type=text] { width: 100%; font-family: var(--font-mono); font-size: 12px; }
+table.edit input[type=color] { width: 36px; padding: 0 2px; height: 26px; }
+.help { font-size: 12px; color: var(--muted); margin: 0 0 10px; line-height: 1.5; }
+.help code { background: var(--panel-2); padding: 1px 4px; border-radius: 3px; }
+textarea.json { width: 100%; height: 100%; min-height: 420px; font: 12px var(--font-mono); }
+.list-edit { width: 100%; min-height: 90px; font: 12px var(--font-mono); }
+
+#agent-ask { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #1d2a3a; border-top: 1px solid var(--accent-2); }
+#agent-ask code { background: var(--bg); padding: 2px 6px; border-radius: 4px; font-family: var(--font-mono); }
+#room-summary { white-space: pre-wrap; line-height: 1.5; border-left: 3px solid var(--accent-2); padding: 4px 10px; }
+#room-findings-head { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+#room-findings { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+#room-findings li div { color: var(--fg); }
+#room-findings li code { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+
+#room-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+#room-status-text { flex-basis: 100%; color: var(--muted); }
+#room-status button { padding: 2px 8px; font-size: 12px; }
+
+#room-transcript summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 4px; }
+#room-transcript-body { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+#room-transcript-body code { font: 12px var(--font-mono); color: #c5a3ff; }
+#room-transcript-body pre { margin: 2px 0 0; white-space: pre-wrap; font: 12px/1.4 var(--font-mono); color: var(--fg); }
+
+/* Claude tab */
+#claude-stop.working { color: #fff; border-color: #d9534f; animation: stop-pulse 1.2s ease-in-out infinite; }
+#claude-stop.working.stopping { animation: none; background: #8a6d1f; border-color: #e0b341; color: #fff; } /* finishing the room, then stopping */
+@keyframes stop-pulse { 0%, 100% { background: #8f2b27; box-shadow: 0 0 0 0 rgba(217, 83, 79, 0.6); } 50% { background: #d9534f; box-shadow: 0 0 0 4px rgba(217, 83, 79, 0); } }
+#claude-log { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.claude-turn { display: flex; flex-direction: column; gap: 4px; }
+.claude-you { align-self: flex-end; max-width: 85%; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; white-space: pre-wrap; }
+.claude-text { white-space: pre-wrap; line-height: 1.5; padding: 2px 0; }
+.claude-tool { font: 12px var(--font-mono); color: var(--muted); }
+.claude-note { color: var(--muted); font-style: italic; }
+.claude-offer { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--accent, #6a9); border-radius: 6px; }
+.claude-offer-buttons { margin-top: 6px; display: flex; gap: 6px; }
+.claude-error { color: var(--error); white-space: pre-wrap; }
+/* same size as the game input */
+#claude-input-row { padding: 8px 10px; border-top: 1px solid var(--border); background: var(--panel); display: flex; gap: 6px; align-items: stretch; }
+#claude-input-row #claude-input { flex: 1; width: auto; min-width: 0; }
+#claude-stop { flex: none; min-width: 64px; }
+#claude-stop.paused { color: #fff; background: color-mix(in srgb, var(--accent) 70%, transparent); border-color: var(--accent); font-weight: 600; }
+#claude-stop.off { color: var(--muted); }
+#claude-input { width: 100%; font: var(--font-size) var(--font-mono); padding: 8px 10px; }
+
+/* Quests tab */
+#quests-dlg { width: min(1240px, 96vw); height: min(860px, 92vh); }
+#quests-dlg-body { padding: 0; overflow: hidden; }
+#quest-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260px, 32%) 1fr; }
+#quest-side { display: flex; flex-direction: column; gap: 6px; padding: 10px 8px 8px 12px; border-right: 1px solid var(--border); min-height: 0; }
+#quest-tools { display: flex; gap: 6px; }
+#quest-tools select { flex: 1; min-width: 0; }
+#quest-count { font-size: 11px; }
+#quest-tree { flex: 1; min-height: 0; overflow-y: auto; outline: none; font-size: 13px; }
+.qt-zone-head { display: flex; align-items: center; gap: 6px; padding: 5px 4px; cursor: pointer; position: sticky; top: 0; background: var(--panel); z-index: 1; border-bottom: 1px solid var(--border); font-weight: 600; }
+.qt-arrow { width: 12px; color: var(--muted); }
+.qt-zone-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qt-zone-count { font-size: 11px; color: var(--muted); font-weight: 400; }
+.qt-zone-bar { width: 40px; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
+.qt-zone-bar > span { display: block; height: 100%; background: var(--st-described); }
+.qt-kids { padding: 2px 0 6px; }
+.qt-quest { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 20px; border-radius: 5px; cursor: pointer; }
+.qt-quest:hover { background: var(--panel-2); }
+.qt-quest.sel { background: color-mix(in srgb, var(--accent-2) 28%, transparent); }
+.qt-icon { width: 12px; text-align: center; color: var(--muted); }
+.qt-quest.st-solved .qt-icon { color: var(--st-described); }
+.qt-quest.st-in_progress .qt-icon { color: var(--accent-2); }
+.qt-quest.st-solved .qt-title { color: var(--muted); }
+.qt-num { font: 11px var(--font-mono); color: var(--muted); min-width: 24px; }
+.qt-domain { font-size: 11px; color: var(--muted); flex: none; max-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qt-flat .qt-quest { padding-left: 6px; }
+.qt-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qt-know { width: 34px; height: 5px; border-radius: 3px; background: var(--panel-2); overflow: hidden; flex: none; }
+.qt-know > span, .qm-bar > span { display: block; height: 100%; background: var(--muted); }
+.lv-low > span, .lv-low .qm-bar.know > span { background: #c0703a; }
+.lv-fair > span, .lv-fair .qm-bar.know > span { background: #d4b13a; }
+.lv-good > span, .lv-good .qm-bar.know > span { background: #8bbf5a; }
+.lv-strong > span, .lv-strong .qm-bar.know > span, .lv-solved > span, .lv-solved .qm-bar.know > span { background: var(--st-described); }
+#quest-main { overflow-y: auto; padding: 14px 20px 20px; min-height: 0; }
+.qm-empty { margin-top: 40px; text-align: center; }
+.qm-head { display: flex; align-items: flex-start; gap: 12px; }
+.qm-titlebox { flex: 1; min-width: 0; }
+.qm-zone { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.qm-title { margin: 2px 0 0; font-size: 20px; }
+.qm-alias { font-size: 11px; margin-top: 2px; }
+.qm-status { font-weight: 600; }
+.qm-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex: none; }
+.qm-guide { font-size: 15px; font-weight: 700; padding: 8px 18px; border-radius: 8px; }
+.qm-status.st-solved { color: var(--st-described); }
+.qm-status.st-in_progress { color: var(--accent-2); }
+.qm-status.st-blocked { color: #e07a6e; border-color: #b5473c; }
+.qt-quest.st-blocked .qt-icon { color: #e07a6e; }
+.qm-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 4px; }
+.qm-card { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px 10px; background: var(--panel-2); }
+.qm-card-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 6px; }
+.qm-card-note { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+.qm-track { display: flex; gap: 3px; }
+.qm-track span { flex: 1; text-align: center; font-size: 11px; padding: 4px 2px; border-radius: 4px; background: var(--panel); color: var(--muted); }
+.qm-track span.past { background: color-mix(in srgb, var(--st-described) 30%, var(--panel)); color: var(--fg); }
+.qm-track span.now { background: var(--accent-2); color: #fff; font-weight: 600; }
+.qm-bar { height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; margin-top: 8px; }
+.qm-bar:not(.know) > span { background: var(--st-described); }
+.qm-know-top { display: flex; align-items: baseline; gap: 8px; }
+.qm-know-pct { font-size: 22px; font-weight: 700; }
+.qm-know-label { font-size: 13px; }
+.qm-checks { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+.qm-checks li.miss { color: var(--muted); }
+.qm-check-mark { display: inline-block; width: 16px; }
+.qm-checks li.ok .qm-check-mark { color: var(--st-described); }
+.qm-sec { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); border-bottom: 1px solid var(--border); padding-bottom: 3px; }
+.qm-hint { margin: 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--panel-2); white-space: pre-wrap; font-style: italic; border-radius: 0 6px 6px 0; }
+.qm-summary { white-space: pre-wrap; line-height: 1.5; }
+.qm-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.qm-steps li { display: flex; gap: 8px; }
+.qm-step-mark { width: 16px; flex: none; text-align: center; color: var(--muted); }
+.qm-steps li.step-done .qm-step-mark { color: var(--st-described); }
+.qm-steps li.step-done .qm-lead-text { color: var(--muted); }
+.qm-steps li.step-current .qm-step-mark { color: var(--accent-2); }
+.qm-steps li.step-current { background: color-mix(in srgb, var(--accent-2) 12%, transparent); border-radius: 5px; padding: 3px 4px; }
+.qm-leads { display: flex; flex-direction: column; gap: 6px; }
+.qm-lead { padding-left: 4px; }
+.qm-lead-body { flex: 1; min-width: 0; }
+.qm-lead-text { line-height: 1.45; }
+.qm-room { white-space: nowrap; font-size: 12px; }
+.qm-evidence summary { cursor: pointer; font-size: 11px; color: var(--muted); }
+.qm-evidence blockquote { margin: 3px 0; padding-left: 8px; border-left: 2px solid var(--border); color: var(--muted); white-space: pre-wrap; font-size: 12px; }
+.qm-evidence code { font-size: 11px; }
+.qm-listing { margin-top: 14px; font-size: 12px; }
+.qm-foot { margin-top: 6px; font: 11px var(--font-mono); }
+
+/* Map on top, room details below */
+#right > #map-tools { flex: 0 0 auto; border-top: 1px solid var(--border); }
+/* right bar: map, room, Claude, with draggable splits between them */
+#right > #map-wrap { flex: 0 0 40vh; min-height: 120px; }
+.pane-split { flex: 0 0 5px; cursor: row-resize; background: var(--border); opacity: 0.5; }
+.pane-split:hover { opacity: 1; background: var(--accent-2); }
+#room-pane { flex: 0 0 22vh; min-height: 60px; overflow: auto; display: flex; flex-direction: column; }
+#claude-pane { flex: 1 1 auto; min-height: 120px; display: flex; flex-direction: column; }
+#claude-pane.busy { box-shadow: inset 3px 0 0 var(--accent-2); }
+
+/* Quests and Library: overlays centred on the whole window */
+dialog.app-overlay { width: min(900px, 92vw); height: min(720px, 88vh); padding: 0; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; }
+dialog.app-overlay[open] { display: flex; flex-direction: column; }
+.overlay-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px 8px; border-bottom: 1px solid var(--border); }
+.overlay-head h3 { margin: 0; flex: 1; font-size: 16px; }
+.overlay-close { background: none; border: 0; font-size: 16px; color: var(--muted); padding: 2px 6px; }
+.overlay-close:hover { color: var(--fg); }
+.overlay-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 16px; display: flex; flex-direction: column; }
+#room-panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+#room-panel h3 { margin: 0; }
+#room-panel #room-desc { margin: 0; }
+#room-nav { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+#room-other-exits button.blocked { border-color: var(--map-blocked); color: var(--map-blocked); }
+#room-other-exits button:disabled { cursor: default; opacity: 0.7; }
+#room-other-exits button.hidden-exit { border-color: var(--accent); color: var(--accent); font-style: italic; }
+#room-other-exits { display: flex; flex-wrap: wrap; gap: 4px; max-width: 220px; }
+#room-other-exits button.unexplored { border-style: dashed; }
+#room-quests-box summary, .quest-leads-box summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+#room-quests { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+
+/* Saved prompts */
+
+/* The line under the map stays one line: Genesis room "names" are often a whole paragraph. */
+/* Long room names: at most three lines in the panel, full text on hover. */
+#room-panel #room-name { flex: 0 0 auto; font-size: 14px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#room-panel > * { flex-shrink: 0; }
+#room-panel #room-name { -webkit-line-clamp: 2; }
+#room-panel #room-desc { white-space: pre-wrap; line-height: 1.45; }
+
+/* Room picture (Gemini): as wide as the panel, as tall as its shape needs; it only gives way to keep the tabs usable. */
+/* The room's picture is painted behind the map (see MapView.background); its buttons sit in the map's lower right corner. */
+#room-picture-img { display: none; }
+#room-picture-actions { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 4px; }
+#room-picture-actions[hidden] { display: none; }
+#room-picture-status { position: absolute; left: 8px; bottom: 8px; max-width: 70%; font-size: 12px; padding: 4px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.6); color: #ddd; }
+#room-picture-status[hidden] { display: none; }
+#room-picture-status.error { color: #ff9a8a; }
+.pic-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45); color: #fff; border: 1px solid rgba(255, 255, 255, 0.25); opacity: 0.75; backdrop-filter: blur(2px); }
+.pic-btn[hidden] { display: none; }
+.pic-btn:hover:not(:disabled) { opacity: 1; background: rgba(0, 0, 0, 0.65); }
+.pic-btn:disabled { opacity: 0.4; cursor: default; }
+.pic-btn.busy svg { animation: pic-pulse 1.2s ease-in-out infinite; }
+@keyframes pic-pulse { 50% { opacity: 0.3; } }
+#right > .form-grid .row { display: flex; gap: 6px; align-items: center; } .form-grid .row input { flex: 1; }
+
+#room-interest { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--map-interest); border-radius: 6px; font-size: 13px; }
+#room-interest[hidden] { display: none; }
+#room-interest .dot { flex: 0 0 9px; height: 9px; border-radius: 50%; background: var(--map-interest); }
+#room-interest-text { flex: 1; }
+#room-interest-clear { padding: 0 6px; }
+
+/* Describe button while Claude is describing: pulses; clicking stops the run. */
+#room-describe.describing { animation: describe-pulse 1.4s ease-in-out infinite; }
+@keyframes describe-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(224, 165, 38, 0.7); opacity: 1; }
+  50% { box-shadow: 0 0 0 6px rgba(224, 165, 38, 0); opacity: 0.75; }
+}
+#room-panel > #room-describe { align-self: flex-start; }
+
+/* Library tab */
+#library-dlg-body { gap: 6px; }
+#library-tools { display: flex; gap: 6px; }
+#library-filter { flex: 1; }
+#library-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.library-domain-group, .library-subject { display: flex; flex-direction: column; gap: 6px; }
+.library-domain-group-head { cursor: pointer; position: sticky; top: 0; background: var(--bg); padding: 4px 2px; border-bottom: 1px solid var(--border); font-size: 14px; z-index: 1; }
+.library-subject { margin-left: 10px; }
+.library-subject-head { cursor: pointer; font-size: 13px; color: var(--fg); padding: 2px 0; }
+.library-subject-body { display: flex; flex-direction: column; gap: 6px; }
+.library-subject-body[hidden], .library-domain-group-body[hidden] { display: none; }
+.library-domain-group-body { display: flex; flex-direction: column; gap: 8px; }
+.fold-arrow { display: inline-block; width: 14px; color: var(--muted); }
+.book-card { border: 1px solid var(--border); border-left: 3px solid #b08a5a; border-radius: 6px; padding: 6px 10px; background: var(--panel); }
+.book-head { cursor: pointer; }
+.book-meta { font-size: 12px; margin-top: 2px; }
+.book-summary { font-size: 13px; margin-top: 4px; }
+.book-snippet { font-size: 12px; margin-top: 4px; font-style: italic; }
+.book-body { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 6px; }
+.book-text { margin: 0 0 8px; white-space: pre-wrap; font: 12px/1.45 var(--font-mono); color: var(--fg); }
+.book-page-no { text-align: center; font-size: 11px; margin: 4px 0; }
+.book-kw { font-size: 11px; margin-top: 4px; }
+#room-books-box summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+#room-books { margin: 4px 0 0; padding-left: 18px; }
+
+/* right-click menu on map rooms */
+.ctx-menu { position: fixed; z-index: 50; min-width: 180px; padding: 4px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+.ctx-menu[hidden] { display: none; }
+.ctx-menu .ctx-title { padding: 4px 10px 6px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--border); margin-bottom: 4px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-menu button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 5px; padding: 6px 10px; color: var(--fg); }
+.ctx-menu button:hover { background: var(--accent-2); color: #fff; }
+.ctx-menu button.danger { color: var(--map-blocked); }
+.ctx-menu button.danger:hover { background: var(--map-blocked); color: #fff; }
+.ctx-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+
+/* Describe (magnifying glass) in the map's top right corner; pulses while Claude describes (click stops). */
+#map-describe.describing { opacity: 1; animation: describe-pulse 1.4s ease-in-out infinite; }
+
+/* "paused while you were away" */
+dialog#idle-dlg { width: min(440px, 90vw); padding: 18px 20px 16px; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; }
+dialog#idle-dlg h3 { margin: 0 0 8px; font-size: 16px; }
+dialog#idle-dlg p { margin: 0 0 8px; line-height: 1.45; }
+.idle-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+/* Room details dialog */
+dialog#room-details { width: min(760px, 92vw); height: min(620px, 86vh); padding: 0; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; }
+dialog#room-details[open] { display: flex; flex-direction: column; }
+#room-details-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px 6px; }
+#room-details-head h3 { margin: 0; flex: 1; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#room-details-close { background: none; border: 0; font-size: 16px; color: var(--muted); padding: 2px 6px; }
+#room-details-close:hover { color: var(--fg); }
+#room-details-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px 8px; border-bottom: 1px solid var(--border); }
+#room-details-tabs button { padding: 4px 10px; }
+#room-details-tabs button.active { border-color: var(--accent); color: var(--accent); }
+#room-details-tabs .count { margin-left: 5px; font-size: 11px; color: var(--muted); }
+#room-details-body { flex: 1; overflow: auto; padding: 12px 16px; font-size: 13px; }
+#room-details-body h4 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+#room-details-body h4:first-child { margin-top: 0; }
+#room-details-body button.small { padding: 2px 8px; font-size: 12px; margin-left: auto; }
+.rd-status, .rd-interest { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
+.rd-interest .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--map-interest); flex: none; }
+.rd-desc { margin: 0; line-height: 1.45; }
+.rd-summary { white-space: pre-wrap; line-height: 1.45; }
+.rd-card { border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; margin-bottom: 6px; }
+.rd-card-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.rd-card-head code { margin-left: auto; font-size: 11px; color: var(--muted); }
+.rd-card-text { margin-top: 3px; line-height: 1.4; white-space: pre-wrap; }
+.rd-pre { margin: 4px 0 0; white-space: pre-wrap; font: 12px var(--font-mono); max-height: 240px; overflow: auto; }
+.rd-table, .rd-kv { border-collapse: collapse; width: 100%; }
+.rd-table th, .rd-table td, .rd-kv th, .rd-kv td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.rd-table th { font-size: 11px; color: var(--muted); font-weight: 600; }
+.rd-kv th { width: 110px; color: var(--muted); font-weight: 500; }
+.rd-table td.mono { font-family: var(--font-mono); white-space: nowrap; }
+
+.rd-quests { border: 1px solid var(--map-interest); background: color-mix(in srgb, var(--map-interest) 10%, transparent); border-radius: 6px; padding: 6px 10px 8px; margin-bottom: 8px; }
+.rd-quests h4 { margin-top: 0 !important; }
+.rd-quest-line { margin: 4px 0; line-height: 1.4; }
+.rd-quote { margin: 2px 0 0 10px; color: var(--muted); font-style: italic; }
+.rd-writeup p { margin: 0 0 6px; line-height: 1.45; }
+.rd-writeup ul { margin: 0 0 8px; padding-left: 18px; }
+.rd-writeup li { margin: 2px 0; line-height: 1.4; }
+.rd-writeup .rd-sub { font-weight: 600; margin: 8px 0 2px; }
+.rd-questy { background: color-mix(in srgb, var(--map-interest) 14%, transparent); border-radius: 4px; padding: 1px 4px; }
+.rd-short { font-weight: 600; margin-bottom: 2px; }
+.rd-text-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.rd-cmd { margin: 0 0 8px; }
+.rd-cmd.minor { opacity: 0.6; }
+.rd-cmd-head { display: flex; align-items: baseline; gap: 8px; }
+.rd-cmd-head code { font: 12px var(--font-mono); color: var(--accent); }
+.rd-cmd-head .muted { margin-left: auto; font-size: 11px; }
+.rd-cmd .rd-pre { margin: 2px 0 0 12px; max-height: none; }
+
+/* Connections */
+#btn-connections.has-pending { border-color: var(--map-interest); color: var(--fg); }
+.cx-intro { margin: 0 0 6px; }
+.cx-h { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.cx-block { display: flex; flex-direction: column; gap: 6px; }
+.cx-link { border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; margin-bottom: 6px; }
+.cx-link.st-suggested { border-style: dashed; border-color: var(--map-interest); }
+.cx-link.cx-question { border-left: 3px solid var(--accent); }
+.cx-line { line-height: 1.6; }
+.cx-kind { color: var(--muted); font-size: 12px; }
+.cx-chip { display: inline-block; padding: 0 6px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); color: var(--fg); text-decoration: none; font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.cx-chip:hover { border-color: var(--accent-2); }
+.cx-icon { opacity: 0.75; }
+.cx-evidence { margin: 4px 0 0 4px; padding-left: 8px; border-left: 2px solid var(--border); font-style: italic; color: var(--fg); white-space: pre-wrap; }
+.cx-note, .cx-shared, .cx-source { font-size: 12px; margin-top: 3px; }
+.cx-buttons { display: flex; gap: 6px; margin-top: 6px; }
+.cx-buttons button.small { padding: 2px 10px; font-size: 12px; }
+.cx-about { margin-top: 4px; }
+.cx-count { font-size: 11px; color: var(--map-interest); margin-left: 6px; }
+.quest-sub { margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
+.book-passage { display: flex; gap: 8px; align-items: flex-start; border-radius: 4px; }
+.book-passage.flash { background: color-mix(in srgb, var(--map-interest) 25%, transparent); transition: background 0.4s; }
+.book-pn { flex: none; width: 30px; text-align: right; font-size: 11px; color: var(--muted); padding-top: 2px; }
+.book-pn.linked { color: var(--map-interest); font-weight: 600; }
+.book-passage .book-text { flex: 1; margin: 0 0 6px; }
+.cx-preview { font-style: normal; color: var(--muted); font-size: 12px; }
+
+/* Claude's "/" commands, shown above the Claude input */
+#claude-input-row { position: relative; }
+#claude-cmds { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 4px); background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); padding: 4px; z-index: 20; }
+#claude-cmds[hidden] { display: none; }
+.claude-cmd { display: flex; gap: 10px; align-items: baseline; padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+.claude-cmd b { font-family: var(--font-mono); color: var(--accent); flex: none; }
+.claude-cmd span { color: var(--muted); font-size: 12px; }
+.claude-cmd.active, .claude-cmd:hover { background: var(--accent-2); }
+.claude-cmd.active span, .claude-cmd:hover span { color: #fff; }
+
+/* a list to pick from with the arrow keys, in the chat */
+.claude-pick { margin: 8px 0; font-family: var(--font-mono); font-size: 12.5px; }
+.claude-pick-title { color: var(--muted); margin-bottom: 4px; font-family: inherit; }
+.claude-pick-row { padding: 3px 6px; border-radius: 4px; white-space: pre-wrap; }
+.claude-pick-row.active { background: color-mix(in srgb, var(--accent-2) 30%, transparent); color: var(--fg); }
+.claude-pick.done .claude-pick-row:not(.active) { opacity: 0.45; }
+.claude-pick-meta { color: var(--accent-2); padding-left: 2.2em; }
+.claude-pick-detail { color: var(--muted); padding-left: 2.2em; }
+.claude-pick-help { color: var(--muted); font-style: italic; margin-top: 4px; }
+
+.claude-step { font-weight: 600; border-left: 3px solid var(--accent); padding-left: 8px; margin: 6px 0; }
+
+/* zone rename box inside the map menu */
+.ctx-menu .ctx-input { width: 220px; margin: 4px 8px 8px; padding: 4px 6px; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--accent); border-radius: 4px; }
+
+/* Players (dossier) */
+.pl-auto { font-size: 12px; display: flex; align-items: center; gap: 4px; margin-right: 8px; }
+.pl-tools { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.pl-tools input[type=text], .pl-tools input:not([type]) { flex: 1; }
+.pl-split { flex: 1; min-height: 0; display: flex; gap: 12px; }
+.pl-list { width: 260px; flex-shrink: 0; overflow: auto; border-right: 1px solid var(--border); padding-right: 8px; }
+.pl-detail { flex: 1; overflow: auto; min-width: 0; }
+.pl-row { padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.pl-row:hover { background: var(--map-hover, rgba(255,255,255,0.05)); }
+.pl-row.sel { background: rgba(47, 123, 245, 0.18); }
+.pl-row.st-suspected .pl-name { font-style: italic; }
+.pl-sign { font-size: 0.9em; padding: 1px 0 1px 8px; color: #9fd29f; }
+.pl-sign.neg { color: #e0a080; }
+.pl-row.st-npc .pl-name { text-decoration: line-through; opacity: 0.6; }
+.pl-name { font-weight: 600; }
+.pl-sub { font-size: 11px; }
+.pl-title { margin: 0 0 2px; }
+.pl-introduced { font-style: italic; margin-bottom: 4px; }
+.pl-facts { font-size: 12px; margin-bottom: 8px; }
+.pl-buttons { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.pl-buttons input { flex: 1; }
+.pl-h { margin: 12px 0 4px; font-size: 13px; }
+.pl-when { font-size: 11px; }
+.pl-look { white-space: pre-wrap; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; margin: 4px 0; padding: 6px 8px; background: rgba(0,0,0,0.2); border-radius: 6px; }
+.pl-poss { margin: 2px 0 0 18px; padding: 0; font-size: 13px; }
+.pl-older { margin: 6px 0; font-size: 13px; }
+.pl-add { display: flex; gap: 6px; margin-bottom: 6px; }
+.pl-add input { flex: 1; }
+.pl-note { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.pl-note-head { font-size: 11px; }
+.pl-note-text { font-size: 13px; white-space: pre-wrap; }
+.pl-seen { font-size: 12px; padding: 1px 0; }
+/* identified players named or described in the game's text: click for their card */
+a.person-link { color: inherit; text-decoration: underline dotted #8fb8ff; text-underline-offset: 2px; cursor: pointer; }
+a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb8ff22; }
+
+.quest-solved-text { white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, monospace; color: var(--fg); background: var(--panel-2); padding: 6px 8px; border-radius: 5px; margin: 4px 0 0; max-height: 320px; overflow: auto; }
+
+/* Board ship / Board next ship at a dock, Disembark on arrival aboard */
+#room-ship { margin: 6px 0 8px; }
+#room-ship .ship-btn { width: 100%; padding: 8px 12px; font-size: 14px; font-weight: 700; border-radius: 8px; border: 1px solid var(--accent-2); background: color-mix(in srgb, var(--accent-2) 30%, var(--panel)); color: var(--fg); }
+#room-ship .ship-btn:hover { background: color-mix(in srgb, var(--accent-2) 45%, var(--panel)); }
+#room-ship .ship-btn.waiting { border-style: dashed; animation: stop-pulse 1.6s ease-in-out infinite; }
+#room-ship .ship-btn.toggle { border-color: var(--border); background: var(--panel-2); font-weight: 600; }
+#room-ship .ship-btn.toggle.on { border-color: var(--st-described); background: color-mix(in srgb, var(--st-described) 25%, var(--panel)); }
+
+/* blocked quests */
+#quest-hide-blocked-box { font-size: 12px; display: flex; align-items: center; gap: 4px; }
+.qt-block { font-size: 11px; flex: none; }
+.qt-block.recheck { color: var(--accent-2); font-weight: 700; }
+.qm-blocked.on { border: 1px solid #b5473c; background: color-mix(in srgb, #b5473c 12%, transparent); border-radius: 8px; padding: 8px 12px; margin: 12px 0 4px; }
+.qm-blocked-title { font-weight: 700; margin-bottom: 6px; }
+.qm-blocker { padding: 6px 0; border-top: 1px solid color-mix(in srgb, #b5473c 30%, transparent); }
+.qm-blocker:first-of-type { border-top: 0; }
+.qm-blocker-head { display: flex; gap: 8px; align-items: baseline; }
+.qm-blocker-kind { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #e07a6e; flex: none; }
+.qm-blocker-meta { font-size: 11px; margin-top: 2px; }
+.qm-blocker-recheck { margin-top: 4px; color: var(--accent-2); font-weight: 600; font-size: 12px; }
+.qm-blocker-acts { display: flex; gap: 6px; margin-top: 6px; }
+.qm-blocker-acts button { font-size: 12px; padding: 2px 8px; }
+.qm-block-add { margin-top: 8px; }
+.qm-block-add summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.qm-block-form { display: grid; grid-template-columns: auto 1fr; gap: 6px; margin-top: 6px; }
+.qm-block-form input:last-of-type { grid-column: 1 / -1; }
+.qm-block-form button { justify-self: start; }
+
+.qm-track.blocked span.now { background: #b5473c; }
+.qm-blocked-note { color: #e07a6e; }
+
+/* NPCs window (shares the Players window's layout) */
+.npc-h { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted, #999); margin: 8px 0 4px; }
+.npc-attn .pl-name { font-style: italic; color: #e0b050; }
+.npc-fight.f-won { color: #9fd29f; }
+.npc-fight.f-lost { color: #e07a6a; }
+.npc-fight.f-fled { color: #e0b050; }
+
+/* the Codex's buttons, grouped in the top bar */
+.codex-group { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.codex-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #999); margin-right: 2px; }
+.npc-reappraise { color: #e0b050; font-size: 12px; margin-bottom: 4px; }
+.npc-due .pl-name::after { content: ' ⟳'; color: #e0b050; }
+
+/* encounter mode: the fight over the room's picture */
+.enc-mini { position: absolute; left: 10px; bottom: 10px; z-index: 1; background: rgba(10, 8, 8, 0.55); backdrop-filter: blur(3px); border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 3px; display: flex; flex-direction: column; align-items: center; gap: 3px; max-width: 120px; }
+.enc-mini svg { display: block; }
+.enc-mini-go { cursor: pointer; }
+.enc-mini-go:hover rect { stroke: #ffd84a; stroke-width: 2; }
+.enc-mini-other { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; }
+.enc-mini-chip { background: #3d4a5e; color: #f2efe8; border: 1px solid #9fb4d8; border-radius: 4px; font-size: 9px; padding: 1px 4px; cursor: pointer; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.enc-mini-chip:hover { border-color: #ffd84a; }
+.enc-mini-chip.unknown { background: #2a2a2a; border-style: dashed; border-color: #888; }
+.enc-mini-chip.barred { background: #5a1d1d; border-color: #d9534f; }
+.enc-mini-none { font-size: 9px; color: #b9b2a5; padding: 0 4px; }
+.enc { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #120c0c center / cover no-repeat; color: #f2efe8; padding: 10px; gap: 8px; }
+.enc-close { position: absolute; top: 6px; right: 8px; z-index: 1; background: rgba(0,0,0,0.45); color: #f2efe8; border: 1px solid rgba(255,255,255,0.25); border-radius: 50%; width: 24px; height: 24px; padding: 0; line-height: 22px; cursor: pointer; }
+.enc-close:hover { background: rgba(0,0,0,0.7); }
+.enc-reopen { position: absolute; top: 8px; right: 8px; z-index: 4; background: #8b3fd9; color: #fff; border: none; border-radius: 12px; padding: 3px 10px; font-size: 12px; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,0.5); }
+/* the two facing health bars */
+/* Scar's health on the map, top left: where it is (and as it looks) in an encounter */
+#map-health { position: absolute; top: 10px; left: 10px; width: calc(50% - 30px); z-index: 3; color: #f2efe8; }
+#map-health[hidden] { display: none; }
+.enc-top { display: flex; align-items: flex-start; gap: 8px; padding-right: 28px; }
+.enc-top-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.enc-top-side.right { text-align: right; }
+.enc-top-name { font-size: 12px; font-weight: 600; text-transform: capitalize; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 3px #000; }
+.enc-top-bar { position: relative; height: 14px; border-radius: 7px; background: rgba(255,255,255,0.15); overflow: hidden; display: flex; }
+.enc-top-side.left .enc-top-bar { justify-content: flex-start; } /* Scar's: drains toward the left */
+.enc-top-side.right .enc-top-bar { justify-content: flex-end; } /* the foe's: drains toward the right */
+.enc-top-fill { height: 100%; transition: width 0.4s ease; }
+.enc-vs { font-size: 11px; color: #e0b050; font-weight: 700; margin-top: 17px; } /* (beside the health bars: Scar's mana hangs below his) */
+.enc-main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.enc-frame { position: relative; height: 82%; max-width: 100%; aspect-ratio: 1 / 1; }
+.enc-img { width: 100%; height: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 10px; box-shadow: 0 0 28px rgba(0,0,0,0.8); }
+.enc-stats { position: absolute; top: 6px; left: 6px; background: rgba(10, 8, 8, 0.5); backdrop-filter: blur(3px); border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 3px 7px; font-size: 10px; line-height: 1.45; color: #f2efe8; text-align: left; }
+.enc-stats { display: grid; grid-template-columns: auto auto; column-gap: 6px; } /* labels in one column, values lined up in the next */
+.enc-stat { display: contents; }
+.enc-stat-k { color: #c9bfae; }
+.enc-stat-v { font-weight: 600; color: #ffd84a; font-variant-numeric: tabular-nums; }
+.enc-worth { background: rgba(0,0,0,0.6); color: #ffd84a; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 10px; border: 1px solid rgba(255,216,74,0.5); }
+.enc-ph { display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.35); border-radius: 8px; color: #b9b2a5; font-size: 13px; text-align: center; }
+.enc-main .enc-ph { width: 100%; height: 100%; aspect-ratio: 1 / 1; font-size: 48px; }
+.enc-bar { position: relative; width: 100%; height: 6px; background: rgba(255,255,255,0.15); border-radius: 3px; overflow: hidden; display: flex; }
+.enc-fill { height: 100%; transition: width 0.4s ease; }
+.enc-word { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; text-shadow: 0 0 3px #000; }
+.enc-strip { flex: 0 0 auto; display: flex; justify-content: center; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.enc-card { flex: 0 0 84px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.enc-thumb { width: 84px; height: 84px; object-fit: cover; border-radius: 6px; }
+.enc-card .enc-ph { width: 84px; height: 84px; font-size: 22px; }
+.enc-small { font-size: 10px; text-align: center; line-height: 1.2; max-height: 2.4em; overflow: hidden; text-shadow: 0 0 3px #000; }
+
+/* the NPCs tree (shares the Quests tree's look) */
+.npc-tree { font-size: 13px; }
+.npc-gist { color: var(--muted); font-size: 11px; }
+.npc-attn .qt-title { font-style: italic; color: #e0b050; }
+.npc-row .qt-icon { color: #e0b050; }
+
+/* the Codex · Objects: strength bars with their margin */
+.eq-bar { position: relative; width: 70px; height: 6px; border-radius: 3px; background: var(--panel-2); flex: none; overflow: hidden; }
+.eq-range { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent-2) 35%, transparent); }
+.eq-mark { position: absolute; top: -1px; bottom: -1px; width: 3px; margin-left: -1px; background: var(--accent-2); border-radius: 1px; }
+.eq-strength { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; }
+.eq-strength .eq-bar { width: 160px; height: 8px; }
+
+.npc-variants { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.npc-variant { width: 92px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.npc-variant-img { width: 92px; height: 92px; object-fit: cover; border-radius: 6px; background: var(--panel-2); display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.npc-variant-name { font-size: 11px; text-align: center; line-height: 1.2; }
+
+.enc-top-word { font-weight: 400; color: #e8dcc0; text-transform: none; }
+
+/* paint a mob's picture again */
+.enc-repaint { position: absolute; bottom: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25); background: rgba(10,8,8,0.5); color: #f2efe8; font-size: 13px; cursor: pointer; opacity: 0.55; padding: 0; }
+.enc-frame:hover .enc-repaint, .enc-repaint:hover { opacity: 1; }
+.npc-variant { position: relative; }
+.npc-repaint { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25); background: rgba(10,8,8,0.55); color: #f2efe8; font-size: 12px; cursor: pointer; padding: 0; opacity: 0; }
+.npc-variant:hover .npc-repaint, .npc-repaint:disabled { opacity: 1; }
+
+/* grind mode: a banner above the map while it's on; clicking it ends it */
+#grind-banner { display: block; width: 100%; padding: 5px 10px; border: none; border-bottom: 1px solid rgba(255,255,255,0.12); background: linear-gradient(90deg, #6b1d1d, #8a2a1f); color: #f6e9e2; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-align: center; cursor: pointer; }
+#grind-banner:hover { background: linear-gradient(90deg, #7d2222, #a03324); }
+#grind-banner[hidden] { display: none; }
+
+/* a batch paint under way */
+#paint-banner { display: block; width: 100%; padding: 5px 10px; border: none; border-bottom: 1px solid rgba(255,255,255,0.12); background: linear-gradient(90deg, #2a2350, #3b2f6e); color: #ece8ff; font-size: 12px; text-align: center; cursor: pointer; }
+#paint-banner:hover { background: linear-gradient(90deg, #332a60, #47387f); }
+#paint-banner[hidden] { display: none; }
+
+/* "In this room": cards for who and what is here, from the codices */
+#room-here { margin-top: 8px; }
+#room-here .here-head, #my-inventory .here-head, #my-equipped .here-head { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #8b95a1); margin-bottom: 4px; }
+#room-here .here-row, #my-inventory .here-row, #my-equipped .here-row, .pack-body.here-row { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; }
+.here-card { display: flex; flex-direction: column; align-items: center; width: 64px; gap: 2px; border-radius: 6px; padding: 3px; }
+.here-card.clickable { cursor: pointer; }
+.here-card.clickable:hover { background: rgba(255,255,255,0.06); }
+.here-card .here-thumb { width: 52px; height: 52px; border-radius: 6px; object-fit: cover; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); display: flex; align-items: center; justify-content: center; font-weight: 600; color: #c9c4b8; }
+.here-object .here-thumb { width: 38px; height: 38px; margin-top: 7px; margin-bottom: 7px; border-radius: 5px; }
+.here-unknown .here-thumb { border-style: dashed; color: #8b95a1; }
+.here-label { font-size: 10.5px; line-height: 1.2; text-align: center; color: #d6d2c8; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.here-unknown .here-label { color: #8b95a1; }
+
+/* describe mode: a banner above the map while it's on */
+.eq-picture { width: 128px; height: 128px; object-fit: cover; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); margin: 6px 0; }
+
+.npc-sub { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: #8b95a1; padding: 5px 6px 2px 18px; }
+.npc-role { font-size: 10px; color: #9cc8f0; margin-left: 3px; }
+
+/* a corpse: the creature it was, dimmed and crossed out */
+.here-corpse { position: relative; }
+.here-corpse .here-thumb { filter: grayscale(0.8) brightness(0.6); }
+.here-corpse::after { content: ''; position: absolute; left: 9px; top: 3px; width: 46px; height: 52px;
+  background: linear-gradient(45deg, transparent calc(50% - 2px), #d14a4a calc(50% - 2px), #d14a4a calc(50% + 2px), transparent calc(50% + 2px)),
+              linear-gradient(-45deg, transparent calc(50% - 2px), #d14a4a calc(50% - 2px), #d14a4a calc(50% + 2px), transparent calc(50% + 2px));
+  pointer-events: none; }
+.here-corpse .here-label { color: #a59f94; }
+
+/* "My inventory": the same cards; what he wields or wears outlined, what's in a container a little dimmer */
+#my-inventory { margin-top: 4px; }
+.here-using .here-thumb { border: 1.5px solid #d4a52c; }
+.here-inside { opacity: 0.8; }
+.eq-picture-wrap { display: flex; align-items: flex-end; gap: 8px; }
+.eq-repaint { font-size: 11px; padding: 2px 8px; }
+/* the coins and odds-and-ends cards: the same warm cream as the object pictures */
+.here-lump .here-thumb { background: radial-gradient(circle at 50% 45%, #fbf4e4 0%, #efe3c8 75%, #e2d3b2 100%); border-color: rgba(120, 95, 60, 0.35); font-size: 20px; line-height: 1; filter: saturate(1.1); }
+
+/* My inventory: a container's contents in a row of their own, under its name */
+#my-inventory .here-subhead { margin-top: 6px; font-size: 10px; }
+#my-inventory .here-inside-row { padding-left: 8px; border-left: 2px solid rgba(255,255,255,0.1); }
+
+/* one window for the game and Claude: Claude's messages in the game's output, set apart */
+#output .claude-turn { margin: 6px 0 6px 2px; padding: 4px 10px 4px 10px; border-left: 3px solid #a07ce0; background: rgba(160, 124, 224, 0.07); border-radius: 0 6px 6px 0; font-family: -apple-system, system-ui, sans-serif; font-size: calc(var(--font-size) * 0.95); white-space: normal; }
+#output .claude-turn:not(.claude-more)::before { content: 'Claude'; display: block; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: #a07ce0; margin-bottom: 2px; }
+#output .claude-you { color: #c5a3ff; font-style: italic; }
+#output > .claude-note, #output > .claude-error, #output > .claude-text, #output > .claude-tool, #output > .claude-pick, #output > .claude-offer { margin: 2px 0 2px 2px; padding: 2px 10px; border-left: 3px solid #a07ce0; font-family: -apple-system, system-ui, sans-serif; white-space: normal; }
+#output .claude-tool { opacity: 0.6; font-size: 0.9em; }
+/* collapsed: each Claude message to one line, its tool notes hidden */
+/* one input row: the game's input, Claude's beside it; whichever has the focus takes the room */
+#input-row { display: flex; gap: 6px; align-items: stretch; }
+#input-row #input { flex: 1 1 auto; width: auto; min-width: 0; }
+#input-row #claude-input-row { flex: 0 0 auto; padding: 0; border: none; background: none; display: flex; gap: 4px; }
+#input-row #claude-input { flex: 1 1 auto; width: auto; min-width: 0; border-color: #a07ce0; box-shadow: 0 0 0 1px #a07ce0; }
+#claude-pane[hidden], #room-split { display: none !important; }
+
+/* a heading that folds what's under it */
+.here-fold { cursor: pointer; user-select: none; }
+.here-fold:hover { color: #d6d2c8; }
+#my-equipped { margin-top: 10px; }
+
+/* the room's name: a banner along the bottom of the map (the room panel's own heading gives way to it) */
+#map-roomname { position: absolute; left: 0; right: 0; bottom: 0; padding: 7px 16px 8px; text-align: center; pointer-events: none;
+  font: 600 17px/1.25 Georgia, 'Iowan Old Style', 'Palatino', serif; letter-spacing: 0.02em; color: #f4ead2;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.9), 0 0 12px rgba(0,0,0,0.7);
+  background: #1b1712; border-top: 1px solid rgba(244, 234, 210, 0.18); box-shadow: 0 -2px 8px rgba(0,0,0,0.45);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 2; }
+#map-roomname[hidden] { display: none; }
+#room-panel > #room-name { display: none; }
+
+/* the Inventory panel, far right: what Scar has on and carries, his bars at the bottom */
+#character { width: 260px; min-width: 180px; display: flex; flex-direction: column; gap: 4px; padding: 3px 3px 3px 0; background: var(--bg); }
+#divider2 { width: 5px; cursor: col-resize; background: transparent; }
+#divider2:hover { background: var(--border); }
+/* each panel in the column its own card: no lines joining them, just a little of the window between */
+#character > .side-card { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-radius: 6px; overflow: hidden; }
+#inventory-card { flex: 1 1 auto; }
+#scar-head, #finances-head, #character-head, #stats-head, #quests-head, #herbs-head { padding: 4px 8px; font: 600 12px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; background: var(--panel-2); }
+#finances-body { padding: 4px 8px; font: 12px -apple-system, sans-serif; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; }
+#finances-body .fin-label { color: #a59f94; }
+#finances-body .fin-value { text-align: right; font-variant-numeric: tabular-nums; }
+#finances-body .fin-coins { grid-column: 1 / -1; text-align: right; color: #8a857c; font-size: 11px; margin-top: -3px; }
+#finances-body .fin-total { border-top: 1px solid var(--border); padding-top: 3px; font-weight: 600; }
+#stats-card { flex: 0 0 auto; }
+#scar-card { flex: 0 0 auto; }
+#scar-body { padding: 6px 8px; font: 12px -apple-system, sans-serif; display: grid; grid-template-columns: 84px 1fr; gap: 4px 8px; }
+#scar-body .scar-portrait { width: 84px; height: 84px; border-radius: 5px; overflow: hidden; background: var(--panel-2); display: flex; align-items: center; justify-content: center; }
+#scar-body .scar-portrait img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; display: block; }
+#scar-body .scar-paint { font: 11px -apple-system, sans-serif; color: #a59f94; background: none; border: 1px dashed var(--border); border-radius: 4px; padding: 6px 4px; cursor: pointer; width: 76px; }
+#scar-body .scar-paint:hover:not(:disabled) { color: #fff; border-color: #a59f94; }
+#scar-body .scar-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+#scar-body .scar-name { color: #fff; font-weight: 600; font-size: 13px; }
+#scar-body .scar-kind { color: #cfc9bd; }
+#scar-body .scar-level { color: #cfc9bd; }
+#scar-body .scar-align { color: #a59f94; }
+#scar-body .scar-levelbar { flex: 0 0 auto; margin: 2px 0; }
+#scar-body .scar-more { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 1px; color: #cfc9bd; }
+#scar-body .scar-label { color: #a59f94; }
+.scar-zoom { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.75); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+.scar-zoom img { max-width: 80vw; max-height: 80vh; border-radius: 8px; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6); }
+#stats-body { padding: 4px 8px 6px; font: 12px -apple-system, sans-serif; display: grid; grid-template-columns: auto 1fr; gap: 1px 6px; align-items: baseline; }
+#stats-body .stat-row { display: contents; }
+#stats-body .stat-name { color: #a59f94; font-size: 11px; letter-spacing: 0.04em; }
+#stats-body .stat-word { color: var(--text, #e8e3d9); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#stats-head { display: flex; align-items: center; justify-content: space-between; }
+#stats-scale { font: 500 10px -apple-system, sans-serif; letter-spacing: 0.03em; text-transform: none; color: #a59f94; background: none; border: 1px solid var(--border); border-radius: 3px; padding: 0 5px; cursor: pointer; }
+#stats-scale:hover { color: #fff; border-color: #a59f94; }
+#stats-body .stat-bar { grid-column: 1 / -1; position: relative; height: 6px; margin: 1px 0 4px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+#stats-body .stat-fill { position: absolute; left: 0; top: 0; bottom: 0; background: #c9a227; }
+#stats-body .stat-band { position: absolute; top: 0; bottom: 0; background: rgba(201, 162, 39, 0.55); }
+#stats-body .stat-band-wide { background: rgba(201, 162, 39, 0.28); }
+#stats-body .stat-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.10); }
+#character-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 6px 6px; }
+#character-body > #my-equipped { margin-top: 6px; }
+#char-vitals { display: flex; padding: 4px 6px; }
+#char-vitals[hidden] { display: none; }
+#char-vitals > * { width: 100%; flex: 1 1 auto; }
+#stats-vitals { display: flex; flex-direction: column; gap: 4px; padding: 0 6px 6px; }
+#stats-vitals[hidden] { display: none; }
+#stats-vitals > * { width: 100%; flex: 1 1 auto; }
+
+/* Claude Control: the bottom of the room panel */
+#claude-control { flex: 0 0 auto; border-top: 1px solid var(--border); background: var(--panel); padding: 6px 10px 8px; display: flex; flex-direction: column; gap: 6px; }
+#cc-row { display: flex; align-items: center; gap: 8px; }
+#cc-row .spacer { flex: 1; }
+#cc-status { font-size: 12px; color: #a59f94; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#cc-status.cc-busy { color: #c5a3ff; }
+#cc-modes { display: flex; flex-wrap: wrap; gap: 5px; }
+.cc-mode { font-size: 11.5px; padding: 3px 10px; border-radius: 12px; border: 1px solid var(--border); background: transparent; color: #c9c4b8; cursor: pointer; }
+.cc-mode.on { background: #5b3f8f; border-color: #a07ce0; color: #fff; box-shadow: 0 0 0 1px rgba(160,124,224,0.4); }
+#cc-question { border: 1px solid #a07ce0; border-radius: 8px; padding: 6px 8px; background: rgba(160,124,224,0.08); }
+#cc-question[hidden] { display: none; }
+.cc-q-title { font-size: 12.5px; margin-bottom: 5px; color: #e6dff5; }
+.cc-q-row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.cc-q-opt { font-size: 12px; padding: 4px 10px; }
+.cc-q-dismiss { margin-left: auto; font-size: 11px; padding: 2px 7px; opacity: 0.7; }
+#claude-control #agent-ask { padding: 6px 8px; border-radius: 8px; }
+#cc-repaint { font-size: 11.5px; padding: 3px 9px; }
+#cc-repaint:disabled { opacity: 0.4; cursor: default; }
+#input-row #claude-input.armed { border-color: #e0b84c; box-shadow: 0 0 0 1px #e0b84c; }
+#cc-maintain { font-size: 11.5px; padding: 3px 9px; }
+#cc-maintain:disabled { opacity: 0.5; cursor: default; }
+
+/* a living card's difficulty meter: five pips across the bottom of its picture, green (trivial) to red (deadly) */
+.here-card { position: relative; }
+.here-diff { position: absolute; left: 7px; right: 7px; top: 46px; height: 6px; display: flex; gap: 1px; padding: 1px; border-radius: 3px; background: rgba(0,0,0,0.65); pointer-events: none; }
+.here-diff span { flex: 1; border-radius: 1px; background: rgba(255,255,255,0.14); }
+.here-diff.d0 span.on { background: #4caf50; }
+.here-diff.d1 span.on { background: #8bc34a; }
+.here-diff.d2 span.on { background: #e0c341; }
+.here-diff.d3 span.on { background: #f08a32; }
+.here-diff.d4 span.on { background: #e5483d; }
+.here-diff.rough { opacity: 0.75; }
+#cc-row { flex-wrap: wrap; }
+#cc-status { display: block; }
+
+/* one input showing at a time: the game's, or Claude's (Tab switches); the other folds away to nothing (still focusable) */
+#input-row #claude-input-row { flex: 0 0 auto; }
+#input-row.claude-active #claude-input-row { flex: 1 1 auto; }
+#input-row:not(.claude-active) #claude-input, #input-row.claude-active #input { flex: 0 0 0 !important; width: 0 !important; min-width: 0; padding: 0 !important; border: 0 !important; margin: 0; opacity: 0; box-shadow: none !important; }
+#input-row #claude-input.armed { border-color: #e0b84c; box-shadow: 0 0 0 1px #e0b84c; }
+#cc-row { align-items: flex-start; }
+#cc-stack { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+#cc-stack button { font-size: 11.5px; padding: 3px 9px; }
+
+/* the equipment row: one square per place on Scar */
+#paper-doll .slot { position: relative; flex: 1 1 0; min-width: 0; aspect-ratio: 1; border-radius: 5px; border: 1px dashed rgba(255,255,255,0.14); background: rgba(0,0,0,0.25); color: rgba(255,255,255,0.13); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+#paper-doll .slot svg { width: 62%; height: 62%; }
+#paper-doll .slot.filled { border: 1px solid rgba(224, 184, 76, 0.6); background: rgba(224, 184, 76, 0.08); color: #e6dcc4; }
+#paper-doll .slot.filled img { width: 100%; height: 100%; object-fit: cover; }
+#paper-doll .slot.both { opacity: 0.55; }
+#paper-doll .slot.clickable { cursor: pointer; }
+#paper-doll .bottle-slot.filled { border-color: rgba(201, 138, 43, 0.65); background: rgba(201, 138, 43, 0.08); }
+#paper-doll .bottle-slot.bottle-off { opacity: 0.6; }
+#paper-doll .slot-letter { font-weight: 600; font-size: 16px; }
+#paper-doll .slot-more { position: absolute; right: 1px; bottom: 0; font-size: 9px; padding: 0 2px; border-radius: 3px; background: rgba(0,0,0,0.75); color: #e6dcc4; }
+.here-fixed-toggle { font-weight: normal; font-size: 0.92em; color: var(--muted); cursor: pointer; text-transform: none; letter-spacing: 0; }
+.here-fixed-toggle:hover { color: #d6d2c8; text-decoration: underline; }
+.here-card.here-fixed { opacity: 0.5; }
+
+/* someone living: their broad kind above the portrait */
+.here-card .here-class { order: -1; font-size: 10px; line-height: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #a59f94; max-width: 62px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.here-card.has-class .here-diff { top: 60px; }
+.here-card .here-class.here-pname { color: #fff; font-weight: 700; font-size: 11px; letter-spacing: 0.02em; text-transform: none; max-width: 80px; }
+/* people's cards: wider and further apart, so their descriptions aren't clipped */
+#room-here .here-row { column-gap: 10px; row-gap: 8px; }
+.here-card.has-class { width: 84px; }
+.here-card.has-class .here-label { -webkit-line-clamp: 3; }
+.here-card.has-class .here-diff { left: 16px; right: 16px; }
+#room-here .here-row + .here-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); }
+/* things' cards: narrower and closer together than people's (their names are shorter) */
+.here-card.has-class.thing { width: 68px; }
+#room-here .here-row-item { column-gap: 5px; }
+.here-card.here-template .here-label { color: #e0c98a; }
+.here-rename { width: 100%; font-size: 10.5px; padding: 1px 3px; box-sizing: border-box; }
+.here-card.here-guessed .here-label::after { content: ' ?'; color: var(--muted); }
+
+/* a busy place: passers-by faded, the conversation Scar is in picked out */
+.line.ambient { opacity: 0.42; }
+.line.talk { box-shadow: inset 3px 0 0 #e0b050; background: rgba(224, 176, 80, 0.07); }
+.line.talk-self { box-shadow: inset 3px 0 0 #7fb3d5; background: rgba(127, 179, 213, 0.06); }
+
+/* Players: portrait and who they are */
+.pl-head { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 10px; }
+.pl-portrait { flex: 0 0 220px; width: 220px; height: 220px; border-radius: 8px; overflow: hidden; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; }
+.pl-portrait img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pl-portrait-none { font-size: 72px; opacity: 0.18; font-weight: 600; }
+.pl-head-side { flex: 1; min-width: 0; padding-top: 4px; }
+.pl-head-name { margin-bottom: 10px; line-height: 1.15; }
+.pl-big-name { font-size: 30px; font-weight: 700; }
+.pl-who { font-size: 15px; opacity: 0.75; }
+.pl-aff { display: flex; gap: 8px; padding: 2px 0; font-size: 14px; }
+.pl-aff-label { flex: 0 0 96px; opacity: 0.6; }
+.pl-aff-val { cursor: text; border-bottom: 1px dashed transparent; }
+.pl-aff-val:hover { border-bottom-color: rgba(255,255,255,0.3); }
+.pl-aff input { flex: 1; font-size: 14px; }
+.pl-aff-by { font-size: 11px; margin-top: 6px; }
+
+/* right-click on an inventory item: permanent, quest item, or neither */
+.inv-menu { position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 160px; padding: 3px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.5); }
+.inv-menu button { text-align: left; background: none; border: 0; padding: 4px 8px; border-radius: 4px; color: var(--fg); font: 12px -apple-system, sans-serif; cursor: pointer; }
+.inv-menu button:hover { background: rgba(255,255,255,0.08); }
+
+/* ---- Every panel a card of its own on the background, like the right-hand column: rounded, no lines
+   between them, small gaps (the drag handles between panes are those gaps). */
+#layout { background: var(--bg); padding: 3px 0 3px 3px; box-sizing: border-box; }
+#character { padding: 0 3px 0 0; }
+#left, #right { background: transparent; border: none; }
+#divider, #divider2 { flex: 0 0 4px; width: 4px; }
+#left > #search-bar, #left > #output-wrap, #left > #agent-ask, #right > #claude-control,
+#right > #map-tools, #right > #map-wrap, #right > #room-pane, #right > #paper-doll, #right > #vitals, #right > #input-row, #right > #claude-pane {
+  background: var(--panel); border: none; border-radius: 6px;
+}
+#left > * + *:not([hidden]) { margin-top: 4px; }
+#left > #output-wrap, #right > #map-wrap, #right > #room-pane, #right > #claude-pane { overflow: hidden; }
+#left > #agent-ask { background: #1d2a3a; }
+/* the map's tool bar and the map are one card */
+#right > #map-tools { border-radius: 0 0 6px 6px; border-top: none; }
+#right > #map-wrap { border-radius: 6px 6px 0 0; }
+#right > #paper-doll, #right > #vitals, #right > #input-row { margin-top: 4px; border-top: none; }
+.pane-split { flex: 0 0 4px; background: transparent; opacity: 1; }
+.pane-split:hover { background: var(--accent-2); opacity: 0.5; }
+#tail { border-radius: 0 0 6px 6px; }
+
+/* ---- The game output's scrollbar: out of sight until you scroll or point at it */
+#output::-webkit-scrollbar { width: 8px; background: transparent; }
+#output::-webkit-scrollbar-track { background: transparent; }
+#output::-webkit-scrollbar-thumb { background: transparent; border-radius: 4px; }
+#output:hover::-webkit-scrollbar-thumb, #output.scrolling::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); }
+#output::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
+/* (the output's top lines up with the other columns: a gap above it only while the find bar shows) */
+#left > #output-wrap { margin-top: 0; }
+#left > #search-bar:not([hidden]) + #output-wrap { margin-top: 4px; }
+
+/* the game output: the width its divider gives it, never under 80 columns (set from the font); the map
+   column takes the rest beside the Inventory column */
+#left { flex: 0 0 auto; }
+#right { flex: 1 1 0; width: auto; min-width: 240px; } /* (from zero: the map canvas's drawn size mustn't hold it open) */
+#character { flex: 0 0 auto; } /* (exactly the width its divider gives it) */
+
+/* the Quests panel: five bars, each a quest's name in it, filled as far as its know-how goes */
+#quests-card { flex: 0 0 auto; }
+#quests-body { display: flex; flex-direction: column; gap: 4px; padding: 5px 6px 6px; }
+#quests-body .quest-bar { flex: 0 0 auto; cursor: pointer; }
+#quests-body .quest-bar:hover { outline: 1px solid #a59f94; }
+#quests-body .quests-empty { font: 12px -apple-system, sans-serif; color: #a59f94; padding: 2px 2px; }
+
+/* ---- a touch more room: around and between the cards, and inside them */
+#layout { padding: 6px 0 6px 6px; }
+#character { padding: 0 6px 0 0; gap: 6px; }
+#divider, #divider2 { flex: 0 0 6px; width: 6px; }
+.pane-split { flex: 0 0 6px; }
+#left > * + *:not([hidden]) { margin-top: 6px; }
+#right > #claude-control, #right > #paper-doll, #right > #vitals, #right > #input-row { margin-top: 6px; }
+#scar-head, #finances-head, #character-head, #stats-head, #quests-head, #herbs-head, #room-head { padding: 6px 10px; }
+#scar-body { padding: 8px 10px; }
+#finances-body { padding: 6px 10px; }
+#stats-body { padding: 6px 10px 8px; }
+#stats-vitals { padding: 0 10px 8px; }
+#character-body { padding: 4px 8px 8px; }
+#quests-body { padding: 7px 8px 8px; }
+#output { padding: 8px 12px; }
+#room-panel { padding: 10px 14px; }
+#map-tools { padding: 8px; }
+#claude-control { padding: 8px 12px 10px; }
+#input-row { padding: 10px 12px; }
+#vitals { padding: 6px 12px; }
+#right > #claude-control { flex: 0 0 auto; border-top: none; }
+
+/* Scar's health and mana, right under his portrait */
+#scar-vitals { display: flex; flex-direction: column; gap: 4px; padding: 0 10px 8px; }
+#scar-vitals[hidden] { display: none; }
+#scar-vitals > * { flex: 0 0 auto; width: 100%; }
+
+/* the Claude panel: bigger mode buttons, centred up and down; the status line only while Claude is busy */
+#right > #claude-control { justify-content: center; min-height: 52px; }
+#claude-control #cc-row { align-items: center; }
+#cc-modes { gap: 7px; }
+.cc-mode { font-size: 13px; padding: 7px 16px; border-radius: 16px; font-weight: 500; }
+#cc-status[hidden] { display: none; }
+
+/* the Room panel's title: the room's name, like every other panel's heading (it stays while the text scrolls) */
+#room-head { flex: 0 0 auto; font: 600 12px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; background: var(--panel-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#right > #room-pane { overflow: hidden; }
+#room-pane > #room-panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+#map-roomname { display: none !important; }
+/* a bigger portrait: name and level beside it */
+#scar-body { grid-template-columns: 128px 1fr auto; align-items: center; }
+#scar-body .scar-portrait { width: 128px; height: 128px; border-radius: 6px; }
+#scar-body .scar-paint { width: 112px; }
+#scar-body .scar-name { font-size: 15px; }
+
+/* Claude's mode buttons: slightly skeuomorphic, raised keys that sit pressed in and lit when on */
+.cc-mode {
+  border: 1px solid #0c0e12; border-radius: 8px; color: #d8d3c6; text-shadow: 0 -1px 0 rgba(0,0,0,0.6);
+  background: linear-gradient(180deg, #3a414e 0%, #2a303a 48%, #232832 52%, #1d2129 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -1px 0 rgba(0,0,0,0.35), 0 2px 3px rgba(0,0,0,0.5), 0 1px 0 rgba(0,0,0,0.6);
+  transition: background 0.12s, box-shadow 0.12s, transform 0.06s;
+}
+.cc-mode:hover { background: linear-gradient(180deg, #444c5a 0%, #313844 48%, #2a2f3a 52%, #22262f 100%); color: #fff; }
+.cc-mode:active { transform: translateY(1px); box-shadow: inset 0 2px 4px rgba(0,0,0,0.6), 0 0 0 rgba(0,0,0,0); }
+.cc-mode.on {
+  border-color: #241640; color: #fff; text-shadow: 0 0 6px rgba(200,170,255,0.7), 0 -1px 0 rgba(0,0,0,0.5);
+  background: linear-gradient(180deg, #4a3277 0%, #5b3f8f 55%, #6b4ca6 100%);
+  box-shadow: inset 0 2px 5px rgba(0,0,0,0.55), inset 0 -1px 0 rgba(200,170,255,0.25), 0 1px 0 rgba(255,255,255,0.06), 0 0 8px rgba(160,124,224,0.35);
+  transform: translateY(1px);
+}
+
+/* the vitals under the portrait, two to a row: health | mana, fatigue | panic, intox | food */
+#scar-vitals { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 6px; }
+#scar-vitals[hidden] { display: none; }
+#scar-vitals > * { width: auto; min-width: 0; }
+
+/* Every button a slightly skeuomorphic key, like Claude's mode buttons: raised, a sheen on top, a shadow under it;
+   it dips when pressed, and a toggle that's on (.active) sits pressed in. Menus, banners, close crosses and the
+   see-through buttons over the room's picture stay flat. */
+:root {
+  --key-bg: linear-gradient(180deg, #3a414e 0%, #2a303a 48%, #232832 52%, #1d2129 100%);
+  --key-bg-hover: linear-gradient(180deg, #444c5a 0%, #313844 48%, #2a2f3a 52%, #22262f 100%);
+  --key-shadow: inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -1px 0 rgba(0,0,0,0.35), 0 2px 3px rgba(0,0,0,0.5), 0 1px 0 rgba(0,0,0,0.6);
+  --key-pressed: inset 0 2px 5px rgba(0,0,0,0.6), inset 0 -1px 0 rgba(255,255,255,0.06);
+}
+button {
+  border: 1px solid #0c0e12; border-radius: 7px; color: #d8d3c6; text-shadow: 0 -1px 0 rgba(0,0,0,0.6);
+  background: var(--key-bg); box-shadow: var(--key-shadow);
+  transition: background 0.12s, box-shadow 0.12s, transform 0.06s;
+}
+button:hover:not(:disabled) { background: var(--key-bg-hover); border-color: #0c0e12; color: #fff; }
+button:active:not(:disabled) { transform: translateY(1px); box-shadow: var(--key-pressed); }
+button:disabled { box-shadow: inset 0 1px 0 rgba(255,255,255,0.05); }
+button.primary {
+  color: #1a1204; text-shadow: 0 1px 0 rgba(255,255,255,0.35); border-color: #4a340a;
+  background: linear-gradient(180deg, #f5cf6e 0%, #e3ad36 48%, #d49b22 52%, #b9851a 100%);
+}
+button.primary:hover:not(:disabled) { color: #1a1204; border-color: #4a340a; background: linear-gradient(180deg, #fbd97f 0%, #ebb842 48%, #dca52b 52%, #c38e1f 100%); }
+button.active, button.active:hover:not(:disabled) {
+  color: var(--accent); border-color: #0c0e12; transform: translateY(1px); box-shadow: var(--key-pressed);
+  background: linear-gradient(180deg, #1a1e25, #232832);
+}
+#room-exits button.blocked, #room-other-exits button.blocked { border-color: var(--map-blocked); }
+#room-other-exits button.hidden-exit { border-color: var(--accent); }
+/* flat ones */
+.ctx-menu button, .inv-menu button, .overlay-close, #room-details-close, .pic-btn,
+#grind-banner, #paint-banner, .overlay-close, #room-details-close { background: none; border: 0; }
+.overlay-close:hover, #room-details-close:hover { background: none !important; }
+.ctx-menu button:hover { background: var(--accent-2); }
+.inv-menu button:hover { background: rgba(255,255,255,0.08); }
+.pic-btn:hover:not(:disabled) { background: rgba(0, 0, 0, 0.65); border-color: rgba(255,255,255,0.25); }
+#grind-banner:hover { background: linear-gradient(90deg, #7d2222, #a03324); }
+#paint-banner:hover { background: linear-gradient(90deg, #332a60, #47387f); }
+
+/* Claude's Stop: the same size and shape as the mode keys beside it, but a push button: it springs back up */
+#cc-stack #claude-stop { font-size: 13px; padding: 7px 16px; border-radius: 8px; font-weight: 500; min-width: 72px; }
+#claude-stop.working { color: #fff; border-color: #3a0f0d; text-shadow: 0 -1px 0 rgba(0,0,0,0.5);
+  background: linear-gradient(180deg, #e06a66 0%, #c9443f 48%, #b53732 52%, #962a26 100%);
+  animation: stop-key-pulse 1.2s ease-in-out infinite; }
+#claude-stop.working:hover:not(:disabled) { background: linear-gradient(180deg, #ea7a76 0%, #d44f4a 48%, #c0403b 52%, #a2302c 100%); border-color: #3a0f0d; }
+@keyframes stop-key-pulse { 0%, 100% { box-shadow: var(--key-shadow), 0 0 0 0 rgba(217,83,79,0.6); } 50% { box-shadow: var(--key-shadow), 0 0 0 4px rgba(217,83,79,0); } }
+#claude-stop.working.stopping { animation: none; color: #fff; border-color: #3a2a08;
+  background: linear-gradient(180deg, #b8922f 0%, #9a7a22 48%, #8a6d1f 52%, #725a18 100%); }
+#claude-stop.paused, #claude-stop.paused:hover:not(:disabled) { color: #1a1204; text-shadow: 0 1px 0 rgba(255,255,255,0.35); border-color: #4a340a; font-weight: 600;
+  background: linear-gradient(180deg, #f5cf6e 0%, #e3ad36 48%, #d49b22 52%, #b9851a 100%); }
+#claude-stop.off { color: var(--muted); }
+#claude-stop:active:not(:disabled) { transform: translateY(1px); box-shadow: var(--key-pressed); animation: none; }
+
+/* the load bar sits in the Inventory title, right-aligned */
+#character-head { display: flex; align-items: center; gap: 10px; }
+#character-head > span { flex: 0 0 auto; }
+#character-head #char-vitals { margin-left: auto; flex: 0 1 170px; min-width: 70px; padding: 0; letter-spacing: normal; text-transform: none; font-weight: 400; }
+#character-head #char-vitals[hidden] { display: none; }
+#character-head #char-vitals .vital { height: 15px; }
+#character-head #char-vitals .vital-label { line-height: 15px; }
+
+/* the whole Inventory title bar is the load meter: filled from the left (green to red), the load's word on the right */
+#character-head { position: relative; overflow: hidden; }
+#character-head > span { position: relative; z-index: 1; text-shadow: 0 1px 2px #000; }
+#character-head #char-vitals { position: absolute; inset: 0; margin: 0; padding: 0; min-width: 0; }
+#character-head #char-vitals .vital { height: 100%; width: 100%; border-radius: 0; background: transparent; }
+#character-head #char-vitals .vital-fill { opacity: 1; }
+#character-head #char-vitals .vital-label { height: 100%; display: flex; align-items: center; justify-content: flex-end; padding: 0 10px; line-height: normal; font-size: 11px; }
+
+/* rare things, by the word in their name: unusual purple, peculiar teal, exotic gold (a border round the icon) */
+.rare-unusual { --rare: #a46be0; }
+.rare-peculiar { --rare: #2bb5a8; }
+.rare-exotic { --rare: #e0b13a; }
+.here-card[class*="rare-"] .here-thumb { box-shadow: 0 0 0 2px var(--rare), 0 0 6px var(--rare); }
+#paper-doll .slot[class*="rare-"] { border: 2px solid var(--rare); box-shadow: 0 0 6px var(--rare); }
+.qt-quest[class*="rare-"] .qt-icon { color: var(--rare); text-shadow: 0 0 4px var(--rare); }
+.qt-quest[class*="rare-"] .qt-title { color: var(--rare); }
+
+/* the Objects Codex head: picture, then its key numbers big beside it */
+.eq-picture-wrap { align-items: center; gap: 14px; margin: 4px 0 8px; }
+.eq-picture-side { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.eq-picture-side .eq-picture { margin: 0; }
+.eq-big { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.eq-stat { min-width: 74px; padding: 6px 10px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); text-align: center; cursor: help; }
+.eq-stat-v { font-size: 22px; font-weight: 700; line-height: 1.1; color: #fff; font-variant-numeric: tabular-nums; }
+.eq-stat-l { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
+.eq-stat-money .eq-stat-v { font-size: 15px; color: var(--accent); padding-top: 4px; }
+.eq-stat-good .eq-stat-v { color: #5cd68a; }
+.eq-stat-mid .eq-stat-v { color: #e0b13a; }
+.eq-stat-low .eq-stat-v { color: #e07a5f; }
+
+.eq-picture-wrap { align-items: flex-start; }
+.eq-answers { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 2px 0 8px; }
+.eq-answers-l { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-right: 2px; }
+.eq-word { font: 600 12.5px var(--font-mono); padding: 2px 8px; border-radius: 10px; background: color-mix(in srgb, var(--accent-2) 22%, var(--panel-2)); border: 1px solid color-mix(in srgb, var(--accent-2) 45%, transparent); color: #fff; }
+
+/* the Objects Codex head: picture on the left; the numbers, the Codex ranking and the description to its right */
+.eq-head-right { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.eq-head-desc { margin: 0; }
+.eq-rank { padding: 8px 12px; border-radius: 8px; background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 14%, var(--panel-2)), var(--panel-2)); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); cursor: help; max-width: 420px; }
+.eq-rank-top { display: flex; align-items: baseline; gap: 8px; }
+.eq-rank-v { font-size: 26px; font-weight: 800; color: var(--accent); line-height: 1; font-variant-numeric: tabular-nums; }
+.eq-rank-of { font-size: 13px; color: #fff; }
+.eq-rank-l { margin-left: auto; font-size: 11px; color: var(--muted); letter-spacing: 0.02em; }
+.eq-rank-bar { position: relative; height: 8px; margin-top: 7px; border-radius: 4px; background: rgba(0,0,0,0.35); }
+.eq-rank-span { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.eq-rank-mark { position: absolute; top: -3px; bottom: -3px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 4px var(--accent); }
+
+/* sentence case across the Codex: names start with a capital; labels aren't shouted */
+:is(#equipment-dlg, #npcs-dlg, #players-dlg, #library-dlg, #quests-dlg) :is(.pl-title, .qt-title, .qt-zone-name, .npc-sub, .pl-seen, .pl-facts, .pl-look, .eq-stat-l, .eq-answers-l, .codex-label, .npc-h, .pl-h, .qm-zone, .qm-card-title, .qm-sec, .qm-blocker-kind)::first-letter { text-transform: uppercase; }
+:is(#equipment-dlg, #npcs-dlg, #players-dlg, #library-dlg, #quests-dlg) :is(.eq-stat-l, .eq-answers-l, .codex-label, .npc-h, .npc-sub, .qm-zone, .qm-card-title, .qm-sec, .qm-blocker-kind) { text-transform: none; letter-spacing: 0.02em; }
+
+/* what Scar actually gets out of it, called out under the raw number */
+.eq-stat-note { margin-top: 4px; padding: 1px 6px; border-radius: 8px; font-size: 11px; font-weight: 600; color: #1a1204; background: var(--accent); white-space: nowrap; }
+
+/* the tiles and the ranking under them: one column, as wide as the row of tiles */
+.eq-numbers { display: flex; flex-direction: column; gap: 8px; align-self: flex-start; width: max-content; max-width: 100%; }
+.eq-numbers .eq-rank { max-width: none; }
+.eq-big { flex-wrap: nowrap; }
+
+/* the description under the tiles: plain text, wrapping where the tiles end (it doesn't widen their column) */
+.eq-numbers .eq-head-desc { width: 0; min-width: max(100%, 380px); margin: 2px 0 0; white-space: pre-wrap; line-height: 1.45; color: var(--fg); font-size: 13px; }
+/* opened from an item: the entry alone */
+.eq-compact > .pl-tools, .eq-compact .pl-split > .pl-list { display: none !important; }
+.eq-compact .pl-split > .pl-detail { flex: 1 1 auto; max-width: none; }
+
+/* an item's card: over the main window, centred, the Objects entry alone */
+dialog.item-overlay { width: min(760px, 92vw); max-height: 86vh; padding: 14px 18px 16px; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 60px rgba(0,0,0,0.6); overflow: auto; }
+dialog.item-overlay::backdrop { background: rgba(5,7,10,0.55); backdrop-filter: blur(2px); }
+dialog.item-overlay .item-close { position: absolute; top: 8px; right: 10px; z-index: 10; }
+#item-dlg-body > .pl-tools, #item-dlg-body .pl-split > .pl-list, #npc-dlg-body > .pl-tools, #npc-dlg-body .pl-split > .pl-list { display: none !important; }
+#item-dlg-body .pl-split, #npc-dlg-body .pl-split { display: block; }
+#item-dlg-body .pl-detail, #npc-dlg-body .pl-detail { overflow: visible; }
+/* the card as wide as what's in it (the picture and the row of tiles), no wider; long lines wrap within that */
+dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width: min(760px, 92vw); box-sizing: border-box; }
+#item-dlg-body .pl-detail, #npc-dlg-body .pl-detail { width: max-content; min-width: 100%; max-width: 100%; }
+/* (everything else fills the head's width without widening it: lines wrap) */
+#item-dlg-body .pl-detail > :not(.eq-picture-wrap), #npc-dlg-body .pl-detail > :not(.eq-picture-wrap) { width: 0; min-width: 100%; box-sizing: border-box; }
+#item-dlg-body .eq-picture-wrap, #npc-dlg-body .eq-picture-wrap { width: max-content; max-width: 100%; }
+
+/* the Herbs panel, under the inventory: a line for each herb (in the qarraba, or loose), its count on the right */
+#herbs-card { flex: 0 0 auto; }
+#herbs-head { display: flex; align-items: center; justify-content: space-between; }
+#herbs-cool { font: 600 12px -apple-system, sans-serif; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 10px; }
+#herbs-cool[hidden] { display: none; }
+#herbs-cool.cooling { color: #f0c36a; background: #4a3b1c; }
+#herbs-cool.ready { color: #9fd38a; background: #24381f; }
+#herbs-card[hidden] { display: none; }
+#herbs-body { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 8px; max-height: 180px; overflow-y: auto; font: 12px -apple-system, sans-serif; }
+#herbs-body .herb-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 6px; border: 1px solid transparent; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#herbs-body .herb-row:hover:not(:disabled) { background: var(--panel-2); border-color: #5a5348; }
+#herbs-body .herb-row:active:not(:disabled) { background: #3a352d; }
+#herbs-body .herb-row:disabled { opacity: 0.55; cursor: progress; }
+#herbs-body .herb-icon { flex: 0 0 auto; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: #2f3a2a; font-size: 13px; }
+#herbs-body .herb-verb { flex: 0 0 auto; color: #8f8a80; font-size: 11px; visibility: hidden; }
+#herbs-body .herb-row:hover .herb-verb { visibility: visible; }
+#herbs-body .herb-name { flex: 1 1 auto; color: var(--fg); }
+#herbs-body .herb-name::first-letter { text-transform: uppercase; }
+#herbs-body .herb-note { color: #c9a227; font-size: 11px; }
+#herbs-body .herb-count { flex: 0 0 auto; color: #a59f94; font-variant-numeric: tabular-nums; }
+#herbs-body .herbs-empty { color: #a59f94; }
+
+/* imbued items: a background of their own, in their rarity's colour (unusual purple, peculiar teal, exotic gold): a
+   glow behind the icon, a faint woven sheen, and a slow light passing over it; exotic shimmers a little more */
+.here-card[class*="rare-"], #paper-doll .slot[class*="rare-"] {
+  background:
+    radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--rare) 42%, transparent) 0%, color-mix(in srgb, var(--rare) 14%, transparent) 55%, transparent 80%),
+    repeating-linear-gradient(45deg, color-mix(in srgb, var(--rare) 9%, transparent) 0 2px, transparent 2px 7px),
+    linear-gradient(160deg, color-mix(in srgb, var(--rare) 22%, #14161a) 0%, #101216 100%);
+  overflow: hidden;
+  isolation: isolate;
+}
+.here-card[class*="rare-"]::after, #paper-doll .slot[class*="rare-"]::after {
+  content: ''; position: absolute; inset: -40%; z-index: -1; pointer-events: none;
+  background: linear-gradient(115deg, transparent 40%, color-mix(in srgb, var(--rare) 55%, white 20%) 50%, transparent 60%);
+  opacity: 0.35; transform: translateX(-60%); animation: rare-sweep 5.5s ease-in-out infinite;
+}
+.here-card.rare-exotic::after, #paper-doll .slot.rare-exotic::after { opacity: 0.55; animation-duration: 3.8s; }
+.here-card.rare-exotic, #paper-doll .slot.rare-exotic { box-shadow: inset 0 0 10px color-mix(in srgb, var(--rare) 45%, transparent); }
+.here-card[class*="rare-"] .here-name, .here-card[class*="rare-"] .here-label { color: color-mix(in srgb, var(--rare) 70%, white); }
+@keyframes rare-sweep { 0%, 35% { transform: translateX(-60%); } 75%, 100% { transform: translateX(60%); } }
+@media (prefers-reduced-motion: reduce) { .here-card[class*="rare-"]::after, #paper-doll .slot[class*="rare-"]::after { animation: none; opacity: 0.2; } }
+
+/* a container's own panel under the inventory: its load as a bar filling its title (green to red), its contents below */
+.pack-card { flex: 0 0 auto; }
+.pack-head { position: relative; display: flex; align-items: center; gap: 8px; overflow: hidden; padding: 6px 10px; font: 600 12px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; background: var(--panel-2); }
+.pack-head .pack-fill { position: absolute; inset: 0 auto 0 0; z-index: 0; transition: width 0.4s; }
+.pack-head .pack-name, .pack-head .pack-amt { position: relative; z-index: 1; }
+.pack-head .pack-amt { margin-left: auto; font-weight: 500; letter-spacing: 0.02em; text-transform: none; color: #e8e2d6; }
+.pack-body { padding: 6px 8px 8px; max-height: 220px; overflow-y: auto; }
+.pack-empty { font: 12px -apple-system, sans-serif; color: #a59f94; }
+/* side panels fold to their title bar */
+
+#character > .side-card.folded > :not(:first-child) { display: none !important; }
+#character > .side-card.folded { flex: 0 0 auto !important; }
+/* equipped imbued items (the slots): the picture sits inside the rarity's background instead of covering it, and the
+   light passes over the picture too */
+#paper-doll .slot.filled[class*="rare-"] img { width: 76%; height: 76%; border-radius: 4px; position: relative; z-index: 0; box-shadow: 0 0 6px color-mix(in srgb, var(--rare) 60%, transparent); }
+#paper-doll .slot[class*="rare-"]::after { z-index: 1; mix-blend-mode: screen; }
+#paper-doll .slot[class*="rare-"] .slot-more { z-index: 2; }
+
+/* the stats' meters at the bottom of the Character panel, under a small heading of their own (with the scale toggle) */
+#stats-sub { display: flex; align-items: center; justify-content: space-between; margin: 2px 10px 0; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.08); font: 600 11px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #a59f94; }
+#scar-card #stats-body { padding: 4px 10px 8px; }
+/* his name at the top, beside the portrait */
+#scar-body { align-items: start; }
+#scar-body .scar-info { align-self: start; }
+
+/* the room panel two thirds wide, the direction pad (a number keypad's layout) the other third, square */
+#room-row { flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
+#room-row > #room-panel { flex: 2 1 0; min-width: 0; }
+#room-pad { flex: 0.75 1 0; min-width: 0; max-width: 26%; align-self: flex-start; aspect-ratio: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 4px; padding: 8px 10px 8px 4px; box-sizing: border-box; }
+#room-pad .pad-btn { min-width: 0; min-height: 0; padding: 0; font-size: 15px; line-height: 1; opacity: 0.35; }
+#room-pad .pad-btn.lit { opacity: 1; color: #fff; border-color: #c9a227; }
+#room-pad .pad-mid { display: grid; grid-template-rows: 1fr 1fr; gap: 3px; min-height: 0; }
+#room-pad .pad-btn.half { font-size: 10px; }
+/* the room panel never shorter than the direction pad (a quarter of the column wide, square) with room around it */
+#right { container-type: inline-size; }
+#room-pane { min-height: calc(26cqw + 48px); }
+#room-pad { padding-top: 10px; padding-bottom: 10px; }
+
+/* drag and drop between the inventory and a container's panel */
+#character .here-object, #character .here-object.clickable, #paper-doll .slot.clickable { cursor: default; }
+
+#character .here-object.dragging { opacity: 0.4; }
+#character .side-card.drop-ok { outline: 2px dashed #7fb3ff; outline-offset: -2px; background-color: rgba(127,179,255,0.07); }
+
+/* kept items (the game's "keep"): a small gold lock in the corner of the card or slot, beside a container's name */
+.keep-lock { display: inline-flex; color: #e6c35c; filter: drop-shadow(0 0 1px #000) drop-shadow(0 1px 1px rgba(0,0,0,0.8)); pointer-events: none; }
+.keep-lock svg { width: 100%; height: 100%; }
+.here-card > .keep-lock { position: absolute; top: 2px; right: 6px; width: 13px; height: 13px; z-index: 3; }
+#paper-doll .slot > .keep-lock { position: absolute; top: 1px; right: 1px; width: 10px; height: 10px; z-index: 3; }
+.pack-name > .keep-lock { width: 11px; height: 11px; margin-left: 5px; vertical-align: -1px; }
+.inv-menu .inv-menu-sep { height: 1px; margin: 3px 0; background: rgba(255,255,255,0.12); }
+
+/* Stats: a panel of its own (folds like the others), its scale toggle in the title bar */
+#stats-head { display: flex; align-items: center; justify-content: space-between; }
+
+/* the paper doll, right of his portrait: a faint figure, the places on him laid over it (renderSlots) */
+#paper-doll { position: relative; display: grid; grid-template-columns: repeat(3, 34px); grid-auto-rows: 34px; gap: 4px 5px; padding: 4px; border-radius: 8px; align-self: center; }
+#paper-doll .doll-figure { position: absolute; left: 50%; top: 4px; bottom: 4px; transform: translateX(-50%); height: calc(100% - 8px); color: rgba(255,255,255,0.045); pointer-events: none; }
+#paper-doll .slot { position: relative; border-radius: 6px; border: 1px dashed rgba(255,255,255,0.14); background: rgba(0,0,0,0.3); color: rgba(255,255,255,0.14); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+#paper-doll .slot svg { width: 60%; height: 60%; }
+#paper-doll .slot.filled { border: 1px solid rgba(224, 184, 76, 0.6); background: rgba(224, 184, 76, 0.08); color: #e6dcc4; cursor: default; }
+#paper-doll .slot.filled img { width: 100%; height: 100%; object-fit: cover; }
+#paper-doll .slot.both { opacity: 0.55; }
+#paper-doll .slot-letter { font-weight: 600; font-size: 15px; }
+#paper-doll .slot-more { position: absolute; right: 1px; bottom: 0; font-size: 9px; padding: 0 2px; border-radius: 3px; background: rgba(0,0,0,0.75); color: #e6dcc4; }
+#paper-doll .slot > .keep-lock { position: absolute; top: 1px; right: 1px; width: 10px; height: 10px; z-index: 3; }
+#paper-doll .slot.dragging { opacity: 0.4; }
+#paper-doll.drop-ok { outline: 2px dashed #7fb3ff; outline-offset: 0; background: rgba(127,179,255,0.07); }
+#paper-doll .slot.filled[class*="rare-"] { border: 2px solid var(--rare); box-shadow: 0 0 6px var(--rare); }
+
+/* the Character panel: his name as its title; his portrait two thirds of the width, his titles under it; the paper doll the last third */
+#scar-body { grid-template-columns: 2fr 1fr !important; align-items: start !important; gap: 8px 10px; }
+#scar-body .scar-left { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+#scar-body .scar-portrait { width: 100% !important; height: auto !important; aspect-ratio: 1; }
+#scar-body .scar-paint { width: 80% !important; }
+#scar-body .scar-titles { display: flex; flex-direction: column; gap: 2px; }
+#scar-body .scar-title { color: #e6c35c; font: 600 13px -apple-system, sans-serif; letter-spacing: 0.02em; }
+#scar-body .scar-guild { color: #c9c4b8; font: 500 12px -apple-system, sans-serif; letter-spacing: 0.02em; }
+#paper-doll { grid-template-columns: repeat(3, 1fr) !important; grid-auto-rows: auto !important; gap: 4px !important; padding: 0 !important; align-self: start !important; }
+#paper-doll .slot { aspect-ratio: 1; }
+
+/* portrait and doll top and bottom aligned: the doll stretches to the portrait's height, its five rows sharing it */
+#scar-body { grid-template-columns: 5fr 3fr !important; align-items: stretch !important; row-gap: 6px !important; }
+#scar-body .scar-titles { grid-column: 1 / -1; }
+#paper-doll { align-self: stretch !important; grid-template-rows: repeat(7, 1fr); grid-auto-rows: unset !important; }
+#paper-doll .slot { aspect-ratio: auto; min-height: 0; }
+
+/* the item card while it's worked out: its name and a spinner, over a dimmed old card */
+#item-dlg-body, #npc-dlg-body { position: relative; }
+/* loading: the last card's content hidden, and the spinner holding the card at its usual size (not a thin strip) */
+#item-dlg-body.item-busy > :not(.item-loading), #npc-dlg-body.item-busy > :not(.item-loading) { display: none; }
+.item-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 220px; padding: 24px; }
+#item-dlg-body.item-busy > .item-loading, #npc-dlg-body.item-busy > .item-loading { min-height: min(520px, 70vh); min-width: min(760px, 86vw); box-sizing: border-box; }
+.item-spinner { width: 42px; height: 42px; border-radius: 50%; border: 3px solid rgba(224, 184, 76, 0.18); border-top-color: #e0b84c; animation: item-spin 0.8s linear infinite; }
+.item-loading-name { color: #e6dcc4; font-size: 15px; font-weight: 600; text-align: center; }
+@keyframes item-spin { to { transform: rotate(360deg); } }
+
+/* the room as a place to drop things, and loose things in it to pick up */
+#room-panel.drop-ok { outline: 2px dashed rgba(224, 184, 76, 0.7); outline-offset: -4px; border-radius: 8px; }
+#room-here .here-card[draggable="true"] { cursor: default; }
+
+#room-here .here-card.dragging { opacity: 0.4; }
+
+/* an NPC's description in its Codex card: plain text, the card's full width, under the picture and the numbers */
+.npc-desc { white-space: pre-wrap; margin: 10px 0 4px; padding: 0; background: none; color: #d8d2c4; font: 13px/1.5 -apple-system, sans-serif; width: 100%; }
+
+/* the progress bars (experience, quest experience) inside the bottom of Scar's portrait */
+#scar-body .scar-portrait { position: relative; }
+#scar-body .scar-portrait #stats-vitals { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 6px 6px; gap: 3px; background: linear-gradient(to top, rgba(0,0,0,0.7), rgba(0,0,0,0)); pointer-events: auto; }
+#scar-body .scar-portrait #stats-vitals .vital { height: 14px; background: rgba(20, 22, 28, 0.55); }
+#scar-body .scar-portrait #stats-vitals .vital-label { line-height: 14px; }
+
+/* under the doll: estimated hit / pen and armour class */
+#scar-combat { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border-radius: 6px; background: var(--panel-2); font: 12px -apple-system, sans-serif; }
+#scar-combat .sc-head { font: 600 10px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #a59f94; }
+#scar-combat .sc-row { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+#scar-combat .sc-label { flex: 0 0 auto; color: #a59f94; width: 52px; }
+#scar-combat .sc-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
+#scar-combat .sc-val { flex: 0 0 auto; color: #cfc9bd; font-variant-numeric: tabular-nums; }
+#scar-combat .sc-val b { color: #fff; font-weight: 600; }
+#scar-combat .sc-meas { color: #9fd38a; }
+#scar-combat .sc-dim { opacity: 0.55; }
+#scar-combat .sc-ac { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+#scar-combat .sc-loc { display: flex; flex-direction: column; align-items: center; padding: 3px 0; border-radius: 4px; background: rgba(0,0,0,0.25); }
+#scar-combat .sc-loc-name { font-size: 10px; color: #a59f94; }
+#scar-combat .sc-loc-val { font-weight: 600; color: #fff; font-variant-numeric: tabular-nums; }
+#scar-combat .sc-avg { background: rgba(224, 184, 76, 0.12); }
+#scar-combat .sc-avg .sc-loc-val { color: #e6c35c; }
+
+/* the Food panel: its whole title bar is the stuffed bar (as the Inventory's is the load bar) */
+#food-card[hidden] { display: none; }
+#food-card { flex: 0 0 auto; }
+#food-head { position: relative; overflow: hidden; display: flex; align-items: center; padding: 6px 10px; font: 600 12px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; background: var(--panel-2); }
+#food-head > span { position: relative; z-index: 1; text-shadow: 0 1px 2px #000; }
+#food-head #food-bar { position: absolute; inset: 0; margin: 0; padding: 0; min-width: 0; display: flex; letter-spacing: normal; text-transform: none; font-weight: 400; }
+#food-head #food-bar[hidden] { display: none; }
+#food-head #food-bar .vital { height: 100%; width: 100%; flex: 1 1 auto; border-radius: 0; background: transparent; cursor: pointer; }
+#food-head #food-bar .vital-fill { opacity: 1; }
+#food-head #food-bar .vital-label { height: 100%; display: flex; align-items: center; justify-content: flex-end; padding: 0 10px; line-height: normal; font-size: 11px; }
+#food-body { padding: 6px 10px 8px; max-height: 200px; overflow-y: auto; }
+
+/* the bottle on the doll: not as drunk as the level kept */
+.bottle-slot { position: relative; }
+.bottle-slot .bottle-low { position: absolute; top: 2px; left: 3px; font-size: 10px; line-height: 1; color: #f0a830; text-shadow: 0 1px 2px #000; pointer-events: none; }
+.bottle-slot.bottle-under { box-shadow: inset 0 0 0 1px #c98a2b; }
+
+/* the intox VU meter up the left side of the bottle on the doll: segments lit from the bottom, green, amber, red */
+#paper-doll .bottle-slot .vu-meter { position: absolute; right: 3px; top: 3px; bottom: 3px; width: 6px; display: flex; flex-direction: column-reverse; gap: 1px; z-index: 2; pointer-events: none; }
+#paper-doll .bottle-slot .vu-seg { flex: 1 1 0; border-radius: 1px; background: rgba(255,255,255,0.07); }
+#paper-doll .bottle-slot .vu-seg.vu-green.on { background: #4fd16a; box-shadow: 0 0 3px rgba(79,209,106,0.7); }
+#paper-doll .bottle-slot .vu-seg.vu-amber.on { background: #f0b429; box-shadow: 0 0 3px rgba(240,180,41,0.7); }
+#paper-doll .bottle-slot .vu-seg.vu-red.on { background: #ef4b3f; box-shadow: 0 0 3px rgba(239,75,63,0.75); }
+#paper-doll .bottle-slot svg { transform: translateX(-4px) scaleY(1.4); } /* (room for the meter on the right) */
+
+/* the right side's panels: dragged by the title bar to rearrange */
+
+
+#character > .side-card.panel-dragging { opacity: 0.45; }
+#character > .side-card.panel-drop-above { box-shadow: inset 0 3px 0 #7fb3ff; }
+#character > .side-card.panel-drop-below { box-shadow: inset 0 -3px 0 #7fb3ff; }
+
+/* the "!" by Inventory: something left loose */
+#character-head #inv-unsorted { position: relative; z-index: 1; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: -4px; border-radius: 50%; background: #e0a526; color: #1b1b1b; font-weight: 800; letter-spacing: 0; text-shadow: none; cursor: help; }
+#character-head #inv-unsorted[hidden] { display: none; }
+
+/* a worn weapon's pen, a worn armour's AC: what it gives now, in parentheses */
+#scar-combat .sc-worn { color: #f0a830; font-weight: 600; }
+#scar-combat .sc-loc-val .sc-worn { font-size: 0.8em; }
+
+/* the weapon's Hit and Pen: boxes like the AC's, where the numbers were (the row's right end) */
+#scar-combat .sc-row:has(.sc-wbox) { align-items: center; }
+#scar-combat .sc-val.sc-wbox { display: flex; gap: 4px; flex: 0 0 calc((100% - 20px) / 3 + 4px); } /* (two of the AC row's six columns: over Legs and Avg) */
+#scar-combat .sc-wbox .sc-loc { flex: 1 1 0; min-width: 0; }
+#scar-combat .sc-loc-sub { font-size: 9px; line-height: 1.1; }
+
+/* the panel column: every panel as tall as what's in it, from the top down; an empty panel fills what's left under the
+   last one, if anything is; crowded, the open panels that hold things give way (each scrolling inside) */
+#character > #scar-card:not(.folded) { flex: 0 0 auto !important; } /* (hugs what's in it, like every panel) */
+/* (only while its layout is picked: it takes the column's leftover space for a moment, to measure the room it has) */
+#character > #scar-card.scar-measuring:not(.folded) { flex: 1 1 0 !important; min-height: 0; }
+#character > #scar-card.folded { flex: 0 0 auto !important; }
+/* only the panels that hold things grow (Inventory, Food, Herbs, each container); Stats, Quests, Finances keep their size */
+#character > .side-card:is(#inventory-card, #food-card, #herbs-card, .pack-card):not(.folded) { flex: 0 1 auto; } /* (never taller than what's in it; shrinking, and scrolling, only once Character is at its smallest) */
+#character > .side-card:is(#inventory-card, #food-card, #herbs-card, .pack-card):not(.folded) > :not(:first-child) { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
+#character > .side-card:is(#stats-card, #quests-card, #finances-card) { flex: 0 0 auto !important; }
+/* an empty panel under the last one, only while the panels leave part of the column unfilled */
+#character > #side-filler { flex: 1 1 0; min-height: 0; background: var(--panel); border-radius: 6px; }
+#character > #side-filler[hidden] { display: none; }
+
+
+/* panel titles: keys, like the buttons (raised, lit from above, a gloss over any meter in them) */
+#character > .side-card > .fold-head, #character > .side-card > .panel-head, #character-head, #room-head {
+  position: relative; user-select: none; cursor: default;
+  background: var(--key-bg) !important; box-shadow: var(--key-shadow); border-bottom: 1px solid #0c0e12;
+  text-shadow: 0 1px 2px #000;
+}
+#character > .side-card > .fold-head::after, #character > .side-card > .panel-head::after, #character-head::after, #room-head::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0.03) 48%, rgba(0,0,0,0.06) 52%, rgba(0,0,0,0.18) 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -1px 0 rgba(0,0,0,0.35);
+}
+#character > .side-card > .fold-head:hover { background: var(--key-bg-hover) !important; }
+/* a hand only once something is really being dragged (the mouse moved with the button down), never on a press or a hover */
+body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
+
+/* experience progress in the Stats title, quest progress in the Quests title: the whole bar a meter, its word on the right */
+#stats-head, #quests-head { position: relative; overflow: hidden; display: flex; align-items: center; }
+#stats-head > span, #quests-head > span { position: relative; z-index: 1; }
+.head-bar { position: absolute; inset: 0; margin: 0; padding: 0; min-width: 0; display: flex; letter-spacing: normal; text-transform: none; font-weight: 400; }
+.head-bar[hidden] { display: none; }
+.head-bar .vital { height: 100%; width: 100%; flex: 1 1 auto; border-radius: 0; background: transparent; }
+.head-bar .vital-fill { opacity: 1; }
+.head-bar .vital-label { height: 100%; display: flex; align-items: center; justify-content: flex-end; padding: 0 10px; line-height: normal; font-size: 11px; }
+/* the bars' scale toggle: inside the panel, top right, over the stat bars */
+#stats-tools { display: flex; justify-content: flex-end; padding: 6px 8px 0; }
+
+#scar-card { overflow: hidden; }
+
+/* the Character panel: the portrait and his titles on top (the picture giving way first), the doll, the weapon and AC
+   boxes; the doll as big as the panel's width allows, its height set by the layout (--doll-h) */
+#scar-body { display: flex !important; flex-direction: column; align-items: stretch !important; gap: 8px !important; }
+#scar-body > .scar-top { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#scar-body.scar-large > .scar-top .scar-portrait { width: 100% !important; }
+#scar-body.scar-normal > .scar-top { flex-direction: row; align-items: center; gap: 10px; }
+#scar-body.scar-normal > .scar-top .scar-portrait { width: 84px !important; flex: 0 0 auto; }
+#scar-body.scar-compact > .scar-top .scar-portrait { display: none !important; }
+#scar-body.scar-mini > .scar-top { display: none; }
+#scar-body > .scar-top .scar-titles { grid-column: auto; }
+
+#paper-doll { display: block !important; position: relative; flex: 0 0 auto; height: auto; padding: 0 !important; margin: 0; --slot: calc(var(--doll-h, 250px) * 0.145); }
+#paper-doll .doll-stage { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+#paper-doll .doll-body { position: relative; height: var(--doll-h, 250px); aspect-ratio: 0.7; }
+#paper-doll .doll-extras { display: grid; grid-template-columns: repeat(4, var(--slot)); gap: 4px; justify-content: center; } /* (two rows of four) */
+#paper-doll .doll-body .doll-figure { position: absolute !important; inset: 0 !important; left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; transform: none !important; color: rgba(255, 255, 255, 0.09) !important; }
+#paper-doll .slot { width: var(--slot) !important; height: var(--slot) !important; aspect-ratio: auto !important; flex: 0 0 auto; }
+#paper-doll .slot.on-body { position: absolute; transform: translate(-50%, -50%); z-index: 1; }
+#paper-doll .slot.on-body:not(.filled) { background: rgba(10, 12, 16, 0.55); }
+#paper-doll .slot.on-body.filled { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+#paper-doll .slot-letter { font-size: calc(var(--slot) * 0.42); }
+
+/* the Character title bar: his name, then the rest of his who-list title, smaller and in plain case */
+#scar-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+#scar-head .scar-head-name { flex: 0 0 auto; }
+#scar-head .scar-head-rest { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 500; letter-spacing: 0.01em; text-transform: none; color: #cfc9bd; }
+
+/* his portrait as the Character panel's background: the picture fills the panel under its title, darkened toward the
+   bottom so the doll, its slots and his titles read over it; the portrait tile itself is gone then */
+/* (the picture covers the panel's body only, which is as tall as what's in it: it ends a padding below the
+   hit/pen/AC box, the body's last thing, and the panel under that stays plain) */
+#scar-card.scar-has-bg #scar-body {
+  background: linear-gradient(to bottom, rgba(14, 16, 20, 0.35), rgba(14, 16, 20, 0.6) 45%, rgba(14, 16, 20, 0.85)), var(--scar-bg) 85% 15% / cover no-repeat; /* (the face toward the left, beside the doll) */
+  padding-bottom: 12px !important;
+}
+#scar-card.scar-has-bg #scar-body .scar-portrait { display: none !important; }
+#scar-card.scar-has-bg #scar-body .scar-titles { text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+#scar-card.scar-has-bg #scar-combat { background: rgba(14, 16, 20, 0.7); }
+
+/* the health, mana and fatigue meters pressed very slightly into the surface: a soft shade along the inside top
+   edge, a faint catch of light along the bottom lip (an overlay, so it sits over the fill as well as the empty track) */
+.enc-top-bar::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+}
+.enc-top-bar { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06); }
+.enc-top-bar > .enc-word { z-index: 2; } /* (the word over the indent shading) */
+
+/* with his portrait behind it, the doll (and its extra slots under it) stands at the right, so his face shows on the left */
+#scar-card.scar-has-bg #paper-doll .doll-stage { width: fit-content; margin-left: auto; }
+
+/* the repaint-in-gear button: small, top right of the portrait */
+#scar-card.scar-has-bg #scar-body { position: relative; }
+#scar-body .scar-repaint { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 2px 7px; font: 12px -apple-system, sans-serif; color: #f2efe8; background: rgba(10, 12, 16, 0.6); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 5px; cursor: pointer; }
+#scar-body .scar-repaint:hover:not(:disabled) { background: rgba(10, 12, 16, 0.85); border-color: rgba(255, 255, 255, 0.5); }
+#scar-body .scar-repaint:disabled { cursor: default; opacity: 0.8; }
+
+/* a portrait in his gear (head to toe, standing at its left): shown from its left edge, his whole height in view, so the
+   doll on the right covers only the empty background */
+#scar-card.scar-has-bg.scar-bg-full #scar-body {
+  background: linear-gradient(to bottom, rgba(14, 16, 20, 0.2), rgba(14, 16, 20, 0.35) 60%, rgba(14, 16, 20, 0.6)), var(--scar-bg) left center / cover no-repeat;
+}
+
+/* the doll's outline: dark (it was a faint white line, lost over the portrait) */
+#paper-doll .doll-figure g { stroke: rgba(0, 0, 0, 0.6); stroke-width: 1; }
+
+/* the NPC card's likely drops: a histogram, each item's chance a corpse has it */
+.npc-drops { display: grid; grid-template-columns: minmax(0, max-content) minmax(80px, 1fr) auto; gap: 3px 8px; align-items: center; margin: 6px 0 2px; font-size: 12px; }
+.npc-drop { display: contents; }
+.npc-drop-name { color: #d8d2c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.npc-drop-bar { height: 10px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); overflow: hidden; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45); }
+.npc-drop-fill { display: block; height: 100%; background: #e0b84c; border-radius: 3px; }
+.npc-drop-p { color: #a59f94; font-variant-numeric: tabular-nums; text-align: right; min-width: 34px; }
+
+/* the NPC card: its numbers and its ranking right of the picture, across the rest of the width, the tiles sharing it */
+#npc-dlg-body .eq-picture-wrap { width: 100%; }
+#npc-dlg-body .eq-head-right { flex: 1 1 0; min-width: 0; }
+#npc-dlg-body .npc-numbers { width: 100%; max-width: none; align-self: stretch; }
+#npc-dlg-body .npc-numbers .eq-big { flex-wrap: wrap; }
+#npc-dlg-body .npc-numbers .eq-stat { flex: 1 1 0; min-width: 90px; overflow: hidden; display: flex; flex-direction: column; justify-content: center; }
+/* what's in a tile stays in it: a long value (a title, "Great Adventurer") wraps between words and comes down a size */
+#npc-dlg-body .npc-numbers .eq-stat-v { font-size: clamp(14px, 1.6vw, 22px); overflow-wrap: anywhere; hyphens: auto; }
+#npc-dlg-body .npc-numbers .eq-stat-l { overflow-wrap: anywhere; }
+#npc-dlg-body .npc-numbers .eq-stat-l:empty { display: none; }
+#npc-dlg-body .npc-numbers .eq-rank { max-width: none; width: 100%; box-sizing: border-box; }
+#npc-dlg-body .npc-numbers .npc-fit .eq-stat-v { white-space: nowrap; overflow: hidden; overflow-wrap: normal; }

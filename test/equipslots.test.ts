@@ -1,0 +1,42 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { wearEvent, slotsFromText } from '../src/renderer/equipslots';
+
+test('a cloak goes "around your body" (lib/wearable_item.c): the cloak\'s place, not body armour', () => {
+  assert.deepEqual(wearEvent('You wear the black cloak around your body.')?.slots, ['cloak']);
+  // ("over your shoulders" is A_TORSO: the chest and the back; "on your shoulders" the shoulders themselves)
+  assert.deepEqual(wearEvent('You wear the black chainmail over your shoulders.')?.slots, ['chest', 'back']);
+  assert.deepEqual(wearEvent('You wear the fur mantle on your shoulders.')?.slots, ['shoulders']);
+  assert.deepEqual(wearEvent('You wear the crude leather vest on your chest.')?.slots, ['chest']);
+});
+
+test('the qarraba: worn on one shoulder (its own place, not body armour); its qlist table is what it holds; herbs in it never sell', async () => {
+  const { Supplies } = await import('../src/renderer/supplies');
+  assert.deepEqual(wearEvent('You wear the open qarraba on your right shoulder.')?.slots, ['shoulders']);
+  const sp = new Supplies(null);
+  for (const l of ['+---------------------------------------------------------------------------+', '| #### |                         Item Name                         |  Type  |', '+---------------------------------------------------------------------------+',
+    '|    5 | bit of strange moss                                       |  Herb  |', '|   27 | little blue berry                                         |  Herb  |', '+---------------------------------------------------------------------------+']) sp.qlistLine(l);
+  assert.deepEqual(sp.data.containers?.qarraba?.contents, [{ name: 'bit of strange moss', count: 5 }, { name: 'little blue berry', count: 27 }]);
+  assert.ok(!sp.toSell().some(x => /berry|moss/.test(x)));
+});
+
+test('putting something on takes it off the inventory\'s carried list at once; taking it off puts it back', async () => {
+  const { Supplies } = await import('../src/renderer/supplies');
+  const sp = new Supplies({ carried: [{ name: 'stout black haversack', count: 1, category: 'clothes' }], worn: [], wielded: [] });
+  sp.onItemEvent('You wear the stout black haversack on your left shoulder.');
+  assert.ok(sp.data.worn?.includes('stout black haversack'));
+  sp.onItemEvent('You remove the stout black haversack.');
+  assert.ok(!sp.data.worn?.includes('stout black haversack'));
+});
+
+test('every place an item covers, from its own text (lib/wearable_item.c: "is made to be worn …")', () => {
+  assert.deepEqual(slotsFromText('The pair of steel boots is made to be worn on the legs, on the right foot and on the left foot.'), ['legs', 'feet']);
+  assert.deepEqual(slotsFromText('The cracked iron chainmail is made to be worn on the chest, on the right arm, on the left arm and on the back.'), ['chest', 'arms', 'back']);
+  assert.deepEqual(slotsFromText('The leather glove is made to be worn on the right hand.'), ['hands']);
+  assert.deepEqual(slotsFromText('The leather bracelet is made to be worn on the wrist of choice.'), ['wrists']);
+  assert.deepEqual(slotsFromText('The small leather purse is made to be worn on the hip of choice.'), ['hips']);
+  assert.deepEqual(slotsFromText('The rough metal shield is made to be worn on the arm of choice.'), ['arms']);
+  assert.deepEqual(slotsFromText('The iron ring is made to be worn on the left ring finger and on the right ring finger.'), ['finger']);
+  assert.deepEqual(wearEvent('You wield the falchion in your right hand.')?.slots, ['rhand']);
+  assert.deepEqual(wearEvent('You wield the greatsword in both hands.')?.slots, ['rhand', 'lhand']);
+});

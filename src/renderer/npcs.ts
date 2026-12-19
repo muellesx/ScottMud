@@ -1,0 +1,1013 @@
+// The NPC compendium: every distinct NPC (every opponent) Scar has met, one entry each, kept in
+// npcs.json. The point is to know unique opponents, so the same mob met again, anywhere, is the same
+// entry, even when the game dresses it in randomly generated adjectives ("a jaw-gnashing slovenly male
+// goblin", then "a long-toothed lean male goblin"): those are matched on what the code underneath
+// always writes (the examine text past the first line, minus health, mood, size and gear), plus the
+// kind of creature ("male goblin"). An entry is only made when an examine shows it's an NPC, or Claude
+// records one while describing a room; a sighting of a description already known adds where it was.
+//
+// One examine settles player or NPC (players have things only characters show: see players.ts,
+// examSigns). Anyone seen but never examined is listed as needing attention, in the Players and NPCs
+// windows both.
+//
+// Kept for each: its names and the descriptions it has worn, how it looks and what it carries (from
+// examining it), where it's been seen (a mob seen in several rooms roams), what it has said or answered
+// (from Claude's write-ups), fights with it and how they went, and notes. How dangerous it is to Scar
+// comes later.
+
+import { descKey, examSigns, LIKELY_AT, possessionsIn, playerLike, stripPosture } from './players';
+import type { LootDrop } from './loot';
+
+import { compareRatio } from './mechanics';
+import { LADDERS } from './stats';
+export interface NpcLook { at: string; roomId?: string; text: string; possessions: string[] }
+export interface NpcPlace { roomId: string; first: string; last: string }
+export interface NpcFight { at: string; roomId?: string; outcome: 'started' | 'won' | 'lost' | 'fled' | 'it fled'; text?: string; /** how long it took to kill (ms with Scar's focus on it) */ ms?: number }
+export interface NpcNote { at: string; text: string; by: 'claude' | 'player' | 'auto'; roomId?: string; source?: string }
+/** "compare stats with <it>": what Scar made of it, and how good his appraise enemy skill was then. */
+export interface NpcAppraisal { at: string; roomId?: string; text: string; skill: string; rev: number; /** Scar's growth in each stat then (steps counted), to allow for his growth since */ steps?: Record<string, number> }
+
+/** The six stats, as the game's compare lines word them ("stronger", "more agile"…), and Char.Status keys. */
+export const STAT_KEYS = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'discipline'] as const;
+export function statOfLine(l: string): (typeof STAT_KEYS)[number] | null {
+  if (/\b(?:stronger|weaker)\b/i.test(l)) return 'strength';
+  if (/\b(?:agile|coordinated|clumsier|clumsy|nimble|quicker|slower|dexterous)\b/i.test(l)) return 'dexterity';
+  if (/\b(?:healthier|tougher|sturdier|frailer|sicklier)\b/i.test(l)) return 'constitution';
+  if (/\b(?:smarter|dumber|more intelligent|less intelligent|stupider)\b/i.test(l)) return 'intelligence';
+  if (/\b(?:wiser|more foolish|less wise)\b/i.test(l)) return 'wisdom';
+  if (/\b(?:braver|more cowardly|less brave|more fearful|bolder)\b/i.test(l)) return 'discipline';
+  return null;
+}
+
+export interface Npc {
+  id: string;
+  /** Its proper name, when it has one ("Thror", "Londhir"). */
+  name?: string;
+  /** How it introduced itself: "Karkadelt the Enchanter, Master of the Arcane, myth, male half-elf". */
+  title?: string;
+  /** What it was examined as, when it has no short description of its own ("bartender"). */
+  called?: string;
+  /** What kind of thing it is, from its description's last words: "male goblin", "badger". */
+  kind: string;
+  /** Short descriptions it has been seen as (random adjectives differ: the same NPC all the same). */
+  descs: string[];
+  /** The part of its examine text that doesn't change: what identifies it. */
+  body: string;
+  /** The map zones it's been met in. */
+  zones?: string[];
+  looks: NpcLook[];
+  places: NpcPlace[];
+  /** What it has said, or what asking it got (Claude's write-ups of it). */
+  talk: NpcNote[];
+  fights: NpcFight[];
+  notes: NpcNote[];
+  appraisals?: NpcAppraisal[];
+  /** What its corpses gave: how many were looted, how often each item dropped, and the latest corpses item by item (with their coins). */
+  loot?: { corpses: number; valueCc: number; items: Record<string, number>; drops?: { items: string[]; coinsCc: number; at: string }[] };
+  firstSeen: string;
+  lastSeen: string;
+  /** What it sells, as its examine says ("He sells fishing rods and bait…"). */
+  sells?: string[];
+  /** The words the game took for it in a command ("kobold", "stunted kobold"), and ones it didn't. */
+  words?: string[];
+  notWords?: string[];
+  /** Asked help, quest and task and said nothing at all to any of them: it doesn't talk (a creature, a mob). */
+  mute?: boolean;
+  /** Gave a real answer when asked something (not silence): it talks. */
+  answered?: boolean;
+  /** It attacked Scar unprompted ("The orc attacks you!"). */
+  aggressive?: boolean;
+  /** A player's own creature (a minion, pet, familiar, mount): "He is Yanvar's Minion, Moly the Skinwalker." Never a foe. */
+  owner?: string;
+  /** The template it's made from (many guards, one kind of guard): its id in the templates. */
+  template?: string;
+  /** Other examine texts of the same kind: a generated mob whose code picks its description at random from a few
+   *  (the West Emnet orcs: "A most evil creature. He is big and strong…" or "A big and strong orc.", either on the
+   *  same "grumpy male orc"). */
+  variants?: string[];
+}
+
+/** A description the game makes up for a mob: one or two random adjectives, a gender, its race ("grumpy male orc",
+ *  "jaw-gnashing slovenly male goblin"). The same words turn up on unrelated mobs in other domains. */
+export const GENERATED = /^(?:[a-z'-]+ ){1,2}(?:male|female) [a-z-]+$/;
+const nounOf = (d: string) => d.split(' ').pop() ?? '';
+
+/**
+ * A template: many NPCs made from the same code, each dressed in random adjectives and features ("a calm limping
+ * male dwarf", "a mean short-legged male dwarf"…), sharing the rest of their examine ("He is a typical specimen of
+ * male sybarite dwarves…", "He appears to be a guard, charged with holding this fort."). One name for them all
+ * ("Fort Sybarus Dwarf Guard"), one picture.
+ */
+export interface NpcTemplate {
+  id: string;
+  /** What its examines share (the lines left once the individual ones are taken out), and gender. */
+  key: string;
+  name: string;
+  /** Named by the player (never renamed by ScottMud or /maintain). */
+  named?: boolean;
+  kind: string;
+  gender?: 'male' | 'female';
+  role?: string;
+  place?: string;
+  /** The shared lines, for its picture. */
+  lines: string[];
+  firstSeen: string;
+}
+
+export interface NpcData {
+  version: 1; npcs: Npc[]; next: number;
+  /** Scar's appraise enemy skill: its level, and a count that goes up with every lesson (older appraisals are then due again). */
+  appraise?: { level: string; rev: number };
+  templates?: Record<string, NpcTemplate>;
+  nextTemplate?: number;
+  /** Scar's stats: the game's word for each now (GMCP Char.Status), and how many times each has gone up since counting began. */
+  scar?: { words: Record<string, string>; steps: Record<string, number> };
+  /** Corpses looted since the last bank deposit (the deposit says what they were worth together). */
+  lootBatch?: LootDrop[];
+  /** NPCs that introduced themselves before Scar examined them: their names, waiting for the examine. */
+  pendingIntros?: { desc: string; name: string; title: string; roomId?: string; at: string }[];
+  /** Claude's write-ups of NPCs not examined yet: they join the entry once one is examined. */
+  pendingFindings?: { item: string; description: string; roomId?: string; at: string }[];
+}
+
+const now = () => new Date().toISOString();
+/** Words that don't single anyone out: race, gender, size. */
+const GENERIC = /^(?:male|female|human|elf|elves|dwarf|hobbit|gnome|goblin|orc|kender|halfling|half-elf|half-orc|man|woman|men|women|person|people|old|young|tall|short|small|large|big)s?$/;
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9' -]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** A line of an examine reply that changes from one meeting to the next, or from one copy of a mob to another: health, looks, size, mood, what it's doing, its gear. */
+const VARIES = /^(?:He|She|It|They) (?:seems? to be\b|looks? (?:\w+|like (?:the image of )?[\w ]+)\.?$|(?:is|are) [\w ,]+ for an? [\w-]+\.?$|(?:is|are) (?:wielding|wearing|holding|carrying)\b|(?:is|are) \w+ing\b|(?:is|are) in (?:perfect|good|fine|bad|poor) (?:health|shape)\b)/;
+
+/** Living things' examine replies say how they are ("seems to be feeling very well") and how big for their race; things don't. */
+const LIVING = /^(?:He|She|It|They) seems? to be feeling\b|^(?:He|She|It|They) (?:is|are) [\w ,]+ for an? [\w-]+\.?$/m;
+
+/** "He is short and fat for a goblin." -> "goblin" */
+const raceIn = (reply: string) => /^(?:He|She|It|They) (?:is|are) [\w ,]+ for an? ([\w-]+)\.?$/m.exec(reply)?.[1].toLowerCase();
+const genderIn = (reply: string) => { const f = reply.trim().split(/\s/)[0]; return f === 'He' ? 'male' : f === 'She' ? 'female' : undefined; };
+
+/** Words of a short description that say what it is: its last word, with "male"/"female" before it. */
+export function kindOf(desc: string): string {
+  const w = descKey(desc).split(' ');
+  const last = w[w.length - 1] ?? '';
+  const g = w[w.length - 2];
+  return g === 'male' || g === 'female' ? `${g} ${last}` : last;
+}
+
+/**
+ * What can land in the middle of an examine that isn't about the one examined: someone arriving or leaving ("A black
+ * rat arrives from the south."). Taken out before it's filed, or one NPC looks like two. (Its health, "He seems to be
+ * sore.", is its own, but it changes: left out of what identifies it, VARIES.)
+ */
+const AMBIENT = /^(?:An?|The|Two|Three|\w+) [\w' ,-]*?\b(?:arrives?|leaves?|wanders?|walks?|runs?|flees|panics|crawls?|slithers?|flies|swims?|climbs?|sneaks?|departs?|appears?|disappears?|stumbles?|limps?|staggers?)\b(?: (?:in|out|from|to|into|away|off|through|up|down|[a-z]+ward|north|south|east|west|northeast|northwest|southeast|southwest)\b[\w ,'-]*)?[.!]$/i;
+export const withoutAmbient = (text: string) => text.split('\n').filter(l => !AMBIENT.test(l.trim())).join('\n');
+/** How it is at the moment, not what it is: how good it looks ("He looks handsome."), its health ("He seems to be
+ *  feeling very well."), what it's doing ("He is fighting you.", "He is sitting on the bench."). Not kept. (What it
+ *  wields, wears and carries stays: that's its equipment.) */
+const STATE = /^(?:He|She|It|They) (?:seems? to be\b|looks? (?:\w+|like (?:the image of )?[\w ]+)\.?$|(?:is|are) (?!wielding|wearing|holding|carrying)\w+ing\b|(?:is|are) in (?:perfect|good|fine|bad|poor|a bad) (?:health|shape)\b)/;
+export const withoutState = (text: string) => text.split('\n').filter(l => !STATE.test(l.trim())).join('\n');
+
+/** The identifying part of an examine reply: everything but the first line and what varies. */
+export function bodyOf(reply: string): string {
+  const lines = reply.split('\n').map(l => l.trim()).filter(Boolean);
+  // (the first line is its short description, which varies, unless the description is written out)
+  return norm(lines.slice(examinedDesc(reply) ? 1 : 0).filter(l => !VARIES.test(l)).join(' '));
+}
+
+function similar(a: string, b: string): number {
+  if (!a || !b) return 0;
+  const A = new Set(a.split(' ').filter(w => w.length > 2)), B = new Set(b.split(' ').filter(w => w.length > 2));
+  let inter = 0;
+  for (const w of A) if (B.has(w)) inter++;
+  return inter / Math.max(1, Math.min(A.size, B.size) + Math.abs(A.size - B.size) / 2);
+}
+
+/**
+ * Whose creature it is, when it belongs to a player: "He is Yanvar's Minion, Moly the Skinwalker." / "It is
+ * Volin's faithful companion." The owner, and its own name and title when given.
+ */
+export function ownerIn(text: string): { owner: string; name?: string; title?: string } | null {
+  const m = /^(?:He|She|It|They) (?:is|are) ([A-Z][a-z']+)'s (?:[\w-]+ ){0,2}(?:minion|pet|familiar|companion|steed|mount|servant|summon(?:ed \w+)?|bound \w+|thrall|follower|beast|hound|horse|warhorse|creature)\b(?:,\s*(([A-Z][a-z']+)[^.]*))?\.?$/im.exec(text);
+  return m ? { owner: m[1], name: m[3], title: m[2] } : null;
+}
+
+/** The examine reply's description of who it is: "He is a jaw-gnashing slovenly male goblin." -> that. */
+export function examinedDesc(reply: string): string | null {
+  const first = stripPosture(reply.split('\n').map(l => l.trim()).find(Boolean) ?? ''); // ("…hobbit is sitting on the bench.")
+  // only a short description ("He is a jaw-gnashing slovenly male goblin."), not a written-out first sentence
+  const m = /^(?:He|She|It|They) (?:is|are) (?:an? )([\w' -]+?)(?:, presenting (?:him|her|it)self as:)?\.?$/.exec(first);
+  return m && m[1].split(' ').length <= 6 && !/ for an? /.test(m[1]) ? descKey(m[1]) : null;
+}
+
+/**
+ * What an examine shares with others from the same template: its lines without the ones that differ from one
+ * individual to the next (its short description, eyes, hair, beard, scars, size, looks, health, mood, what it
+ * carries). Empty when nothing's left. Gender kept apart (a male and a female guard are two templates).
+ */
+export function templateLines(text: string): string[] {
+  return text.split('\n').map(l => l.trim()).filter(Boolean).slice(1).filter(l =>
+    !/^(?:He|She|It|They) has\b.*\b(?:eyes|beard|mustache|moustache|hair|scars?|scar|skin|nose|ears?|teeth|tattoos?|freckles|complexion)\b/i.test(l)
+    && !/\binstead of wearing\b/i.test(l)
+    && !/^(?:He|She|It|They) (?:is|are) (?:[\w-]+ )?(?:and [\w-]+ )?(?:tall|short|lean|fat|thin|skinny|plump|stout|lanky|of normal|normal)\b.*\bfor an? \w+\.?$/i.test(l)
+    && !/^(?:He|She|It|They) (?:looks?|seems?|appears? to be feeling|is feeling)\b(?!.*\b(?:guard|soldier|merchant|keeper|smith|priest|sailor|worker|servant)\b)/i.test(l)
+    && !/^(?:He|She|It|They) (?:is|are) (?:wielding|wearing|holding|carrying|currently)\b/i.test(l)
+    && !/^(?:He|She|It|They) (?:is|are) \w+ing\b/i.test(l));
+}
+
+/** What marks out an individual in its examine: its eyes, beard, moustache, hair and scars (null: none said). */
+export function features(text: string): string | null {
+  const f = text.split('\n').map(l => l.trim()).filter(l => /^(?:He|She|It) has\b.*\b(?:eyes|beard|mustache|moustache|hair|scars?)\b/.test(l) || /\binstead of wearing\b.*\bbeard\b/.test(l));
+  return f.length ? f.join(' | ').toLowerCase() : null;
+}
+
+/** An examine of a living thing (not a statue or a sign)? */
+export function looksLiving(reply: string): boolean { return LIVING.test(reply); }
+
+/** An examine reply that shows a player character (one examine is enough to tell). */
+export function showsPlayer(reply: string): boolean { return examSigns(reply).reduce((a, x) => a + x.points, 0) >= LIKELY_AT; }
+
+/** What an NPC sells, in its own examine's words: "He sells fishing rods and bait…", "He also sells nets and gnomish spyglasses…". */
+function noteSells(n: Npc, text: string) {
+  for (const m of text.matchAll(/\b(?:sells?|trades? in|deals? in|offers? for sale)\s+([^.]+?)(?:\s+(?:to|for|at)\s+[^.]*)?\./gi)) {
+    for (const item of m[1].split(/,\s*|\s+and\s+/).map(x => x.trim().replace(/^(?:also|some|a|an|the)\s+/i, '')).filter(x => x && x.length < 40)) {
+      if (!(n.sells ??= []).includes(item)) n.sells.push(item);
+    }
+  }
+}
+
+/** What an NPC does in the world, from words in its examine, its title, what it said or sells. */
+const ROLES: [string, RegExp][] = [
+  ['innkeeper', /\b(?:innkeeper|inn-keeper|bartender|barkeep|barmaid|barman|pubsman|publican|draftsman|tavern ?keeper|serves (?:drinks|ale|food))\b/i],
+  ['merchant', /\b(?:shopkeeper|shop-keeper|storekeeper|merchant|trader|vendor|peddler|pedlar|hawker|sells?|wares|behind the counter|grocer|baker|butcher|jeweller|jeweler)\b/i],
+  ['smith', /\b(?:blacksmith|weaponsmith|armou?rsmith|armou?rer|smith|forge|anvil)\b/i],
+  ['trainer', /\b(?:trainer|instructor|teacher|teaches|guildmaster|guild ?master|master of the guild|tutor|mentor)\b/i],
+  ['healer', /\b(?:priest|priestess|cleric|healer|monk|nun|acolyte|shaman|druid)\b/i],
+  ['scholar', /\b(?:librarian|scholar|sage|scribe|historian|archivist)\b/i],
+  ['official', /\b(?:mayor|clerk|official|banker|harbou?r ?master|chief|lord|lady|king|queen|prince|princess|delegate|councillor|governor|captain|sheriff|shirriff|constable|magistrate)\b/i],
+  ['guard', /\b(?:guard|guardsman|soldier|sentry|sentinel|watchman|warden|knight)\b/i],
+];
+export type NpcClass = { cls: 'mob' | 'npc' | 'unclear'; role?: string; why: string[] };
+
+export class Npcs {
+  data: NpcData;
+  /** Which map a room is on (a sub-map counts as the map it's in): set by the app, so a made-up description is
+   *  only ever matched to the mobs of the area it was met in. */
+  zoneOf?: (roomId: string) => string | undefined;
+  /** What its special moves take off Scar in a fight, learnt from his health readings (set by the app): % of his maximum
+   *  a fight, with its doubt and the uses it rests on. Null: none learnt. */
+  specialToll?: (n: Npc) => { perFight: number; sd: number; uses: number; fights: number } | null;
+  /** Where Scar is now (set by the app): descriptions are looked up there. */
+  hereNow?: () => string | undefined;
+  /** Met in the same area as this room: one of its places is on the same map (or nothing to tell by). */
+  inArea(n: Npc, roomId: string | undefined): boolean {
+    const z = roomId ? this.zoneOf?.(roomId) : undefined;
+    if (!z || !n.places.length) return true;
+    return n.places.some(p => this.zoneOf!(p.roomId) === z);
+  }
+  /** Its examine texts: the usual one and the variants. */
+  private bodies(n: Npc): string[] { return [n.body, ...(n.variants ?? [])].filter(Boolean); }
+  /** How many unexamined entries were dropped on load (to save once). */
+  dropped = 0;
+  constructor(raw: unknown, private notify: () => void = () => {}) {
+    const d = raw as Partial<NpcData> | null;
+    this.data = { version: 1, npcs: Array.isArray(d?.npcs) ? d!.npcs : [], next: Number(d?.next) || 1, appraise: d?.appraise, ...(d?.scar ? { scar: d.scar } : {}), ...(d?.templates ? { templates: d.templates, nextTemplate: d.nextTemplate } : {}), ...(d?.lootBatch ? { lootBatch: d.lootBatch } : {}), ...(d?.pendingIntros ? { pendingIntros: d.pendingIntros } : {}), ...(d?.pendingFindings ? { pendingFindings: d.pendingFindings } : {}) };
+    this.tidy();
+    // only examined NPCs are in the Codex: an entry no examine ever filled (from a write-up or an introduction alone) goes
+    const before = this.data.npcs.length;
+    this.data.npcs = this.data.npcs.filter(n => n.looks.length > 0);
+    for (const n of this.data.npcs) for (const l of n.looks) noteSells(n, l.text); // (what they sell, from examines kept before this was read)
+    if (this.data.npcs.length !== before) this.dropped = before - this.data.npcs.length;
+  }
+
+  /**
+   * Tidy what earlier versions filed: examines of Scar's own things ("exa items") aren't NPCs, and an NPC
+   * Claude wrote up that was also examined in the same room is one entry, not two.
+   */
+  tidy() {
+    const before = this.all.length;
+    this.data.npcs = this.all.filter(n => !/^(?:items?|all|everything|inventory|me|myself)$/i.test(n.called ?? '') && !(n.descs.length === 1 && /^(?:items?|all)$/i.test(n.descs[0])));
+    for (const a of [...this.all]) {
+      if (a.looks.length || !this.all.includes(a)) continue;
+      const words = new Set([...(a.called ? [a.called] : []), ...a.descs, ...a.talk.map(t => norm(t.source ?? ''))].flatMap(x => norm(x).split(' ')).filter(w => w.length > 2).map(w => w.replace(/s$/, '')));
+      const b = this.all.find(x => x !== a && x.looks.length && x.places.some(p => a.places.some(q => q.roomId === p.roomId))
+        && [...(x.called ? [x.called] : []), ...x.descs].flatMap(y => norm(y).split(' ')).some(w => !GENERIC.test(w) && words.has(w.replace(/s$/, ''))));
+      if (b) this.merge(a.id, b.id);
+    }
+    if (this.all.length !== before) this.notify();
+  }
+
+  get all() { return this.data.npcs; }
+  get(id: string) { return this.data.npcs.find(n => n.id === id); }
+
+  /** What to call it: its name, else its usual description. */
+  label(n: Npc): string {
+    if (n.name) return n.name;
+    // a mob the game dresses in random adjectives ("pathetic male kobold", "squallid male kobold"…): its kind, "Kobold"
+    if (n.descs.length && n.descs.every(d => playerLike(d))) { const noun = (n.kind || kindOf(n.descs[0])).split(' ').pop()!; return noun[0].toUpperCase() + noun.slice(1); }
+    if (n.descs[0]) return n.descs[0];
+    // examined by a plain word ("human") with a written-out description: that word and the start of it
+    const gist = n.body.split(' ').slice(0, 6).join(' ');
+    return n.called ? (gist ? `${n.called}: ${gist}…` : n.called) : n.kind;
+  }
+
+  /**
+   * Find by id, name or any description it has worn (or a word of one: "goblin"). A made-up description ("grim
+   * female orc") is only matched in the area it was met in (roomId, else where Scar is): the same random words
+   * belong to other mobs elsewhere, and filing them on those mixed the Sarn Ford orcs with the Emnet's. Met here
+   * under words not seen before, it's the area's own kind of mob with that race.
+   */
+  find(q: string, roomId: string | undefined = this.hereNow?.()): Npc | undefined {
+    const k = descKey(q);
+    // (the room says "serene swarthy male dwarf", the examine "serene swarthy dwarf": the same one, gender aside)
+    const g = (d: string) => d.replace(/\b(?:male|female)\s+/g, '');
+    const byIdOrName = this.get(q) ?? this.all.find(n => n.name?.toLowerCase() === k);
+    if (byIdOrName) return byIdOrName;
+    const local = GENERATED.test(k) && !!roomId && !!this.zoneOf;
+    for (const fits of [(n: Npc) => n.descs.includes(k), (n: Npc) => n.descs.some(d => g(d) === g(k))]) {
+      const c = this.all.filter(fits);
+      if (!c.length) continue;
+      if (!local) return c[0];
+      const here = c.find(n => this.inArea(n, roomId));
+      if (here) return here;
+    }
+    if (local) return this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(k)) && this.inArea(n, roomId));
+    return undefined;
+  }
+  search(q: string): Npc[] {
+    const k = norm(q);
+    if (!k) return [...this.all];
+    return this.all.filter(n => norm([n.name ?? '', n.kind, ...n.descs, n.body, ...n.talk.map(t => t.text), ...n.notes.map(t => t.text)].join(' ')).includes(k));
+  }
+
+  /** The entry an NPC belongs to: the same name, the same description, or the same kind with the same unchanging text. */
+  private match(desc: string | null, body: string, name?: string, room?: string, lastText = ''): Npc | undefined {
+    if (name) { const byName = this.all.find(n => n.name?.toLowerCase() === name.toLowerCase()); if (byName) return byName; }
+    if (desc) { const same = this.all.find(n => n.descs.includes(desc) && (!GENERATED.test(desc) || !room || this.inArea(n, room))); if (same && (!body || !same.body || this.bodies(same).some(b => similar(b, body) >= 0.6))) return same; }
+    // a made-up mob of a kind already met in this area, with the same name or the same gear on: the same code, its
+    // examine one of the few it picks from at random (kept as a variant, so it's known again by either)
+    if (desc && GENERATED.test(desc) && room) {
+      const gear = possessionsIn(lastText);
+      const kin = this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(desc)) && this.inArea(n, room)
+        && (n.descs.includes(desc) || n.looks.some(l => l.possessions.some(p => gear.includes(p)))));
+      if (kin) { if (body && !this.bodies(kin).includes(body)) (kin.variants ??= []).push(body); return kin; }
+    }
+    if (body.split(' ').length >= 6) {
+      const kind = desc ? kindOf(desc) : (() => { const r = raceIn(lastText), g = genderIn(lastText); return r ? (g ? `${g} ${r}` : r) : ''; })();
+      let best: { n: Npc; s: number } | null = null;
+      // (one of many made from the same template, but an individual: its own eyes, beard, hair, scars. Look-alike
+      // text doesn't make it the same one when those differ: the Fort Sybarus guards, each a dwarf of his own)
+      const mine = features(lastText);
+      for (const n of this.all) {
+        if (kind && n.kind && n.kind !== kind) continue;
+        if (mine && n.looks.length && n.looks.every(l => { const f = features(l.text); return f && f !== mine; })) continue;
+        const s = Math.max(0, ...this.bodies(n).map(b => similar(b, body)));
+        if (s >= 0.8 && (!best || s > best.s)) best = { n, s };
+      }
+      if (best) return best.n;
+    }
+    // a generated mob ("<adjective> <adjective> male goblin"), nothing fixed in its examine: the same kind
+    // met again in the same room comes from the same code (anywhere else it may be another NPC
+    // altogether: two ship captains on one quay; Claude or you can merge those by hand)
+    if (desc && playerLike(desc) && body.split(' ').length < 6 && room) {
+      const kind = kindOf(desc);
+      const same = this.all.find(n => n.kind === kind && !n.name && n.body.split(' ').length < 6 && n.places.some(p => p.roomId === room));
+      if (same) return same;
+    }
+    return undefined;
+  }
+
+  private make(kind: string): Npc {
+    const t = now();
+    const n: Npc = { id: `npc${this.data.next++}`, kind, descs: [], body: '', looks: [], places: [], talk: [], fights: [], notes: [], firstSeen: t, lastSeen: t };
+    this.data.npcs.push(n);
+    return n;
+  }
+
+  private place(n: Npc, roomId?: string) {
+    const t = now();
+    n.lastSeen = t;
+    if (!roomId) return;
+    const p = n.places.find(x => x.roomId === roomId);
+    if (p) p.last = t; else { n.places.push({ roomId, first: t, last: t }); if (n.places.length > 60) n.places.shift(); }
+  }
+
+  /** It's been in more than a couple of rooms: a roaming mob (or one of many copies about). */
+  roams(n: Npc): boolean { return n.places.length >= 3; }
+
+  /**
+   * An examine of someone or something living. Not a player (one examine tells): into the compendium,
+   * a new entry only when nothing known matches. Returns the entry, or null (a player, or not living).
+   */
+  examined(target: string, reply: string, roomId?: string, zone?: string): Npc | null {
+    // what came before the prompt is an earlier command's ("Yes, yes.": "kill" on the foe already being fought,
+    // cmd/live/social.c), arriving late: the examine starts after it
+    let lines = reply.split('\n').map(l => l.trimEnd()).filter(l => l.trim());
+    let p = -1; lines.forEach((l, i) => { if (/^>\s/.test(l)) p = i; });
+    if (p >= 0) lines = [lines[p].replace(/^>\s*/, ''), ...lines.slice(p + 1)].filter(l => l.trim());
+    lines = lines.filter(l => l.trim() !== 'Yes, yes.');
+    const text = withoutAmbient(lines.join('\n'));
+    if (!text || !looksLiving(text) || showsPlayer(text)) return null;
+    // (a written-out examine doesn't say its short description: the made-up one it was examined by does, "exa enemy"
+    // being the foe's in full)
+    const desc = examinedDesc(text) ?? (GENERATED.test(descKey(target)) ? descKey(target) : null);
+    const body = bodyOf(text);
+    // a named NPC introduces itself in the examine: "Thror the shopkeeper, male dwarf."
+    const named = /^([A-Z][a-z']+)\b[^\n]*,\s*(?:male|female) [\w-]+\.?$/m.exec(text);
+    let n = this.match(desc, body, named?.[1], roomId, text);
+    if (!n) {
+      if (!desc && body.split(' ').length < 6) return null; // nothing to know it again by
+      const race = raceIn(text), g = genderIn(text);
+      n = this.make(desc ? kindOf(desc) : race ? (g ? `${g} ${race}` : race) : norm(target).split(' ').pop() ?? target);
+      n.body = body;
+      if (!desc) n.called = norm(target);
+    }
+    if (named && !n.name) n.name = named[1];
+    const own = ownerIn(text);
+    if (own) { n.owner = own.owner; if (own.name && !n.name) n.name = own.name; if (own.title && !n.title) n.title = own.title; }
+    noteSells(n, text);
+    if (desc && !n.descs.includes(desc)) { n.descs.push(desc); if (n.descs.length > 20) n.descs.shift(); }
+    // what was waiting for this examine: its introduction, Claude's write-ups of it
+    const entry = n;
+    const intro = this.data.pendingIntros?.find(x => (desc && x.desc === desc) || (entry.name && x.name === entry.name));
+    if (intro) { entry.name ??= intro.name; entry.title ??= intro.title; this.data.pendingIntros = this.data.pendingIntros!.filter(x => x !== intro); }
+    const writeups = (this.data.pendingFindings ?? []).filter(x => { const t = x.item.trim(); const proper = /^([A-Z][a-z']+)(?:,| the\b| \()/.exec(t)?.[1]; return (proper && proper === entry.name) || (desc && descKey(t.replace(/^[A-Z][a-z']+,\s*/, '').replace(/\(.*\)/, '')) === desc); });
+    for (const w of writeups) if (!entry.talk.some(t => t.text === w.description)) entry.talk.push({ at: w.at, text: w.description, by: 'claude', roomId: w.roomId, source: w.item });
+    if (writeups.length) this.data.pendingFindings = this.data.pendingFindings!.filter(x => !writeups.includes(x));
+    if (!n.body && body) n.body = body;
+    const last = n.looks[n.looks.length - 1];
+    if (last && bodyOf(last.text) === body && last.possessions.join() === possessionsIn(text).join()) { last.at = now(); last.roomId = roomId ?? last.roomId; }
+    else { n.looks.push({ at: now(), roomId, text: withoutState(text), possessions: possessionsIn(text) }); if (n.looks.length > 10) n.looks.shift(); }
+    if (zone && !(n.zones ??= []).includes(zone)) n.zones.push(zone);
+    this.place(n, roomId);
+    this.notify();
+    return this.reconcile(n) ?? n;
+  }
+
+  /** Someone in a room's contents: an NPC already known by that description was here. */
+  seen(desc: string, roomId?: string): Npc | undefined {
+    const n = this.find(desc, roomId);
+    if (n) { this.place(n, roomId); this.notify(); }
+    return n;
+  }
+
+  /**
+   * Claude's write-up of an NPC (record_finding kind "npc"): what it said and what asking it got. Joins
+   * the entry it describes when one matches; otherwise starts one from the write-up.
+   */
+  fromFinding(item: string, description: string, roomId?: string, at?: string): Npc | undefined {
+    const title = item.trim();
+    const proper = /^([A-Z][a-z']+)(?:,| the\b| \()/.exec(title)?.[1];
+    const desc = descKey(title.replace(/^[A-Z][a-z']+,\s*/, '').replace(/\(.*\)/, ''));
+    let n = (proper && this.all.find(x => x.name === proper)) || this.find(desc) || this.all.find(x => x.talk.some(t => t.roomId === roomId && norm(t.source ?? '') === norm(title)));
+    // not examined yet: no entry (only examined NPCs are in the Codex); the write-up waits for the examine
+    if (!n) {
+      const p = (this.data.pendingFindings ??= []);
+      if (!p.some(x => x.item === title && x.description === description)) { p.push({ item: title, description, roomId, at: at ?? now() }); if (p.length > 200) p.shift(); }
+      return undefined;
+    }
+    if (proper && !n.name) n.name = proper;
+    if (!n.talk.some(t => t.text === description)) n.talk.push({ at: at ?? now(), text: description, by: 'claude', roomId, source: title });
+    this.place(n, roomId);
+    this.notify();
+    return n;
+  }
+
+  /**
+   * "The tall grey-haired male wizard introduces himself as:" + "Gandor the Wind-caller, male human":
+   * a named NPC. Names its entry (made now if it's plainly no player's description). False when it
+   * isn't a known NPC and could be a player (the Players side decides).
+   */
+  introduced(desc: string, title: string, roomId?: string): boolean {
+    const k = descKey(desc);
+    const name = /^([A-Z][\w']+)/.exec(title)?.[1];
+    if (!name) return false;
+    const n = this.find(k) ?? this.all.find(x => x.name === name && x.places.some(p => p.roomId === roomId));
+    if (!n) {
+      if (playerLike(k)) return false;
+      // not examined yet: no entry; its name waits for the examine
+      const p = (this.data.pendingIntros ??= []);
+      if (!p.some(x => x.desc === k && x.name === name)) { p.push({ desc: k, name, title, roomId, at: now() }); if (p.length > 200) p.shift(); }
+      return true;
+    }
+    n.name = name;
+    n.title = title;
+    if (!n.descs.includes(k) && !/^[A-Z]/.test(desc)) n.descs.push(k);
+    this.place(n, roomId);
+    this.notify();
+    return true;
+  }
+
+  /** The game took (ok) or didn't take a word for it in a command: kept, to name it well later. */
+  learnWords(id: string, phrase: string, ok: boolean) {
+    const n = this.get(id);
+    const p = phrase.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!n || !p || p.split(' ').length > 4 || /^(?:enemy|me|myself|all)$/.test(p)) return;
+    const list = ok ? (n.words ??= []) : (n.notWords ??= []);
+    if (list.includes(p) || (!ok && n.words?.includes(p))) return;
+    if (ok) n.notWords = (n.notWords ?? []).filter(x => x !== p);
+    list.push(p); if (list.length > 20) list.shift();
+    this.notify();
+  }
+  /**
+   * How to name one of this kind in a command, for the description it goes by here: a phrase the game took
+   * for it whose words are all in that description (two words before one: more specific), else null.
+   */
+  wordFor(n: Npc, desc: string): string | null {
+    const have = new Set(desc.toLowerCase().split(/\s+/));
+    const fit = (n.words ?? []).filter(w => w.split(' ').every(x => have.has(x)));
+    return fit.sort((a, b) => b.split(' ').length - a.split(' ').length || a.length - b.length)[0] ?? null;
+  }
+  /** It attacked Scar unprompted. */
+  /** What asking it showed: it answers (talks), or it said nothing to help, quest and task (doesn't). */
+  markTalk(id: string, answers: boolean) {
+    const n = this.get(id);
+    if (!n) return;
+    if (answers) { if (n.answered && !n.mute) return; n.answered = true; n.mute = undefined; }
+    else { if (n.mute || n.answered) return; n.mute = true; }
+    this.notify();
+  }
+  markAggressive(id: string) { const n = this.get(id); if (n && !n.aggressive) { n.aggressive = true; this.notify(); } }
+
+  /**
+   * Mob or NPC, from what's been seen of it. A mob is there to kill or get past: it attacks on sight, gets
+   * fought, drops loot, comes in random-adjective copies, wanders, never talks. An NPC has a part in the world:
+   * it has a name or title, sells things, answers when asked, stays put, has a job in its description.
+   * A guard is an NPC (a role) even when fought. Its role, where one shows.
+   */
+  classify(n: Npc): NpcClass {
+    // (its own description only: never its gear, "a pair of shin guards", or a passing remark)
+    const look = n.looks.map(l => l.text.split('\n').filter(x => !l.possessions.includes(x.trim()) && !/^(?:he|she|it) (?:is )?(?:wielding|wearing|carrying|has)\b/i.test(x.trim())).join('\n')).join('\n');
+    const text = [n.title ?? '', n.name ?? '', n.body ?? '', look].join('\n');
+    const role = ROLES.find(([, re]) => re.test(text))?.[0] ?? (n.sells?.length ? 'merchant' : undefined);
+    const why: string[] = [];
+    let mob = 0, npc = 0;
+    const m = (k: number, w: string) => { mob += k; why.push(w); };
+    const p = (k: number, w: string) => { npc += k; why.push(w); };
+    if (n.owner) return { cls: 'npc', role: `${n.owner}'s creature`, why: [`belongs to ${n.owner}, a player: never a foe`] };
+    if (n.aggressive) m(3, 'attacks on sight');
+    if (n.fights.some(f => f.outcome === 'won' || f.outcome === 'lost' || f.outcome === 'it fled')) m(2, 'fought');
+    if (n.loot?.drops?.length) m(1, 'drops loot');
+    if (n.descs.length >= 3) m(2, 'comes in random-adjective copies');
+    if (n.places.length >= 3) m(1, 'wanders');
+    if (n.name || n.title) p(3, n.title ? `introduced as ${n.title}` : `named ${n.name}`);
+    if (n.sells?.length) p(3, `sells ${n.sells.slice(0, 3).join(', ')}`);
+    // (speech, not Claude's write-up of what it found: a dog written up isn't a dog that talks)
+    // (Claude's write-up counts only when it reports real words, never "it didn't answer": talking to a mob
+    // mustn't make it look like an NPC)
+    const NO_REPLY = /\b(?:no (?:reply|answer|response|reaction)|did(?:n'?t| not) (?:answer|respond|react|reply|say)|silent|silence|ignores?d?|says nothing|said nothing|unresponsive|doesn'?t talk)\b/i;
+    const speech = n.talk.filter(t => t.source === 'overheard' || (/\b(?:says|asks|replies|answers|tells you|whispers|shouts|exclaims|sings)\b/i.test(t.text) && !NO_REPLY.test(t.text)));
+    if (n.mute) m(2, 'says nothing when asked');
+    if (n.answered || speech.some(t => /\?|\bquest|\btask|\bhelp\b|\breward\b/i.test(t.text))) p(2, 'answers when asked');
+    else if (speech.length) p(1, 'talks');
+    if (role && role !== 'guard') p(2, `a ${role} by its description`);
+    if (n.places.length === 1 && n.looks.length >= 2) p(1, 'always in the same place');
+    // an animal or a monster is there to be fought or passed, unless it plainly has a part to play
+    if (/\b(?:dog|hound|wolf|wolves|bear|boar|rat|rats|rodents?|snake|serpent|spider|ant|ants|beetle|bat|bats|bird|crow|raven|hawk|eagle|cat|lion|tiger|deer|stag|elk|horse|pony|cow|bull|pig|goat|sheep|fox|badger|lizard|toad|frog|fish|shark|crab|scorpion|worm|slug|insect|wasp|bee|troll|ogre|kobold|goblin|orc|uruk|runt|gnoll|skeleton|zombie|ghoul|ghost|wraith|undead|demon|dragon|golem|elemental|beast|creature|monster)s?\b/i.test(`${n.kind} ${n.descs.join(' ')}`) && !n.name && !n.sells?.length) m(1, 'a beast or a monster');
+    // a guard has a role, but one that keeps attacking or being fought is there to be fought
+    if (role === 'guard' && mob < 3) return { cls: 'npc', role, why: [...why, 'a guard: a role'] };
+    const cls = npc > mob ? 'npc' : mob > npc ? 'mob' : 'unclear';
+    return { cls, role: cls === 'npc' ? role ?? 'citizen' : undefined, why };
+  }
+
+  get scar() { return this.data.scar ??= { words: {}, steps: {} }; }
+  /**
+   * Scar's stat words from the game (Char.Status): a word that changes is a step in that stat, by how far it moved on
+   * its ladder (stats.ts), up or down: a death takes experience and every stat shrinks with it (std/player/death_sec.c:
+   * each stat's experience scaled by what the death took, then the stats worked out again). Returns the stats that
+   * went up and those that went down. The first word seen for a stat is where counting starts.
+   */
+  scarStatus(status: Record<string, unknown>): { up: string[]; down: string[] } {
+    const s = this.scar, up: string[] = [], down: string[] = [];
+    for (const k of STAT_KEYS) {
+      const w = typeof status[k] === 'string' ? String(status[k]).toLowerCase() : '';
+      if (!w) continue;
+      if (s.words[k] && s.words[k] !== w) {
+        const a = LADDERS[k].indexOf(s.words[k]), b = LADDERS[k].indexOf(w);
+        const d = a >= 0 && b >= 0 ? b - a : 1;
+        s.steps[k] = (s.steps[k] ?? 0) + d;
+        (d < 0 ? down : up).push(k);
+      }
+      s.words[k] = w;
+    }
+    this.notify();
+    return { up, down };
+  }
+  /** How far Scar has grown in each stat since a reading (steps; less than none when a death shrank him), and in all
+   *  of them together. */
+  growthSince(a: NpcAppraisal): { by: Record<string, number>; total: number; fight: number } {
+    const by: Record<string, number> = {};
+    let total = 0, fight = 0;
+    for (const k of STAT_KEYS) {
+      const d = (this.scar.steps[k] ?? 0) - (a.steps?.[k] ?? 0);
+      if (d) { by[k] = d; total += d; if (k === 'strength' || k === 'dexterity' || k === 'constitution') fight += d; }
+    }
+    return { by, total, fight };
+  }
+  /** A reading Scar has outgrown, or shrunk out of (two steps or more either way in the stats that decide a fight): worth comparing again. */
+  outgrown(n: Npc): boolean { const last = n.appraisals?.at(-1); return !!last && Math.abs(this.growthSince(last).fight) >= 2; }
+
+  /** Scar's appraise enemy skill now. */
+  get appraise() { return this.data.appraise ??= { level: 'untrained', rev: 0 }; }
+
+  /** A lesson in appraise enemy went through: every appraisal before it is due again. */
+  appraiseImproved(level?: string) {
+    const a = this.appraise;
+    a.rev++;
+    a.level = level ?? `improved (${a.rev} lesson${a.rev === 1 ? '' : 's'})`;
+    this.notify();
+  }
+
+  /** "compare stats with impressive human": the game's reply, kept with the skill level it was made at. */
+  appraised(id: string, text: string, roomId?: string) {
+    const n = this.get(id);
+    if (!n) return;
+    const a = this.appraise;
+    (n.appraisals ??= []).push({ at: now(), roomId, text: text.trim(), skill: a.level, rev: a.rev, steps: { ...this.scar.steps } });
+    if (n.appraisals.length > 10) n.appraisals.shift();
+    this.notify();
+  }
+
+  /**
+   * How hard a fight it looks, from its latest "compare stats with": each stat line read as Scar ahead or
+   * behind, by how much ("a bit" 1, plain 2, "much" 3), strength, agility and health counting double (they
+   * decide a fight; wits and nerve less). -3 (far weaker than Scar) to +3 (far stronger). Null: never sized up.
+   * Its special moves, once learnt, add what they take off him a fight: a quarter of his health a fight counts as one
+   * step of the wording (a judgment: the stat lines say who wins the blows, this is what's lost to it on top).
+   */
+  difficulty(n: Npc): { score: number; level: 0 | 1 | 2 | 3 | 4; label: string; lines: string[]; rough: boolean; stale: boolean; grown: number; outgrown: boolean } | null {
+    const last = n.appraisals?.at(-1);
+    if (!last) return null;
+    const g = this.growthSince(last);
+    let sum = 0, weight = 0;
+    const lines: string[] = [];
+    for (const raw of last.text.split('\n')) {
+      const l = raw.trim();
+      const stat = statOfLine(l);
+      if (!stat) continue;
+      const w = stat === 'strength' || stat === 'dexterity' || stat === 'constitution' ? 2 : 1;
+      let deg = /\b(?:about (?:as|the same)|equal(?:ly)?|similar)\b/i.test(l) ? 0 : /\b(?:a (?:little )?bit|slightly|a little|somewhat)\b/i.test(l) ? 1 : /\b(?:much|far|a lot|way|considerably|vastly|incredibly)\b/i.test(l) ? 3 : 2;
+      // "You are … than it": Scar ahead; "It is … than you": it is. ("weaker"/"clumsier"/"dumber" turn it round)
+      const youFirst = /^you are\b/i.test(l);
+      const worse = /\b(?:weaker|clumsier|clumsy|slower|frailer|sicklier|dumber|stupider|more foolish|more cowardly|more fearful|less)\b/i.test(l);
+      const itAhead = youFirst ? worse : !worse;
+      if (deg) deg = itAhead ? deg : -deg;
+      // Scar has grown in this stat since: each step of his counts about one step of the game's wording in his favour
+      // (shrunk by a death since: as many steps the other way)
+      deg = Math.max(-3, Math.min(3, deg - (g.by[stat] ?? 0)));
+      sum += deg * w; weight += w;
+      lines.push(l);
+    }
+    if (!weight) return null;
+    const toll = this.specialToll?.(n) ?? null;
+    if (toll && toll.perFight >= 1) lines.push(`Its special moves take about ${Math.round(toll.perFight)}% ±${Math.round(toll.sd)} of Scar's health a fight (${toll.uses} learnt use${toll.uses === 1 ? '' : 's'} over ${toll.fights} fight${toll.fights === 1 ? '' : 's'}), counted on top.`);
+    const score = Math.max(-3, Math.min(3, sum / weight + (toll ? toll.perFight / 25 : 0)));
+    const level = (score <= -2.5 ? 0 : score <= -0.75 ? 1 : score < 0.75 ? 2 : score < 2.5 ? 3 : 4) as 0 | 1 | 2 | 3 | 4;
+    const label = ['trivial', 'easy', 'even match', 'hard', 'deadly'][level];
+    return { score, level, label, lines, rough: /^(?:untrained|novice|beginner|amateur|awkward|poor|apprentice)/i.test(this.appraise.level ?? 'untrained'), stale: last.rev < this.appraise.rev, grown: g.total, outgrown: g.fight >= 2 };
+  }
+
+  /**
+   * Its size: the average of its stats (what a kill's experience goes by), from its latest "compare stats with"
+   * read against Scar's own stats (each line a ratio band: mechanics.ts compareRatio). Null: never sized up, or
+   * Scar's stats aren't known.
+   */
+  /** One of its stats, from its latest "compare stats with" read against Scar's (each line a ratio band). Null when not known. */
+  statOf(n: Npc, stat: (typeof STAT_KEYS)[number], scar: Partial<Record<(typeof STAT_KEYS)[number], { lo: number; hi: number }>>): { lo: number; hi: number } | null {
+    const last = n.appraisals?.at(-1), mine = scar[stat];
+    if (!last || !mine) return null;
+    for (const raw of last.text.split('\n')) {
+      const l = raw.trim();
+      if (statOfLine(l) !== stat) continue;
+      const step = /\b(?:about (?:as|the same)|equal(?:ly)?|similar)\b/i.test(l) ? 0 : /\b(?:a (?:little )?bit|slightly|a little|somewhat)\b/i.test(l) ? 1 : /\b(?:much|far|a lot|way|considerably|vastly|incredibly)\b/i.test(l) ? 3 : 2;
+      const worse = /\b(?:weaker|clumsier|clumsy|slower|frailer|sicklier|dumber|stupider|more foolish|more cowardly|more fearful|less)\b/i.test(l);
+      const [a, b] = compareRatio(step, /^you are\b/i.test(l) ? worse : !worse);
+      return { lo: mine.lo * a, hi: mine.hi * b };
+    }
+    return null;
+  }
+
+  size(n: Npc, scar: Partial<Record<(typeof STAT_KEYS)[number], { lo: number; hi: number }>>): { lo: number; hi: number } | null {
+    const last = n.appraisals?.at(-1);
+    if (!last) return null;
+    let lo = 0, hi = 0, k = 0;
+    for (const raw of last.text.split('\n')) {
+      const l = raw.trim();
+      const stat = statOfLine(l);
+      const mine = stat ? scar[stat] : undefined;
+      if (!stat || !mine) continue;
+      const step = /\b(?:about (?:as|the same)|equal(?:ly)?|similar)\b/i.test(l) ? 0 : /\b(?:a (?:little )?bit|slightly|a little|somewhat)\b/i.test(l) ? 1 : /\b(?:much|far|a lot|way|considerably|vastly|incredibly)\b/i.test(l) ? 3 : 2;
+      const youFirst = /^you are\b/i.test(l);
+      const worse = /\b(?:weaker|clumsier|clumsy|slower|frailer|sicklier|dumber|stupider|more foolish|more cowardly|more fearful|less)\b/i.test(l);
+      const [a, b] = compareRatio(step, youFirst ? worse : !worse);
+      lo += mine.lo * a; hi += mine.hi * b; k++;
+    }
+    return k ? { lo: lo / k, hi: hi / k } : null;
+  }
+
+  /**
+   * Readings filed on the wrong NPC: a "compare stats with" names whom it sized up ("The rumpled cold-eyed male
+   * dwarf is stronger than you"), and that has to be this NPC (its words, gender aside, all in one of its
+   * descriptions). Each one that plainly names another NPC moves there (kept in time order, and that name joins
+   * its descriptions); none is dropped. `apply` false: only says what it would do.
+   */
+  fixMisfiled(apply: boolean): { from: string; to?: string; names: string; at: string }[] {
+    const out: { from: string; to?: string; names: string; at: string }[] = [];
+    const words = (s: string) => s.toLowerCase().split(/\s+/).filter(w => w && w !== 'male' && w !== 'female');
+    const fits = (n: Npc, full: string) => n.descs.some(d => { const dw = d.split(' '); return words(full).every(w => dw.includes(w)); }) || (!!n.name && full.toLowerCase().includes(n.name.toLowerCase()));
+    for (const n of this.all) {
+      for (const a of [...(n.appraisals ?? [])]) {
+        const full = (/^The (.+?) (?:is|are|seems?) .*\bthan you\b/im.exec(a.text) ?? /\bthan the (.+?)\.?$/im.exec(a.text))?.[1]?.toLowerCase();
+        if (!full || fits(n, full)) continue;
+        const to = this.find(full) ?? this.all.find(x => x !== n && fits(x, full));
+        // (only moved to the NPC it plainly names: one known only by a written-out description may well be the one
+        // the reply names, so nothing is ever dropped)
+        if (!to || to === n) continue;
+        out.push({ from: `${n.id} (${this.label(n)})`, to: to ? `${to.id} (${this.label(to)})` : undefined, names: full, at: a.at });
+        if (!apply) continue;
+        n.appraisals = n.appraisals!.filter(x => x !== a);
+        if (to) { (to.appraisals ??= []).push(a); to.appraisals.sort((x, y) => x.at.localeCompare(y.at)); if (to.appraisals.length > 10) to.appraisals.shift(); if (!to.descs.includes(full) && full.split(' ').length >= 2) to.descs.push(full); }
+      }
+    }
+    if (apply && out.length) this.notify();
+    return out;
+  }
+
+  /** A description that isn't this NPC's (a name of another one that stuck to it): taken off. */
+  /**
+   * Take someone filed on this NPC by mistake back off it (a player whose description it had picked up):
+   * the description, and what was filed under it since `since`: its looks, readings, places seen; and the
+   * name and title the introduction gave, when `clearName`.
+   */
+  unfile(id: string, desc: string, since: string, clearName: boolean): { looks: number; appraisals: number; places: number } | null {
+    const n = this.get(id); if (!n) return null;
+    const d = desc.toLowerCase();
+    n.descs = n.descs.filter(x => x !== d);
+    const lb = n.looks.length, ab = n.appraisals?.length ?? 0, pb = n.places.length;
+    n.looks = n.looks.filter(l => l.at < since);
+    if (n.appraisals) n.appraisals = n.appraisals.filter(a => a.at < since);
+    n.places = n.places.filter(p => p.first < since);
+    if (clearName) { delete n.name; delete n.title; }
+    const last = [...n.looks.map(l => l.at), ...n.places.map(p => p.last)].sort().at(-1);
+    if (last) n.lastSeen = last;
+    this.notify();
+    return { looks: lb - n.looks.length, appraisals: ab - (n.appraisals?.length ?? 0), places: pb - n.places.length };
+  }
+  /** Forget an NPC filed by mistake (a player after all), and its template if it was the only one of it. */
+  forget(id: string): boolean {
+    const n = this.get(id); if (!n) return false;
+    this.data.npcs = this.data.npcs.filter(x => x !== n);
+    const t = n.template;
+    if (t && !this.data.npcs.some(x => x.template === t) && this.data.templates) delete this.data.templates[t];
+    this.notify();
+    return true;
+  }
+  dropDesc(id: string, desc: string) { const n = this.get(id); if (!n) return; n.descs = n.descs.filter(x => x !== desc); this.notify(); }
+
+  /** Called when one entry is merged into another (what's filed elsewhere under the old one follows it). */
+  onMerged: (fromId: string, intoId: string) => void = () => {};
+  /** Called when looks split off into an entry of their own. */
+  onSplit: (fromId: string, newId: string) => void = () => {};
+
+  /**
+   * New information corrects how NPCs are filed, both ways:
+   *  - two entries that are one NPC (a description they share, the same unchanging text once background lines are
+   *    out, the same individual features): merged, the older keeping the newer;
+   *  - one entry holding looks of two different NPCs (the same description, but unchanging text that doesn't match:
+   *    the same-looking knight on the stairs and at the treasury): the odd looks split off into an entry of their own.
+   * With `only`, just that entry is looked at (after an examine); without, every entry (at load). Returns what `only`
+   * became (merged into another, or itself).
+   */
+  reconcile(only?: Npc): Npc | undefined {
+    const clean = (n: Npc) => { for (const l of n.looks) { const t = withoutState(withoutAmbient(l.text)); if (t !== l.text) { l.text = t; l.possessions = possessionsIn(t); } } if (n.looks.length) n.body = bodyOf(n.looks.at(-1)!.text); };
+    const list = only ? [only] : [...this.all];
+    let result = only;
+    for (const n of list) {
+      if (!this.all.includes(n)) continue;
+      clean(n);
+      // split: looks whose unchanging text is plainly another NPC's
+      if (n.looks.length >= 2 && !n.name) {
+        const ref = bodyOf(n.looks.at(-1)!.text);
+        const known = this.bodies(n);
+        const odd = n.looks.filter(l => { const b = bodyOf(l.text); return b.split(' ').length >= 6 && ref.split(' ').length >= 6 && similar(b, ref) < 0.5 && !known.some(k => similar(b, k) >= 0.9); });
+        if (odd.length && odd.length < n.looks.length) {
+          const m = this.make(n.kind);
+          m.looks = odd;
+          m.body = bodyOf(odd.at(-1)!.text);
+          m.descs = [...new Set(odd.map(l => examinedDesc(l.text)).filter((x): x is string => !!x))];
+          if (!m.descs.length) m.descs = [...n.descs];
+          m.places = n.places.filter(p => odd.some(l => l.roomId === p.roomId)).map(p => ({ ...p }));
+          n.looks = n.looks.filter(l => !odd.includes(l));
+          this.notify();
+          this.onSplit(n.id, m.id);
+        }
+      }
+      // merge: another entry that's the same NPC
+      if (n.name || n.body.split(' ').length < 6) continue;
+      const mine = n.looks.at(-1) ? features(n.looks.at(-1)!.text) : '';
+      const twin = this.all.find(o => o !== n && !o.name && o.kind === n.kind && (o.descs.some(d => n.descs.includes(d)) || similar(o.body, n.body) >= 0.95) && (clean(o), similar(o.body, n.body) >= 0.9)
+        && (!mine || !o.looks.length || o.looks.some(l => { const f = features(l.text); return !f || f === mine; })));
+      if (twin) {
+        const [keep, gone] = twin.firstSeen <= n.firstSeen ? [twin, n] : [n, twin];
+        const r = this.merge(gone.id, keep.id);
+        if (only === gone) result = r;
+      }
+    }
+    return result;
+  }
+
+  /** A description filed on the wrong NPC: it and the looks that go with it become an NPC of their own. */
+  splitOff(id: string, desc: string): Npc | null {
+    const from = this.get(id);
+    const d = descKey(desc);
+    if (!from || !from.descs.includes(d) || from.descs.length < 2) return null;
+    const looks = from.looks.filter(l => examinedDesc(l.text) === d);
+    const n = this.make(from.kind);
+    n.descs = [d];
+    n.looks = looks;
+    n.body = looks.length ? bodyOf(looks.at(-1)!.text) : '';
+    n.places = from.places.filter(p => looks.some(l => l.roomId === p.roomId)).map(p => ({ ...p }));
+    from.descs = from.descs.filter(x => x !== d);
+    from.looks = from.looks.filter(l => !looks.includes(l));
+    this.notify();
+    return n;
+  }
+
+  // ---- templates
+
+  get templates() { return this.data.templates ??= {}; }
+  template(n: Npc | undefined): NpcTemplate | undefined { return n?.template ? this.templates[n.template] : undefined; }
+
+  /**
+   * The template an examine shows (made now if it's the first of its kind), or none: only an NPC whose examine
+   * gives a short description ("He is a calm limping dwarf.") and shares lines worth having with its kind (a role,
+   * "a typical specimen of…"). `place`: where it was met (the area, else the zone), for its name.
+   */
+  templateFor(text: string, place?: string): NpcTemplate | undefined {
+    const desc = examinedDesc(text);
+    if (!desc) return undefined;
+    const lines = templateLines(text);
+    if (!lines.length || lines.join(' ').split(' ').length < 6) return undefined;
+    const g = genderIn(text);
+    const gender = g === 'male' || g === 'female' ? g : undefined;
+    const key = `${gender ?? ''}|${lines.map(l => norm(l)).join('|')}`;
+    const T = this.templates;
+    const have = Object.values(T).find(t => t.key === key);
+    if (have) return have;
+    // its name: where, what kind, what it does ("Fort Sybarus Dwarf Guard"); else what its kind is ("Sybarite Dwarf")
+    const kindWord = (raceIn(text) ?? kindOf(desc).split(' ').pop() ?? 'creature').toLowerCase();
+    const all = lines.join(' ');
+    const role = /\b(?:appears? to be|seems? to be|is|works? as|serves? as) (?:an? |the )?(?:[\w-]+ )?(guard|guardsman|soldier|sentry|sentinel|watchman|warden|gatekeeper|merchant|shopkeeper|trader|vendor|innkeeper|barkeeper|bartender|cook|baker|smith|blacksmith|priest|priestess|monk|healer|clerk|scribe|trainer|instructor|sailor|captain|fisherman|farmer|miner|servant|maid|beggar|citizen|villager|worker|labourer|laborer|apprentice|ranger|officer|sergeant|commander|mercenary|bandit|thug|pirate|thief)\b/i.exec(all)?.[1]?.toLowerCase();
+    const specimen = /\btypical (?:specimen|example|member) of (?:(?:male|female) )?([\w-]+) ([\w-]+)/i.exec(all);
+    const cap = (w: string) => w.split(/([ -])/).map(x => /^[a-z]/.test(x) ? x[0].toUpperCase() + x.slice(1) : x).join('');
+    const kindName = cap(kindWord);
+    let name = role ? `${place ? `${place} ` : ''}${kindName} ${cap(role)}` : specimen ? `${cap(specimen[1])} ${kindName}` : `${place ? `${place} ` : ''}${kindName}`;
+    // (two templates with one name: the other gender says it; else a word of its own, else a number)
+    const taken = (x: string) => Object.values(T).some(t => t.name === x);
+    if (taken(name)) {
+      const other = Object.values(T).find(t => t.name === name);
+      if (other && other.gender !== gender && gender) name = `${name} (${gender})`;
+      if (taken(name)) {
+        const mark = (/\b(off-duty|on duty|veteran|young|old|elite|senior|junior|retired|wounded|drunk|sleeping)\b/i.exec(all)?.[1] ?? '').toLowerCase();
+        if (mark && !taken(`${name} (${mark})`)) name = `${name} (${mark})`;
+        else { let i = 2; while (taken(`${name} ${i}`)) i++; name = `${name} ${i}`; }
+      }
+    }
+    const id = `t${this.data.nextTemplate = (this.data.nextTemplate ?? 0) + 1}`;
+    const t: NpcTemplate = { id, key, name, kind: kindWord, gender, role, place, lines, firstSeen: now() };
+    T[id] = t;
+    return t;
+  }
+
+  /** Put an NPC with its template (from its latest examine). */
+  assignTemplate(n: Npc, place?: string): NpcTemplate | undefined {
+    const look = n.looks.at(-1);
+    if (!look) return undefined;
+    const t = this.templateFor(look.text, place);
+    if (t && n.template !== t.id) { n.template = t.id; this.notify(); }
+    return t;
+  }
+
+  /** The NPCs made from a template. */
+  members(t: NpcTemplate): Npc[] { return this.all.filter(n => n.template === t.id); }
+
+  /** The player names a template (it keeps that name). */
+  renameTemplate(id: string, name: string): NpcTemplate | undefined {
+    const t = this.templates[id];
+    if (!t || !name.trim()) return undefined;
+    t.name = name.trim(); t.named = true;
+    this.notify();
+    return t;
+  }
+
+  /** Sized up before Scar's appraise enemy last improved: worth comparing stats again. */
+  needsReappraisal(n: Npc): boolean { const last = n.appraisals?.at(-1); return !!last && last.rev < this.appraise.rev; }
+
+  /** A corpse looted: kept until the next bank deposit says what the lot was worth. */
+  looted(drop: LootDrop) {
+    (this.data.lootBatch ??= []).push(drop);
+    const n = (drop.npcId ? this.get(drop.npcId) : undefined) ?? this.find(drop.desc);
+    if (n) {
+      const l = (n.loot ??= { corpses: 0, valueCc: 0, items: {} });
+      l.corpses++;
+      for (const i of drop.items) l.items[i] = (l.items[i] ?? 0) + 1;
+      (l.drops ??= []).push({ items: drop.items, coinsCc: drop.coinsCc, at: drop.at });
+      if (l.drops.length > 40) l.drops.shift();
+    }
+    this.notify();
+  }
+
+  /** How long it takes Scar to kill one, on average (ms with his focus on it), over the kills timed; null when none were. */
+  killTime(n: Npc): { ms: number; kills: number } | null {
+    const t = n.fights.filter(f => f.outcome === 'won' && f.ms && f.ms > 0).slice(-30).map(f => f.ms!);
+    return t.length ? { ms: t.reduce((a, b) => a + b, 0) / t.length, kills: t.length } : null;
+  }
+
+  /**
+   * What one of its corpses is worth on average (copper): its coins plus what its items sell for, over
+   * the corpses looted; `unvalued` counts the items no shop has quoted yet (left out of the sum).
+   */
+  lootPerCorpse(n: Npc, sellValue: (item: string) => number | null, estimate?: (item: string) => number | null): { cc: number; corpses: number; unvalued: number; estimated: number } | null {
+    const drops = n.loot?.drops ?? [];
+    if (!drops.length) return null;
+    let sum = 0, unvalued = 0, estimated = 0;
+    for (const d of drops) {
+      sum += d.coinsCc;
+      for (const i of d.items) {
+        const v = sellValue(i);
+        if (v !== null) { sum += v; continue; }
+        // no shop has quoted it: its appraised worth stands in (marked as an estimate)
+        const e = estimate?.(i) ?? null;
+        if (e !== null) { sum += e; estimated++; } else unvalued++;
+      }
+    }
+    return { cc: sum / drops.length, corpses: drops.length, unvalued, estimated };
+  }
+
+  /**
+   * A bank deposit: the check on it all. What the corpses looted since the last deposit should have come
+   * to (their coins and their items' sell values) against what was actually deposited.
+   */
+  deposited(cc: number, sellValue: (item: string) => number | null): { corpses: number; predictedCc: number; unvalued: number } {
+    const batch = this.data.lootBatch ?? [];
+    let predictedCc = 0, unvalued = 0;
+    for (const d of batch) { predictedCc += d.coinsCc; for (const i of d.items) { const v = sellValue(i); if (v === null) unvalued++; else predictedCc += v; } }
+    this.data.lootBatch = [];
+    this.notify();
+    void cc;
+    return { corpses: batch.length, predictedCc, unvalued };
+  }
+
+  /** A fight with it: started, won (it died), lost (Scar died), fled. */
+  fight(id: string, outcome: NpcFight['outcome'], roomId?: string, text?: string, ms?: number) {
+    const n = this.get(id);
+    if (!n) return;
+    const open = [...n.fights].reverse().find(f => f.outcome === 'started' && Date.now() - Date.parse(f.at) < 10 * 60_000);
+    if (open && outcome !== 'started') { open.outcome = outcome; open.text = text ?? open.text; if (ms) open.ms = ms; }
+    else n.fights.push({ at: now(), roomId, outcome, text, ...(ms ? { ms } : {}) });
+    this.notify();
+  }
+
+  note(id: string, text: string, by: NpcNote['by'], roomId?: string): Npc {
+    const n = this.get(id);
+    if (!n) throw new Error(`No NPC "${id}".`);
+    n.notes.push({ at: now(), text: text.trim(), by, roomId });
+    this.notify();
+    return n;
+  }
+
+  /** Two entries that are one NPC after all. */
+  merge(fromId: string, intoId: string): Npc {
+    const a = this.get(fromId), b = this.get(intoId);
+    if (!a || !b || a === b) throw new Error('Two different NPC ids are needed.');
+    b.name ??= a.name;
+    for (const d of a.descs) if (!b.descs.includes(d)) b.descs.push(d);
+    for (const t of this.bodies(a)) if (!this.bodies(b).includes(t)) (b.variants ??= []).push(t);
+    b.looks.push(...a.looks); b.looks.sort((x, y) => x.at.localeCompare(y.at));
+    for (const p of a.places) if (!b.places.some(x => x.roomId === p.roomId)) b.places.push(p);
+    b.talk.push(...a.talk); b.fights.push(...a.fights); b.notes.push(...a.notes);
+    if (a.appraisals?.length) { (b.appraisals ??= []).push(...a.appraisals); b.appraisals.sort((x, y) => x.at.localeCompare(y.at)); }
+    if (a.firstSeen < b.firstSeen) b.firstSeen = a.firstSeen;
+    if (a.lastSeen > b.lastSeen) b.lastSeen = a.lastSeen;
+    this.data.npcs = this.all.filter(n => n !== a);
+    this.notify();
+    this.onMerged(a.id, b.id);
+    return b;
+  }
+
+  remapRoom(fromId: string, toId: string | null) {
+    for (const n of this.all) {
+      for (const p of n.places) if (p.roomId === fromId && toId) p.roomId = toId;
+      if (!toId) n.places = n.places.filter(p => p.roomId !== fromId);
+    }
+  }
+}
+
+/** "You killed the goblin." / "The goblin died." / Scar dying or fleeing: how a fight ended. */
+export const FIGHT_END: [RegExp, NpcFight['outcome']][] = [
+  [/^You (?:killed|have killed|slay|slew) (?:the |an? )?(.+?)\.?$/i, 'won'],
+  [/^(?:The )?([a-z][\w' -]+?) (?:dies|died|is dead|collapses,? dead)\b/i, 'won'],
+  [/^You (?:die|are dead)\b/i, 'lost'],
+  [/^You (?:flee|panic and flee)\b/i, 'fled'],
+];
+
+/** A guild's list of skills to learn: "Appraise enemy   1 c  novice student   superior layman" -> the level a lesson brings. */
+export const APPRAISE_NEXT = /^Appraise enemy\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i;

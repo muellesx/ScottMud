@@ -1,0 +1,983 @@
+{
+  "version": 1,
+  "quests": {
+    "q1": {
+      "id": "q1",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:35:54.352Z",
+      "updated": "2026-12-07T22:35:54.352Z",
+      "number": "1",
+      "name": "Orc Figurine",
+      "listing": "1: Orc Figurine",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q2": {
+      "id": "q2",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:35:55.482Z",
+      "updated": "2026-12-07T22:35:55.482Z",
+      "number": "2",
+      "name": "Duck Sacrifice",
+      "listing": "2: Duck Sacrifice",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q3": {
+      "id": "q3",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:35:56.400Z",
+      "updated": "2026-12-07T22:35:56.400Z",
+      "number": "3",
+      "name": "Dwarfheim King",
+      "listing": "3: Dwarfheim King",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q4": {
+      "id": "q4",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:35:57.392Z",
+      "updated": "2026-12-07T22:35:57.393Z",
+      "number": "4",
+      "name": "Faerie Tour #1",
+      "listing": "4: Faerie Tour #1",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q5": {
+      "id": "q5",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:35:58.393Z",
+      "updated": "2026-12-07T22:35:58.393Z",
+      "number": "5",
+      "name": "Faerie Tour #2",
+      "listing": "5: Faerie Tour #2",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q6": {
+      "id": "q6",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:35:59.393Z",
+      "updated": "2026-12-07T22:35:59.393Z",
+      "number": "6",
+      "name": "Faerie Tour #3",
+      "listing": "6: Faerie Tour #3",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q7": {
+      "id": "q7",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:00.442Z",
+      "updated": "2026-12-07T22:36:00.442Z",
+      "number": "7",
+      "name": "Faerie Tour #4",
+      "listing": "7: Faerie Tour #4",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q8": {
+      "id": "q8",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:01.442Z",
+      "updated": "2026-12-07T22:36:01.442Z",
+      "number": "8",
+      "name": "Faerie Tour #5",
+      "listing": "8: Faerie Tour #5",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q9": {
+      "id": "q9",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:02.451Z",
+      "updated": "2026-12-07T22:36:02.451Z",
+      "number": "9",
+      "name": "Faerie Tour #6",
+      "listing": "9: Faerie Tour #6",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q10": {
+      "id": "q10",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:03.470Z",
+      "updated": "2026-12-07T22:36:03.470Z",
+      "number": "10",
+      "name": "Faerie Tour #7",
+      "listing": "10: Faerie Tour #7",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q11": {
+      "id": "q11",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:04.442Z",
+      "updated": "2026-12-07T22:36:04.442Z",
+      "number": "11",
+      "name": "Goblin Armourer",
+      "listing": "11: Goblin Armourer",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q12": {
+      "id": "q12",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:05.447Z",
+      "updated": "2026-12-07T22:36:05.447Z",
+      "number": "21",
+      "name": "Tutorial Potion",
+      "listing": "21: Tutorial Potion",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q13": {
+      "id": "q13",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:06.492Z",
+      "updated": "2026-12-07T22:36:06.492Z",
+      "number": "22",
+      "name": "Tutorial Carrot",
+      "listing": "22: Tutorial Carrot",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q14": {
+      "id": "q14",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:07.492Z",
+      "updated": "2026-12-07T22:36:07.492Z",
+      "number": "23",
+      "name": "Tutorial Bunny",
+      "listing": "23: Tutorial Bunny",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q15": {
+      "id": "q15",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:08.493Z",
+      "updated": "2026-12-07T22:36:08.493Z",
+      "number": "24",
+      "name": "Tutorial Garlic",
+      "listing": "24: Tutorial Garlic",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q16": {
+      "id": "q16",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:09.493Z",
+      "updated": "2026-12-07T22:36:09.493Z",
+      "number": "25",
+      "name": "Tutorial Rope",
+      "listing": "25: Tutorial Rope",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q17": {
+      "id": "q17",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:10.530Z",
+      "updated": "2026-12-07T22:36:10.530Z",
+      "number": "26",
+      "name": "Tutorial Journal",
+      "listing": "26: Tutorial Journal",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q18": {
+      "id": "q18",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:11.491Z",
+      "updated": "2026-12-07T22:36:11.491Z",
+      "number": "27",
+      "name": "Tutorial Vampire",
+      "listing": "27: Tutorial Vampire",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q19": {
+      "id": "q19",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:12.582Z",
+      "updated": "2026-12-07T22:36:12.582Z",
+      "number": "28",
+      "name": "Enchanter Weapon",
+      "listing": "28: Enchanter Weapon",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q20": {
+      "id": "q20",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:13.544Z",
+      "updated": "2026-12-07T22:36:13.544Z",
+      "number": "29",
+      "name": "Enchanter Journal",
+      "listing": "29: Enchanter Journal",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q21": {
+      "id": "q21",
+      "status": "solved",
+      "hints": [],
+      "leads": [],
+      "created": "2026-12-07T22:36:14.393Z",
+      "updated": "2026-12-07T22:36:14.393Z",
+      "number": "30",
+      "name": "Enchanter Flute",
+      "listing": "30: Enchanter Flute",
+      "area": "Sparkle",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q22": {
+      "id": "q22",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself peering around the inside of what appears to be goblin caves.\nThere are many goblins just waking up from their slumbers and trudging past. An\nadolescent goblin boy sobs sadly as he thinks about his love.",
+          "at": "2026-12-07T22:39:33.992Z",
+          "source": "hint 12"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:39:33.992Z",
+      "updated": "2026-12-07T22:39:33.992Z",
+      "number": "12",
+      "listing": "12: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Goblin caves: help a lovesick adolescent goblin boy. Start by finding him in the goblin caves.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q23": {
+      "id": "q23",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself peering around the inside of what appears to be goblin caves.\nThere are many goblins just waking up from their slumbers and truding past. A\ndrunk goblin balances a dart and throws it towards a dart board, cheering when\nit hits.",
+          "at": "2026-12-07T22:39:36.143Z",
+          "source": "hint 13"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:39:36.143Z",
+      "updated": "2026-12-07T22:39:36.143Z",
+      "number": "13",
+      "listing": "13: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Goblin caves: drunk goblin playing darts (cheers when it hits). Likely a darts game with him; see also #14.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q24": {
+      "id": "q24",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself peering around the inside of what appears to be goblin caves.\nThere are many goblins just waking up from their slumbers and truding past. A\ndrunk goblin balances a dart and throws it towards a dart board, muttering\nabout getting a perfect score.",
+          "at": "2026-12-07T22:39:38.100Z",
+          "source": "hint 14"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:39:38.100Z",
+      "updated": "2026-12-07T22:39:38.100Z",
+      "number": "14",
+      "listing": "14: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Goblin caves: drunk goblin's dart board, get a perfect score. Companion to #13.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q25": {
+      "id": "q25",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "A sign indicates that you are standing along the Southern Trade Road in Faerie. You see a wooden cart stuck in the mud while a pony is struggling to pull the cart free.",
+          "at": "2026-12-07T22:39:40.135Z",
+          "source": "hint 15"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:39:40.135Z",
+      "updated": "2026-12-07T22:39:40.135Z",
+      "number": "15",
+      "listing": "15: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Faerie, Southern Trade Road: free a wooden cart stuck in mud (pony struggling).",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q26": {
+      "id": "q26",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You arrive inside an elven house in Faerie. In the kitchen, a very busy elf is trying to sort out some ingredients.",
+          "at": "2026-12-07T22:39:41.799Z",
+          "source": "hint 16"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:39:41.799Z",
+      "updated": "2026-12-07T22:39:41.799Z",
+      "number": "16",
+      "listing": "16: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Faerie: busy elf in the kitchen of an elven house needs help with ingredients.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q27": {
+      "id": "q27",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You are surrounded by a crowd of people inside a large tent. You catch a glimpse of a very tired looking dwarf before the image fades away.",
+          "at": "2026-12-07T22:39:43.617Z",
+          "source": "hint 17"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "note",
+          "text": "Possible match: the Magic Map of Sparkle marks an \"Auction Tent\" by Market Square, southeast of the Tower of Realms. It may be the \"large tent\" with a crowd. Not confirmed.",
+          "roomId": "g/Ws.A.",
+          "roomName": "in the enchanter's shop",
+          "evidence": "Market Square ... Auction Tent (Magic Map, Sparkle Town Center)",
+          "source": "exa items (Magic Map)",
+          "by": "claude",
+          "id": "q27.1",
+          "at": "2026-12-07T22:40:59.480Z"
+        }
+      ],
+      "created": "2026-12-07T22:39:43.617Z",
+      "updated": "2026-12-07T22:40:59.480Z",
+      "number": "17",
+      "listing": "17: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Large crowded tent with a very tired-looking dwarf. Location unknown.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q28": {
+      "id": "q28",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "A lanky human is poring over some books in what appears to be a large library. At his side are little black books. As the image fades, you catch a glimpse of the names of the denizens of Genesis in one of the books.",
+          "at": "2026-12-07T22:39:45.399Z",
+          "source": "hint 18"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "room",
+          "text": "Genesis Library, the large library in Sparkle, just south of the church. Unexplored. The Head Librarian's office rooms are mapped nearby. A good place to look for the lanky human with the little black books.",
+          "roomId": "gPyujJ.",
+          "roomName": "Genesis Library entrance foyer",
+          "evidence": "...the guardian of knowledge known as the Genesis Library from the outside world. The Genesis Library is one of the prides of Sparkle.",
+          "source": "room description",
+          "by": "claude",
+          "id": "q28.1",
+          "at": "2026-12-07T22:41:01.501Z"
+        }
+      ],
+      "created": "2026-12-07T22:39:45.399Z",
+      "updated": "2026-12-07T22:41:01.501Z",
+      "number": "18",
+      "listing": "18: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Large library with a lanky human and little black books listing names of Genesis denizens.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q29": {
+      "id": "q29",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself within a room with stacks of books. Behind a stack of books sits a gnome who is poring over some ancient documents.",
+          "at": "2026-12-07T22:39:47.100Z",
+          "source": "hint 19"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "room",
+          "text": "Genesis Library in Sparkle is a likely place for a room full of stacks of books with a gnome studying ancient documents. Unexplored. Check the library and the Head Librarian rooms.",
+          "roomId": "gPyujJ.",
+          "roomName": "Genesis Library entrance foyer",
+          "evidence": "The Genesis Library is one of the prides of Sparkle.",
+          "source": "room description",
+          "by": "claude",
+          "id": "q29.1",
+          "at": "2026-12-07T22:41:03.383Z"
+        }
+      ],
+      "created": "2026-12-07T22:39:47.100Z",
+      "updated": "2026-12-07T22:41:03.383Z",
+      "number": "19",
+      "listing": "19: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Room with stacks of books; a gnome studying ancient documents.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q30": {
+      "id": "q30",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself in what appears to be an abandoned campsite. A loud \"hmmph!\" sounds nearby. Turning to see the source of the noise, you see a nervous little male gnome sitting on a stump. Just as he notices you, the vision fades.",
+          "at": "2026-12-07T22:39:49.146Z",
+          "source": "hint 20"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:39:49.146Z",
+      "updated": "2026-12-07T22:39:49.146Z",
+      "number": "20",
+      "listing": "20: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Abandoned campsite; nervous little male gnome on a stump.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q31": {
+      "id": "q31",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself standing before a counter in the Enchanter's Workshop in\nSparkle. Looking up, an ornately dressed enchanter turns to you and begins\nto speak in earnest about what must be done. Just as you begin to\nunderstand his words, the vision fades.",
+          "at": "2026-12-07T22:39:51.301Z",
+          "source": "hint 31"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "npc",
+          "text": "The enchanter (half-elf in ornate magenta robes) is in the Enchanter's Workshop. Ask him about tasks. The spiral staircase down is blocked until you ask him about the stair, which may be the next task.",
+          "roomId": "g/Ws.A.",
+          "roomName": "in the enchanter's shop",
+          "evidence": "You sense that you could <ask> him about tasks he may need help with. / A strange force prevents you from approaching the staircase. You glance up, and notice the enchanter peering at you. Perhaps you could <ask> him about the stair",
+          "source": "exa enchanter; down",
+          "by": "claude",
+          "id": "q31.1",
+          "at": "2026-12-07T22:40:57.342Z"
+        }
+      ],
+      "created": "2026-12-07T22:39:51.300Z",
+      "updated": "2026-12-07T22:40:57.342Z",
+      "number": "31",
+      "listing": "31: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Enchanter's Workshop in Sparkle: the ornately dressed enchanter has another task (follows Enchanter Weapon/Journal/Flute, all solved). Ask him.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q32": {
+      "id": "q32",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "As you stare into the orb, a vision of a great blue-green donut with\nbrown and green smudges appears to you. An abnormally large transport\ngalleon captained by a strong suntanned human is moving swiftly between\nthese smudges. The human seems to be telling some kind of a tale, but\nthe vision disappears abruptly.",
+          "at": "2026-12-07T22:39:53.917Z",
+          "source": "hint 39"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "note",
+          "text": "Old Sparkle Road runs \"from the docks to the east\", so Sparkle harbour is the natural place to look for the large transport galleon and its suntanned captain. The docks are not explored yet.",
+          "evidence": "Old Sparkle Road progresses through the center of the city winding its way around from the docks to the east.",
+          "source": "exa road",
+          "by": "claude",
+          "id": "q32.1",
+          "at": "2026-12-07T22:41:04.849Z"
+        }
+      ],
+      "created": "2026-12-07T22:39:53.917Z",
+      "updated": "2026-12-07T22:41:04.849Z",
+      "number": "39",
+      "listing": "39: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "A large transport galleon captained by a strong suntanned human who tells a tale; ship travels between the continents (the donut world). Find that ship/captain, probably from Sparkle harbour.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q33": {
+      "id": "q33",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself at the bar in the Boar's Head Tavern where a cheerful\nhalfling bartender is pouring some strange bubbling liquid from a jug-like\nthing into a large vat. Noticing you, s/he looks up and walks toward you\nlooking hopeful just as the vision fades.",
+          "at": "2026-12-07T22:39:56.099Z",
+          "source": "hint 47"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:39:56.099Z",
+      "updated": "2026-12-07T22:39:56.099Z",
+      "number": "47",
+      "listing": "47: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "Boar's Head Tavern, Sparkle: the halfling bartender wants help with a strange bubbling brew. Ask the bartender.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q34": {
+      "id": "q34",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself standing before the First Church of Sparkle near to a\ntable where the town crier snores loudly. You notice his dog barking and\neagerly urging you toward a poster that stands beside him. Just as you\nbegin to read the poster, the vision fades.",
+          "at": "2026-12-07T22:40:00.520Z",
+          "source": "hint 32"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "npc",
+          "text": "Town crier Carlsan Fountaine, his dog and poster are here in front of the church. His poster says he offers tasks: start with \"ask carlsan task\". This lead covers #32-38.",
+          "roomId": "gU5vzK.",
+          "roomName": "on Old Sparkle Road in the city of Sparkle. North is a large church. A library is to the south",
+          "evidence": "Carlsan greets newcomers and offers small tasks that familiarise you with the city, give experience and help around town. To begin a tour: ask carlsan task. \"If I appear to be asleep, I am merely resting my eyes.\"",
+          "source": "read poster",
+          "by": "claude",
+          "id": "q34.1",
+          "at": "2026-12-07T22:40:44.344Z"
+        },
+        {
+          "kind": "item",
+          "text": "Survey forms on the crier's table, probably part of one of his tasks.",
+          "roomId": "gU5vzK.",
+          "roomName": "on Old Sparkle Road in the city of Sparkle. North is a large church. A library is to the south",
+          "evidence": "The official-looking forms on it are a survey of some kind, probably part of one of the crier's tasks.",
+          "source": "exa forms",
+          "by": "claude",
+          "id": "q34.2",
+          "at": "2026-12-07T22:40:54.950Z"
+        }
+      ],
+      "created": "2026-12-07T22:40:00.520Z",
+      "updated": "2026-12-07T22:40:54.950Z",
+      "number": "32",
+      "listing": "32: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#32-38) sharing the same hint: read the poster beside the snoring town crier at the table in front of the First Church of Sparkle.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q35": {
+      "id": "q35",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself standing before the First Church of Sparkle near to a\ntable where the town crier snores loudly. You notice his dog barking and\neagerly urging you toward a poster that stands beside him. Just as you\nbegin to read the poster, the vision fades.",
+          "at": "2026-12-07T22:40:02.662Z",
+          "source": "hint 33"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "npc",
+          "text": "Town crier Carlsan Fountaine and his poster are here in front of the church. Ask him for tasks (shared hint for #32-38).",
+          "roomId": "gU5vzK.",
+          "roomName": "on Old Sparkle Road in the city of Sparkle. North is a large church. A library is to the south",
+          "evidence": "To begin a tour: ask carlsan task.",
+          "source": "read poster",
+          "by": "claude",
+          "id": "q35.1",
+          "at": "2026-12-07T22:40:45.946Z"
+        }
+      ],
+      "created": "2026-12-07T22:40:02.662Z",
+      "updated": "2026-12-07T22:40:45.946Z",
+      "number": "33",
+      "listing": "33: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#32-38) sharing the same hint: read the poster beside the snoring town crier at the table in front of the First Church of Sparkle.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q36": {
+      "id": "q36",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself standing before the First Church of Sparkle near to a\ntable where the town crier snores loudly. You notice his dog barking and\neagerly urging you toward a poster that stands beside him. Just as you\nbegin to read the poster, the vision fades.",
+          "at": "2026-12-07T22:40:04.710Z",
+          "source": "hint 34"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "npc",
+          "text": "Town crier Carlsan Fountaine and his poster are here in front of the church. Ask him for tasks (shared hint for #32-38).",
+          "roomId": "gU5vzK.",
+          "roomName": "on Old Sparkle Road in the city of Sparkle. North is a large church. A library is to the south",
+          "evidence": "To begin a tour: ask carlsan task.",
+          "source": "read poster",
+          "by": "claude",
+          "id": "q36.1",
+          "at": "2026-12-07T22:40:47.450Z"
+        }
+      ],
+      "created": "2026-12-07T22:40:04.710Z",
+      "updated": "2026-12-07T22:40:47.450Z",
+      "number": "34",
+      "listing": "34: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#32-38) sharing the same hint: read the poster beside the snoring town crier at the table in front of the First Church of Sparkle.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q37": {
+      "id": "q37",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself standing before the First Church of Sparkle near to a\ntable where the town crier snores loudly. You notice his dog barking and\neagerly urging you toward a poster that stands beside him. Just as you\nbegin to read the poster, the vision fades.",
+          "at": "2026-12-07T22:40:06.759Z",
+          "source": "hint 35"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "npc",
+          "text": "Town crier Carlsan Fountaine and his poster are here in front of the church. Ask him for tasks (shared hint for #32-38).",
+          "roomId": "gU5vzK.",
+          "roomName": "on Old Sparkle Road in the city of Sparkle. North is a large church. A library is to the south",
+          "evidence": "To begin a tour: ask carlsan task.",
+          "source": "read poster",
+          "by": "claude",
+          "id": "q37.1",
+          "at": "2026-12-07T22:40:49.047Z"
+        }
+      ],
+      "created": "2026-12-07T22:40:06.759Z",
+      "updated": "2026-12-07T22:40:49.047Z",
+      "number": "35",
+      "listing": "35: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#32-38) sharing the same hint: read the poster beside the snoring town crier at the table in front of the First Church of Sparkle.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q38": {
+      "id": "q38",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself standing before the First Church of Sparkle near to a\ntable where the town crier snores loudly. You notice his dog barking and\neagerly urging you toward a poster that stands beside him. Just as you\nbegin to read the poster, the vision fades.",
+          "at": "2026-12-07T22:40:08.909Z",
+          "source": "hint 36"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "npc",
+          "text": "Town crier Carlsan Fountaine and his poster are here in front of the church. Ask him for tasks (shared hint for #32-38).",
+          "roomId": "gU5vzK.",
+          "roomName": "on Old Sparkle Road in the city of Sparkle. North is a large church. A library is to the south",
+          "evidence": "To begin a tour: ask carlsan task.",
+          "source": "read poster",
+          "by": "claude",
+          "id": "q38.1",
+          "at": "2026-12-07T22:40:50.459Z"
+        }
+      ],
+      "created": "2026-12-07T22:40:08.909Z",
+      "updated": "2026-12-07T22:40:50.459Z",
+      "number": "36",
+      "listing": "36: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#32-38) sharing the same hint: read the poster beside the snoring town crier at the table in front of the First Church of Sparkle.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q39": {
+      "id": "q39",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself standing before the First Church of Sparkle near to a\ntable where the town crier snores loudly. You notice his dog barking and\neagerly urging you toward a poster that stands beside him. Just as you\nbegin to read the poster, the vision fades.",
+          "at": "2026-12-07T22:40:10.922Z",
+          "source": "hint 37"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "npc",
+          "text": "Town crier Carlsan Fountaine and his poster are here in front of the church. Ask him for tasks (shared hint for #32-38).",
+          "roomId": "gU5vzK.",
+          "roomName": "on Old Sparkle Road in the city of Sparkle. North is a large church. A library is to the south",
+          "evidence": "To begin a tour: ask carlsan task.",
+          "source": "read poster",
+          "by": "claude",
+          "id": "q39.1",
+          "at": "2026-12-07T22:40:52.016Z"
+        }
+      ],
+      "created": "2026-12-07T22:40:10.922Z",
+      "updated": "2026-12-07T22:40:52.016Z",
+      "number": "37",
+      "listing": "37: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#32-38) sharing the same hint: read the poster beside the snoring town crier at the table in front of the First Church of Sparkle.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q40": {
+      "id": "q40",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself standing before the First Church of Sparkle near to a\ntable where the town crier snores loudly. You notice his dog barking and\neagerly urging you toward a poster that stands beside him. Just as you\nbegin to read the poster, the vision fades.",
+          "at": "2026-12-07T22:40:12.973Z",
+          "source": "hint 38"
+        }
+      ],
+      "leads": [
+        {
+          "kind": "npc",
+          "text": "Town crier Carlsan Fountaine and his poster are here in front of the church. Ask him for tasks (shared hint for #32-38).",
+          "roomId": "gU5vzK.",
+          "roomName": "on Old Sparkle Road in the city of Sparkle. North is a large church. A library is to the south",
+          "evidence": "To begin a tour: ask carlsan task.",
+          "source": "read poster",
+          "by": "claude",
+          "id": "q40.1",
+          "at": "2026-12-07T22:40:53.499Z"
+        }
+      ],
+      "created": "2026-12-07T22:40:12.973Z",
+      "updated": "2026-12-07T22:40:53.499Z",
+      "number": "38",
+      "listing": "38: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#32-38) sharing the same hint: read the poster beside the snoring town crier at the table in front of the First Church of Sparkle.",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q41": {
+      "id": "q41",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself in a crowded lounge in the Boar's Head Tavern in Sparkle,\nwhere a strong looking local sits down, raises an arm, and challenges\nthe room to an arm-wrestling battle. Just as the vision begins to fade,\na salty old dwarf looks at you and smiles encouragingly.",
+          "at": "2026-12-07T22:40:15.523Z",
+          "source": "hint 40"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:40:15.523Z",
+      "updated": "2026-12-07T22:40:15.523Z",
+      "number": "40",
+      "listing": "40: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#40-46) sharing the same hint: arm-wrestling challenges in the lounge of the Boar's Head Tavern, Sparkle; a salty old dwarf encourages you (probably tiers of opponents).",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q42": {
+      "id": "q42",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself in a crowded lounge in the Boar's Head Tavern in Sparkle,\nwhere a strong looking local sits down, raises an arm, and challenges\nthe room to an arm-wrestling battle. Just as the vision begins to fade,\na salty old dwarf looks at you and smiles encouragingly.",
+          "at": "2026-12-07T22:40:17.922Z",
+          "source": "hint 41"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:40:17.922Z",
+      "updated": "2026-12-07T22:40:17.922Z",
+      "number": "41",
+      "listing": "41: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#40-46) sharing the same hint: arm-wrestling challenges in the lounge of the Boar's Head Tavern, Sparkle; a salty old dwarf encourages you (probably tiers of opponents).",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q43": {
+      "id": "q43",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself in a crowded lounge in the Boar's Head Tavern in Sparkle,\nwhere a strong looking local sits down, raises an arm, and challenges\nthe room to an arm-wrestling battle. Just as the vision begins to fade,\na salty old dwarf looks at you and smiles encouragingly.",
+          "at": "2026-12-07T22:40:20.368Z",
+          "source": "hint 42"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:40:20.368Z",
+      "updated": "2026-12-07T22:40:20.368Z",
+      "number": "42",
+      "listing": "42: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#40-46) sharing the same hint: arm-wrestling challenges in the lounge of the Boar's Head Tavern, Sparkle; a salty old dwarf encourages you (probably tiers of opponents).",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q44": {
+      "id": "q44",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself in a crowded lounge in the Boar's Head Tavern in Sparkle,\nwhere a strong looking local sits down, raises an arm, and challenges\nthe room to an arm-wrestling battle. Just as the vision begins to fade,\na salty old dwarf looks at you and smiles encouragingly.",
+          "at": "2026-12-07T22:40:22.672Z",
+          "source": "hint 43"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:40:22.672Z",
+      "updated": "2026-12-07T22:40:22.672Z",
+      "number": "43",
+      "listing": "43: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#40-46) sharing the same hint: arm-wrestling challenges in the lounge of the Boar's Head Tavern, Sparkle; a salty old dwarf encourages you (probably tiers of opponents).",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q45": {
+      "id": "q45",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself in a crowded lounge in the Boar's Head Tavern in Sparkle,\nwhere a strong looking local sits down, raises an arm, and challenges\nthe room to an arm-wrestling battle. Just as the vision begins to fade,\na salty old dwarf looks at you and smiles encouragingly.",
+          "at": "2026-12-07T22:40:25.079Z",
+          "source": "hint 44"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:40:25.079Z",
+      "updated": "2026-12-07T22:40:25.079Z",
+      "number": "44",
+      "listing": "44: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#40-46) sharing the same hint: arm-wrestling challenges in the lounge of the Boar's Head Tavern, Sparkle; a salty old dwarf encourages you (probably tiers of opponents).",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q46": {
+      "id": "q46",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself in a crowded lounge in the Boar's Head Tavern in Sparkle,\nwhere a strong looking local sits down, raises an arm, and challenges\nthe room to an arm-wrestling battle. Just as the vision begins to fade,\na salty old dwarf looks at you and smiles encouragingly.",
+          "at": "2026-12-07T22:40:27.422Z",
+          "source": "hint 45"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:40:27.422Z",
+      "updated": "2026-12-07T22:40:27.422Z",
+      "number": "45",
+      "listing": "45: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#40-46) sharing the same hint: arm-wrestling challenges in the lounge of the Boar's Head Tavern, Sparkle; a salty old dwarf encourages you (probably tiers of opponents).",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    },
+    "q47": {
+      "id": "q47",
+      "status": "unsolved",
+      "hints": [
+        {
+          "text": "You find yourself in a crowded lounge in the Boar's Head Tavern in Sparkle,\nwhere a strong looking local sits down, raises an arm, and challenges\nthe room to an arm-wrestling battle. Just as the vision begins to fade,\na salty old dwarf looks at you and smiles encouragingly.",
+          "at": "2026-12-07T22:40:29.672Z",
+          "source": "hint 46"
+        }
+      ],
+      "leads": [],
+      "created": "2026-12-07T22:40:29.672Z",
+      "updated": "2026-12-07T22:40:29.672Z",
+      "number": "46",
+      "listing": "46: ----------------------------------",
+      "area": "Sparkle",
+      "summary": "One of 7 quests (#40-46) sharing the same hint: arm-wrestling challenges in the lounge of the Boar's Head Tavern, Sparkle; a salty old dwarf encourages you (probably tiers of opponents).",
+      "orbRoomId": "gOXK1P1",
+      "orbRoomName": "In the tower of realms"
+    }
+  },
+  "sources": {
+    "gOXK1P1": {
+      "roomId": "gOXK1P1",
+      "roomName": "In the tower of realms",
+      "orb": "dark crystal orb",
+      "usage": "You may type <quests> here to know those tasks which you have mastered within the lands of Sparkle. You can also type <hint quest_number> to discover useful information about each quest.",
+      "notes": "Lobby of the Tower of Realms, Sparkle. Covers quests in the lands of Sparkle.",
+      "listedAt": "2026-12-07T22:35:47.346Z"
+    }
+  },
+  "nextId": 48
+}

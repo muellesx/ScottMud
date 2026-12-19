@@ -1,0 +1,7836 @@
+// Renderer entry: wires the telnet stream to output, triggers, mapper, vitals and UI.
+
+import { withSofterRetry } from './imagesafety';
+import { Finances, coinsShort, worth, worthWords } from './finances';
+import { Character } from './character';
+import { GameVerbs } from './gamecmds';
+import { Stats, STAT_KEYS, STAT_SHORT, BAR_TOP, LEVELS, rangeOf, type StatScale } from './stats';
+import { loginInventory, permanentWhy, questWhy, markQuest, mark as markPermanent, emptyPermanent, seed as seedPermanent, type PermanentData } from './permanent';
+import { SLOT_LABEL, slotsFromText, slotsFromName, type Slot } from './equipslots';
+import type { ClientApi, Settings, TelnetEvent, PromptJob, TranscriptEntry } from '../shared/types';
+import { DEFAULT_SETTINGS, migrateAgent, meantForClaude, isChatPassthrough, isChatPassthroughSoFar, DEFAULT_CHAT_PASSTHROUGH, BUILTIN_PROMPTS, DEFAULT_PICTURES } from '../shared/types';
+import { AnsiParser, stripAnsi } from './ansi';
+import { Output } from './output';
+import { Automation } from './automation';
+import { Mapper, MapData, MoveOutcome, Room, describePath, emptyMap, isStdDir, normalizeDir, exploreStatus, specialExitFor, roomTitle, dirVector, isTimedAction } from './mapper';
+import { chime, askTone, arrivedTone, alarm, celebrate, chaChing } from './sound';
+import { RoomDetails } from './roomdetails';
+import { Links, refKind, refId } from './links';
+import { Correlator, scanAllAsync } from './correlate';
+import { singular, specialPlaces, smithPlaces, lightPlaces, trainingPlaces, gearPlaces, foodPlaces, bankPlaces, drinkPlaces, sellPlaces, Supplies, STOMACH, HUNGRY_AT, eatWord, PACK, HERB_BOX } from './supplies';
+import { ConnectionsView } from './connectionsview';
+import { PAGER_RE, isAttackLine, LOOK_ONLY } from './agent';
+import { travel, VoyageIO } from './voyage';
+import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
+import { Conversations, Lore } from './conversations';
+import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED } from './npcs';
+import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, judgeCompare, counted } from './combat';
+import { EncounterView, healthFill, manaBar, vitalBar } from './encounterview';
+import { LOOTED, DEPOSITED, parseLoot, coinWords } from './loot';
+import { XpMeter } from './xpmeter';
+import { CombatLog, isMissLine, blowShare } from './combatlog';
+import { HealthGauge } from './healthgauge';
+import { describeImbuements } from './imbuements';
+import { armourBreakChance, ARMOUR_DAMAGED, GEAR_BROKE } from './mechanics';
+import { penMod, strFactor, unarmedAttack, attackPen, meanBlow, penLoss, breakChance, weaponWear, armourWear, armourCut, conForHp, capacityKg, encBand, COIN_GRAMS, maxHp, maxMana, hpPerTick, fleeAt, restMinutes, expOnKill, statToExp, DEATH_COST } from './mechanics';
+import { Equipment, skillLevel, ARMOUR_COMPARE, Item, LOOT, notAPickup, COMPARE_REPLY, OFFER, NOT_INTERESTING, coinsToCc } from './equipment';
+import { EquipmentView } from './equipmentview';
+import { NpcsView } from './npcsview';
+import { PlayersView } from './playersview';
+import { MapView, ScarMarker } from './mapview';
+import { Vitals, vitalFill, vitalLadder, INTOX_LADDER } from './vitals';
+import { completionText } from './completion';
+import { SettingsDialog } from './settings';
+import { Agent, AgentState } from './agent';
+import { Transcriber } from './transcript';
+import type { XpGuild } from './xpmeter';
+import { orderWords, learnWords, emptyLearnt, type ItemWordsLearnt } from './itemwords';
+import { MapSearch } from './search';
+import { ClaudePanel } from './claudepanel';
+import { QuestBook, questKnowhow } from './quests';
+import { Library } from './library';
+import { LibraryView } from './libraryview';
+import { RoomPictures, artGroup, facingOf, setStretchGroup } from './pictures';
+import { skillGate, staleWhy } from './staleness';
+import { questItemsIn, nounsIn, wantedThings } from './inquiry';
+import { isDetritus, isCoins } from './detritus';
+import { QuestView } from './questview';
+import type { QuestExtras, Quest } from './quests';
+import { byId, openPop, isOpen, PopName } from './popouts';
+import { ShipWatch } from './ships';
+import { GrowthWatch } from './growth';
+
+declare global { interface Window { mud: ClientApi } }
+/**
+ * Imbued items are never sold: the game's keep protection does it (a shop won't sell what's kept, lib/shop.c). Before
+ * any "sell", whoever sends it, each imbued thing he carries that isn't known to be kept is kept first. Nothing is
+ * stopped: "sell spear" goes through, and the kept one stays.
+ */
+function imbuedSellGuard(cmd: string): boolean {
+  if (!/^\s*sell\s/i.test(cmd) || !equipment || !supplies) return false;
+  // (and the ones last seen in a container: one may have just come out, unseen yet. The game takes commands in order,
+  // so the keep lands before the sale; one still inside just gets "Keep what?": keep reaches only what's in hand)
+  const inside = Object.values(supplies.data.containers ?? {}).flatMap(b => b.contents.map(c => c.name));
+  const done = new Set<string>();
+  for (const n of [...(supplies.data.carried ?? []).map(c => c.name), ...inside]) {
+    const w = itemWord(oneOfItem(n.replace(/\s*\(.*?\)\s*$/, '')));
+    if (isImbued(n) && !supplies.isKept(n) && !done.has(w)) { done.add(w); window.mud.send(`keep ${w}`, false); }
+  }
+  return false;
+}
+/**
+ * Imbued: the game calls every imbued thing unusual, peculiar or exotic (by how rare its imbuement is, imbuements.ts),
+ * so the name alone says so, examined or not; or the Codex has seen its imbuement lines.
+ */
+const IMBUED_WORDS = /\b(?:unusual|peculiar|exotic)\b/i;
+function isImbued(name: string): boolean {
+  const n = oneOfItem(name.replace(/\s*\(.*?\)\s*$/, ''));
+  return IMBUED_WORDS.test(n) || !!equipment?.imbued(n);
+}
+window.setInterval(() => keepImbued(), 30_000); // (what he already carries, too: not only what just arrived)
+/** Each imbued thing he has in hand and isn't kept yet: kept now (the game's keep: no shop takes it), once a minute at most each. */
+const imbuedKeepAsked = new Map<string, number>();
+function keepImbued() {
+  if (!connected || !supplies) return;
+  for (const n of (supplies.data.carried ?? []).map(c => c.name)) {
+    if (!isImbued(n) || supplies.isKept(n) || Date.now() - (imbuedKeepAsked.get(n) ?? 0) < 60_000) continue;
+    imbuedKeepAsked.set(n, Date.now());
+    window.mud.send(`keep ${itemWord(oneOfItem(n.replace(/\s*\(.*?\)\s*$/, '')))}`, false);
+  }
+}
+/**
+ * His pack on the floor (a sale sets it down to empty it; he may have dropped it himself): the room it's in.
+ * While it's there, nobody walks him out of that room: not Claude, not a walk, not upkeep. Only the player,
+ * typing the move again within 15 seconds of being told, leaves it behind on purpose. Cleared when he picks it up.
+ */
+let packOnFloor: { roomId: string; noun: string } | null = (() => { try { return JSON.parse(localStorage.getItem('packOnFloor') ?? 'null'); } catch { return null; } })(); // (kept over a reload)
+const setPackOnFloor = (v: typeof packOnFloor) => { packOnFloor = v; if (v) localStorage.setItem('packOnFloor', JSON.stringify(v)); else localStorage.removeItem('packOnFloor'); };
+let packLeaveWarned: { cmd: string; at: number } | null = null;
+function packLeaveGuard(cmd: string): boolean {
+  const here = mapper?.current;
+  if (!packOnFloor || !here || here.id !== packOnFloor.roomId) return false;
+  const c = cmd.trim().toLowerCase();
+  const d = normalizeDir(c);
+  const move = !!dirVector(d) || c in here.exits || d in here.exits || /^(?:enter|climb|go|leave|out|swim|board|jump|crawl|squeeze|follow)\b/.test(c) || /^\d*[nsewud]{1,2}(?:\s+\d*[nsewud]{1,2})+$/.test(c);
+  if (!move) return false;
+  // the player, typing the same move again straight after being warned: his choice
+  if (packLeaveWarned && packLeaveWarned.cmd === c && Date.now() - packLeaveWarned.at < 15_000 && Date.now() - lastTypedAt < 2000) { packLeaveWarned = null; setPackOnFloor(null); return false; }
+  packLeaveWarned = { cmd: c, at: Date.now() };
+  output.system(`⚠ Scar's ${packOnFloor.noun} is on the floor here: not leaving without it ("${cmd.trim()}" not sent). Pick it up first ("get ${packOnFloor.noun}"). To leave it here on purpose, type "${cmd.trim()}" again.`);
+  claudePanel?.note(`Refused "${cmd.trim()}": Scar's ${packOnFloor.noun} is on the floor here and he doesn't leave without it.`, 'error');
+  return true;
+}
+/** Game lines about the pack: dropped (it's on the floor here) or picked up (it isn't). */
+function packFloorLine(plain: string) {
+  const pk = supplies?.data.pack?.name;
+  if (!pk) return;
+  const l = plain.replace(/^(?:>\s*)+/, '').trim().toLowerCase();
+  const noun = pk.split(' ').pop()!.toLowerCase();
+  if (!l.includes(noun)) return;
+  if (/^you drop\b/.test(l) && mapper.current) setPackOnFloor({ roomId: mapper.current.id, noun });
+  else if (/^you (?:get|take|pick up)\b/.test(l) && !/\bfrom the\b/.test(l)) { setPackOnFloor(null); packLeaveWarned = null; }
+}
+// (every picture asked of Gemini: refused by its safety filter, tried again with the touchy parts of its description taken out)
+const mud: typeof window.mud = { ...window.mud,
+  // every command to the game, whoever sends it (the player, Claude, upkeep): its verb is learnt from the reply (not a hidden one: a password)
+  send: (cmd: string, hidden?: boolean) => { if (!hidden && (imbuedSellGuard(cmd) || packLeaveGuard(cmd))) return; if (!hidden) gameVerbs?.sent(cmd); return window.mud.send(cmd, hidden); },
+  imageGenerate: withSofterRetry((...a) => window.mud.imageGenerate(...a), (_key, level) => output?.system(`Gemini refused that picture; trying again with ${level === 1 ? 'the touchier parts of the description' : 'the written-out description'} left out…`)) };
+// (elements of Quests, Library, Players and Connections may be in their own windows: found there too)
+const $ = <T extends HTMLElement>(id: string) => byId<T>(id);
+
+let settings: Settings;
+let connected = false;
+let serverEchoes = false; // password mode
+const ansi = new AnsiParser();
+const output = new Output($('output'), $('tail'));
+const playerLinker = new PlayerLinker(() => players);
+output.linker = t => playerLinker.find(t);
+output.onPerson = id => { openPop('players', 'players-dlg'); playersView?.reveal(id); };
+// (the encumbrance bar goes with what Scar carries, in the Inventory panel)
+// (the bars not in another panel go under the portrait, two to a row: health | mana, fatigue | panic, intox | food)
+$('stats-vitals').remove(); // (the old place for the progress bars: not used)
+// (the stuffed bar is the Food panel's title bar; experience progress the Stats panel's, quest progress the Quests panel's)
+const vitals = new Vitals($('scar-vitals'), [{ el: $('char-vitals'), keys: new Set(['encumbrance']) }, { el: $('food-bar'), keys: new Set(['food']) }, { el: $('stats-xp-bar'), keys: new Set(['progress']) }, { el: $('quests-xp-bar'), keys: new Set(['progress_quest']) }]);
+/** Scar's health bar, running ahead of the game's word: each blow he takes comes off it (yellow) until the next word confirms it. */
+const scarHealth = new HealthGauge(true); // (his word comes before the blow's line: the game sends it as his hit points drop)
+/** His own "health" (the blows he's taken have crossed into a lower word): the reply confirms his bar. */
+const HEALTH_SELF = /^You are physically (.+?) and mentally (.+?)\.?$/;
+let selfHealthAt = 0;
+let selfHealthT = 0;
+function askScarHealth() {
+  if (!connected) return;
+  // (asked a moment ago: this one goes when it can)
+  const wait = 1500 - (Date.now() - selfHealthAt);
+  if (wait > 0) { window.clearTimeout(selfHealthT); selfHealthT = window.setTimeout(askScarHealth, wait); return; }
+  selfHealthAt = Date.now();
+  mapper.noteCommand('health', true);
+  expectGag(HEALTH_SELF); // (a check: its reply isn't shown)
+  mud.send('health', false);
+}
+vitals.gauge = key => (key === 'health' && scarHealth.word ? scarHealth.bar : null);
+// his health isn't among the bars under his portrait: it's on the map, top left, where an encounter shows it
+vitals.skip.add('health'); vitals.skip.add('mana'); vitals.skip.add('fatigue'); // (mana under it, then fatigue)
+vitals.skip.add('panic'); // (not shown)
+vitals.skip.add('intoxication'); // (a meter up the bottle's side on the doll: bottleCell)
+vitals.onRender = renderMapHealth;
+/** Scar's health bar on the map (as in an encounter): green what's left, yellow what blows have taken since the game's last word. */
+function renderMapHealth() {
+  const box = document.getElementById('map-health');
+  if (!box) return;
+  const word = vitals.words().health;
+  box.hidden = !word;
+  if (!word) return;
+  const g = scarHealth.word ? scarHealth.bar : { shown: vitalFill('health', word) ?? 1, est: vitalFill('health', word) ?? 1 };
+  const name = document.createElement('div'); name.className = 'enc-top-name'; name.textContent = 'Scar';
+  const bar = document.createElement('div'); bar.className = 'enc-top-bar';
+  const w = document.createElement('span'); w.className = 'enc-word'; w.textContent = word;
+  bar.append(...healthFill(g.shown, g.est, 'left', 'enc-top-fill'), w);
+  box.title = `Health: ${word}${g.est < g.shown ? `\nYellow: about ${Math.round((g.shown - g.est) * 100)}% of his hit points taken by blows since, by what they said (a "health" confirms it once that's enough to change the word)` : ''}`;
+  const mw = vitals.words().mana, fw = vitals.words().fatigue;
+  box.replaceChildren(name, bar, ...(mw ? [manaBar(vitalFill('mana', mw) ?? 0.5, mw)] : []), ...(fw ? [fatigueBar(fw)] : []));
+  renderFoodHead();
+}
+/** His fatigue bar, under mana (on the map and in an encounter): full = rested, with what rest would take in its tooltip. */
+function fatigueBar(word: string): HTMLElement {
+  return vitalBar(vitalFill('fatigue', word) ?? 0.5, word, '#e0a526', ['Fatigue: ' + word, vitalTip('fatigue', word)].filter(Boolean).join('\n'));
+}
+vitals.tipFor = (k, w) => vitalTip(k, w);
+let automation: Automation;
+let mapper: Mapper;
+let mapView: MapView;
+let agent: Agent;
+let transcriber: Transcriber;
+let search: MapSearch;
+let claudePanel: ClaudePanel;
+let quests: QuestBook;
+/** Scar growing (stats, training, items…): blocked quests get flagged to be looked at again. */
+let growth: GrowthWatch | undefined;
+let supplies: Supplies | undefined;
+let suppliesSaveTimer: number | undefined;
+let finances: Finances | undefined;
+let financesSaveTimer: number | undefined;
+/** Columns Genesis lays its text out for, and the least width the game output gets for them (see fitColumns). */
+const GAME_COLUMNS = 80;
+/** The page's edges and the two dividers between the columns, in pixels (see #layout, #character, #divider in styles.css). */
+const EDGES = 6 + 6 + 6 + 6;
+let leftMin = 0;
+let fitColumns: () => void = () => {};
+let gameVerbs: GameVerbs | undefined;
+let gameVerbsSaveTimer: number | undefined;
+let character: Character | undefined;
+let characterSaveTimer: number | undefined;
+let stats: Stats | undefined;
+let statsSaveTimer: number | undefined;
+let growthSaveTimer: number | undefined;
+let questView: QuestView;
+let library: Library;
+let links: Links;
+let correlator: Correlator;
+let connView: ConnectionsView | undefined;
+let linksSaveTimer: number | undefined;
+let libraryView: LibraryView | undefined;
+let librarySaveTimer: number | undefined;
+let pictures: RoomPictures | undefined;
+/** Each area's art style guide (written by Claude in /maintain): every room picture in the area is painted to match. */
+interface ArtStyle { guide: string; anchor?: string; at: string }
+let artStyles: { zones: Record<string, ArtStyle> } = { zones: {} };
+const saveArtStyles = () => mud.saveStore('artstyles', artStyles);
+let roomDetails: RoomDetails | undefined;
+let questSaveTimer: number | undefined;
+let players: Players;
+let conversations: Conversations | undefined;
+let lore: Lore | undefined;
+let convSaveTimer: number | undefined;
+let playersView: PlayersView | undefined;
+let npcs: Npcs | undefined;
+let npcsView: NpcsView | undefined;
+let npcsSaveTimer: number | undefined;
+/** The level an appraise enemy lesson would bring, from the last guild skill list seen. */
+let appraiseNext: string | null = null;
+/** The level an appraise object lesson would bring, from the last guild skill list seen. */
+let objectNext: string | null = null;
+/** The level a trading lesson would bring. */
+let tradingNext: string | null = null;
+let playersSaveTimer: number | undefined;
+let playerWatcher: PlayerWatcher | undefined;
+/** The lines after a room's exits line, until the prompt: what (and who) is in the room. */
+let inRoomContents = false;
+const gmcpLatest = new Map<string, unknown>();
+
+// ------------------------------------------------------------------ text pipeline
+let buffer = '';
+let partialTimer: number | undefined;
+
+let lastLine = '';
+
+// ------------------------------------------------------------------ quest completions
+// The last few minutes of play (commands and game lines), so when a quest is solved what led to it
+// and what the game said can be kept with the quest.
+const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = [];
+function notePlay(e: { cmd?: string; line?: string }) {
+  if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
+  if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], scar: scarForFights }); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
+  const cut = Date.now() - 3 * 60_000;
+  while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
+}
+/**
+ * The skills list ("skills"), two to a line: "Appraise object: superior journeyman*  Location sense: novice
+ * amateur" (cmd/live/state.c, ranks from lib/skill_raise.c sk_rank). The skills the Codex's readings depend on
+ * are taken from it: appraise object (weight, volume, comparisons), appraise value (worth), trading (sales).
+ */
+function skillsLine(line: string) {
+  if (!equipment) return;
+  const E = equipment;
+  for (const m of line.matchAll(/([A-Z][a-z]+(?: [a-z]+)*):\s+((?:[a-z]+ )?[a-z]+)\*?(?=\s{2,}|\s*$)/g)) {
+    const [, name, rank] = m;
+    if (skillLevel(rank) === null) continue;
+    const n = name.toLowerCase();
+    E.setSkillRank(n, rank); // (every skill: weapon skills set how sharp a weapon compare is)
+    if (n === 'appraise object' && E.skill !== rank) { E.setSkill(rank); output.system(`Codex: Scar's appraise object is ${rank} (level ${skillLevel(rank)}).`); }
+    else if (n === 'appraise value' && E.data.valueSkill !== rank) { E.setValueSkill(rank); output.system(`Codex: Scar's appraise value is ${rank} (level ${skillLevel(rank)}): what appraisals say things are worth is judged by it.`); }
+    else if (n === 'trading' && E.trading !== rank) { E.setTrading(rank); output.system(`Codex: Scar's trading is ${rank} (level ${skillLevel(rank)}).`); }
+  }
+}
+let lastLoginAt = 0;
+let completionTimer: number | undefined;
+/** A quest was just solved: in a few seconds (for what the game says after), keep the last 90 s or so. */
+function questSolved(amount?: string) {
+  if (completionTimer !== undefined) return; // the line and the experience vital arrive together: one is enough
+  const at = Date.now();
+  completionTimer = window.setTimeout(() => {
+    completionTimer = undefined;
+    const win = recentPlay.filter(e => e.t >= at - 90_000 && e.t <= at + 8_000);
+    const roomId = [...win].reverse().find(e => e.cmd && e.t <= at && e.room)?.room ?? mapper.current?.id;
+    const questId = agent?.questInHand();
+    const c = quests.addCompletion({
+      at: new Date(at).toISOString(), roomId, roomName: roomId ? mapper.data.rooms[roomId]?.name : undefined, amount,
+      text: completionText(win), questId, how: 'live',
+    });
+    const q = c.questId ? quests.get(c.questId) : undefined;
+    output.system(q ? `Quest solved: what the game said is saved with "${quests.label(q)}" (marked solved).` : `Quest solved: what the game said is saved as ${c.id}; Claude (or you) can attach it to its quest.`);
+  }, 8_000);
+}
+const PASSWORD_RE = /pass(?:word|phrase)[^:]*:\s*$/i;
+
+/**
+ * How a game line should look in a busy place: passers-by coming and going, riders, followers and distant
+ * shouts faded ('ambient'); the conversation Scar is in picked out ('talk' for the others, 'talk-self' for
+ * his own). The conversation itself is recorded here too (see conversations.ts).
+ */
+const PASSING = /^(?:An?|The)\s+[\w' -]+? (?:arrives|leaves|has arrived|rides|is riding|flies|follows|leaves following|arrives following|arrives riding|starts leading|stops leading|mounts|dismounts|enters|wanders)\b|^[A-Z][a-z']+ (?:arrives|leaves|rides|mounts|dismounts)\b|^An? (?:male |female )?[\w-]+ voice (?:shouts|yells|cries)\b|\b(?:flies|fly) overhead\b|\bblows in from\b|\bbriefly visible\b/;
+function lineLook(plain: string): string | undefined {
+  const t = plain.replace(/^(?:>\s*)+/, '').trim();
+  if (!t) return undefined;
+  const conv = conversations?.line(t, mapper.current?.id, mapper.current ? roomTitle(mapper.current) : undefined);
+  if (conv) { const c = conversations!.current; const me = conversations!.self(); return c && c.lines.at(-1)?.who === me ? 'talk-self' : 'talk'; }
+  if (PASSING.test(t) && !/\b(?:attacks?|you)\b/i.test(t)) {
+    // (someone in the conversation leaving isn't background)
+    const c = conversations?.current;
+    if (c && c.people.some(p => t.toLowerCase().includes(p.toLowerCase()))) return undefined;
+    return 'ambient';
+  }
+  return undefined;
+}
+
+/** A command that only asks (nothing changes): ScottMud's own sends of these are its checks, gagged with their replies. */
+const CHECK_CMD = /^(?:i|inv|inventory|qlist|stats(?: reset)?|skills|score|health(?: .+)?|exa(?:mine)? .+|look(?: (?:in|at) .+)?|l(?: (?:in|at) .+)?|appraise .+|compare .+|account|v)$/i;
+const isCheckCmd = (cmd: string) => CHECK_CMD.test(cmd.trim());
+/** Replies expected to checks sent straight out (health: in a fight, not through the queue): gagged when they come. */
+const gagExpect: { re: RegExp; until: number }[] = [];
+let gagPromptNext = false;
+function expectGag(re: RegExp) { gagExpect.push({ re, until: Date.now() + 3000 }); }
+/** Whether this line is one of ScottMud's checks' replies (or the prompt that ends one): hidden from the game window. */
+function checkGag(plain: string, isPrompt: boolean): boolean {
+  const q = quiet;
+  const absorbed = quietLine(plain, isPrompt);
+  const t = plain.replace(/^(?:>\s*)+/, '').trim();
+  if (absorbed && q && !q.mine && isCheckCmd(q.cmd)) { gagPromptNext = !isPrompt; return true; }
+  if (isPrompt) { const g = gagPromptNext && !t; gagPromptNext = false; return g; }
+  const now = Date.now();
+  for (let i = gagExpect.length - 1; i >= 0; i--) if (gagExpect[i].until < now) gagExpect.splice(i, 1);
+  const i = gagExpect.findIndex(g => g.re.test(t));
+  if (i >= 0) { gagExpect.splice(i, 1); gagPromptNext = true; return true; }
+  return false;
+}
+function processLine(raw: string, isPrompt: boolean) {
+  const plain = stripAnsi(raw);
+  if (plain.trim()) lastLine = plain;
+  const segs = ansi.parse(raw);
+  const trig = automation.matchTriggers(plain);
+  // ScottMud's own checks (the inventory, qlist, a look in a container, appraisals, stats, health…) and their replies
+  // are gagged: read for what they need, never shown. Its actions (a sale, a put, a wear) still show.
+  const gagged = checkGag(plain, isPrompt);
+  if (isPrompt) gameVerbs?.prompt(); else gameVerbs?.line(plain);
+  const look = isPrompt && !plain.replace(/^(?:>\s*)+/, '').trim() ? undefined : lineLook(plain);
+  // misses (the game's gagmisses is off so the combat log can count them): read, not shown
+  if (!gagged && !trig.gag && !(!isPrompt && isMissLine(plain))) output.append(segs, trig.highlight, [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined);
+  agent?.onLine(plain, isPrompt);
+  transcriber?.line(plain, isPrompt);
+  mapper.feedLine(plain, isPrompt);
+  if (plain.trim() && !isPrompt) for (const f of [...lineWaiters]) f(plain.trim());
+  if (plain.trim() && !isPrompt) onShipLine(plain);
+  if (playerWatcher) {
+    const t = plain.replace(/^(?:>\s*)+/, '').trim();
+    const exitsLine = settings.mapper.exitsRegex.some(s => { try { return new RegExp(s).test(t); } catch { return false; } });
+    playerWatcher.line(plain, inRoomContents && !exitsLine, isPrompt);
+    if (inRoomContents && !exitsLine && !isPrompt && npcs) for (const part of splitContents(t)) reappraiseNote(npcs.seen(part, mapper.current?.id));
+    // the people in the room's contents ("A tall male human", never a player, who shows by name): each to be examined while describing it
+    if (!isPrompt && !inRoomContents && mapper.current) livingMoved(t, mapper.current.id);
+    if (exitsLine && !isPrompt && mapper.current) { roomPeople.set(mapper.current.id, []); roomItems.set(mapper.current.id, []); contentsNow = { roomId: mapper.current.id, parts: [], lines: [] }; }
+    else if (inRoomContents && !isPrompt && contentsNow && mapper.current?.id === contentsNow.roomId && t && !NOT_CONTENTS.test(t)) { const ps = splitContents(t); contentsNow.parts.push(...ps); contentsNow.lines.push(ps); }
+    if (isPrompt && inRoomContents && contentsNow) {
+      // who's living: the game lists a room's things in one sentence, then its living in the next; with only one
+      // line, it's whatever the Codex, a name or a creature word says is living
+      const cn = contentsNow, lines = cn.lines;
+      const living = (lines.length >= 2 ? lines.slice(1).flat() : (lines[0] ?? []).filter(p => livingGuess(p, cn.roomId))).filter(p => !/\bcorpses?\b/i.test(p)).map(p => counted(p).desc);
+      roomPeople.set(cn.roomId, [...new Set(living)]);
+      { const n = new Map<string, number>(); for (const p of (lines.length >= 2 ? lines.slice(1).flat() : lines[0] ?? [])) { const c = counted(p); if (living.includes(c.desc)) n.set(c.desc, (n.get(c.desc) ?? 0) + c.n); } livingCount.set(cn.roomId, n); }
+      roomItems.set(cn.roomId, [...new Set(cn.parts.filter(p => !/\bcorpses?\b/i.test(p) && !living.includes(counted(p).desc)).map(p => counted(p).desc))]);
+      lastContents.set(cn.roomId, { at: new Date().toISOString(), parts: cn.parts, living: [...new Set(living)] });
+      noteSightings(cn.roomId, cn.parts.filter(p => !living.includes(counted(p).desc)), new Date().toISOString());
+      contentsNow = null; saveContents(); renderHere();
+      void groundLoot(cn.roomId, cn.parts, [...new Set(living)]);
+    }
+    if (isPrompt) inRoomContents = false; else if (exitsLine) inRoomContents = true;
+  }
+  vitals.feedLine(plain);
+  packFloorLine(plain);
+  { const b = blowShare(plain); if (b?.dir === 'in') { scarHealth.hit(b.pct); vitals.refresh(); if (encounter.active) encounterView?.render(); if (scarHealth.shouldAsk()) askScarHealth(); } }
+  { const h = HEALTH_SELF.exec(plain.replace(/^(?:>\s*)+/, '').trim()); if (h && scarHealth.confirm(h[1])) { vitals.feedGmcp({ health: h[1].trim().toLowerCase() }); if (encounter.active) encounterView?.render(); } }
+  // (the game's own line wrapping is off: every event comes on one line)
+  if (!isPrompt && /^(?:>\s*)*You killed\b/.test(plain)) window.setTimeout(() => xpStatsCheck(true), 1500);
+  if (!isPrompt) { const rk = supplies?.recoveredLine(plain); if (rk?.length) rekeepSoon(rk); }
+  if (!isPrompt) { overheard(plain); contentsEvent(plain); if (supplies?.onItemEvent(plain)) window.setTimeout(keepImbued, 400); }
+  // a skill standing in the way here, in reply to a command just sent: the room is due another look once Scar trains it
+  if (!isPrompt && mapper.current && Date.now() - mapper.lastCommandAt < 6000) {
+    const t = plain.replace(/^(?:>\s*)+/, '').trim();
+    const sk = t ? skillGate(t) : null;
+    if (sk) mapper.addSkillGate(mapper.current.id, { skill: sk, rev: growth?.trained(sk) ?? 0, text: t, cmd: mapper.lastCommand });
+  }
+  if (/\blinkdead\b|\binstantly connecting\b|\byou (?:reconnect|take over your|regain control of your)\b/i.test(plain)) linkdeadAt = Date.now();
+  if (isPrompt && compareAsk?.lines.length) compareAsk.closed = true; // the compare reply is over (an examine may follow)
+  const lampEv = supplies?.onLine(plain);
+  if (!isPrompt) { finances?.line(plain, mapper.current ? roomTitle(mapper.current) : undefined); stats?.line(plain); character?.line(plain); } else finances?.prompt();
+  // Scar died: his stats shrank, mostly inside their steps (std/player/death_sec.c): meditation's readings of them no longer hold
+  if (!isPrompt && /^You (?:die|are dead)\b/.test(plain.replace(/^(?:>\s*)+/, '').trim()) && Date.now() > replayingUntil) stats?.died();
+  if (lampEv) onLampEvent(lampEv);
+  if (!isPrompt && plain.trim()) { notePlay({ line: plain }); if (/^(?:>\s*)*You feel more experienced!\s*$/.test(plain.trim())) questSolved(); }
+  for (const c of trig.commands) sendCommand(c, true);
+}
+
+function onText(text: string) {
+  buffer += text;
+  let nl: number;
+  while ((nl = buffer.indexOf('\n')) >= 0) {
+    processLine(buffer.slice(0, nl), false);
+    buffer = buffer.slice(nl + 1);
+  }
+  window.clearTimeout(partialTimer);
+  if (buffer) {
+    // Show the unfinished line now (copy the parser so styles aren't applied twice).
+    output.setPartial(ansi.clone().parse(buffer));
+    lastLine = stripAnsi(buffer);
+    // No GA/EOR? Treat a stalled line that looks like a prompt (or the "-- More --" pager) as one.
+    partialTimer = window.setTimeout(() => {
+      if (buffer && (new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer)) || PAGER_RE.test(stripAnsi(buffer).trim()))) onPrompt();
+    }, 250);
+  } else output.clearPartial();
+}
+
+function onPrompt() {
+  window.clearTimeout(partialTimer);
+  processLine(buffer, true);
+  buffer = '';
+}
+
+// ------------------------------------------------------------------ light: the lamp
+// ScottMud keeps Scar's lamp itself as he moves, whoever is walking: lit on stepping into a dark room,
+// put out on stepping into one known to be lit (oil is precious), refilled from a flask when it runs
+// low or goes out, and empty flasks dropped. At login it reads the inventory and says if Scar is short of
+// a lamp, oil or food.
+let loginCheck = false;
+/** The window just reloaded and the live session is being replayed to it (its login isn't a new one). */
+let replayingUntil = 0;
+/** When the game last said Scar was taking his linkdead body back. */
+let linkdeadAt = 0;
+/** When the last supply check started (it shows on the map until the inventory comes back). */
+let checkStartedAt = 0;
+let lampLast = { cmd: '', at: 0 };
+let darkWarnedAt = 0;
+let recountTimer: number | undefined;
+
+/** Send a command of ScottMud's own upkeep (the lamp, eating, checks): shown as Claude's, since it acts for Scar; the map doesn't treat it as a move. */
+function claudeSend(cmd: string) {
+  if (!connected) return;
+  if (lampLast.cmd === cmd && Date.now() - lampLast.at < 2500) return; // once is enough
+  lampLast = { cmd, at: Date.now() };
+  output.echo(`[Claude] ${cmd}`);
+  notePlay({ cmd });
+  mapper.noteCommand(cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
+  mud.send(cmd, false);
+}
+function recountSoon() { window.clearTimeout(recountTimer); recountTimer = window.setTimeout(() => { if (connected) quietly('i', () => {}); }, 1200); }
+
+function needLight(): boolean { return mapper.seenDark || mapper.current?.dark === true; }
+/** The last time ScottMud tried to light the lamp, and in which room (one try per room until something changes). */
+let lightTry = { room: '', at: 0 };
+function lightUp(force = false) {
+  const d = supplies!.data;
+  const room = mapper.current?.id ?? '';
+  if (!force && lightTry.room === room && Date.now() - lightTry.at < 20_000) return; // tried here just now: not again (no loops)
+  lightTry = { room, at: Date.now() };
+  if (d.lamp === false || (d.flasks === 0 && d.low)) {
+    if (Date.now() - darkWarnedAt > 120_000) { darkWarnedAt = Date.now(); output.system(`It's dark here and Scar has ${d.lamp === false ? 'no lamp' : 'no oil left'}. Buy some.`); }
+    return;
+  }
+  claudeSend('light lamp');
+  lookAfterLight = true; // look once it's lit, to see the room
+}
+let lookAfterLight = false;
+
+function lampOnArrival(r: Room) {
+  if (!supplies) return;
+  const d = supplies.data;
+  if (mapper.seenDark) { if (!d.lit) lightUp(); return; }
+  if (!d.lit) mapper.setDark(r.id, false); // seen without a light: this room is lit
+  else if (r.dark === false) claudeSend('extinguish lamp'); // lit room, lamp burning: save the oil
+}
+
+function onLampEvent(ev: NonNullable<ReturnType<Supplies['onLine']>>) {
+  const d = supplies!.data;
+  switch (ev) {
+    case 'dark': if (!d.lit) { if (mapper.current) mapper.setDark(mapper.current.id, true); lightUp(); } break;
+    case 'lit': if (lookAfterLight) { lookAfterLight = false; if (mapper.seenDark || mapper.current?.dark) claudeSend('look'); } break;
+    case 'empty': lookAfterLight = false; if (d.flasks !== 0) claudeSend('fill lamp with oil'); else output.system('Scar\'s lamp has no oil and he has no flasks: buy some.'); break;
+    case 'bought-lamp': if (d.flasks) window.setTimeout(() => claudeSend('fill lamp with oil'), 600); break;
+    case 'low': if (d.flasks !== 0) claudeSend('fill lamp with oil'); break;
+    case 'died': if (d.flasks !== 0) claudeSend('fill lamp with oil'); else output.system('Scar\'s lamp has run out of oil and he has no flasks left: buy some at a shop that sells it.'); break;
+    case 'filled': if (!d.lit && needLight()) { lightTry = { room: '', at: 0 }; lightUp(true); } recountSoon(); break; // the recount shows any flask now empty
+    case 'no-oil': d.flasks = 0; output.system('No oil left to fill the lamp with: buy some at a shop that sells it.'); break;
+    case 'inventory': {
+      infoKnown.set('i', { reply: '', epoch: possessionsEpoch, at: Date.now() }); // (no caller reads the inventory's text: the supplies have it)
+      for (let i = 0; i < d.empties; i++) window.setTimeout(() => { lampLast = { cmd: '', at: 0 }; claudeSend('drop empty flask'); }, 300 * i);
+      finances?.inventory(d.purse ?? '');
+      appraiseGemsSoon();
+      if (loginCheck && !assessAsked && supplies) { loginInventory(supplies.data.permanent!, supplies.data.carried ?? []); supplies.touch(); } // (what came back with him: see permanent.ts)
+      if (loginCheck) { loginCheck = false; assessSupplies(assessAsked); assessAsked = false; }
+      window.setTimeout(keepSupplies, 1500);
+      break;
+    }
+    case 'ate': window.setTimeout(eatIfHungry, 4000); break; // the stomach vital follows; still hungry, eat again
+    case 'too-much': window.setTimeout(eatIfHungry, 1500); break; // too big (now learnt): something else, if there is
+  }
+}
+
+// ---- encounter mode: while Scar fights, the map shows the fight
+// Who he's fighting, in aggro order (combat.ts); the foe with his focus large, with a health bar over
+// its head, the others small along the bottom. A foe's picture is painted by Gemini the first time he
+// fights it (never ahead of time: most mobs are never fought). Health comes from "health <it>", asked
+// now and then while the fight lasts.
+let encounterView: EncounterView | undefined;
+const encounter = new Encounter(() => { encounterView?.render(); for (const f of encounter.list) void foePicture(f); });
+encounter.onFoe = (desc, what, ms) => npcFight(desc, what, ms);
+const foePics = new Map<string, string | null>();
+const foePainting = new Set<string>();
+let healthAsk: { desc: string; at: number } | null = null;
+
+/** The domain a room is in: the land map it's part of (out of any building), by its continent ("Krynn") or its own name ("Sparkle"). */
+function domainOfRoom(id: string): string | undefined {
+  let z = mapper.zone(mapper.data.rooms[id]?.zone);
+  for (let i = 0; z?.kind === 'interior' && z.parent && i < 20; i++) z = mapper.zone(z.parent);
+  if (!z) return undefined;
+  return z.kind === 'land' ? (z.continent ?? z.name) : mapper.zoneTitle(z);
+}
+
+/** The Codex's entry for a foe, if it has one (by its description, here first). */
+function foeNpc(f: Foe) { return npcs ? npcHere(f.desc, mapper.current?.id) : undefined; }
+/**
+ * A foe's picture: one per description, even when many descriptions are one NPC in the Codex (the same
+ * mob code dressed in random adjectives: each stunted, lethargic or puny kobold looks like itself).
+ */
+function foeKey(f: Foe) { return `mob:${f.desc}`; } // (by description alone: the same key whether or not the Codex knows which NPC it is yet)
+
+/** A foe's picture: the one kept, else painted now (it's being fought, so it's worth it). */
+async function foePicture(f: Foe, repaint = false) {
+  const key = foeKey(f);
+  if (foePainting.has(key) || foeLoading.has(key)) return;
+  // size it up first, so its picture has the right tone (finishCompare comes back here)
+  // (sized up first: finishCompare paints it; while another foe is being sized up, this one waits its turn)
+  if (!repaint && connected && !compared.has(f.desc) && encounter.list.includes(f)) { compareFoe(f); return; }
+  if (!repaint && compareAsk?.desc === f.desc) return;
+  // one of a template's many: its template's picture (painted once for them all), not one of its own
+  {
+    const tn = foeNpc(f), t = tn ? npcs?.template(tn) : mapper.current ? guessTemplate(f.desc, mapper.current.id) : undefined;
+    if (t && !repaint) {
+      const pic = await paintTemplate(t, 'Encounter');
+      if (pic) { foePics.set(key, pic); encounterView?.render(); }
+      return;
+    }
+  }
+  // (repainting one asked for: the tone it was painted in, unless its size is known now)
+  const tone = f.size === 'stronger' ? 'dramatic' : f.size ? 'gentle' : repaint ? (localStorage.getItem(`foeTone:${key}`) ?? 'neutral') : 'neutral';
+  if (!foePics.has(key)) {
+    foeLoading.add(key);
+    const saved = await mud.imageLoad(key).catch(() => null);
+    foeLoading.delete(key);
+    foePics.set(key, saved);
+    encounterView?.render();
+  }
+  const have = foePics.get(key);
+  const painted = localStorage.getItem(`foeTone:${key}`) ?? (have ? 'dramatic' : null); // (pictures from before tones were all dramatic)
+  // a picture it has is never painted again by itself (Gemini costs money): only the player's ↻ repaints
+  if (!repaint && have) return;
+  void painted;
+  if (!repaint && foeTried.has(`${key}|${tone}`)) return; // painted (or tried) in this tone already
+  foeTried.add(`${key}|${tone}`);
+  if (!(await mud.geminiHasKey().catch(() => false))) return;
+  const n = foeNpc(f);
+  // the examine of this very description if there is one (its cosmetic differences), else the latest
+  const lastLook = [...(n?.looks ?? [])].reverse().find(l => examinedDesc(l.text) === f.desc) ?? n?.looks.at(-1);
+  // its looks without its gear lines (the gear is spelled out on its own, below)
+  const look = lastLook?.text.split('\n').filter(l => !lastLook.possessions.includes(l.trim())).join(' ').replace(/\s+/g, ' ').slice(0, 700);
+  // exactly what it wields, wears and carries: nothing more (a soul with a spear it hasn't got is wrong)
+  const gear = lastLook ? (lastLook.possessions.length
+    ? `Its equipment, exactly and only this: ${lastLook.possessions.join(' ')} Give it no other weapon, armour, shield or gear.`
+    : 'It wields, wears and carries nothing at all: no weapon, no armour, no shield, no gear.')
+    : 'Show it with no weapon, armour or gear unless the description above names them.';
+  // the tone follows how it measures up to Scar: a weak little thing shouldn't look like a nightmare
+  const style = tone === 'dramatic'
+    ? 'A dramatic painterly fantasy portrait of this creature as it faces you in a fight: its whole figure, lit from the side, against a dark plain background.'
+    : tone === 'gentle'
+      ? 'A light, gentle painterly fantasy illustration of this creature, small and not very threatening, more pitiable or a little comical than frightening: its whole figure in soft daylight against a plain muted background. Nothing grim or gory.'
+      : 'A painterly fantasy illustration of this creature: its whole figure in natural light against a plain muted background, neither cute nor horrifying.';
+  const prompt = [
+    `${style} A square picture, the creature centred in it. No text, no lettering, no frames, no other figures.`,
+    `Creature: ${n?.name ? `${n.name}, ` : ''}${f.desc}.`,
+    look ? `What it looks like: ${look}` : '',
+    gear,
+  ].filter(Boolean).join('\n\n');
+  foePainting.add(key); encounterView?.render();
+  try {
+    const res = await mud.imageGenerate(key, prompt, settings.pictures?.model ?? '', '1:1');
+    if (res.ok) { foePics.set(key, res.dataUrl); localStorage.setItem(`foeTone:${key}`, tone); foeErrors.delete(key); }
+    else { foeErrors.set(key, res.error); foeTried.delete(`${key}|${tone}`); } // (failed: try again next fight)
+  } catch (e) { foeErrors.set(key, e instanceof Error ? e.message : String(e)); foeTried.delete(`${key}|${tone}`); } finally { foePainting.delete(key); encounterView?.render(); }
+}
+/** Paint a mob's picture again (the player found it bad or wrong): by its description, in or out of a fight. */
+async function repaintFoe(desc: string): Promise<string | null> {
+  const f = encounter.list.find(x => x.desc === desc) ?? { desc, since: Date.now() };
+  await foePicture(f, true);
+  return foePics.get(foeKey(f)) ?? null;
+}
+const foeLoading = new Set<string>();
+const foeTried = new Set<string>();
+/** Why a foe's picture couldn't be painted (shown in its place). */
+const foeErrors = new Map<string, string>();
+
+/** While fighting: "health <it>" for a foe Scar has just struck (at most every few seconds), quietly. */
+let healthAskedAt = 0;
+/**
+ * What to call a foe in a command: "enemy" for the one Scar is fighting (the game's own word for it: exact,
+ * even with two of the same description in the room), else its adjective and noun ("thin orc").
+ */
+const target = (f: Foe) => (encounter.focus === f ? 'enemy' : npcWord(f.desc));
+/** How to name a creature in a command: words the game took for its kind before, else adjective and noun. */
+function npcWord(desc: string): string {
+  const n = npcs ? npcs.find(desc) ?? npcHere(desc, mapper.current?.id) : undefined;
+  const w = desc.split(' ');
+  return (n && npcs!.wordFor(n, desc)) ?? (w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]);
+}
+let healthBurst: { desc: string; n: number; at: number } | null = null;
+let foeHealthT = 0;
+function askFoeHealth(f: Foe) {
+  if (!connected || !encounter.list.includes(f)) return;
+  // (asked a moment ago: this one goes when it can)
+  const wait = 1500 - (Date.now() - healthAskedAt);
+  if (wait > 0) { window.clearTimeout(foeHealthT); foeHealthT = window.setTimeout(() => askFoeHealth(f), wait); return; }
+  healthAskedAt = Date.now();
+  healthAsk = { desc: f.desc, at: Date.now() };
+  const w = target(f);
+  mapper.noteCommand(`health ${w}`, true);
+  expectGag(HEALTH_REPLY); // (a check: its reply isn't shown)
+  mud.send(`health ${w}`, false);
+}
+window.setInterval(() => {
+  if (encounter.active && Date.now() - encounter.lastAt > 60_000) encounter.end(); // nothing for a minute: the fight is over
+  else if (encounter.active && encounter.prune(40_000)) encounterView?.render(); // a foe silent this long has left the fight
+  if (!encounter.active) compared.clear();
+}, 5000);
+
+/**
+ * Sizing a foe up the moment Scar attacks it: "compare stats with <it>". The reply is read for weaker
+ * or stronger (its picture's tone follows) and kept on its Codex entry.
+ */
+let compareAsk: { desc: string; at: number; lines: string[]; timer: number; closed: boolean; word?: string } | null = null;
+const compared = new Set<string>();
+function compareFoe(f: Foe) {
+  // (a compare whose reply never came back, say from a reload or a dropped connection, mustn't block every one after it)
+  if (compareAsk && Date.now() - compareAsk.at > 15_000) compareAsk = null;
+  if (!connected || compared.has(f.desc) || compareAsk) return;
+  compared.add(f.desc);
+  compareAsk = { desc: f.desc, at: Date.now(), lines: [], timer: 0, closed: true, word: target(f) };
+  // quietly (its reply kept, not shown), and only then the examine, so each reply goes with its own command
+  quietly(`compare stats with ${target(f)}`, reply => {
+    if (compareAsk) compareAsk.lines = reply.split('\n').filter(l => /^You (?:are|seem)\b|\bthan (?:you|the)\b|\b(?:equal|same|comparable)\b/i.test(l));
+    // never examined: examine it now (its Codex entry fills, and its picture shows what it really carries)
+    if (!foeNpc(f)?.looks.length) quietly(`exa ${target(f)}`, exa => { npcFromReply(`exa ${foeWord(f)}`, exa, mapper.current?.id); finishCompare(); });
+    else finishCompare();
+  });
+}
+function finishCompare() {
+  const c = compareAsk;
+  compareAsk = null;
+  if (!c) return;
+  const f = encounter.list.find(x => x.desc === c.desc) ?? { desc: c.desc, since: c.at }; // (killed meanwhile: still worth a picture for next time)
+  const text = c.lines.join('\n').trim();
+  if (f && text) { f.compare = text; f.size = judgeCompare(text); encounterView?.render(); }
+  const n = f ? foeNpc(f) : undefined;
+  if (n && text) npcs!.appraised(n.id, text, mapper.current?.id);
+  if (n && text && c.word && c.word !== 'enemy') npcs!.learnWords(n.id, c.word, true); // (the game took that word for it)
+  if (f) void foePicture(f); // (waited for this, to paint it in the right tone)
+  const next = encounter.list.find(x => !compared.has(x.desc));
+  if (next) void foePicture(next); // the next foe to size up (one compare at a time)
+}
+
+/** A combat line: the aggro list, and after a blow on a foe, how it's holding up. */
+function encounterLine(line: string) {
+  const t = line.replace(/^(?:>\s*)+/, '').trim();
+  if (healthAsk && Date.now() - healthAsk.at < 3000 && encounter.health(healthAsk.desc, t)) { healthAsk = null; return; }
+  // anyone's health in the game's words while fighting (his own "health all" too): two of the same
+  // description answer in turn (the first about the one he's fighting, the next about the other)
+  const hr = encounter.active ? HEALTH_REPLY.exec(t) : null;
+  if (hr) {
+    const d = hr[1].toLowerCase();
+    const nth = healthBurst && healthBurst.desc === d && Date.now() - healthBurst.at < 1500 ? healthBurst.n + 1 : 0;
+    if (encounter.health(d, t, nth)) { healthBurst = { desc: d, n: nth, at: Date.now() }; return; }
+  }
+  // the compare reply: what comes back in the moment after asking, other than the fight's own blows
+  if (compareAsk && !compareAsk.closed && t && !YOU_HIT.test(t) && !/^(?:You (?:attack|killed|feel)|The [\w' -]+ (?:attacks|died|hits|misses))\b/.test(t)) compareAsk.lines.push(t);
+  const attacked = YOU_ATTACK.exec(t);
+  // it attacked Scar (he didn't start it): a mob that attacks on sight
+  const atk = /^(?:The |An? )?([a-z][\w' -]{2,60}?) attacks you!?$/.exec(t);
+  if (atk && npcs && !encounter.list.some(f => f.desc === atk[1].toLowerCase())) { const n = npcs.find(atk[1]) ?? npcHere(atk[1], mapper.current?.id); if (n) npcs.markAggressive(n.id); }
+  encounter.onLine(line);
+  if (attacked) { const f = encounter.list.find(x => x.desc === attacked[1].replace(/^(?:the|an?)\s+/i, '').replace(/[.!]+$/, '').toLowerCase()); if (f) compareFoe(f); }
+  const hit = YOU_HIT.exec(t);
+  // his blow has taken it into a lower health word than the game last said: ask (not if that blow killed it)
+  if (hit) { const f = encounter.list.find(x => x.desc === hit[1].toLowerCase()); if (f) { encounter.lastAt = Date.now(); if (f.gauge?.shouldAsk()) window.setTimeout(() => { if (encounter.list.includes(f)) askFoeHealth(f); }, 300); } }
+}
+
+/**
+ * One of his weapon's own blows just landed (a message that isn't a standard one: "You almost sever the left thigh of
+ * the dark guard"). Its damage learnt (in enough health readings): the foe's bar moves by it, and health is asked when it
+ * crosses a word, as for a standard blow. Not yet: health is asked after each one, so each reading covers as few
+ * blows as it can and the blow's damage can be told from the others'.
+ */
+const BLOW_LEARNT_AFTER = 6;
+function customBlow() {
+  const c = combatLog?.lastCustom;
+  if (!c || !combatLog) return;
+  combatLog.lastCustom = null;
+  const f = encounter.list.find(x => x.desc === c.foe);
+  if (!f) return;
+  encounter.lastAt = Date.now();
+  const dmg = combatLog.learntDamage(c.key);
+  const learnt = dmg !== null && combatLog.blowSamples(c.key) >= BLOW_LEARNT_AFTER;
+  if (learnt) { (f.gauge ??= new HealthGauge()).hit(dmg); encounterView?.render(); }
+  if (!learnt || f.gauge?.shouldAsk()) window.setTimeout(() => { if (encounter.list.includes(f)) askFoeHealth(f); }, 300);
+}
+
+// ---- the Codex · Objects: appraising what Scar picks up, quietly
+// Every item looted or picked up that the Codex hasn't read yet is appraised, out of sight (the reply is
+// kept, not shown), and a weapon of the kind Scar wields is compared with his: if it looks better, one
+// line says so. Your own "appraise …" and "compare … with …" are read too, and shown as usual.
+let equipment: Equipment | undefined;
+/** What Scar's weapons and armour have actually done in fights (combatlog.ts), kept in combat.json. */
+let combatLog: CombatLog | undefined;
+let combatSaveTimer: number | undefined;
+let xpMeter: XpMeter | undefined;
+/** Where a blow at Scar landed, and what he wears there: the body under his body armour (and cloak), an arm under a shield too. */
+function armourAt(hitloc: string): string[] {
+  const sl = supplies?.data.slots ?? {};
+  const shields = [...(sl.lhand ?? []), ...(sl.rhand ?? [])].filter(n => equipment?.find(n)?.slot === 'armour');
+  const at = /^head$/.test(hitloc) ? sl.head : /^body$/.test(hitloc) ? [...(sl.chest ?? []), ...(sl.cloak ?? [])] : /\barm$/.test(hitloc) ? [...(sl.arms ?? []), ...shields] : /^legs?$/.test(hitloc) ? sl.legs : /^feet|foot$/.test(hitloc) ? sl.feet : /^hands?$/.test(hitloc) ? sl.hands : [];
+  return [...new Set(at ?? [])];
+}
+/** A foe, as the combat log files it: its NPC Codex entry (random adjectives and all), else its description. */
+/**
+ * What the arithmetic and the fights make of a mob, for its Codex head: its size and the experience a kill gives
+ * (from "compare stats" and Scar's stats), how many of his landed blows kill one and how hard its blows land on him
+ * (combatlog.ts), and what it fights with and wears (examined, and as the fights showed).
+ */
+/** Each mob's facts, worked out once until the Codex, the fights or the experience readings change (or half a minute
+ *  goes by): the NPC card's ranking asks for every mob's at each open. */
+const mobFactsCache = new Map<string, import('./npcsview').MobFacts>();
+let mobFactsAt = 0, mobFactsXp = -1;
+function mobFactsDirty() { mobFactsCache.clear(); mobRankCache.clear(); }
+function mobFacts(n: import('./npcs').Npc): import('./npcsview').MobFacts {
+  if (Date.now() - mobFactsAt > 30_000 || mobFactsXp !== xpChanges) { mobFactsCache.clear(); mobFactsAt = Date.now(); mobFactsXp = xpChanges; }
+  const hit = mobFactsCache.get(n.id);
+  if (hit) return hit;
+  const f = mobFactsNow(n);
+  mobFactsCache.set(n.id, f);
+  return f;
+}
+/** Just what ranking every mob needs (its size, the experience a kill gives, its hit points): blows to kill, the
+ *  slow part (a few milliseconds a mob, seconds over the whole Codex), left out. */
+const mobRankCache = new Map<string, import('./npcsview').MobFacts>();
+let mobRankAt = 0, mobRankXp = -1;
+function mobRankFacts(n: import('./npcs').Npc): import('./npcsview').MobFacts {
+  if (Date.now() - mobRankAt > 30_000 || mobRankXp !== xpChanges) { mobRankCache.clear(); mobRankAt = Date.now(); mobRankXp = xpChanges; }
+  const hit = mobFactsCache.get(n.id) ?? mobRankCache.get(n.id);
+  if (hit) return hit;
+  const f = mobFactsNow(n, true);
+  mobRankCache.set(n.id, f);
+  return f;
+}
+function mobFactsNow(n: import('./npcs').Npc, light = false): import('./npcsview').MobFacts {
+  const sc = scarStatsNow();
+  const size = npcs?.size(n, sc) ?? undefined;
+  const vals = Object.values(sc);
+  const ka = vals.length >= 6 ? { lo: vals.reduce((s, x) => s + x.lo, 0) / 6, hi: vals.reduce((s, x) => s + x.hi, 0) / 6 } : null;
+  // (what he gets: the kill's worth less his brutality's share, then less his guild's tax, std/living/savevars.c add_exp_combat)
+  xpFits(); // (the fit settles the tax in use)
+  const tax = xpMeter?.tax ?? null;
+  const keep = (1 - (xpMeter?.data.brute?.b ?? 0.4)) * (1 - (tax?.pct ?? 0) / 100);
+  const predicted = size && ka ? (() => { const a = expOnKill(Math.round(ka.hi), Math.round(size.lo)) * keep, b = expOnKill(Math.round(ka.lo), Math.round(size.hi)) * keep; return { lo: Math.min(a, b), hi: Math.max(a, b) }; })() : undefined;
+  // measured from the progress words: the experience, and its size worked back from it (exp_on_kill rises with the
+  // victim's size: bisect), where that's sharper than "compare stats"
+  const meas = xpFits().get(n.id);
+  const good = meas && meas.kills >= 3 && meas.margin < meas.xp * 0.6 ? meas : undefined;
+  const xp = good ? { lo: Math.max(0, good.xp - good.margin), hi: good.xp + good.margin, measured: good } : predicted;
+  const brute = xpMeter?.data.brute;
+  let sizeOut = size, sizeFromXp = false;
+  if (good && ka) {
+    const vaFor = (kaV: number, x: number) => { let lo = 0, hi = 400; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (expOnKill(kaV, m) < x) lo = m; else hi = m; } return (lo + hi) / 2; };
+    const r = { lo: vaFor(ka.hi, Math.max(1, (good.xp - good.margin) / keep)), hi: vaFor(ka.lo, (good.xp + good.margin) / keep) };
+    if (!size || r.hi - r.lo < size.hi - size.lo) { sizeOut = r; sizeFromXp = true; }
+  }
+  if (light) { const hp = foeHpEstimate(n.id) ?? undefined; return { ...(hp ? { hp } : {}), ...(sizeOut ? { size: sizeOut } : {}), ...(xp ? { xp } : {}) } as import('./npcsview').MobFacts; }
+  // Scar's blows to kill one, weapon by weapon: what his fights with it against this kind showed, or (not enough of
+  // those) what its hit points and his weapon's damage make of it; the one he wields now first
+  const wieldedNow = (supplies?.data.wielded ?? []).map(w => w.toLowerCase());
+  const weapons = [...new Set([...wieldedNow, ...(combatLog?.data.fights ?? []).filter(r => r.dir === 'out' && r.foe === n.id && r.hits).map(r => r.gear)])].filter(g => equipment?.find(g)?.slot === 'weapon' || wieldedNow.includes(g));
+  const byWeapon = weapons.map(g => ({ weapon: g, ...(blowsToKill(n.id, g) ?? {}) })).filter((x): x is { weapon: string; blows: number; landed: number; sure: number; how: 'fights' | 'predicted' } => 'blows' in x);
+  const main = byWeapon.find(x => wieldedNow.includes(x.weapon));
+  const toKill = main ? { ...main, others: byWeapon.filter(x => x !== main).map(x => ({ weapon: x.weapon, blows: x.blows, how: x.how })) } : undefined;
+  // its blows at him
+  let inn = 0, indmg = 0;
+  for (const r of combatLog?.data.fights ?? []) if (r.dir === 'foe' && r.foe === n.id) { inn += r.hits; indmg += r.dmg; }
+  const look = n.looks.at(-1);
+  const poss = look?.possessions ?? [];
+  // ("He is wielding a long sharp dagger in his right hand.", "She is wearing a blouse, a pair of trousers and boots.")
+  const listed = (verb: RegExp) => poss.flatMap(x => { const m = new RegExp(`\\bis (?:${verb.source}) (.+?)\\.?$`, 'i').exec(x.trim()); return m ? m[1].replace(/\s+in (?:his|her|its|both) [\w ]*hands?$/i, '').split(/,\s*|\s+and\s+/).map(y => oneOfItem(y)).filter(Boolean) : []; });
+  const natural = (w: string) => /\b(?:fist|foot|elbow|knee|claws?|teeth|bite|tail|horns?|hooves?|jaws?|hand)\b/.test(w);
+  const wields = [...new Set([...listed(/wielding|holding/), ...(combatLog?.weaponsOf(n.id) ?? []).filter(w => !natural(w))])];
+  const wears = [...new Set([...listed(/wearing/), ...Object.values(combatLog?.armourOf(n.id) ?? {})])];
+  const hp = foeHpEstimate(n.id) ?? undefined, acAt = combatLog?.foeAcAt(n.id);
+  return { ...(hp ? { hp } : {}), ...(acAt && Object.keys(acAt).length ? { acAt } : {}), ...(sizeOut ? { size: sizeOut } : {}), ...(sizeFromXp ? { sizeFromXp } : {}), ...(xp ? { xp } : {}), ...(brute ? { brute: { word: brute.word, keep: 1 - brute.b } } : {}), ...(tax ? { tax } : {}), ...(toKill ? { toKill } : {}), ...(inn ? { itsBlow: { pct: indmg / inn, landed: inn } } : {}), wields, wears, specials: (combatLog?.specialsOf(n.id) ?? []).map(([m, k]) => { const h = combatLog?.specialHurtText(n.id, m, scarMaxHp() ?? undefined); return [h ? `${m} → ${h}` : m, k] as [string, number]; }), traits: combatLog?.traitsOf(n.id) ?? [] };
+}
+
+let guildInfo: XpGuild | null = null;
+let xpFitCache: { at: number; fits: Map<string, import('./xpmeter').XpFit> } | null = null, xpChanges = 0;
+/** Experience a kill of each NPC kind gives, measured from the progress words (xpmeter.ts), held loosely to what its size predicts. */
+function xpFits(): Map<string, import('./xpmeter').XpFit> {
+  if (!xpMeter) return new Map();
+  if (xpFitCache && xpFitCache.at === xpChanges) return xpFitCache.fits;
+  const sc = scarStatsNow(), vals = Object.values(sc);
+  const ka = vals.length >= 6 ? { lo: vals.reduce((s, x) => s + x.lo, 0) / 6, hi: vals.reduce((s, x) => s + x.hi, 0) / 6 } : null;
+  // (on the readings alone: the progress words can't tell "the big foes are worth a lot and the runts little" from the
+  // other way about when they're killed together, so a "compare stats" prediction there decides it, and its coarse,
+  // often stale bands put a sized-up-as-stronger foe at thousands and the runts at nothing. The readings alone agree
+  // with themselves.)
+  void sc; void ka;
+  const fits = xpMeter.fit(desc => npcs?.find(desc)?.id ?? desc);
+  xpFitCache = { at: xpChanges, fits };
+  return fits;
+}
+/** Scar now, for a fight's record: his strength (the Stats panel's middle) and his skill with a weapon's type. */
+/**
+ * What wear took off a weapon's penetration when it was used at `at` (std/weapon.c query_modified_pen), from his own
+ * one's wear log (each appraise or examine of it). The game dulls a weapon a landed blow at a time
+ * (F_WEAPON_CONDITION_DULL), so between two readings the wear is spread over his landed blows with it between them;
+ * after the last, it's the last; before the first, the first. A repair between two readings (the wear went down):
+ * the earlier one's, until the later. 0 when no reading.
+ */
+const wearCache = new Map<string, { key: string; at: number[]; cum: number[] }>();
+function wearPen(gear: string, at: string): number {
+  const it = equipment?.find(gear);
+  const log = it?.wear;
+  if (!it || it.slot !== 'weapon' || !log?.length) return 0;
+  const t = Date.parse(at);
+  const loss = (w: { dull: number; corr: number }) => penLoss(w.dull, w.corr, it.damage);
+  let i = log.length - 1;
+  while (i >= 0 && Date.parse(log[i].at) > t) i--;
+  if (i < 0) return loss(log[0]);
+  const prev = log[i], next = log[i + 1];
+  if (!next || next.dull + next.corr <= prev.dull + prev.corr) return loss(prev);
+  // his landed blows with it, in time order (cached until the fights or the log change)
+  const fights = combatLog?.data.fights ?? [];
+  const key = `${fights.length}:${log.length}`;
+  let c = wearCache.get(gear);
+  if (!c || c.key !== key) {
+    const rs = fights.filter(r => r.dir === 'out' && r.gear === gear && r.hits).map(r => ({ t: Date.parse(r.at), n: r.hits })).sort((a, b) => a.t - b.t);
+    let s = 0; c = { key, at: rs.map(r => r.t), cum: rs.map(r => (s += r.n)) };
+    wearCache.set(gear, c);
+  }
+  const hitsBy = (tt: number) => { let lo = 0, hi = c!.at.length; while (lo < hi) { const m = (lo + hi) >> 1; if (c!.at[m] <= tt) lo = m + 1; else hi = m; } return lo ? c!.cum[lo - 1] : 0; };
+  const t0 = Date.parse(prev.at), t1 = Date.parse(next.at);
+  const span = hitsBy(t1) - hitsBy(t0);
+  const frac = span > 0 ? (hitsBy(t) - hitsBy(t0)) / span : (t - t0) / Math.max(1, t1 - t0);
+  return loss({ dull: prev.dull + (next.dull - prev.dull) * frac, corr: prev.corr + (next.corr - prev.corr) * frac });
+}
+
+/**
+ * What the game says when his gear takes harm in a fight. Armour: "The X took the full brunt of that last hit and looks
+ * a bit more damaged than before." (std/armour.c got_hit: one condition step), with the chance it breaks next time.
+ * Anything: "The X breaks!!!" (remove_broken: it comes off, or out of his hand). A weapon's dulling says nothing
+ * (std/weapon.c set_dull): only its appraisals show that. Either way, it's appraised next at the checkup.
+ */
+function gearHarmLine(raw: string) {
+  if (!equipment || !supplies) return;
+  const l = raw.replace(/^(?:>\s*)+/, '').trim();
+  const mine = () => [...(supplies!.data.wielded ?? []), ...(supplies!.data.worn ?? [])].map(oneOfItem);
+  const whose = (said: string) => { const n = said.toLowerCase().replace(/^(?:your|his|her|its)\s+/, ''); return mine().find(m => m === n || m.endsWith(` ${n}`) || n.endsWith(` ${m}`)) ?? (mine().includes(n) ? n : undefined); };
+  let m = ARMOUR_DAMAGED.exec(l);
+  if (m) {
+    const name = whose(m[1]);
+    if (!name) return;
+    const w = equipment.wearStep(name);
+    localStorage.setItem(`checkup:${equipment.find(name)?.name ?? name}`, '0'); // (appraised at the next checkup: its exact condition)
+    const p = armourBreakChance(w?.dull ?? 1);
+    const pct = Math.round(p * 100);
+    const msg = `Scar's ${name} took damage in that fight (about ${w ? Math.round(w.dull) : 1} step${w && Math.round(w.dull) === 1 ? '' : 's'} worn now). Next time it's damaged: ${pct ? `about a ${pct}%` : 'no'} chance it breaks (std/armour.c, F_ARMOUR_BREAK).`;
+    if (pct >= 10) { output.system(`⚠ ${msg} Have it repaired soon.`); claudePanel?.note(`⚠ ${msg}`, 'error'); askTone(); }
+    else output.system(msg);
+    renderSlots();
+    return;
+  }
+  m = GEAR_BROKE.exec(l);
+  if (m) {
+    const name = whose(m[1]);
+    if (!name) return;
+    const it = equipment.find(name);
+    if (it) { (it.wear ??= []).push({ at: new Date().toISOString(), dull: 10, corr: it.wear.at(-1)?.corr ?? 0 }); equipment.looked(); }
+    localStorage.setItem(`wearWarned:${it?.name ?? name}`, 'broken');
+    const weapon = (supplies.data.wielded ?? []).map(oneOfItem).includes(name);
+    const msg = `⚠ Scar's ${name} broke! ${weapon ? 'He isn\'t wielding it any more: wield something else.' : 'It came off: nothing protects him there now.'} Broken gear can't be repaired; it needs replacing.`;
+    output.system(msg); claudePanel?.note(msg, 'error'); alarm();
+    quietly('i', () => renderSlots()); // (what he has on now)
+  }
+}
+
+/** His own gear (wielded or worn) was appraised or examined: its wear kept, and a warning when it's getting near breaking. */
+function ownWear(name: string, text: string) {
+  if (!equipment || !supplies) return;
+  const it = equipment.find(name);
+  const mine = [...(supplies.data.wielded ?? []), ...(supplies.data.worn ?? [])].map(n => oneOfItem(n).toLowerCase());
+  if (!it || !mine.includes(it.name.toLowerCase())) return;
+  const w = equipment.noteWear(it.name, text);
+  if (!w) return;
+  penScaleCache = null; mobFactsDirty(); // (hit points worked out from his blows: with the wear they were really dealt with)
+  const cond = /It looks like it is ([^.]+)\./i.exec(text)?.[1] ?? /(?:is|looks) (in [^.]+|a little [^.]+|likely to [^.]+)\./i.exec(text)?.[1];
+  const said = (k: string) => { const prev = localStorage.getItem(`wearWarned:${it.name}`); if (prev === k) return false; localStorage.setItem(`wearWarned:${it.name}`, k); return true; };
+  if (it.slot === 'weapon') {
+    const ww = weaponWear(text);
+    if (ww?.broken) { if (said('broken')) { output.system(`⚠ Scar's ${it.name} is broken. A smith can't fix that: it needs replacing.`); claudePanel?.note(`⚠ Scar's ${it.name} is broken.`, 'error'); } return; }
+    const p = breakChance(w.dull, w.corr);
+    if (w.dull >= 4 || w.corr >= 2) {
+      if (said(`${w.dull}/${w.corr}`)) { const m = `⚠ Scar's ${it.name} is ${cond ?? 'badly worn'}: the next time it dulls there's about a ${Math.round(p * 100)}% chance it breaks (std/weapon.c, F_WEAPON_BREAK). Have a smith repair it soon.`; output.system(m); claudePanel?.note(m, 'error'); }
+    } else if (w.was && w.dull + w.corr < w.was.dull + w.was.corr) { localStorage.removeItem(`wearWarned:${it.name}`); output.system(`Scar's ${it.name} is ${cond ?? 'repaired'} again.`); }
+  } else if (it.slot === 'armour' && w.dull >= 3.5) {
+    if (said(`${w.dull}`)) { const m = `⚠ Scar's ${it.name} is ${cond ?? 'badly worn'}: worn armour protects less and can break. Have it repaired soon.`; output.system(m); claudePanel?.note(m, 'error'); }
+  }
+}
+
+/**
+ * Equipment checkups: what he wields and wears is appraised now and then, quietly, so its wear is known (the combat
+ * analysis uses it; a warning comes before anything breaks). A weapon after every 120 landed blows with it (it dulls
+ * silently), armour when the game says it was damaged (it always does); either every 6 hours as well; one thing a minute at most, only while the player is at the keyboard (typed in the last three
+ * minutes), and never mid-fight, mid-sale or while Claude is busy.
+ */
+window.setInterval(() => {
+  if (!equipment || !supplies) return;
+  // his own gear with no wear kept yet: its earlier appraisals start the log (the first, before any fight with it)
+  for (const nm of [...(supplies.data.wielded ?? []), ...(supplies.data.worn ?? [])]) {
+    const it = equipment.find(oneOfItem(nm));
+    if (!it || it.wear?.length || (it.slot !== 'weapon' && it.slot !== 'armour')) continue;
+    const seed = it.readings.map(r => ({ at: r.at, w: it.slot === 'weapon' ? weaponWear(r.text) : (x => (x === null ? null : { dull: x, corr: 0 }))(armourWear(r.text)) })).filter(r => r.w).sort((a, b) => a.at.localeCompare(b.at));
+    if (seed.length) { it.wear = seed.map(r => ({ at: r.at, dull: r.w!.dull, corr: r.w!.corr })); equipment.looked(); }
+  }
+  if (!connected || Date.now() - lastTypedAt > 180_000 || encounter.active || sellingNow || claudeBusy() || quiet || quietQueue.length) return;
+  // what he wears or wields and the Codex has never read (put on straight from a shop, a chest or the floor): first
+  const unread = [...(supplies.data.wielded ?? []), ...(supplies.data.worn ?? [])].map(oneOfItem)
+    .find(nm => !equipment!.find(nm)?.readings.length && !appraisingNow.has(nm) && Date.now() - Number(sessionStorage.getItem(`unread:${nm}`) ?? 0) > 10 * 60_000);
+  if (unread) {
+    sessionStorage.setItem(`unread:${unread}`, String(Date.now())); // (one try each ten minutes: a refusal mustn't loop)
+    appraisingNow.add(unread);
+    appraiseObject(unread, equipment.find(unread) ? equipment.wordFor(unread) : undefined, reply => { appraisingNow.delete(unread); const it = equipment!.appraised(unread, reply); if (it) { supplies?.keepFromText(it.name, reply); localStorage.setItem(`checkup:${it.name}`, String(Date.now())); renderSlots(); } });
+    return;
+  }
+  const last = (n: string) => Number(localStorage.getItem(`checkup:${n}`) ?? 0);
+  const blowsSince = (g: string, t: number) => (combatLog?.data.fights ?? []).filter(r => r.dir === 'out' && r.gear === g && r.hits && Date.parse(r.at) > t).reduce((s, r) => s + r.hits, 0);
+  const due = [...(supplies.data.wielded ?? []).map(n => ({ n: oneOfItem(n), weapon: true })), ...(supplies.data.worn ?? []).map(n => ({ n: oneOfItem(n), weapon: false }))]
+    // armour: when the game has said it was damaged (its checkup set to 0, gearHarmLine: the game always says so,
+    // std/armour.c got_hit), else every 6 hours; a weapon (it dulls silently): after 120 landed blows, or 6 hours of use
+    .filter(x => { const it = equipment!.find(x.n); if (!it || (it.slot !== 'weapon' && it.slot !== 'armour')) return false; const t = last(it.name); return x.weapon ? (blowsSince(it.name, t) >= 120 || (Date.now() - t > 6 * 3600_000 && blowsSince(it.name, t) > 0)) : Date.now() - t > 6 * 3600_000; })
+    .sort((a, b) => last(a.n) - last(b.n));
+  const x = due[0];
+  if (!x) return;
+  const it = equipment.find(x.n)!;
+  localStorage.setItem(`checkup:${it.name}`, String(Date.now()));
+  quietly(`appraise ${equipment.wordFor(it.name) ?? itemWord(it.name)}`, reply => { if (equipment!.appraised(it.name, reply)) ownWear(it.name, reply); });
+}, 60_000);
+
+function scarForFights() {
+  const str = statBounds('strength');
+  return { str: str ? Math.round((str.lo + str.hi) / 2) : undefined, skill: (weapon: string) => { const it = equipment?.find(weapon); const w = it ? equipment!.weaponSkill(it) : undefined; return w ? skillLevel(w) ?? undefined : undefined; } };
+}
+const scarStatsNow = () => Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }]));
+/** A weapon's penetration as appraisals and comparisons put it (never what fights made of it), and its doubt. */
+/** A bare hand's pen: from his unarmed combat and strength (the mudlib's own numbers; only his STR band in doubt). */
+function handPen(gear: string, str?: number): { pen: number; sd: number; skill: number } | null {
+  const us = skillLevel(equipment?.data.skills?.['unarmed combat']);
+  const s = str ?? (() => { const b = statBounds('strength'); return b ? (b.lo + b.hi) / 2 : undefined; })();
+  if (us === null || s === undefined) return null;
+  const u = unarmedAttack(gear, us, s);
+  return u ? { pen: u.pen, sd: u.pen * 0.05, skill: u.skill } : null;
+}
+/** A weapon's penetration as appraisals and comparisons put it, uncorrected, and its doubt. */
+function appraisedPen(gear: string): { pen: number; sd: number } | null {
+  const it = equipment?.find(gear);
+  if (!it || it.slot !== 'weapon') return null;
+  const split = equipment!.weaponSplit(it);
+  if (split) return { pen: split.pen, sd: split.pen * (split.compares ? 0.2 : 0.35) };
+  const w = equipment!.worth(it);
+  if (!w || w.cc <= 21) return null;
+  const pen = Math.sqrt(w.cc - 20); // (hit and pen even: an even guess)
+  return { pen, sd: pen * 0.5 };
+}
+let penScaleCache: { at: number; per: Map<string, { s: number; blows: number }>; all: { s: number; n: number; spread: number } | null } | null = null;
+/**
+ * How far appraisals put each weapon's penetration off, by the bare-hand yardstick: on a kind of foe whose maximum hit
+ * points Scar's fists and feet have pinned (30 or more of their blows: their pen is the mudlib's own), what a weapon's
+ * blows did there in hit points against what its appraised pen predicts. Per weapon fought with on such foes (20 or more
+ * blows there), and for the rest the middle one's, with their spread as doubt (one weapon's odd price, a cutlass priced
+ * at three times its bite, mustn't move every other).
+ */
+function penScales() {
+  const len = combatLog?.data.fights.length ?? 0;
+  if (penScaleCache && penScaleCache.at === len) return penScaleCache;
+  const per = new Map<string, { s: number; blows: number }>();
+  const str = statBounds('strength');
+  const scar = str ? { str: (str.lo + str.hi) / 2, skill: scarForFights().skill } : null;
+  const base = { acAt: foeAcAt, attackPen, meanBlow, scar, wear: wearPen };
+  const foes = new Set((combatLog?.data.fights ?? []).filter(r => r.dir === 'out' && /\b(?:fist|foot)$/.test(r.gear)).map(r => r.foe));
+  const acc = new Map<string, { logS: number; w: number; blows: number }>();
+  for (const f of foes) {
+    const hands = combatLog!.foeHp(f, { ...base, pen: (g, st) => handPen(g, st) });
+    if (!hands || hands.blows < 30) continue;
+    for (const g of new Set(combatLog!.data.fights.filter(r => r.dir === 'out' && r.foe === f).map(r => r.gear))) {
+      const ap = appraisedPen(g);
+      if (!ap) continue;
+      const byIt = combatLog!.foeHp(f, { ...base, pen: x => (x === g ? ap : null) });
+      if (!byIt || byIt.blows < 20) continue;
+      // what one of its blows should do for the foe's hit points to come out as the hands say: the pen that does that
+      const sk = scar?.skill(g) ?? 30, st = scar?.str ?? 40;
+      const want = meanBlow(attackPen(ap.pen, sk, st)) * hands.hp / byIt.hp;
+      let lo = 0.2, hi = 3;
+      for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (meanBlow(attackPen(ap.pen * m, sk, st)) < want) lo = m; else hi = m; }
+      const sc = (lo + hi) / 2, w = Math.min(hands.blows, byIt.blows);
+      if (sc < 0.21 || sc > 2.9) continue; // (at the search's edge: something else is wrong with those fights)
+      const a = acc.get(g) ?? { logS: 0, w: 0, blows: 0 };
+      a.logS += w * Math.log(sc); a.w += w; a.blows += byIt.blows; acc.set(g, a);
+    }
+  }
+  for (const [g, a] of acc) per.set(g, { s: Math.exp(a.logS / a.w), blows: a.blows });
+  // (for the rest: the middle weapon's, and how far they spread, as doubt; one weapon's odd price doesn't move it)
+  const ls = [...per.values()].map(x => Math.log(x.s)).sort((a, b) => a - b);
+  const mid = ls.length ? ls[Math.floor(ls.length / 2)] : 0;
+  const spread = ls.length > 1 ? Math.sqrt(ls.reduce((t, x) => t + (x - mid) ** 2, 0) / (ls.length - 1)) : 0.3;
+  penScaleCache = { at: len, per, all: ls.length ? { s: Math.exp(mid), n: ls.length, spread } : null };
+  return penScaleCache;
+}
+/** A weapon's penetration as his fights measured it (the bare-hand yardstick), for the Codex: null until measured. */
+function measuredPen(name: string): { pen: number; appraised: number; blows: number } | null {
+  const ap = appraisedPen(name), own = penScales().per.get(name.toLowerCase());
+  return ap && own ? { pen: ap.pen * own.s, appraised: ap.pen, blows: own.blows } : null;
+}
+/**
+ * A weapon's penetration for the fight arithmetic, and its doubt: a bare hand's from the mudlib; a weapon's as
+ * appraised, corrected by the bare-hand yardstick (its own where measured, else all weapons' together).
+ */
+function penOf(gear: string, str?: number): { pen: number; sd: number; skill?: number } | null {
+  const h = handPen(gear, str);
+  if (h) return h;
+  const ap = appraisedPen(gear);
+  if (!ap) return null;
+  const sc = penScales(), own = sc.per.get(gear.toLowerCase());
+  if (own) return { pen: ap.pen * own.s, sd: ap.pen * own.s * 0.1 };
+  if (sc.all) { const pen = ap.pen * sc.all.s; return { pen, sd: pen * Math.hypot(ap.sd / ap.pen, sc.all.spread) }; }
+  return ap;
+}
+/** The armour class a foe has where a blow landed: as its armour stopped Scar's blows there (20 or more), else its piece's Codex entry. */
+function foeAcAt(foe: string, where: string): number | null {
+  const m = combatLog?.foeAcAt(foe)[where];
+  if (m && m.blows >= 20) return m.ac;
+  const piece = combatLog?.armourOf(foe)[where];
+  const a = piece ? equipment?.find(piece) : undefined;
+  const cb = a ? equipment!.combat(a) : null;
+  return cb ? cb.value : m?.ac ?? null;
+}
+let foeHpCache = new Map<string, ReturnType<typeof foeHpEstimate>>(), foeHpAt = -1;
+/**
+ * A foe's maximum hit points, both ways: F_MAX_HP from its CON as "compare stats" put it against Scar's, and what
+ * his blows did to it (combatlog.ts foeHp; `except` leaves out the weapon being judged), each by how sure it is.
+ */
+function foeHpEstimate(foe: string, except?: string): { hp: number; margin: number; con: number; fights?: { hp: number; margin: number; blows: number; weapons: number }; compared?: { lo: number; hi: number } } | null {
+  const n = npcs?.get(foe);
+  const con = n ? npcs!.statOf(n, 'constitution', scarStatsNow()) : null;
+  const str = statBounds('strength');
+  const fights = combatLog?.foeHp(foe, { pen: penOf, acAt: foeAcAt, attackPen, meanBlow, except, wear: wearPen, scar: str ? { str: (str.lo + str.hi) / 2, skill: scarForFights().skill } : null }) ?? null;
+  const parts: { hp: number; sd: number }[] = [];
+  if (con) { const lo = maxHp(con.lo), hi = maxHp(con.hi), mid = (lo + hi) / 2; parts.push({ hp: mid, sd: Math.max(mid * 0.1, (hi - lo) / Math.sqrt(12)) }); }
+  if (fights && fights.blows >= 5) parts.push({ hp: fights.hp, sd: Math.max(fights.margin, fights.hp * 0.05) });
+  if (!parts.length) return null;
+  const p = parts.reduce((s, x) => s + 1 / x.sd ** 2, 0), hp = parts.reduce((s, x) => s + x.hp / x.sd ** 2, 0) / p;
+  return { hp, margin: 1 / Math.sqrt(p), con: conForHp(hp), ...(fights && fights.blows >= 5 ? { fights } : {}), ...(con ? { compared: con } : {}) };
+}
+/** A foe's maximum hit points (both ways, above): for fights' damage in hit points. */
+function foeMaxHp(foe: string, except?: string): number | null {
+  const len = combatLog?.data.fights.length ?? 0;
+  if (len !== foeHpAt) { foeHpCache = new Map(); foeHpAt = len; }
+  const key = `${foe}|${except ?? ''}`;
+  if (!foeHpCache.has(key)) foeHpCache.set(key, foeHpEstimate(foe, except));
+  return foeHpCache.get(key)?.hp ?? null;
+}
+const erf = (x: number) => { const t = 1 / (1 + 0.3275911 * x); return 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); };
+/**
+ * How many of Scar's landed blows with a weapon kill a kind of foe, and how sure (within 15%): from his fights with
+ * that weapon against it (the share of its health a landed blow took, its armour's stops counted in), once there are
+ * ten blows; else predicted from its maximum hit points and the weapon's damage a blow as he delivers it today (what
+ * his fights with it measured, else its penetration), less what its armour stops and cuts.
+ */
+function blowsToKill(foe: string, gear: string): { blows: number; landed: number; sure: number; how: 'fights' | 'predicted' } | null {
+  const seen = combatLog?.record(gear, 'out').find(r => r.foe === foe);
+  if (seen && seen.blows >= 10 && seen.perHit > 0) {
+    const sd = seen.margin * Math.sqrt(Math.max(1, seen.blows)); // (a blow's spread)
+    const z = 0.15 * seen.perHit / Math.max(1e-6, sd / Math.sqrt(seen.blows));
+    return { blows: 100 / seen.perHit, landed: seen.blows, sure: Math.round(100 * erf(z / Math.SQRT2)), how: 'fights' };
+  }
+  const it = equipment?.find(gear);
+  const hpEst = foeHpEstimate(foe);
+  if (!it || !hpEst) return null;
+  const str = statBounds('strength'), sk = skillLevel(equipment!.weaponSkill(it));
+  let per = weaponFights(it)?.now ?? null, rel = 0.35;
+  if (per === null) { const p = penOf(gear); if (!p || !str || sk === null) return null; per = meanBlow(attackPen(p.pen, sk, (str.lo + str.hi) / 2)); rel = Math.max(rel, p.sd / p.pen); }
+  // its armour where his blows land, as many as landed there
+  const acs = Object.values(combatLog?.foeAcAt(foe) ?? {}), tot = acs.reduce((s, x) => s + x.blows, 0);
+  const ac = tot ? acs.reduce((s, x) => s + x.ac * x.blows, 0) / tot : 0;
+  const landedHp = per * (1 - ac / 200) * armourCut(ac);
+  if (landedHp <= 0) return null;
+  const doubt = Math.sqrt(rel ** 2 + (hpEst.margin / hpEst.hp) ** 2);
+  return { blows: hpEst.hp / landedHp, landed: seen?.blows ?? 0, sure: Math.round(100 * erf(0.15 / doubt / Math.SQRT2)), how: 'predicted' };
+}
+/** A weapon's damage from fights, Scar's part and the foe's taken out (combatlog.ts weaponDamage). */
+function weaponFights(it: Item) {
+  if (!combatLog || !equipment || it.slot !== 'weapon') return null;
+  const E = equipment;
+  const w = E.worth(it), split = E.weaponSplit(it);
+  const pen = split?.pen ?? (w ? Math.sqrt(Math.max(1, w.cc - 20)) : null);
+  const str = statBounds('strength'), sk = skillLevel(E.weaponSkill(it));
+  return combatLog.weaponDamage(it.name, {
+    foeMaxHp, pen, penMod, strFactor,
+    acAt: foeAcAt,
+    scar: str && sk !== null ? { str: (str.lo + str.hi) / 2, skill: sk } : null,
+  });
+}
+function fightFoeKey(desc: string): string { return (npcs ? npcHere(desc, mapper.current?.id)?.id : undefined) ?? desc; }
+function foeLabel(key: string): string { const n = npcs?.get(key); return n ? (n.descs[0] ?? n.kind) : key; }
+let equipmentView: EquipmentView | undefined;
+/** One item's entry, in a card over the main window (clicking an item anywhere): the Objects screen without its list. */
+let itemCard: EquipmentView | undefined;
+function showItem(id: string) {
+  const dlg = document.getElementById('item-dlg') as HTMLDialogElement | null;
+  if (!dlg || !itemCard) { openPop('equipment', 'equipment-dlg'); equipmentView?.reveal(id); return; }
+  // open at once, with the item's name and a spinner; its card (which takes a moment to work out) fills it after
+  const body = document.getElementById('item-dlg-body');
+  const name = equipment?.get(id)?.name ?? '';
+  const wait = document.createElement('div'); wait.className = 'item-loading';
+  wait.append(Object.assign(document.createElement('div'), { className: 'item-spinner' }), Object.assign(document.createElement('div'), { className: 'item-loading-name', textContent: name }));
+  body?.querySelectorAll('.item-loading').forEach(e => e.remove());
+  body?.classList.add('item-busy'); body?.prepend(wait);
+  if (!dlg.open) dlg.showModal();
+  const token = (showItemToken = (showItemToken + 1) % 1e9);
+  requestAnimationFrame(() => window.setTimeout(() => {
+    if (token !== showItemToken) return; // (another item asked for meanwhile)
+    try { itemCard!.reveal(id, true); } finally { wait.remove(); body?.classList.remove('item-busy'); }
+  }, 0));
+}
+let showItemToken = 0;
+let equipSaveTimer: number | undefined;
+function equipmentChanged() {
+  if (equipmentView && isOpen('equipment')) equipmentView.render();
+  if (itemCard && (document.getElementById('item-dlg') as HTMLDialogElement | null)?.open) itemCard.render();
+  window.clearTimeout(equipSaveTimer);
+  equipSaveTimer = window.setTimeout(() => mud.saveStore('equipment', equipment!.data), 500);
+}
+
+/**
+ * The experience count's "stats" check, by itself: a count is only used once "stats" has shown Scar not recovering
+ * lost experience, so it's asked once a count begins (at login, and at the first kill after), and while a count
+ * began during a recovery, every ten kills, until the recovery's over: then the count is reset (stats reset) so a
+ * clean one starts.
+ */
+/**
+ * A look at himself now and then ("exa me"), so his titles (a guild's goes up with its rank) stay current in the
+ * Character panel: at login, then every 20 minutes while the player is at the keyboard (typed in the last 3
+ * minutes: never while he's left alone).
+ */
+let lastTypedAt = 0;
+function selfExamDue(force = false) {
+  if (!connected || Date.now() < replayingUntil) return;
+  const last = Number(localStorage.getItem('selfExamAt') ?? 0);
+  if (!force && (Date.now() - lastTypedAt > 180_000 || Date.now() - last < 20 * 60_000)) return;
+  localStorage.setItem('selfExamAt', String(Date.now()));
+  quietly('exa me', () => {});
+}
+window.setInterval(() => selfExamDue(), 60_000);
+
+/** After any "sell" (typed, Claude's or the shop run's): what's carried and in each container read again once the shop has answered, so the inventory is right whatever words the shop used. */
+let sellRecheckT: number | undefined;
+function sellRecheck() { window.clearTimeout(sellRecheckT); sellRecheckT = window.setTimeout(() => { if (connected) void checkInventory(); }, 2500); }
+
+/** What he'd kept, brought back at login without its keep (see Supplies.recoveredLine): kept again, once the login has settled. */
+const rekeep = new Set<string>();
+let rekeepT: number | undefined;
+function rekeepSoon(names: string[]) {
+  for (const n of names) rekeep.add(n);
+  window.clearTimeout(rekeepT);
+  rekeepT = window.setTimeout(async () => {
+    const step = (c: string) => new Promise<string>(res => quietly(c, res));
+    for (const n of [...rekeep]) { rekeep.delete(n); if (connected && !supplies?.isKept(n)) await itemCmd(step, w => `keep ${w}`, n); }
+  }, 6000);
+}
+
+let xpStatsAt = 0;
+function xpStatsCheck(afterKill: boolean) {
+  if (!xpMeter || !connected || Date.now() < replayingUntil) return;
+  // after every kill: "stats" (the experience counter read fresh each time, so the combat analysis is never behind),
+  // once for kills that come together; at login, only when the count needs settling
+  if (afterKill) { if (Date.now() - xpStatsAt < 1000) return; }
+  else {
+    const due = xpMeter.statsDue();
+    if (due !== 'confirm' || Date.now() - xpStatsAt < 120_000) return; // (a count begun while recovering: the next kill's stats sees if that's over)
+  }
+  xpStatsAt = Date.now();
+  quietly('stats', () => window.setTimeout(() => {
+    if (!xpMeter?.recoveryOver) return;
+    xpMeter.recoveryOver = false;
+    output.system('Experience: the recovery from the death is over, so the progress counter is reset for a clean count (the combat analyzer can use it from here).');
+    quietly('stats reset', () => quietly('stats', () => {}));
+  }, 600));
+}
+
+/** Commands sent quietly, one at a time: their replies are read, not shown. */
+const quietQueue: { cmd: string; done: (reply: string) => void; mine?: boolean }[] = [];
+let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; mine?: boolean } | null = null;
+/** mine: a step Claude is seen taking (the sell routine): echoed as Claude's, not ScottMud's. */
+function quietly(cmd: string, done: (reply: string) => void, mine = false) {
+  // a question whose answer is already known (asked since anything of his changed, in the last minute), or already
+  // waiting to be asked: answered from that, not asked of the game again
+  const k = infoKey(cmd);
+  if (k) {
+    const c = infoKnown.get(k);
+    if (c && c.epoch === possessionsEpoch && Date.now() - c.at < INFO_FRESH_MS) { infoSaved++; window.setTimeout(() => done(c.reply), 0); return; }
+    const waiting = quietQueue.find(x => x.cmd && infoKey(x.cmd) === k) ?? (quiet && infoKey(quiet.cmd) === k ? quiet : undefined);
+    if (waiting) { infoSaved++; const first = waiting.done; waiting.done = r => { first(r); done(r); }; return; }
+  }
+  quietQueue.push({ cmd, done, mine }); if (!quiet) nextQuiet();
+}
+
+// ---- what ScottMud already knows: info commands aren't asked again while nothing they'd answer can have changed
+/** How long an answer is trusted with nothing changed (things can still change unannounced: a thief, a rot). */
+const INFO_FRESH_MS = 60_000;
+/** Goes up whenever anything of his may have changed: a command that moves, uses or changes things, or a line saying so. */
+let possessionsEpoch = 0;
+/** The last answer to each info command, and the epoch it was asked in. */
+const infoKnown = new Map<string, { reply: string; epoch: number; at: number }>();
+/** Questions answered without asking the game (for /checks). */
+let infoSaved = 0;
+const infoAsked = new Map<string, number>();
+/**
+ * An info command's key, or null: the inventory, the qarraba's list, a look at himself or his bottle, a look inside one
+ * of his containers ("exa haversack" and "look in haversack" are the same question).
+ */
+function infoKey(cmd: string): string | null {
+  const c = cmd.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (/^(?:i|inv|inventory)$/.test(c)) return 'i';
+  if (c === 'qlist' || c === 'exa me' || c === 'exa bottle') return c;
+  const m = /^(?:exa|examine|look in|l in) (?:my )?([\w ]+)$/.exec(c);
+  if (!m || !supplies) return null;
+  const noun = m[1].split(' ').pop()!;
+  const boxes = [...supplies.containerNames(), supplies.data.pack?.name ?? ''].filter(Boolean);
+  return boxes.some(b => b.split(' ').pop() === noun) ? `in:${noun}` : null;
+}
+/** Commands that change nothing he has: moving, looking, asking. Anything else (get, put, sell, eat, an alias…) may. */
+const HARMLESS = /^(?:n|s|e|w|ne|nw|se|sw|u|d|up|down|north|south|east|west|northeast|northwest|southeast|southwest|in|out|enter|l|look|exa|examine|read|health|stats|skills|score|who|v|i|inv|inventory|qlist|appraise|compare|say|tell|reply|shout|emote|help|time|date|kill|attack|consider|search)\b/i;
+/** A command went out (his, Claude's or ScottMud's): if it may change his things, what's known of them is stale. */
+function possessionsCommand(cmd: string) { if (!HARMLESS.test(cmd.trim()) || /^(?:exa|look|l)\b.*\b(?:corpse|chest|box)\b/i.test(cmd)) { possessionsEpoch++; possessionsAt = Date.now(); } }
+/** A game line saying something of his changed (given, stolen, broken, rotted, bought, sold). */
+const POSSESSIONS_LINE = /^(?:You (?:get|take|pick up|drop|put|give|eat|drink|wield|wear|remove|stop wielding|buy|bought|sold|sell|fill|empty|receive|light|extinguish|open|close)\b|.+ gives you\b|.+ (?:breaks|rots|decays|crumbles|disintegrates|falls apart|vanishes)\b|.+ steals?\b)/i;
+function possessionsLine(t: string) { if (POSSESSIONS_LINE.test(t)) { possessionsEpoch++; possessionsAt = Date.now(); } }
+function nextQuiet() {
+  // (a delayed call after one finished: another may have gone out meanwhile, and its reply mustn't be lost)
+  if (quiet) return;
+  const q = quietQueue.shift();
+  // disconnected: each one still waiting is answered with nothing, so whoever waits on it isn't left hanging
+  if (q && !connected) { quiet = null; for (const x of [q, ...quietQueue.splice(0)]) { try { x.done(''); } catch (e) { console.warn(e); } } return; }
+  if (!q) { quiet = null; return; }
+  // a mark in the queue (no command): everything before it has had its reply
+  if (!q.cmd) { quiet = null; try { q.done(''); } finally { nextQuiet(); } return; }
+  possessionsCommand(q.cmd);
+  quiet = { cmd: q.cmd, lines: [], done: q.done, timer: window.setTimeout(finishQuiet, 4000), epoch: possessionsEpoch, mine: q.mine };
+  { const k = infoKey(q.cmd); if (k) infoAsked.set(k, (infoAsked.get(k) ?? 0) + 1); }
+  herbCommand(q.cmd);
+  mapper.noteCommand(q.cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
+  finances?.onCommand(q.cmd);
+  supplies?.onCommand(q.cmd); // (an "i" is read for the inventory, hidden or not)
+  if (q.mine) output.echo(`[Claude] ${q.cmd}`); else if (settings.echoCommands && !isCheckCmd(q.cmd)) output.echo(`[ScottMud] ${q.cmd}`);
+  mud.send(q.cmd, false);
+}
+function finishQuiet() {
+  const q = quiet;
+  if (!q) return;
+  window.clearTimeout(q.timer);
+  quiet = null;
+  const reply = q.lines.join('\n');
+  // (remembered only if nothing changed while it was out, and it was answered)
+  { const k = infoKey(q.cmd); if (k && reply && q.epoch === possessionsEpoch) infoKnown.set(k, { reply, epoch: q.epoch, at: Date.now() }); }
+  try { q.done(reply); } finally { window.setTimeout(nextQuiet, 300); }
+}
+/** A line while a quiet command is out: part of its reply (hidden), unless it's plainly the fight or someone talking. */
+function quietLine(plain: string, isPrompt: boolean): boolean {
+  if (!quiet) return false;
+  const t = plain.replace(/^(?:>\s*)+/, '').trim();
+  if (isPrompt) { if (quiet.lines.length) finishQuiet(); return !t; }
+  if (!t) return true;
+  if (YOU_HIT.test(t) || /\b(?:attacks you|hits you|died|You killed|tells you|says:|shouts:)\b/.test(t)) return false;
+  // (someone coming or going isn't part of the reply either: it still shows, a check being gagged)
+  if (!/^You\b/.test(t) && /\b(?:arrives?|leaves?|has arrived|has left|wanders? (?:in|off|away)|enters|departs|flees|panics)\b/.test(t) && !/:\s*$/.test(t)) return false;
+  quiet.lines.push(t);
+  return true;
+}
+
+/**
+ * What Scar carries, read now and out of sight: the inventory, then a look inside each container (his
+ * backpack, a jar…). Returns what's carried, what's in each container, and what's left to sell.
+ */
+function checkInventory(): Promise<{ carried: unknown; containers: unknown; to_sell: string[]; kept: string[]; hold?: string[] }> {
+  return new Promise(resolve => {
+    if (!supplies || !connected) { resolve({ carried: [], containers: {}, to_sell: [], kept: [] }); return; }
+    const sp = supplies;
+    quietly('i', () => {
+      const boxes = sp.containerNames().filter(b => !HERB_BOX.test(b)); // (the qarraba's contents come from "qlist")
+      let left = boxes.length;
+      const done = () => { keepSupplies(); resolve({ carried: sp.data.carried, containers: sp.data.containers ?? {}, ...(tradeHold.size ? { hold: [...tradeHold].map(n => `${n}: looks better than what Scar has on; the player is deciding whether to trade up. Don't sell it.`) } : {}), to_sell: sp.toSell().filter(x => { const n = oneOfItem(x.replace(/ \(in the .*\)$/, '').replace(/^\d+ × /, '')); return !tradeHold.has(n) && !isImbued(n); }).map(x => { const n = x.replace(/ \(in the .*\)$/, '').replace(/^\d+ × /, ''); return `${x} [${itemKind(x)}]${equipment && !equipment.valuedNow(n) ? ' [value?]' : ''}`; }), kept: [...(sp.data.kept ?? []), ...(sp.data.unsellable ?? []).map(n => `${n} (won't sell: kept or a quest item)`)] }); };
+      if (!left) { done(); return; }
+      for (const b of boxes) quietly(`exa ${itemWord(b)}`, reply => { for (const l of reply.split('\n')) sp.onLine(l); if (--left === 0) done(); });
+    });
+  });
+}
+
+/** What kind of thing an item is, for shops that only buy one kind: from the Codex · Objects, else its inventory category or its noun. */
+function itemKind(entry: string): 'weapon' | 'armour' | 'other' {
+  const name = entry.replace(/ \(in the .*\)$/, '').replace(/^\d+ × /, '');
+  const known = equipment?.find(name);
+  if (known && known.slot !== 'other') return known.slot;
+  const cat = supplies?.data.carried?.find(c => c.name === name)?.category ?? '';
+  if (/^weapons?$/.test(cat)) return 'weapon';
+  if (/^armou?rs?$/.test(cat)) return 'armour';
+  if (/\b(?:sword|shortsword|longsword|broadsword|cutlass|scimitar|sabre|saber|rapier|dagger|knife|dirk|club|mace|hammer|axe|hatchet|waraxe|spear|pike|polearm|halberd|staff|quarterstaff|flail|whip|bow|crossbow|sling|javelin|trident|morningstar|cudgel|maul)$/.test(name)) return 'weapon';
+  if (/\b(?:helm|helmet|cap|shield|buckler|boots|greaves|bracers|gauntlets|gloves|armour|armor|mail|chainmail|platemail|plate|breastplate|cuirass|jerkin|hauberk|coif|vambraces|leggings|robe|cloak|tunic)$/.test(name)) return 'armour';
+  return 'other';
+}
+
+/** Scar's supplies (lamp, oil, food, the pack) kept, so a shop run's "sell all" leaves them be. Once each per session. */
+const keepAsked = new Set<string>();
+/** A supply Scar depends on: his lamp, oil flasks, food, the pack. */
+const isSupplyItem = (name: string, category = '') => /\blamp\b|\bflasks? of (?:lamp-)?oil\b|\boil-?flasks?\b/i.test(name) || PACK.test(name) || category === 'food' || !!supplies?.data.foods[name] || FOOD_WORD.test(name);
+const FOOD_WORD = /\b(?:bread|loaf|cheese|soup|stew|meat|steak|duck|chicken|fish|pie|sandwich|oats|porridge|apple|berr(?:y|ies)|nuts|ham|bacon|sausage|roast|cake|biscuits?|ration|egg|potato|jerky|pastry|bun|muffin)s?$/i;
+/** The words to keep it by: "flask of oil" -> "flask" ("flasks" for several), "leather backpack" -> "leather backpack". */
+function keepWords(name: string, count = 1) {
+  const head = name.split(' of ')[0].split(' ');
+  const noun = head[head.length - 1];
+  return count > 1 ? `${noun}s` : name.includes(' of ') ? noun : itemWord(name);
+}
+
+function keepSupplies() {
+  if (!supplies || !connected) return;
+  for (const c of supplies.data.carried ?? []) {
+    // only what's known not to be kept (the game has said so), and never what it says can't be kept (food)
+    if (!isSupplyItem(c.name, c.category) || c.category === 'food' || !supplies.isKnownNotKept(c.name) || supplies.isNotKeepable(c.name) || keepAsked.has(c.name)) continue;
+    keepAsked.add(c.name);
+    claudeSend(`keep ${keepWords(c.name, c.count)}`);
+  }
+  // supplies that went into a container ("fill backpack" takes whatever isn't kept): out again, and kept
+  for (const [box, { contents }] of Object.entries(supplies.data.containers ?? {})) for (const c of contents) {
+    // (not the qarraba's: herbs aren't food, and they stay in their jar)
+    if (HERB_BOX.test(box)) continue;
+    if (!isSupplyItem(c.name) || supplies.isNotKeepable(c.name) || supplies.isKept(c.name) || keepAsked.has(`out:${c.name}`)) continue;
+    keepAsked.add(`out:${c.name}`);
+    claudeSend(`get ${keepWords(c.name, c.count)} from ${box.split(' ').pop()}`);
+    window.setTimeout(() => claudeSend(`keep ${keepWords(c.name, c.count)}`), 800);
+  }
+}
+
+/** A corpse looted, or a bank deposit: what mobs are worth (loot.ts). */
+function lootLine(line: string) {
+  if (!npcs) return;
+  const t = line.replace(/^(?:>\s*)+/, '').trim();
+  let m = LOOTED.exec(t);
+  if (m) { const { items, coinsCc } = parseLoot(m[1]); const desc = m[2].toLowerCase(); npcs.looted({ npcId: npcHere(desc, mapper.current?.id)?.id, desc, items, coinsCc, at: new Date().toISOString() }); return; }
+  m = DEPOSITED.exec(t);
+  if (m) {
+    // the check: what the loot banked since the last deposit should have come to, against what was deposited
+    const cc = coinWords(m[1]);
+    const r = npcs.deposited(cc, item => equipment?.sellValue(item) ?? null);
+    if (r.corpses) output.system(`Codex: deposited ${cc} copper; the ${r.corpses} corpse${r.corpses === 1 ? '' : 's'} looted since the last deposit should have come to about ${Math.round(r.predictedCc)}${r.unvalued ? ` (${r.unvalued} item${r.unvalued === 1 ? '' : 's'} not valued yet)` : ''}.`);
+  }
+  // a shop that won't buy something ("The bone flute is not interesting."): kept as a quote of nothing at this shop
+  const ni = NOT_INTERESTING.exec(t);
+  if (ni && equipment) equipment.quoted(ni[1].toLowerCase(), 0, mapper.current?.id);
+  // a shopkeeper's offer ("I could offer about 5 silver and 58 copper coins for your worn shortsword.", "You would get 12 silver and 33 copper coins for the crude leather vest."): its sell value
+  const o = OFFER.exec(t);
+  if (o && equipment) { const cc = coinsToCc(o[1]); if (cc !== undefined) equipment.quoted(o[2].toLowerCase(), cc, mapper.current?.id); }
+}
+
+/**
+ * Where things come from, onto their Codex entries: bought (at which shop, for how much), seen for sale in a
+ * shop's list, looted from a corpse (whose), picked up off the ground, given by someone, taken out of
+ * something that isn't Scar's (a donation box, a chest).
+ */
+let lastPaid: { cc: number; to: string; at: number } | null = null;
+function itemSources(line: string, past?: { roomId?: string; room?: string; at?: string }) {
+  if (!equipment || !(connected || past)) return;
+  const t = line.replace(/^(?:>\s*)+/, '').trim();
+  if (!t) return;
+  const here = past ? (past.roomId ? mapper.data.rooms[past.roomId] : undefined) : mapper.current;
+  const at = { roomId: here?.id ?? past?.roomId, room: here ? roomTitle(here) : past?.room, when: past?.at };
+  const E = equipment;
+  const each = (list: string, src: Omit<import('./equipment').ItemSource, 'first' | 'last' | 'times'>) => {
+    for (const raw of list.split(/,\s*|\s+and\s+/).map(x => x.trim()).filter(Boolean)) {
+      if (/\bcoins?\b|\bcorpse\b|\btickets?\b/i.test(raw)) continue;
+      const name = oneOfItem(raw);
+      if (name && !junk(name)) E.foundAt(name, src);
+    }
+  };
+  let m: RegExpExecArray | null;
+  // paying: "You give 9 gold and 14 silver coins to the shopkeeper." then "He gives you 10 copper coins back."
+  if ((m = /^You (?:give|pay) (.+?coins?) to (?:the )?(.+?)\.?$/i.exec(t))) { const cc = coinsToCc(m[1]); if (cc !== undefined) lastPaid = { cc, to: m[2], at: Date.now() }; return; }
+  if ((m = /^(?:He|She|It|The [\w' -]+?) gives you (.+?coins?) back\.?$/i.exec(t))) { const cc = coinsToCc(m[1]); if (lastPaid && cc !== undefined) lastPaid.cc -= cc; return; }
+  // bought
+  if ((m = /^You bought (.+?)\.?$/i.exec(t) ?? /^You pay [^.]*? and get (?:your )?(.+?)\.?$/i.exec(t))) {
+    const paid = lastPaid && Date.now() - lastPaid.at < 5000 ? lastPaid : null;
+    each(m[1], { how: 'bought', from: paid?.to, cc: paid && paid.cc > 0 ? paid.cc : undefined, ...at });
+    lastPaid = null;
+    return;
+  }
+  // a shop's list: "A blue-steel broadsword                   11 gc  2 sc  9 cc"
+  if ((m = /^(?:An?\s+|The\s+|\d+\s+)?([a-z][\w' -]+?)\s{2,}((?:\d+\s*[pgsc]c\s*)+)$/i.exec(t))) {
+    const cc = coinsToCc(m[2].replace(/(\d+)\s*pc/gi, '$1 platinum').replace(/(\d+)\s*gc/gi, '$1 gold').replace(/(\d+)\s*sc/gi, '$1 silver').replace(/(\d+)\s*cc/gi, '$1 copper'));
+    const name = oneOfItem(m[1]);
+    if (name && !junk(name)) E.foundAt(name, { how: 'for sale', cc, ...at });
+    return;
+  }
+  // given: "Yanvar gives you many little blue berries."
+  if ((m = /^(.+?) gives you (.+?)\.?$/.exec(t)) && !/\bback$/i.test(m[2]) && !/^You\b/.test(m[1]) && !/^(?:an? |the )?(?:pat|hug|kiss|look|glance|nod|smile|wink|grin|wave|hand|chance|moment|feeling|impression|creeps|lecture|warning|piece of (?:his|her|its|their) mind)\b/i.test(m[2])) { each(m[2], { how: 'given', from: m[1].replace(/^The /, ''), ...at }); return; }
+  // picked up / taken out of something / looted
+  if ((m = /^You (?:get|take|pick up) (.+?)(?: from (.+?))?\.$/i.exec(t)) && !notAPickup(m[1])) {
+    const from = m[2]?.replace(/\s*\(.*?\)\s*$/, '').trim();
+    if (!from) { each(m[1], { how: 'ground', ...at }); return; }
+    const corpse = /^(?:the )?corpse of (?:an? |the )?(.+)$/i.exec(from);
+    if (corpse) { each(m[1], { how: 'looted', from: corpse[1], ...at }); return; }
+    // (out of his own pack or pouch: not a find)
+    const box = oneOfItem(from.replace(/^(?:the|your)\s+/i, ''));
+    const mine = [...(supplies?.containerNames() ?? []), supplies?.data.pack?.name ?? ''].filter(Boolean);
+    if (/^your\b/i.test(from) || mine.some(c => c === box || c.endsWith(box.split(' ').pop()!))) return;
+    each(m[1], { how: 'container', from: box, ...at });
+  }
+}
+
+/** Just bought ("You pay the storekeeper and get your flask of oil."): a supply is kept at once. */
+function keepBought(line: string) {
+  const t = line.replace(/^(?:>\s*)+/, '').trim();
+  const m = /^You pay [^.]*? and get (?:your |an? |the )?(.+?)\.?$/i.exec(t) ?? /^You bought (?:an? |the |some )?(.+?)\.?$/i.exec(t);
+  if (!m || !connected) return;
+  const name = m[1].toLowerCase().replace(/\s*\(.*\)$/, '');
+  if (!isSupplyItem(name)) { boughtGear(name); return; }
+  // gathered a moment (three flasks bought in a row are kept together: "keep flasks")
+  boughtToKeep.set(name, (boughtToKeep.get(name) ?? 0) + 1);
+  window.clearTimeout(keepTimer);
+  keepTimer = window.setTimeout(() => {
+    for (const [n, k] of boughtToKeep) { lampLast = { cmd: '', at: 0 }; claudeSend(`keep ${keepWords(n, k)}`); }
+    boughtToKeep.clear();
+  }, 1500);
+}
+const boughtToKeep = new Map<string, number>();
+let keepTimer: number | undefined;
+
+/** One of an item, from the game's words for some of it: "seven crude leather vests" -> "crude leather vest", "a dirty sack (open)" -> "dirty sack". */
+function oneOfItem(text: string): string {
+  const t = text.trim().replace(/\s*\(.*?\)\s*$/, '');
+  const m = /^(?:an?|the|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|many|several|some|a few|\d+)\s+(.+)$/i.exec(t);
+  const rest = (m ? m[1] : t).toLowerCase();
+  if (!m || /^(?:an?|the|one)\s/i.test(t)) return rest;
+  // plural: the head noun singular ("pairs of steel boots" -> "pair of steel boots", "vests" -> "vest")
+  const sing = singular;
+  const of = rest.indexOf(' of ');
+  if (of > 0) { const head = rest.slice(0, of).split(' '); head[head.length - 1] = sing(head[head.length - 1]); return `${head.join(' ')}${rest.slice(of)}`; }
+  const w = rest.split(' '); w[w.length - 1] = sing(w[w.length - 1]); return w.join(' ');
+}
+
+/** How to name an item in a command so the game picks it: first word and last ("splintered wooden spear" -> "splintered spear"). */
+// (a state the inventory shows isn't part of the name the game takes: "closed qarraba" is "You find no closed qarraba.", "qarraba" works)
+const STATE_WORDS = /\b(?:burning|lit|unlit|open|opened|closed|empty|full|lighted|extinguished)\s+/gi;
+const itemWord = (name: string) => { const w = name.replace(/\s*\(.*?\)\s*$/, '').replace(STATE_WORDS, '').trim().split(' '); return w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]; };
+
+/** Is this thing something an open quest is after (then it's never detritus)? */
+function questWants(name: string): boolean {
+  const n = name.toLowerCase();
+  return quests.all.some(q => wantedThings(q).some(w => n.includes(w) || w.includes(oneOfItem(n))));
+}
+/** Litter (bones, rocks, rags, broken leavings) unless something marks it out or a quest wants it. */
+const junk = (name: string) => isDetritus(name, questWants);
+
+/** How to name an object in a command: the words the game took for it before (Codex · Objects), else a guess. */
+const objWord = (name: string) => equipment?.wordFor(name) ?? itemWord(name);
+/** An appraise of an object, by the best word for it, then another if refused; learning which words the game takes. */
+function appraiseObject(name: string, first: string | undefined, done: (reply: string) => void) {
+  const tries = [...new Set([first, objWord(name), itemWord(name)].filter((x): x is string => !!x))];
+  const next = (i: number) => quietly(`appraise ${tries[i]}`, reply => {
+    const refused = /^appraise what/i.test(reply.trim());
+    // (refused while it lies on the floor says nothing about its name: only what he holds teaches that)
+    const held = (supplies?.data.carried ?? []).some(c => oneOfItem(c.name) === name) || Object.values(supplies?.data.containers ?? {}).some(b => b.contents.some(c => oneOfItem(c.name) === name));
+    if (!refused) equipment?.learnWords(name, tries[i], true); else if (held) equipment?.learnWords(name, tries[i], false);
+    if (refused && i + 1 < tries.length) next(i + 1); else done(reply);
+  });
+  next(0);
+}
+
+/** Things whose first word marks them rare: kept at once (never sold or dropped by mistake), with a fanfare. */
+const RARE = /^(?:unusual|peculiar|exotic)\b/i;
+
+/** Looted or picked up: a rare thing kept; appraise what the Codex hasn't read; a weapon like his own, compare it with his. */
+function equipLoot(line: string) {
+  if (!connected) return;
+  const m = LOOT.exec(line.replace(/^(?:>\s*)+/, '').trim());
+  if (m && notAPickup(m[1])) return;
+  if (!m) return;
+  for (const raw of m[1].split(/,\s*|\s+and\s+/).map(x => x.trim().replace(/^(?:an?|the|one|two|three|four|five|\d+)\s+/i, ''))) {
+    if (!RARE.test(raw)) continue;
+    const name = raw.replace(/s$/, '').toLowerCase();
+    claudeSend(`keep ${itemWord(name)}`);
+    celebrate();
+    output.system(`A rare find: the ${name}! Kept, so it's never sold or dropped by mistake.`);
+  }
+  // appraising what he picks up only while grinding: a ticket handed over, a purchase, a thing picked up
+  // on the way aren't loot to judge (and their replies stay his to see)
+  if (!equipment || !(grind.active || selling)) return;
+  const items = m[1].split(/,\s*|\s+and\s+/).map(x => x.trim()).filter(x => x && !/\bcoins?\b|\bcorpse\b|\btickets?\b/i.test(x) && !junk(x));
+  for (const raw of items) {
+    // one of it, as the game names one: no count ("seven", "many"), no "(open)", singular
+    const name = oneOfItem(raw);
+    const known = equipment.find(name);
+    if (known && known.readings.some(r => r.skill === equipment!.skill)) { compareWithMine(known); continue; }
+    appraiseObject(name, undefined, reply => { const it = equipment!.appraised(name, reply); supplies?.keepFromText(it?.name ?? name, reply); if (it) compareWithMine(it); });
+  }
+}
+
+/** Gear by its name: a weapon or something worn (so a purchase is worth appraising against his own). */
+const GEAR_NAME = /\b(?:sword|longsword|shortsword|broadsword|blade|axe|battleaxe|dagger|knife|dirk|stiletto|mace|club|cudgel|hammer|warhammer|maul|spear|pike|lance|halberd|glaive|polearm|staff|quarterstaff|whip|scimitar|cutlass|rapier|sabre|saber|falchion|katana|flail|morningstar|trident|sickle|scythe)s?\b/i;
+/** Things Scar bought this session (not in his last inventory yet, but his). */
+const recentlyBought = new Set<string>();
+/** Just bought something that looks like a weapon or armour: appraise it and compare it with his own. */
+function boughtGear(name: string) {
+  if (!equipment || !(GEAR_NAME.test(name) || slotsFromName(name).length)) return;
+  recentlyBought.add(name);
+  window.setTimeout(() => {
+    const E = equipment!;
+    const known = E.find(name);
+    if (known?.readings.some(r => r.skill === E.skill)) compareWithMine(known);
+    else appraiseObject(name, undefined, reply => { const it = E.appraised(name, reply); supplies?.keepFromText(it?.name ?? name, reply); if (it) compareWithMine(it); });
+  }, 1200);
+}
+/** Is this item Scar's and not on him (carried, in his pack's top level, or just bought)? */
+function ownsSpare(it: Item): boolean {
+  if (!equipment) return false;
+  if (recentlyBought.has(it.name) || [...recentlyBought].some(n => equipment!.find(n) === it)) return true;
+  return (supplies?.data.carried ?? []).some(c => !/^(?:worn|wielded)$/i.test(c.category) && (c.name === it.name || equipment!.find(c.name) === it));
+}
+
+/** A weapon of the kind Scar wields: compare it with his, and say so if it looks better. */
+function compareWithMine(it: Item) {
+  if (!equipment || (it.slot !== 'weapon' && it.slot !== 'armour')) return;
+  const E = equipment;
+  // what he has on in that slot, of the same kind (his sword for a sword, his helmet for a helmet)
+  const onNow = (it.slot === 'weapon' ? supplies?.data.wielded : supplies?.data.worn) ?? [];
+  const sameKind = (n: string) => { const k = E.find(n); return k !== it && (!k || !k.kind || !it.kind || k.kind === it.kind); };
+  let mineName = onNow.find(sameKind);
+  // wielding nothing (after logging in, weapons are only carried): the weapon of that kind he carries
+  // stands for his own (one he has appraised first)
+  let held = !!mineName;
+  if (!mineName && it.slot === 'weapon' && !onNow.length) {
+    const spare = (supplies?.data.carried ?? []).filter(c => /^weapons$/i.test(c.category) && c.name !== it.name && E.find(c.name) !== it && sameKind(c.name));
+    mineName = (spare.find(c => E.find(c.name)?.readings.length) ?? spare[0])?.name;
+    held = false;
+  }
+  if (!mineName) return;
+  const go = (mine: Item) => {
+    if (mine === it || mine.slot !== it.slot || !mine.kind || !it.kind || mine.kind !== it.kind) return; // (the same kind of gear only: never a pin against a helmet)
+    const tell = () => { if (E.judge(it, mine) === 'better') offerTradeUp(it, mine, held); };
+    if (!it.comparisons.some(c => c.other === mine.id) && itemWord(it.name) !== itemWord(mine.name))
+      quietly(`compare ${itemWord(it.name)} with ${itemWord(mine.name)}`, reply => { E.compared(reply.split('\n').find(l => COMPARE_REPLY.test(l) || ARMOUR_COMPARE.test(l)) ?? reply); tell(); });
+    else tell();
+  };
+  const known = E.find(mineName);
+  // his own never appraised: appraise it too, so there's something to judge against
+  if (known && known.readings.some(r => r.skill === E.skill)) go(known);
+  else quietly(`appraise ${itemWord(mineName)}`, reply => { const m = E.appraised(mineName, reply); if (m) go(m); });
+}
+
+/**
+ * A looted item clearly better than what Scar has on in that slot (same kind only): offer to trade up.
+ * Not mid-fight: it waits until the fight is over. Once per item.
+ */
+const tradeOffered = new Set<string>();
+const tradeQueue: { it: Item; mine: Item; held: boolean }[] = [];
+/** Items that look better than what Scar has on, until he decides: a sell run leaves them alone. */
+const tradeHold = new Set<string>();
+function offerTradeUp(it: Item, mine: Item, held = true) {
+  tradeHold.add(it.name);
+  if (tradeOffered.has(it.id)) return;
+  if (encounter.active || claudePanel?.picking || askResolve) { if (!tradeQueue.some(x => x.it === it)) tradeQueue.push({ it, mine, held }); return; }
+  tradeOffered.add(it.id);
+  const weapon = it.slot === 'weapon';
+  const guess = equipment!.skill === 'untrained' ? ' (Scar\'s eye for gear is untrained, so it\'s a judgement from worth and comparison)' : '';
+  claudePanel.choices(`The ${it.name} looks clearly better than your ${mine.name}${guess}. Trade up?`, [
+    { id: 'yes', title: weapon ? `Yes, wield the ${it.name}` : `Yes, wear the ${it.name}`, detail: !held ? `wield the ${it.name} (you're wielding nothing now)` : weapon ? `unwield the ${mine.name}, wield the ${it.name}` : `remove the ${mine.name}, wear the ${it.name}` },
+    { id: 'no', title: `No, keep the ${mine.name}` },
+  ], c => {
+    tradeHold.delete(it.name);
+    if (c.id !== 'yes') { void sellRefused(it.name); return; }
+    // (the old one stays in his pack: a shop run sells it)
+    if (!held) { claudeSend(`wield ${itemWord(it.name)}`); window.setTimeout(() => claudeSend('i'), 1200); return; }
+    claudeSend(`${weapon ? 'unwield' : 'remove'} ${itemWord(mine.name)}`);
+    window.setTimeout(() => { claudeSend(`${weapon ? 'wield' : 'wear'} ${itemWord(it.name)}`); window.setTimeout(() => claudeSend('i'), 1200); }, 900);
+  });
+}
+/** Held back from a sale (kept with the game's "keep") while he decided whether to trade up: the keep comes off if he says no. */
+const tradeKept = new Set<string>();
+/**
+ * He turned down trading up to it: it's for selling like the rest. The keep a sale put on it comes off; then,
+ * once any sale under way is over, it's sold here if he's in a shop (else the next sale takes it).
+ */
+async function sellRefused(name: string) {
+  if (!connected || !supplies || isImbued(name)) return; // (imbued things are never sold)
+  const word = equipment?.wordFor(name) ?? itemWord(name);
+  const unkept = tradeKept.delete(name);
+  if (unkept) { await act(`unkeep ${word}`); supplies.setKept([name], false); }
+  for (let i = 0; i < 120 && sellingNow; i++) await new Promise(r => window.setTimeout(r, 500));
+  if (!connected || supplies.isKept(name)) return; // (kept by him: his to sell)
+  const has = (supplies.data.carried ?? []).some(x => oneOfItem(x.name) === name);
+  if (!has && !(supplies.toSell() ?? []).some(x => x.includes(name))) return; // (gone already: sold with the rest)
+  if (!isShop(mapper.current?.id)) { if (unkept) output.system(`The ${name} isn't kept any more: the next sale sells it.`); return; }
+  let r = await act(`sell ${word}`);
+  const pack = supplies.data.pack?.name.split(' ').pop();
+  if (!SALE_MONEY.test(r.replace(/\s*\n\s*/g, ' ')) && pack) { await act(`get ${word} from ${pack}`); r = await act(`sell ${word}`); }
+  const flat = r.replace(/\s*\n\s*/g, ' ');
+  const money = SALE_MONEY.exec(flat);
+  if (money) { const cc = coinsToCc(money[1]) ?? coinWords(money[1]); if (cc) { equipment?.quoted(name, cc, mapper.current?.id); chaChing(); } output.system(`Sold the ${name} you turned down, for ${money[1]}.`); }
+  else output.system(`Couldn't sell the ${name} here: "${r.split('\n')[0].trim()}". The next sale tries again.`);
+  sellRecheck();
+}
+// trade-up offers that came up mid-fight: once it's over
+window.setInterval(() => { if (tradeQueue.length && !encounter.active && !claudePanel?.picking && !askResolve) { const t = tradeQueue.shift()!; offerTradeUp(t.it, t.mine, t.held); } }, 1500);
+
+/** Your own appraising and comparing: into the Codex too. */
+function equipFromReply(cmd: string, reply: string) {
+  if (!equipment) return;
+  const c = cmd.trim();
+  const ap = /^(?:appraise|ap)\s+(.+)$/i.exec(c);
+  if (ap && !/^(?:enemy|stats)\b/i.test(ap[1])) { const it = equipment.appraised(ap[1], reply); if (it) ownWear(it.name, reply); supplies?.keepFromText(it?.name ?? ap[1].toLowerCase(), reply); if (it && connected && ownsSpare(it)) compareWithMine(it); return; }
+  const ex = /^(?:exa|examine|x)\s+(.+)$/i.exec(c);
+  if (ex && supplies && equipment) { const owned = (supplies.data.carried ?? []).find(x => x.name.endsWith(ex[1].toLowerCase().split(' ').pop()!)); if (owned) equipment.imbuedSeen(oneOfItem(owned.name), reply); }
+  if (ex && supplies && equipment) { const w = ex[1].toLowerCase().split(' ').pop()!; const mine = [...(supplies.data.wielded ?? []), ...(supplies.data.worn ?? [])].find(n => oneOfItem(n).toLowerCase().endsWith(w)); if (mine) ownWear(oneOfItem(mine), reply); }
+  if (ex && supplies) { const named = /\byou do not want to sell the ([\w' -]+?)\b[.,]|\bdecide to <keep ([\w' -]+?)>/i.exec(reply); const owned = (supplies.data.carried ?? []).find(x => x.name.endsWith(ex[1].toLowerCase().split(' ').pop()!)); if (named && owned) supplies.keepFromText(owned.name, reply); }
+  if (/^compare\s+(?!stats\b)/i.test(c)) { const l = reply.split('\n').find(x => COMPARE_REPLY.test(x.trim()) || ARMOUR_COMPARE.test(x.trim())); if (l) equipment.compared(l); }
+}
+
+// ---- grind mode: the player fights, Claude watches
+// After each kill ScottMud loots the corpse (into the backpack too, if it knows how), then looks at Scar's
+// load: loaded, it offers a shop run, which Claude does start to finish (sell all, then wait in the shop
+// until the player says to go back to where it started). Worn out, it says to let him rest before the next fight.
+const grind = { active: false, home: null as string | null, returnTo: null as string | null, awaitingReturn: false };
+/**
+ * Exploring while grinding: a fight pauses Claude's exploring; once nobody is fighting (and any shop run
+ * is done), it carries on by itself. `explore` is on while that pairing lasts; `resume` when there's an
+ * interrupted exploration to pick back up.
+ */
+const exploreGrind = { explore: false, resume: false, quietSince: 0 };
+let grindTiredAt = 0, grindOfferedAt = 0, lootHeavy = false;
+/** Loot (the mode button beside Grind, independent of it): on, every kill's corpse is emptied ("get all from corpse") and packed; off, corpses are left alone. Remembered. */
+let lootMode = localStorage.getItem('lootMode') !== 'off';
+function setLootMode(on: boolean) {
+  lootMode = on; localStorage.setItem('lootMode', on ? 'on' : 'off');
+  output.system(on ? 'Loot on: every kill\'s corpse is looted and packed.' : 'Loot off: corpses are left alone.');
+}
+const LOAD_LADDER = ['unencumbered', 'lightly burdened', 'burdened', 'encumbered', 'loaded', 'heavily loaded', 'over taxed', 'collapsing under your load'];
+const LOADED_AT = LOAD_LADDER.indexOf('over taxed'); // farm on until "over taxed", then it's time to sell
+/** Verbs a shop run sends without asking; the second list even though they're on the refused list. */
+const SHOPRUN_VERBS = ['sell', 'deposit', 'drop', 'get', 'take', 'put', 'wear', 'remove', 'fillpack', 'emptypack', 'i', 'inventory', 'list', 'value', 'keep', 'appraise', 'compare', 'minimize', 'exa', 'examine', 'look', 'l'];
+const SHOPRUN_OVERRIDE = ['sell', 'drop', 'put', 'get', 'take', 'wear', 'remove', 'value', 'deposit'];
+
+function grindStart(roomId: string) {
+  grind.active = true; grind.home = roomId; grind.returnTo = null;
+  if (claudePanel?.running && claudePanel.job === 'explore') exploreGrind.explore = true; // turned on mid-exploration: pair them
+  output.system(`Grind mode on at ${roomTitle(mapper.data.rooms[roomId])}: you fight, Claude attacks the next mob after each kill${lootMode ? ' and says when it\'s time to sell (Loot is on: each kill is looted)' : ' (Loot is off: corpses are left, but for anything imbued, and no shop runs are offered)'}. The banner above the map (or /grind) ends it.`);
+  renderGrindBanner();
+  mapView?.draw();
+}
+/** The banner above the map while grinding: clicking it ends grind mode. */
+function renderGrindBanner() {
+  const b = document.getElementById('grind-banner');
+  if (!b) return;
+  b.hidden = !grind.active;
+  const home = grind.home ? mapper.data.rooms[grind.home] : undefined;
+  b.textContent = `⚔ Grind mode${home ? ` · ${roomTitle(home)}` : ''}${grind.awaitingReturn ? ' · waiting in the shop' : ''} · click to end`;
+}
+function grindStop() {
+  if (!grind.active) return;
+  grind.active = false;
+  grind.awaitingReturn = false;
+  exploreGrind.explore = false; exploreGrind.resume = false;
+  renderGrindBanner();
+  output.system('Grind mode off.');
+  mapView?.draw();
+}
+
+/**
+ * Draconians that die to stone (the narrowfaced ones, Krynn's baaz): "The draconian turns into stone!", then "You stop
+ * wielding the X." / "Oh no! The weapon is stuck in the stone!", and when "The stone statue crumbles to dust." the
+ * weapon and everything it carried drop to the floor ("A black steel longsword drops to the ground."): there is no
+ * corpse. Always (whatever the modes): the weapon is picked up and wielded again at once. Loot on: what else
+ * dropped is judged like a corpse's loot (lootKill takes stone.drops instead of the corpse).
+ */
+const stone = { at: 0, diedAt: 0, weapons: [] as string[], drops: [] as string[], recovery: null as Promise<void> | null, crumbled: null as (() => void) | null, crumbleAt: 0 };
+function stoneLine(line: string) {
+  const t = line.replace(/^(?:>\s*)+/, '').trim();
+  if (/^The [\w -]*draconian turns into stone!$/i.test(t)) { stone.at = stone.diedAt = Date.now(); stone.weapons = []; stone.drops = []; return; }
+  if (Date.now() - stone.at > 8000 && !stone.recovery) return;
+  let m: RegExpExecArray | null;
+  if ((m = /^You (?:stop wielding|let go of) (?:the |your )(.+?)\.$/i.exec(t))) { const w = m[1].toLowerCase(); if (!stone.weapons.includes(w)) stone.weapons.push(w); return; }
+  // stuck: everything waits (the next attack, the loot) until the statue crumbles (at once, or a while later) and the weapon is back in hand
+  if (/^Oh no! The weapon is stuck in the stone!$/i.test(t) && !stone.recovery) {
+    const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+    stone.recovery = (async () => {
+      const crumbled = await new Promise<boolean>(res => { const timer = window.setTimeout(() => { stone.crumbled = null; res(false); }, 90_000); stone.crumbled = () => { window.clearTimeout(timer); stone.crumbled = null; res(true); }; });
+      const weapons = [...stone.weapons];
+      if (!crumbled) { output.system(`The ${weapons.join(' and ') || 'weapon'} is still stuck in the draconian's stone statue: it gives it up when the statue crumbles.`); return; }
+      const back: string[] = [];
+      for (const w of weapons) {
+        const g = await itemCmd(step, n_ => `get ${n_}`, w);
+        if (!/You (?:get|take|pick up)\b/i.test(g)) { output.system(`The ${w} fell out of the crumbled statue, but couldn't be picked up: ${g.split('\n').find(l => l.trim()) ?? ''}`); continue; }
+        const r = await itemCmd(step, n_ => `wield ${n_}`, w);
+        if (/You (?:wield|are already wielding)\b/i.test(r)) back.push(w); else output.system(`Picked up the ${w}, but couldn't wield it again: ${r.split('\n').find(l => l.trim()) ?? ''}`);
+      }
+      if (back.length) output.system(`The draconian turned to stone around the ${back.join(' and ')}: picked up and wielded again.`);
+    })().finally(() => { stone.recovery = null; });
+    return;
+  }
+  if ((m = /^(.+?) drops? to the ground\.$/.exec(t)) && Date.now() - stone.crumbleAt < 5000) { stone.drops.push(m[1]); return; }
+  if (/^The stone statue crumbles to dust\.$/i.test(t)) {
+    const late = Date.now() - stone.diedAt > 3000;
+    stone.crumbleAt = stone.diedAt = Date.now(); stone.drops = [];
+    if (stone.crumbled) stone.crumbled();
+    // (crumbled a while after the kill, the kill's looting long done: what it dropped is looted now)
+    else if (late) window.setTimeout(() => { if (!encounter.active && stone.drops.length) void (lootMode ? lootKill() : lootImbued()); }, 800);
+  }
+}
+
+/** A line of game text while grinding: a kill (loot it), or loot too heavy to carry. */
+function grindLine(line: string) {
+  if (!connected) return;
+  const t = line.replace(/^(?:>\s*)+/, '').trim();
+  if (/^You killed\b/.test(t)) {
+    lootHeavy = false;
+    // Loot (its own toggle, grinding or not): the corpse emptied, what isn't worth its weight left, the rest packed;
+    // then Grind (its own toggle): the next mob, and a shop run offered when he's loaded
+    const next = () => { if (grind.active) { window.setTimeout(attackNext, 300); window.setTimeout(grindAssess, 1200); } };
+    // (a draconian gone to stone: the weapon back in hand before anything else: stoneLine)
+    const after = (f: () => void) => window.setTimeout(() => { if (stone.recovery) void stone.recovery.finally(f); else f(); }, 600);
+    if (lootMode) after(() => { void lootKill().finally(next); });
+    else after(() => { void lootImbued().finally(next); }); // (Loot off: only what's imbued, rare and never sold)
+    return;
+  }
+  if (/\b(?:too heavy|can(?:no|')t carry|carrying too much|you are (?:too )?(?:heavily )?(?:loaded|encumbered)|is too much for you to carry)\b/i.test(t)) lootHeavy = true;
+}
+
+// ------------------------------------------------------------------ worth carrying
+// Loot is judged by what it sells for per kilogram (the Codex's sale price, else its estimate; its weight), against a
+// line that rises with his load: light, only the very worst is left (under 40 copper a kg); over half his capacity,
+// anything under the middle of what he already carries; near over taxed, only what beats the worst thing he has,
+// which is then dropped to make room. Weight costs more than shop runs: the encumbrance comes off every swing's to-hit
+// (std/combat/cbase.c cb_tohit). Never left: imbued or kept things, anything that looks better than his own, and
+// anything the Codex can't weigh or price yet (its first sale is what teaches it).
+const WORTH_FLOOR = 40;
+/** Copper a kilogram it sells for, or null if the Codex can't say (no weight, or no price). */
+function worthPerKg(name: string): number | null {
+  const it = equipment?.find(name);
+  const w = it ? equipment!.weight(it)?.kg : null;
+  if (!w || w <= 0.05) return null;
+  const cc = equipment!.sellValue(name) ?? equipment!.estimatedSellValue(name);
+  return cc && cc > 0 ? cc / w : null;
+}
+const neverLeave = (name: string) => isImbued(name) || !!supplies?.isKept(name) || tradeHold.has(name) || PACK.test(name) || HERB_BOX.test(name);
+/** How full he is, 0-1, by the load word (the middle of its eighth). */
+function loadShare(): number { const b = encBand(vitalWord('encumbrance') ?? ''); return b ? (b[0] + b[1]) / 2 : 0; }
+/** What he carries and has in his pack, by worth a kilogram (those the Codex can price and weigh), worst first. */
+function carriedWorth(): { name: string; perKg: number; inPack: string | null }[] {
+  const out: { name: string; perKg: number; inPack: string | null }[] = [];
+  const using = new Set([...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])]);
+  for (const c of supplies?.data.carried ?? []) { const n = oneOfItem(c.name.replace(/\s*\(.*?\)\s*$/, '')); if (using.has(n) || neverLeave(n) || /^(?:food|herbs?|torches)$/i.test(c.category)) continue; const v = worthPerKg(n); if (v !== null) out.push({ name: n, perKg: v, inPack: null }); }
+  const pack = supplies?.data.pack?.name;
+  for (const c of (pack ? supplies?.data.containers?.[pack]?.contents : null) ?? []) { const n = oneOfItem(c.name); if (neverLeave(n)) continue; const v = worthPerKg(n); if (v !== null) for (let i = 0; i < Math.min(c.count, 5); i++) out.push({ name: n, perKg: v, inPack: pack! }); }
+  return out.sort((a, b) => a.perKg - b.perKg);
+}
+/** The line now: what a thing must sell for per kilogram to be worth carrying, and why. */
+function worthLine(): { floor: number; why: string; worst?: { name: string; perKg: number; inPack: string | null } } {
+  const share = loadShare(), have = carriedWorth();
+  if (share >= 0.7 && have.length) return { floor: Math.max(WORTH_FLOOR, have[0].perKg), why: `he's nearly over taxed: only what beats the worst he has (the ${have[0].name}, ${Math.round(have[0].perKg)} cc/kg)`, worst: have[0] };
+  if (share >= 0.5 && have.length) { const mid = have[Math.floor(have.length / 2)].perKg; return { floor: Math.max(WORTH_FLOOR, mid), why: `he's over half loaded: the middle of what he carries` }; }
+  return { floor: WORTH_FLOOR, why: 'he\'s lightly loaded: only the very worst is left' };
+}
+/** Things on the ground here that wouldn't come up ("can not be taken", too heavy…): not tried again. */
+const groundRefused = new Set<string>();
+/** Names the game answered "The X cannot be taken." (part of a room's scenery, or a creature by that name): never tried again, anywhere. */
+const cantTake = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('cantTake') ?? '[]') as string[]; } catch { return []; } })());
+let groundAt = '';
+/**
+ * Loot on, Scar comes into a room with things lying about and no other player there: he picks up what's worth its
+ * weight, by the same line as a corpse's loot (worthLine), coins always, anything the Codex can't weigh or price yet
+ * (its first sale teaches it), never the room's fixed things or litter; then packs it. Not in a fight, and not while
+ * travel is walking him somewhere (it'd get in the walk's way).
+ */
+async function groundLoot(roomId: string, parts: string[], living: string[]) {
+  if (!lootMode || !connected || encounter.active || walk.active || voyage || agent?.walkingTo || claudePanel?.running || sellingNow) return;
+  if (mapper.current?.id !== roomId) return;
+  // (someone's there who may be a player, or anyone with a name: their things may be theirs)
+  if (living.some(d => playerDesc(d) || (/^[A-Z][a-z'-]+$/.test(d.trim()) && !npcs?.find(d)))) return;
+  const key = `${roomId}|${parts.join(',')}`;
+  if (key === groundAt) return; // (the same room as just looked at: once)
+  groundAt = key;
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const line = worthLine();
+  const took: string[] = [], skipped: string[] = [];
+  for (const shown of parts) {
+    const part = shown.replace(/^\[(.*)\]\.?$/, '$1'); // ("[a shortsword]": the brackets aren't part of its name)
+    const c = counted(part);
+    if (living.includes(c.desc) || livingGuess(part, roomId) || /\bcorpses?\b/i.test(part) || isFixed(roomId, part)) continue;
+    if (isCoins(c.desc)) { const r = await step('get coins'); if (/^You (?:get|take|pick up)\b/im.test(r)) took.push(part); continue; }
+    const name = oneOfItem(c.desc);
+    if (junk(part) || groundRefused.has(`${roomId}|${name}`) || cantTake.has(name)) continue;
+    const v = worthPerKg(name);
+    if (v !== null && v < line.floor && !isImbued(name)) { skipped.push(`${name} (${Math.round(v)} cc/kg)`); continue; }
+    for (let i = 0; i < Math.min(c.n, 5); i++) {
+      const r = await itemCmd(step, n_ => `get ${n_}`, name);
+      if (!/^You (?:get|take|pick up)\b/im.test(r)) { groundRefused.add(`${roomId}|${name}`); if (/\bcannot be taken\b/i.test(r)) { cantTake.add(name); localStorage.setItem('cantTake', JSON.stringify([...cantTake])); } break; }
+      if (i === 0) took.push(c.n > 1 ? `${c.n} × ${name}` : name);
+    }
+  }
+  if (took.length) { const pc = supplies?.packCommands(); if (pc) await step(pc.fill); }
+  // (said only when something came up: what he left lying, the room shows anyway)
+  if (took.length) output.system(`Loot here: ${`picked up ${took.join(', ')}`}${skipped.length ? `; left ${skipped.join(', ')} (not worth the weight: under ${Math.round(line.floor)} cc/kg)` : ''}.`);
+}
+/** A kill looted: everything off the corpse, what isn't worth its weight dropped (and, near full, the worst he had to make room), the rest packed. */
+async function lootKill() {
+  if (!connected) return;
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const full = (n: string) => n.replace(/^(?:an?|the)\s+/i, '').toLowerCase();
+  const line = worthLine();
+  let got: string[] = [];
+  if (stone.drops.length && Date.now() - stone.diedAt < 15000) {
+    // (turned to stone: no corpse; what it had lies on the floor. Coins always; the rest by the worth line; the weapon stuck in it is back in hand already)
+    const drops = stone.drops.splice(0);
+    const mine = new Set((supplies?.data.wielded ?? []).map(w => w.toLowerCase()));
+    for (const d of drops) {
+      if (isCoins(d)) { await step('get coins'); continue; }
+      const name = oneOfItem(counted(d).desc);
+      if (mine.has(full(name))) continue;
+      const v = worthPerKg(name);
+      if (v !== null && v < line.floor && !neverLeave(name)) continue; // (left lying: not worth its weight)
+      const r = await itemCmd(step, n_ => `get ${n_}`, name);
+      if (/You (?:get|take|pick up)\b/i.test(r)) got.push(name);
+    }
+  } else {
+    const reply = await step('get all from corpse');
+    const m = reply.split('\n').map(l => LOOTED.exec(l.replace(/^(?:>\s*)+/, '').trim())).find(Boolean);
+    got = m ? parseLoot(m[1]).items.map(x => oneOfItem(x)) : [];
+  }
+  const left: string[] = [];
+  let beat = false;
+  for (const name of got) {
+    if (neverLeave(name)) continue;
+    const v = worthPerKg(name);
+    if (v === null) continue; // (the Codex can't weigh or price it yet: kept, so its sale can teach it)
+    if (v < line.floor) { const r = await itemCmd(step, n_ => `drop ${n_}`, name); if (/^You drop\b/im.test(r)) left.push(`${name} (${Math.round(v)} cc/kg)`); }
+    else if (line.worst && v > line.worst.perKg) beat = true;
+  }
+  // near full and something better came: the worst he had makes room
+  if (beat && line.worst) {
+    const w = line.worst;
+    if (w.inPack) { const box = w.inPack.split(' ').pop(); await itemCmd(step, n_ => `get ${n_} from ${box}`, w.name); }
+    const r = await itemCmd(step, n_ => `drop ${n_}`, w.name);
+    if (/^You drop\b/im.test(r)) left.push(`${w.name} (${Math.round(w.perKg)} cc/kg, to make room)`);
+  }
+  if (left.length) output.system(`Left behind: ${left.join(', ')}. Not worth the weight: under ${Math.round(line.floor)} cc/kg (${line.why}).`);
+  const pc = supplies?.packCommands();
+  if (pc) await step(pc.fill);
+}
+
+/**
+ * Loot off: the corpse is still looked in, and anything imbued on it taken (rare: the game names every imbued thing
+ * unusual, peculiar or exotic). A corpse lists what's on it as "A heavy mace and an unusual dagger are on the corpse
+ * of …" ("There is nothing on the corpse of …" when bare: std/container.c describe_contents, a corpse being
+ * CONT_I_ATTACH). Turned to stone, there's no corpse: what it dropped lies on the floor.
+ */
+async function lootImbued() {
+  if (!connected) return;
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const got: string[] = [];
+  if (stone.drops.length && Date.now() - stone.diedAt < 15000) {
+    for (const d of stone.drops.splice(0)) {
+      if (isCoins(d)) continue;
+      const name = oneOfItem(counted(d).desc);
+      if (!isImbued(name)) continue;
+      const r = await itemCmd(step, n_ => `get ${n_}`, name);
+      if (/You (?:get|take|pick up)\b/i.test(r)) got.push(name);
+    }
+  } else {
+    const reply = await step('look in corpse');
+    const on = reply.split('\n').map(l => /^(.+?) (?:is|are) on the corpse of .+\.$/i.exec(l.replace(/^(?:>\s*)+/, '').trim())).find(Boolean);
+    if (!on) return;
+    for (const item of parseLoot(on[1]).items.map(x => oneOfItem(x))) {
+      if (!isImbued(item)) continue;
+      const r = await itemCmd(step, n_ => `get ${n_} from corpse`, item);
+      if (/You (?:get|take|pick up)\b/i.test(r)) got.push(item);
+    }
+  }
+  if (!got.length) return;
+  output.system(`Loot is off, but the corpse had something imbued: took the ${got.join(', the ')} (imbued things are rare and never sold).`);
+  keepImbued();
+  const pc = supplies?.packCommands();
+  if (pc) await step(pc.fill);
+}
+
+/**
+ * Grinding, a kill looted and nobody else fighting him: a quiet look at the room, and if mobs are still
+ * there, attack the next one (the player clears a room of them). Only kinds of mob he has killed before
+ * (by the Codex: never a shopkeeper or quest giver), listed as "a/an/two …" (never a player, who shows by
+ * name), not corpses, nothing he sized up as stronger than him; not when he can't carry more or a shop run or question is under way.
+ */
+function attackNext() {
+  if (!grind.active || !connected || encounter.active || lootHeavy || claudeBusy() || claudePanel?.picking || askResolve) return;
+  const here = mapper.current?.id;
+  quietly('look', reply => {
+    if (!grind.active || encounter.active || mapper.current?.id !== here) return;
+    const lines = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean);
+    const exitsAt = lines.findIndex(l => settings.mapper.exitsRegex.some(s => { try { return new RegExp(s).test(l); } catch { return false; } }));
+    if (exitsAt < 0) return;
+    const NUM = /^(?:an?|one|two|three|four|five|six|seven|eight|nine|ten)\s/i;
+    const mobs: string[] = [];
+    for (const l of lines.slice(exitsAt + 1)) for (const part of splitContents(l)) {
+      const p = part.trim();
+      if (!NUM.test(p) || /\bcorpse\b|\bremains\b/i.test(p)) continue;
+      const { desc } = counted(p);
+      // only a kind of mob Scar has killed before (the Codex has a won fight with it): never a shopkeeper or quest giver
+      const n = npcs ? npcs.find(desc) ?? npcHere(desc, here) : undefined; // (a new adjective on a known kind counts: "sickly male kobold")
+      if (!n || !n.fights.some(f => f.outcome === 'won') || players.find(desc)?.status === 'player') continue;
+      if (npcs!.classify(n).cls === 'npc') continue; // (a shopkeeper, a guard, anyone with a part to play: never)
+      const last = n?.appraisals?.at(-1)?.text;
+      if (last && judgeCompare(last) === 'stronger') continue; // (sized up as stronger than him: his call, not ScottMud's)
+      mobs.push(desc);
+    }
+    const next = mobs[0];
+    if (!next) return;
+    claudeSend(`kill ${npcWord(next)}`);
+  });
+}
+
+/** Exploring while grinding: once nobody's fighting, no shop run or question is under way, for a few seconds, Claude carries on exploring. */
+function exploreGrindTick() {
+  if (!exploreGrind.explore || !exploreGrind.resume || !grind.active || !connected) { exploreGrind.quietSince = 0; return; }
+  const busy = encounter.active || claudeBusy() || !!claudePanel?.picking || !!askResolve || walk.active || !!voyage;
+  if (busy) { exploreGrind.quietSince = 0; return; }
+  if (!exploreGrind.quietSince) { exploreGrind.quietSince = Date.now(); return; }
+  if (Date.now() - exploreGrind.quietSince < 4000) return;
+  exploreGrind.resume = false; exploreGrind.quietSince = 0;
+  output.system('Nobody\'s fighting: Claude carries on exploring.');
+  claudePanel.ask('The fight (or shop run) that interrupted you is over and nobody is fighting Scar. Carry on exploring this zone exactly where you left off: don\'t redo what\'s already done. If something attacks again, stop as before.', 'explore', { focus: false });
+}
+window.setInterval(exploreGrindTick, 1000);
+// back at the grind spot after a shop run (the player sent him): exploring, if paired, carries on
+window.setInterval(() => {
+  if (!grind.awaitingReturn || !grind.active) { grind.awaitingReturn = false; return; }
+  if (mapper.current?.id && mapper.current.id === grind.returnTo) { grind.awaitingReturn = false; renderGrindBanner(); if (exploreGrind.explore) exploreGrind.resume = true; }
+}, 1000);
+// a shop run that came due mid-fight: asked once the fight is over
+window.setInterval(() => { if (assessAfterFight && !encounter.active) { assessAfterFight = false; window.setTimeout(grindAssess, 1500); } }, 1000);
+
+/** After a kill and its loot: loaded, offer a shop run (only with Loot on: with it off he isn't collecting to sell); worn out, say to rest. */
+let assessAfterFight = false;
+function grindAssess() {
+  if (!grind.active) return;
+  if (encounter.active) { assessAfterFight = true; return; } // still fighting: ask once it's over
+  const load = vitalWord('encumbrance') ?? '';
+  const loaded = LOAD_LADDER.indexOf(load) >= LOADED_AT || lootHeavy;
+  if (lootMode && loaded && Date.now() - grindOfferedAt > 60_000 && !claudeBusy()) {
+    grindOfferedAt = Date.now();
+    claudePanel.choices(`Scar is ${lootHeavy ? 'carrying all he can' : load}. Do a shop run now?`, [
+      { id: 'go', title: 'Yes, shop run', detail: 'Claude sells everything at the nearest shop; Scar waits in the shop until you say to go back.' },
+      { id: 'later', title: 'Not yet' },
+    ], c => { if (c.id === 'go') shopRun(); });
+    return;
+  }
+  if (tooTired() && Date.now() - grindTiredAt > 5 * 60_000) { grindTiredAt = Date.now(); output.system(`Scar is ${vitalWord('fatigue')}: let him rest before the next fight.`); }
+}
+
+/** The shop run: Claude's from start to finish. */
+function shopRun(grinding = grind.active) {
+  let back: Room | undefined;
+  if (grinding) {
+    grind.returnTo = mapper.current?.id ?? grind.home;
+    // the run ends in the shop (he may want to look around or spend); the player says when to go back, and
+    // exploring (if it was paired with grinding) picks up again once he's back there
+    grind.awaitingReturn = true;
+    exploreGrind.resume = false;
+    renderGrindBanner();
+    back = grind.returnTo ? mapper.data.rooms[grind.returnTo] : undefined;
+  }
+  selling = true; // (what comes out of the pack is appraised and compared, grind mode or not)
+  const head = grinding ? 'Shop run (grind mode; I\'ve approved it, it\'s all yours).' : 'Sell run (I\'ve approved it, it\'s all yours; not grind mode).';
+  const end = grinding
+    ? `Then stay in the shop you finished at: don't go to a bank, and don't walk back. End with one line saying what the run made, that Scar is in that shop, and that you'll take him back to ${back ? roomTitle(back) : 'the farming spot'} when I say.`
+    : 'Then stay in the shop and end with one line saying what the sale made.';
+  claudePanel.ask(`${head} ${SELL_TO_SHOP} ${end}`, 'shoprun');
+}
+
+/** What Claude is told to do for a sale away from a shop: get him there, then the routine does the rest. */
+const SELL_TO_SHOP = 'Selling: grind_status lists the shops to sell at (those that have bought from Scar before first; some only buy weapons or armour: it says), nearest first. If Scar isn\'t in one, walk_to the nearest that buys everything. In the shop, call sell_here: it does the whole sale itself (the pack on the floor, what the Codex lacks taken out and sold one at a time, then the rest, until the pack is empty) and reports the total. Don\'t sell, drop or get anything by hand. If it says some things were left (a shop that only buys one kind), and another shop nearby buys them, walk_to it and sell_here again.';
+
+/** /sell: the sale, the same whoever starts it. In a shop, it starts at once; elsewhere Claude takes Scar to one first. */
+async function sellRun() {
+  if (grind.active) { shopRun(true); return; }
+  if (!connected) { claudePanel.note('Connect to the game first.', 'error'); return; }
+  if (sellingNow) { claudePanel.note('A sale is already under way.'); return; }
+  if (isShop(mapper.current?.id)) { const r = await sellHere(); if (r.note && !r.ok) claudePanel.note(r.note, 'error'); return; }
+  if (claudeBusy()) { claudePanel.note('Claude is busy with something else. Click Stop first, then /sell.', 'error'); return; }
+  selling = true;
+  shopRun(false);
+}
+
+// ---- the sale itself: one routine, whoever starts it (/sell in a shop, Claude's sell_here, grind mode's shop run)
+let sellingNow = false;
+/** A step of the sale: sent, seen as Claude's, its reply awaited. */
+const act = (cmd: string) => new Promise<string>(res => quietly(cmd, res, true));
+
+// ------------------------------------------------------------------ searching: done when the game says what it found
+// "You start to search hay." … "Searching through the hay, you find an open hatch" / "Your search reveals nothing special."
+const SEARCH_DONE = /^(?:Your search\b|Searching\b|You (?:find|found|don't find|did not find|stop searching)\b|You search\b(?! for)(?!.*\bstart))/i;
+let searchDoneAt = 0;
+const searchWaiters: (() => void)[] = [];
+function searchLine(t: string) { if (/^You start to search\b/i.test(t)) return; if (SEARCH_DONE.test(t)) { searchDoneAt = Date.now(); for (const f of searchWaiters.splice(0)) f(); } }
+/** Resolves when a search sent at `since` is done (at once if it already is; after 15 seconds at most). */
+function afterSearch(since: number): Promise<void> {
+  if (searchDoneAt >= since) return Promise.resolve();
+  return new Promise(res => { let t = 0; const f = () => { window.clearTimeout(t); res(); }; t = window.setTimeout(() => { const i = searchWaiters.indexOf(f); if (i >= 0) searchWaiters.splice(i, 1); res(); }, 15_000); searchWaiters.push(f); });
+}
+
+// ------------------------------------------------------------------ the bottle: staying drunk
+// Scar carries a bottle he refills at a tavern ("a big bottle": "Right now it is completely filled with Gontish grog.").
+// He sobers one point every 20 seconds (std/living/savevars.c: F_INTERVAL_BETWEEN_INTOX_HEALING, F_SOBER_RATE); GMCP
+// says so a word at a time (Char.Vitals intoxication), each word a tick. The level his own drinking last took him to is
+// kept: when he's sobered below it, he drinks from the bottle (its own rises don't raise the level, so it never climbs).
+// No bottle, an empty one, or the game refusing: the player is told, with a tone.
+let bottleOn = localStorage.getItem('bottleKeep') !== 'off';
+let bottleState: { says: string; empty: boolean; at: number } | null = (() => { try { return JSON.parse(localStorage.getItem('bottleState') ?? 'null'); } catch { return null; } })();
+// (the level to keep is saved: a reload or a new login no longer forgets it, so he goes on drinking from the bottle)
+let intoxLast: { i: number; at: number } | null = null, intoxTarget: number | null = (() => { const v = Number(localStorage.getItem('intoxTarget') ?? 'NaN'); return Number.isInteger(v) && v > 0 ? v : null; })(), bottleDrankAt = 0, bottleBusy = false, bottleAlertAt = 0;
+function setIntoxTarget(i: number | null) { intoxTarget = i; if (i === null) localStorage.removeItem('intoxTarget'); else localStorage.setItem('intoxTarget', String(i)); }
+/** How drunk he is now, on the intox ladder (null: not heard). */
+const intoxNow = () => { const w = vitals.words().intoxication; const i = w ? INTOX_LADDER.indexOf(w.trim().toLowerCase()) : -1; return i < 0 ? null : i; };
+const intoxTicks: number[] = (() => { try { return JSON.parse(localStorage.getItem('intoxTicks') ?? '[]'); } catch { return []; } })();
+/** How long one intoxication word takes to go (the median of the last ones seen), in seconds. */
+const intoxTick = () => { if (!intoxTicks.length) return null; const s = [...intoxTicks].sort((a, b) => a - b); return Math.round(s[Math.floor(s.length / 2)]); };
+/** His bottle (carried, not a drink in the Drinks line): its name as the inventory has it. */
+const bottleName = () => (supplies?.data.carried ?? []).find(c => /\bbottle\b/i.test(c.name) && !/^drinks?$/i.test(c.category))?.name;
+function bottleAlert(msg: string) {
+  output.system(`Bottle: ${msg}`);
+  if (Date.now() - bottleAlertAt > 120_000) { bottleAlertAt = Date.now(); askTone(); }
+}
+function intoxChanged(word: string) {
+  const i = INTOX_LADDER.indexOf(word.trim().toLowerCase());
+  if (i < 0) return;
+  const now = Date.now(), prev = intoxLast;
+  intoxLast = { i, at: now };
+  renderSlots(); // (the bottle's mark: below the level kept or not)
+  // the first word heard (a login, a reload): already below the level kept, he drinks
+  if (!prev) { if (bottleOn && intoxTarget !== null && i < intoxTarget) void drinkFromBottle(word); return; }
+  if (i === prev.i) return;
+  if (i < prev.i) {
+    // a tick: one word gone, with no drink in between
+    if (i === prev.i - 1 && prev.at > bottleDrankAt + 3000) { intoxTicks.push((now - prev.at) / 1000); if (intoxTicks.length > 30) intoxTicks.shift(); localStorage.setItem('intoxTicks', JSON.stringify(intoxTicks)); }
+    if (bottleOn && intoxTarget !== null && i < intoxTarget) void drinkFromBottle(word);
+    if (i === 0) setIntoxTarget(null); // (sober: nothing to keep up until he drinks again)
+    return;
+  }
+  // higher: his own drinking sets the level to keep (the bottle's own swigs don't)
+  if (now - bottleDrankAt > 5000) { setIntoxTarget(i); renderSlots(); }
+}
+async function drinkFromBottle(word: string) {
+  if (bottleBusy || !connected) return;
+  if (Date.now() - bottleDrankAt < 8000) return;
+  const name = bottleName();
+  if (!name) { bottleAlert(`Scar has sobered to "${word}" and has no bottle to drink from.`); return; }
+  if (bottleState?.empty) { bottleAlert(`Scar has sobered to "${word}", and his ${name} is empty: refill it at a tavern.`); return; }
+  bottleBusy = true;
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  try {
+    bottleDrankAt = Date.now();
+    const r = await step('drink from bottle');
+    const first = r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean)[0] ?? '';
+    if (!r.trim() || NOT_UNDERSTOOD.test(r) || /\b(?:empty|nothing (?:in|left)|You can(?:no|')t|You don't have|too much|can't drink|unable)\b/i.test(r)) {
+      if (/\b(?:empty|nothing (?:in|left))\b/i.test(r)) setBottle(bottleState?.says ?? 'empty', true);
+      bottleAlert(`couldn't drink from it (intox "${word}"): ${first || 'no reply'}`);
+      return;
+    }
+    output.system(`Drank from the bottle (sobered to "${word}"; keeping "${INTOX_LADDER[intoxTarget ?? 0]}"). ${first}`);
+    // (how full it is: looked at every fourth swig; an empty one says so when he next drinks)
+    swigsSinceLook++;
+    if (swigsSinceLook >= 4) { swigsSinceLook = 0; await step('exa bottle'); }
+    if (bottleState?.empty) bottleAlert(`that was the last of it: the ${name} is empty. Refill it at a tavern.`);
+  } finally { bottleBusy = false; }
+}
+let swigsSinceLook = 0;
+function setBottle(says: string, empty: boolean) {
+  swigsSinceLook = 0;
+  const was = bottleState?.empty;
+  bottleState = { says, empty, at: Date.now() };
+  localStorage.setItem('bottleState', JSON.stringify(bottleState));
+  if (was && !empty) output.system(`Bottle: ${says} again.`);
+  renderSlots();
+}
+/** What the game says of the bottle: "Right now it is completely filled with Gontish grog." / "… it is empty." */
+function bottleLine(t: string) {
+  const m = /\bbottle\b.*\bRight now it (?:is|contains) (.+?)\.?$/i.exec(t);
+  if (m) { setBottle(m[1], /\bempty\b/i.test(m[1]) && !/\bfilled\b/i.test(m[1])); return; }
+  if (/^Your? .*\bbottle\b.*\b(?:is (?:now )?empty|emptied)\b/i.test(t) || /^The bottle is empty\b/i.test(t)) setBottle('empty', true);
+  // refilled (or bought another): read it again
+  // ("You fill the big glass bottle with many mugs of black meade.")
+  if (/\b(?:fill|refill)s? (?:your |the )?(?:[\w-]+ ){0,4}bottle\b(?! with what)|\bbottle\b.* (?:is )?(?:re)?filled\b/i.test(t) && !/Right now|^Fill what\b/i.test(t)) {
+    if (bottleState?.empty) setBottle('refilled', false); // (full enough to drink again, at once; the look says how full)
+    window.setTimeout(() => quietly('exa bottle', () => {}), 1200);
+  }
+}
+/** Right-click on the Intox bar: keep him drunk from the bottle, or not. */
+document.getElementById('scar-vitals')?.addEventListener('contextmenu', ev => {
+  const bar = (ev.target as HTMLElement).closest<HTMLElement>('.vital');
+  if (!bar || !/^Intox/i.test(bar.title)) return;
+  ev.preventDefault();
+  toggleBottle();
+});
+function toggleBottle() {
+  bottleOn = !bottleOn; localStorage.setItem('bottleKeep', bottleOn ? 'on' : 'off');
+  renderSlots();
+  const tk = intoxTick();
+  output.system(bottleOn
+    ? `Bottle: on. When Scar sobers below the level his own drinking last took him to${intoxTarget !== null ? ` ("${INTOX_LADDER[intoxTarget]}")` : ''}, he drinks from his bottle.${tk ? ` A tick (one intox word) takes about ${tk} seconds.` : ''}${bottleState ? ` The bottle: ${bottleState.says}.` : ''}`
+    : 'Bottle: off. Scar won\'t drink from his bottle by himself.');
+}
+
+// ------------------------------------------------------------------ herbs: the qarraba
+// Herbs live in Scar's qarraba (supplies.ts HERB_BOX): loose ones are put in when the inventory shows any, what's in it
+// is read from "qlist" (it lists even closed), and Claude takes one out when it's wanted. It's kept closed between uses.
+let herbStashAt = 0, qlistTimer: number | undefined;
+/** What's in the qarraba, read again (quietly) shortly: after something went in or came out. */
+function qlistSoon() { window.clearTimeout(qlistTimer); qlistTimer = window.setTimeout(() => { if (connected && supplies?.herbBox()) quietly('qlist', () => { renderHere(); }); }, 5000); } // (one for a run of herbs in or out)
+/** A game line about herbs: the inventory showing loose ones (put them away), or something going in or out of the qarraba. */
+function herbLine(line: string) {
+  const t = line.replace(/^(?:>\s*)+/, '').trim();
+  bottleLine(t);
+  searchLine(t);
+  herbCooldownLine(t);
+  if (/^Herbs\s*:/.test(t) && supplies?.herbBox()) window.setTimeout(() => void stashHerbs(), 1500);
+  else if (/\b(?:into|from) (?:your |the )?(?:open |closed )?qarraba\b/i.test(t)) qlistSoon();
+}
+/** Loose herbs into the qarraba (open, put, close, list). True when there was anything to put in. */
+async function stashHerbs(force = false): Promise<{ stashed: string[]; reply?: string } | null> {
+  const sp = supplies;
+  if (!sp || !connected || !sp.herbBox()) return null;
+  const loose = sp.looseHerbs();
+  if (!loose.length) return { stashed: [] };
+  if (!force && (encounter.active || Date.now() - herbStashAt < 20_000)) return null;
+  herbStashAt = Date.now();
+  await act('open qarraba');
+  const reply = await act('put herbs in qarraba');
+  await act('close qarraba');
+  await act('qlist');
+  await act('i');
+  renderHere();
+  // (they didn't go in: not again for a while, and say so once)
+  if (sp.looseHerbs().length) { herbStashAt = Date.now() + 10 * 60_000; output.system(`Herbs: some wouldn't go into the qarraba (${sp.looseHerbs().map(h => h.name).join(', ')}): "${reply.split('\n')[0]}"`); }
+  return { stashed: loose.map(h => (h.count > 1 ? `${h.count} × ${h.name}` : h.name)), reply };
+}
+/** One herb (or a few) out of the qarraba, into his hands, to eat or apply (open, get, close, list). */
+async function takeHerb(name: string, count = 1): Promise<{ ok: boolean; reply: string }> {
+  if (!supplies?.herbBox()) return { ok: false, reply: 'Scar has no qarraba.' };
+  const n = Math.max(1, Math.min(10, Math.round(count)));
+  await act('open qarraba');
+  const replies: string[] = [];
+  for (let i = 0; i < n; i++) replies.push(await act(`get ${name} from qarraba`));
+  await act('close qarraba');
+  await act('qlist');
+  renderHere();
+  const reply = replies.join('\n');
+  return { ok: !/\b(?:no |isn't|aren't|can't|What\?|not find|You find no)\b/i.test(reply), reply };
+}
+/** His herbs: loose, in the qarraba (read fresh), and what Lore says of each. */
+async function herbStatus() {
+  if (connected && supplies?.herbBox()) await act('qlist');
+  const inBox = supplies?.data.containers?.qarraba;
+  const names = [...new Set([...(supplies?.looseHerbs() ?? []).map(h => h.name), ...(inBox?.contents ?? []).map(c => c.name)])];
+  const said = (n: string) => (lore?.search(n.replace(/^(?:bits?|pinch(?:es)?|handfuls?|sprigs?|bunch(?:es)?) of /, '').split(' ').slice(-1)[0] ?? n) ?? []).slice(-3).map(x => ({ topic: x.topic, text: x.text, said_by: x.saidBy }));
+  return {
+    qarraba: supplies?.herbBox() ?? null,
+    in_qarraba: inBox ? inBox.contents.map(c => ({ herb: c.name, count: c.count })) : null,
+    loose: supplies?.looseHerbs() ?? [],
+    lore: Object.fromEntries(names.map(n => [n, said(n)]).filter(([, l]) => (l as unknown[]).length)),
+  };
+}
+/** Everything queued so far (appraisals, compares) has had its reply. */
+const settled = async () => { for (let i = 0; i < 4; i++) { await new Promise<void>(res => quietly('', () => res())); if (!quietQueue.some(q => q.cmd)) return; } }; // (a reply can queue more: an appraisal of his own, then the compare)
+/** The money for a sale (genesis-mudlib lib/shop.c: "You got <coins>.", or a shopkeeper's own "gives you <coins>"). */
+const SALE_MONEY = /\b(?:You got|gives you) ((?:[\w-]+ (?:platinum|gold|silver|copper)(?:,| and)? ?)+coins?)/i;
+/** What it bought: "You sold <list>." (lib/shop.c wraps it at 75 columns). */
+const SALE_WHAT = /\bYou sold (.+?)\.(?:\s|$)/i;
+const SALE_ONLY = /only interested in (weapons|armou?rs)\b/i;
+/** A room known to buy things: a shop by its name, or anywhere Scar has sold before. */
+function isShop(id?: string): boolean {
+  if (!id) return false;
+  const r = mapper.data.rooms[id];
+  if (r && sellPlaces([r]).length) return true;
+  return transcriber.evidence.some(e => e.roomId === id && /^(?:\[claude\]\s*)?sell\b/i.test(e.cmd.trim()) && /\bYou (?:sold|got) /.test(e.reply));
+}
+
+interface SellResult { ok: boolean; totalCc: number; sold: string[]; oneByOne: string[]; codexNew: string[]; painting: string[]; kept: string[]; left: string[]; only?: string; note?: string; /** The pack couldn't be picked back up: it's on the floor of the shop. */ packLeft?: boolean }
+
+/**
+ * Sell everything Scar carries and has in his pack, here, in a shop:
+ *  - the pack comes off and goes on the floor (so "sell all" can't sell it, and nothing's too heavy to take out);
+ *  - what the Codex hasn't got (an entry read at his appraise skill, a description, a price at his trading skill
+ *    now) is taken out and sold one at a time first: appraised, examined, painted (Gemini: selling is allowed
+ *    to), and the sale price is its price; a thing that looks better than his own is kept, not sold;
+ *  - then the rest: everything out of the pack (or only the kind this shop buys), "sell all", again, until the
+ *    pack is empty or nothing more sells;
+ *  - the pack back on (and anything unsold back in it); a cha-ching, and the total.
+ * No "value": the sale price is the price.
+ */
+async function sellHere(): Promise<SellResult> {
+  const res: SellResult = { ok: false, totalCc: 0, sold: [], oneByOne: [], codexNew: [], painting: [], kept: [], left: [] };
+  if (!connected || !supplies) { res.note = 'Not connected.'; return res; }
+  if (sellingNow) { res.note = 'A sale is already under way.'; return res; }
+  sellingNow = true; selling = true;
+  const sp = supplies, E = equipment;
+  const roomId = mapper.current?.id;
+  // (loose herbs into the qarraba first: "sell all" would take them)
+  if (sp.herbBox() && sp.looseHerbs().length) await stashHerbs(true);
+  const sale = (reply: string): number => {
+    const flat = reply.replace(/\s*\n\s*/g, ' ');
+    const money = SALE_MONEY.exec(flat);
+    const what = SALE_WHAT.exec(flat);
+    const only = SALE_ONLY.exec(flat);
+    if (only) res.only = /^weapon/i.test(only[1]) ? 'weapons' : 'armours';
+    if (!money || !what) return 0;
+    const cc = coinsToCc(money[1]) ?? coinWords(money[1]);
+    res.totalCc += cc;
+    res.sold.push(...what[1].split(/,\s*|\s+and\s+/).map(x => x.trim()).filter(Boolean));
+    return cc;
+  };
+  try {
+    output.system('Selling: taking stock first…');
+    await checkInventory();
+    const pack = sp.data.pack?.name;
+    const packNoun = pack ? pack.split(' ').pop()! : '';
+    const baseName = (x: string) => oneOfItem(x.replace(/ \(in the .*\)$/, '').replace(/^\d+ × /, ''));
+    const inPack = (x: string) => / \(in the .*\)$/.test(x);
+    const list = sp.toSell().filter(x => !tradeHold.has(baseName(x)) && !isImbued(baseName(x))); // (imbued things are never sold)
+    if (!list.length) { res.ok = true; res.note = 'Nothing to sell.'; output.system('Selling: nothing to sell.'); return res; }
+
+    // not known as a shop: ask about the first thing before anything comes off ("What?" anywhere but a shop)
+    if (!isShop(roomId)) {
+      const probe = await act(`value ${E?.wordFor(baseName(list[0])) ?? itemWord(baseName(list[0]))}`);
+      if (/^What\s?\?|no(?:body| one) (?:here )?to|There is no shopkeeper/im.test(probe.trim())) { res.note = 'Scar isn\'t in a shop.'; return res; }
+    }
+
+    // the pack off and on the floor
+    let packOff = false, packWasWorn = false;
+    if (pack) {
+      const r = await act(`remove ${packNoun}`);
+      packWasWorn = /^You (?:remove|take off)\b/im.test(r);
+      const d = await act(`drop ${packNoun}`);
+      packOff = /^You drop\b/im.test(d);
+    }
+    const from = packOff ? ` from ${packNoun}` : '';
+
+
+    // what the Codex lacks, or hasn't a price for at his trading skill now: one at a time, first
+    const seen = new Set<string>();
+    for (const entry of list) {
+      const name = baseName(entry);
+      if (seen.has(name)) continue;
+      seen.add(name);
+      if (!connected) break;
+      const it = E?.find(name);
+      const needCodex = !!E && (!it || !it.readings.some(r => r.skill === E.skill) || !it.desc);
+      const needPrice = !!E && !E.valuedNow(name);
+      const hasPic = await mud.imageLoad(`obj:${it?.name ?? name}`).then(Boolean).catch(() => false);
+      if (!needCodex && !needPrice && hasPic) continue;
+      // the word the game takes for it, unless something else he has answers to it too ("hatchet" for the crude
+      // and the chipped stone hatchet): then its adjective as well ("chipped hatchet")
+      let word = E?.wordFor(name) ?? itemWord(name);
+      if (list.some(x => baseName(x) !== name && (` ${baseName(x)}`).endsWith(` ${word.split(' ').pop()}`)) && word.split(' ').length < 2) word = itemWord(name);
+      if (inPack(entry) && packOff) {
+        const got = await act(`get ${word}${from}`);
+        if (!/^You (?:get|take|pick up)\b/im.test(got)) continue; // (too heavy, or not the word for it)
+      }
+      if (needCodex && E) {
+        const ap = await act(`appraise ${word}`);
+        const a = E.appraised(name, ap);
+        if (!it) res.codexNew.push(name);
+        if (a) { supplies?.keepFromText(a.name, ap); compareWithMine(a); }
+        const look = await act(`exa ${word}`);
+        if (a && !a.desc && look.trim() && !/^(?:Examine what|You find no)/i.test(look.trim())) { a.desc = look.trim(); E.looked(); }
+      }
+      const known = E?.find(name);
+      if (known && !needCodex) compareWithMine(known); // (wearing or wielding one of its kind: compared first, for the Codex)
+      if (known && !hasPic && (known.desc || known.readings.length)) { res.painting.push(known.name); void describeFollowPicture(known.name, known.desc ?? known.readings.at(-1)?.text ?? known.name); }
+      await settled(); // (any compare it set off answered before deciding)
+      if (tradeHold.has(name)) { await act(`keep ${word}`); tradeKept.add(name); res.kept.push(name); continue; }
+      if (!needCodex && !needPrice) continue; // (only a picture was missing: it sells with the rest)
+      const r = await act(`sell ${word}`);
+      const cc = sale(r);
+      if (cc && E) { const soldName = SALE_WHAT.exec(r.replace(/\s*\n\s*/g, ' '))?.[1]; E.quoted(soldName ? oneOfItem(soldName) : name, cc, roomId); res.oneByOne.push(`${soldName ?? name} (${cc} cc)`); }
+      else if (/not interesting|only interested/i.test(r) && E) E.quoted(name, 0, roomId);
+    }
+
+    // the rest: out of the pack (or just the kind this shop buys) and sold, until the pack is empty
+    // what he carries loose that's of a kind he wears or wields: compared with his first, for the Codex
+    // (what comes out of the pack is compared as it comes out)
+    for (const entry of list) if (!inPack(entry)) { const k = E?.find(baseName(entry)); if (k) compareWithMine(k); }
+    for (let round = 0; round < 12 && connected; round++) {
+      let took = false;
+      if (packOff) {
+        const g = await act(`get ${res.only ?? 'all'}${from}`);
+        took = /^You (?:get|take|pick up)\b/im.test(g);
+      }
+      await settled(); // (appraisals and compares of what came out, done before anything's sold)
+      for (const n of tradeHold) if (!res.kept.includes(n)) { await act(`keep ${E?.wordFor(n) ?? itemWord(n)}`); tradeKept.add(n); res.kept.push(n); }
+      let soldAny = false;
+      for (let k = 0; k < 10; k++) { // (a shop takes 20 things a time: lib/shop.c query_max_sell)
+        const r = await act('sell all');
+        if (!sale(r)) break;
+        soldAny = true;
+      }
+      if (!packOff) break;
+      const look = await act(`look in ${packNoun}`);
+      if (/\bis empty\b/i.test(look) || (!took && !soldAny)) break;
+    }
+
+    // the pack back on, with whatever didn't sell back in it
+    if (packOff) {
+      const picked = (r: string) => /^You (?:get|take|pick up)\b/im.test(r);
+      let got = await act(`get ${packNoun}`);
+      if (!picked(got)) {
+        // too heavy with what's in it: what's left comes out, the pack goes on, and it all goes back in
+        await act(`get all${from}`);
+        got = await act(`get ${packNoun}`);
+        if (picked(got)) { const fill = sp.packCommands()?.fill; if (fill) await act(fill); }
+      }
+      let worn = false;
+      if (!picked(got)) {
+        // too heavy with the coins the sale paid (a shop pays in heaps of copper): the coins down a moment, the
+        // pack up and on, then the coins back up (copper first down: the most weight for the least worth)
+        const down: string[] = [];
+        for (const kind of ['copper', 'silver', 'gold', 'platinum']) {
+          const d = await act(`drop ${kind} coins`);
+          if (!/^You drop\b/im.test(d)) continue;
+          down.push(kind);
+          got = await act(`get ${packNoun}`);
+          if (picked(got)) break;
+        }
+        if (picked(got) && packWasWorn) { await act(`wear ${packNoun}`); worn = true; }
+        const stayed: string[] = [];
+        for (const kind of down.reverse()) {
+          const g = await act(`get ${kind} coins`);
+          const look = await act('look');
+          if (!/^You (?:get|take|pick up)\b/im.test(g) || new RegExp(`\\b${kind} coins?\\b`, 'i').test(look.split('\n').slice(1).join(' '))) stayed.push(kind);
+        }
+        if (stayed.length) {
+          res.note = `⚠ The ${packNoun} is back on Scar, but he's too heavy to carry all his coins: some ${stayed.join(' and ')} coins are on the floor here. Lighten his load (drop or sell something) and "get ${stayed[0]} coins".`;
+          output.system(res.note);
+        }
+      }
+      if (!picked(got)) {
+        // never walked away from: it stays here until he can carry it (and says so, loudly)
+        const inside = (sp.data.containers?.[packNoun.replace(/^the /, '')]?.contents ?? []).map(c => c.name);
+        const rare = inside.filter(n => isImbued(n));
+        res.packLeft = true;
+        res.note = `⚠ Scar couldn't pick his ${packNoun} back up ("${got.split('\n')[0]}"): it's on the floor here${rare.length ? `, with ${rare.join(', ')} in it` : ''}. Don't leave this room: lighten his load (drop or sell something) and "get ${packNoun}".`;
+        output.system(res.note);
+      } else if (packWasWorn && !worn) await act(`wear ${packNoun}`);
+    }
+    await checkInventory();
+    const left = sp.toSell().filter(x => !inPack(x) && !tradeHold.has(baseName(x)));
+    res.left = left;
+    if (packOff && left.length) { const fill = sp.packCommands()?.fill; if (fill) await act(fill); }
+    res.ok = true;
+    return res;
+  } finally {
+    sellingNow = false; selling = false;
+    if (res.ok && res.totalCc > 0) {
+      chaChing();
+      const coins = ccToWords(res.totalCc);
+      const lines = [`Sold for ${coins} in all.`];
+      if (res.oneByOne.length) lines.push(`One at a time first (for the Codex and fresh prices): ${res.oneByOne.join(', ')}.`);
+      if (res.codexNew.length) lines.push(`New in the Codex: ${res.codexNew.join(', ')}.`);
+      if (res.painting.length) lines.push(`Painting: ${res.painting.join(', ')}.`);
+      if (res.kept.length) lines.push(`Kept (they look better than his own): ${res.kept.join(', ')}.`);
+      if (res.left.length) lines.push(`Not sold here${res.only ? ` (this shop only buys ${res.only})` : ''}: ${res.left.join(', ')}.`);
+      output.system(`💰 ${lines.join(' ')}`);
+      claudePanel.note(`💰 ${lines[0]}`);
+      if (res.packLeft && res.note) claudePanel.note(res.note, 'error');
+    } else if (res.ok && res.note) claudePanel.note(res.note);
+  }
+}
+
+/**
+ * /catchup: the Codex brought up to Scar's skills now. Everything he carries, wields or wears that hasn't been
+ * appraised at his appraise object now is appraised (sharper readings: its worth, its kind); then his weapons and
+ * armour are compared with the others of their kind he has (each pair once at his skill now: a repeat tells nothing
+ * new). Things inside his pack can't be appraised there: they're left (the next sale takes them out). Anywhere; a
+ * couple of minutes; the commands show as Claude's.
+ */
+let catchingUp = false;
+/** Pairs the game said can't be compared (a pin and a vest, though both are worn on the chest): not asked again. */
+const notComparable = new Set<string>();
+async function catchUp() {
+  if (!connected || !supplies || !equipment) { claudePanel.note('Connect to the game first.', 'error'); return; }
+  if (catchingUp || sellingNow) { claudePanel.note('Something like this is already under way.'); return; }
+  if (claudeBusy()) { claudePanel.note('Claude is busy with something else. Click Stop first, then /catchup.', 'error'); return; }
+  catchingUp = true;
+  const E = equipment, sp = supplies;
+  let appraised = 0, compared = 0;
+  try {
+    output.system(`Catch-up: bringing the Codex up to Scar's skills (appraise object ${E.skill}, appraise value ${E.valueSkill}, trading ${E.trading})…`);
+    await checkInventory();
+    const names = [...new Set([...(sp.data.wielded ?? []), ...(sp.data.worn ?? []), ...(sp.data.carried ?? []).filter(c => !/^(?:food|herbs|torches)$/.test(c.category) && !isCoins(c.name)).map(c => c.name)].map(n => oneOfItem(n)))];
+    // two of a kind he has the same words for ("hatchet"): its adjective too
+    const wordOf = (n: string) => { const w = E.wordFor(n); return names.some(x => x !== n && ` ${x}`.endsWith(` ${w.split(' ').pop()}`)) && w.split(' ').length < 2 ? itemWord(n) : w; };
+    for (const n of names) {
+      if (!connected) break;
+      const it = E.find(n);
+      if (it?.readings.some(r => r.skill === E.skill && (r.valueSkill ?? r.skill) === E.valueSkill)) continue;
+      const r = await act(`appraise ${wordOf(n)}`);
+      const a = E.appraised(n, r);
+      if (a) { sp.keepFromText(a.name, r); appraised++; }
+    }
+    // weapons and armour: each compared with the others of its kind he has (the one in use first)
+    const inUse = new Set([...(sp.data.wielded ?? []), ...(sp.data.worn ?? [])].map(oneOfItem));
+    const gear = names.map(n => E.find(n)).filter((x): x is Item => !!x && (x.slot === 'weapon' || x.slot === 'armour') && !!x.kind);
+    const kinds = new Map<string, Item[]>();
+    for (const g of gear) { const k = `${g.slot}|${g.kind}`; kinds.set(k, [...(kinds.get(k) ?? []), g]); }
+    for (const list of kinds.values()) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => Number(inUse.has(b.name)) - Number(inUse.has(a.name)));
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        if (!connected) break;
+        const a = list[i], b = list[j];
+        if (a.comparisons.some(c => c.other === b.id && c.skill === E.skill)) continue;
+        // (adjective and noun: a word learnt from an appraise can belong to another thing he has, "stone" for the
+        // nullstone dagger and the stone hatchet alike)
+        const wa = itemWord(a.name), wb = itemWord(b.name);
+        if (wa === wb || notComparable.has(`${a.id}|${b.id}`)) continue; // (the game couldn't tell them apart, or said they don't compare)
+        const r = await act(`compare ${wa} with ${wb}`);
+        if (/does not seem possible to compare|can only be compared/i.test(r)) { notComparable.add(`${a.id}|${b.id}`); continue; }
+        if (E.compared(r.split('\n').find(l => COMPARE_REPLY.test(l) || ARMOUR_COMPARE.test(l)) ?? r)) compared++;
+      }
+    }
+    const inPack = Object.values(sp.data.containers ?? {}).reduce((s, b) => s + b.contents.length, 0);
+    const msg = `Catch-up done: ${appraised} thing${appraised === 1 ? '' : 's'} appraised at his skill now, ${compared} comparison${compared === 1 ? '' : 's'} made.${inPack ? ` ${inPack} kind${inPack === 1 ? '' : 's'} of thing in his pack weren't (they can't be appraised there: the next sale takes them out).` : ''}`;
+    output.system(msg); claudePanel.note(msg);
+  } finally { catchingUp = false; }
+}
+
+/** Copper as coins: 1234 -> "1 platinum, 0 gold…" trimmed ("12 silver and 34 copper"). */
+function ccToWords(cc: number): string {
+  const parts: string[] = [];
+  let left = Math.round(cc);
+  for (const [n, v] of [['platinum', 1728], ['gold', 144], ['silver', 12], ['copper', 1]] as const) { const k = Math.floor(left / v); left -= k * v; if (k) parts.push(`${k} ${n}`); }
+  if (!parts.length) return 'nothing';
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)} coins` : `${parts[0]} coins`;
+}
+
+/** /grind: grind mode on, right where Scar is (you've brought him to the spot), or off if it's on. /grind <place>: Claude takes him there first. /grind stop ends it too. */
+function grindAsk(rest = '') {
+  const r = rest.trim();
+  if (/^(?:stop|off|end)$/i.test(r)) { grindStop(); return; }
+  // a toggle: /grind while grinding ends it
+  if (!r && grind.active) { grindStop(); return; }
+  if (!r) {
+    if (!mapper.current) { output.system('Where Scar is isn\'t known yet (type look), so grind mode can\'t start here.'); return; }
+    grindStart(mapper.current.id);
+    return;
+  }
+  if (!connected) { claudePanel.note('Connect to the game first.', 'error'); return; }
+  claudePanel.ask(`Grind mode at ${r}: walk_to it, then grind_start there, and end your turn with one line: I take it from there.`, 'grind');
+}
+
+// ---- food and fatigue
+let assessAsked = false;
+let eatAt = 0;
+const vitalWord = (k: string) => vitals.words()[k];
+/** Tired enough to stop walking: exhausted, from "slightly exhausted" on (tired or weary, he walks on). */
+function tooTired(): boolean { return /\bexhausted\b/.test(vitalWord('fatigue') ?? ''); }
+
+/** Keep Scar fed: hungry enough, and carrying food that fits him, he eats. */
+function eatIfHungry() {
+  if (!supplies || !connected) return;
+  const st = vitalWord('food');
+  const i = st ? STOMACH.indexOf(st) : -1;
+  if (i < 0 || i > HUNGRY_AT) return;
+  if (Date.now() - eatAt < 3000) return;
+  const meal = supplies.nextMeal();
+  if (!meal) return; // nothing he can eat: the next supply check offers a run
+  eatAt = Date.now();
+  claudeSend(`eat ${eatWord(meal.name)}`);
+}
+
+/**
+ * About to rest (too tired to go on): eat first if there's room in his stomach and food he can eat. Fatigue comes
+ * back at 5 + 45 × how full he is a minute (sys/formulas.h F_FATIGUE_FORMULA): a full stomach rests up to ten
+ * times as fast as an empty one. Once per rest.
+ */
+let restAteAt = 0;
+function eatToRest() {
+  if (!supplies || !connected || Date.now() - restAteAt < 60_000) return;
+  const st = vitalWord('food');
+  const i = st ? STOMACH.indexOf(st) : -1;
+  if (i < 0 || i >= STOMACH.length - 1) return; // (full already, or not known)
+  const meal = supplies.nextMeal();
+  if (!meal) return;
+  restAteAt = Date.now();
+  output.system('Scar eats before resting: a fuller stomach rests faster (5 + 45 × fullness fatigue a minute).');
+  claudeSend(`eat ${eatWord(meal.name)}`);
+}
+
+/** The supply check, at login and by /assess_supplies: says what Scar is short of (lamp, oil, food), if anything. */
+function assessSupplies(asked: boolean) {
+  const need = supplies!.errands().filter(e => e.id !== 'empties');
+  if (need.length) {
+    const what = need.map(e => e.id === 'lamp' ? 'a lamp' : e.id === 'oil' ? 'lamp oil' : e.id === 'food' ? 'food' : e.id === 'pack' ? 'a backpack' : e.need);
+    claudePanel.note(`Scar is short of ${what.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`);
+  } else if (asked) claudePanel.note('Scar has what he needs.');
+  eatIfHungry();
+}
+
+/** /assess_supplies: read the inventory, then the check (as at login). */
+function startAssessment() {
+  if (!connected) { claudePanel.note('Connect to the game first: the check reads Scar\'s inventory.', 'error'); return; }
+  loginCheck = true; assessAsked = true; checkStartedAt = Date.now();
+  lampLast = { cmd: '', at: 0 };
+  claudeSend('i');
+}
+
+/**
+ * Between steps of managed travel (each step goes once the last one's room has come back: no pause on top), and a
+ * rest while Scar is too tired to go on.
+ */
+async function paceStep(): Promise<void> {
+  let told = false;
+  const t0 = Date.now();
+  while (tooTired() && connected && Date.now() - t0 < 10 * 60_000) {
+    if (!told) { told = true; eatToRest(); const tip = vitalTip('fatigue', vitalWord('fatigue') ?? ''); output.system(`Scar is ${vitalWord('fatigue')}: resting until he has his breath back, then walking on.${tip && /about \d+ min/.test(tip) ? ` (${/about \d+ min/.exec(tip)![0]} on what's in his stomach.)` : ''}`); }
+    await new Promise(r => setTimeout(r, 4000));
+  }
+}
+
+// ------------------------------------------------------------------ ships: Board (next) ship, disembark on arrival
+const shipWatch = new ShipWatch();
+/** Waiting at a dock for the next ship, to board it the moment it's in. */
+let boardWait = false;
+let boardTries = 0;
+/** When you got aboard the ship you're on (a port call straight after doesn't count). */
+let boardedAt = 0;
+let lastShipZone: string | null = null;
+/** The land zone Scar was last in before boarding (a call at that same port isn't where he's going). */
+let lastLandZone: string | null = null;
+let boardedFromZone: string | null = null;
+/** A port call heard aboard, waiting a moment for the crier to name the port ("The crew throws the anchor!" comes first). */
+let dockCall: { timer: number; port?: string } | null = null;
+let disembarkSentAt = 0;
+/** Aboard: get off at the next port the ship calls at (on unless you turn it off). */
+let autoDisembark = localStorage.getItem('autoDisembark') !== 'off';
+
+const isAboard = () => mapper.zone(mapper.current?.zone)?.kind === 'ship';
+/** The boarding command if you're on a dock (a known berth, or a Genesis ShipLines sign here), else null. */
+function dockCommand(): string | null {
+  const r = mapper.current;
+  if (!r || isAboard()) return null;
+  for (const [ex, tr] of Object.entries(r.transit ?? {})) if (tr.dests.some(d => mapper.zone(mapper.data.rooms[d]?.zone)?.kind === 'ship')) return ex;
+  return shipWatch.shiplineSign ? 'board ship' : null;
+}
+/** The way off the ship from here ("disembark", unless the map knows this deck's own word). */
+function leaveCommand(): string {
+  const r = mapper.current;
+  for (const [ex, tr] of Object.entries(r?.transit ?? {})) if (tr.dests.some(d => mapper.zone(mapper.data.rooms[d]?.zone)?.kind !== 'ship')) return ex;
+  return 'disembark';
+}
+
+function boardShip() {
+  const cmd = dockCommand() ?? 'board ship';
+  const from = mapper.current?.id;
+  boardTries++;
+  sendCommand('buy ticket'); // the ticket first, always
+  sendCommand(cmd);
+  window.setTimeout(() => {
+    if (isAboard()) { boardWait = false; boardTries = 0; renderShipBar(); return; }
+    if (mapper.current?.id !== from) { boardWait = false; boardTries = 0; renderShipBar(); return; }
+    if (boardTries >= 3) { boardWait = false; boardTries = 0; output.system('Couldn\'t get aboard after three tries (see what the game said). Stopped waiting for the ship.'); }
+    else { boardWait = true; output.system('Not aboard yet: waiting for the next ship to come in (click the button to stop waiting).'); }
+    renderShipBar();
+  }, 6000);
+}
+
+function onShipLine(plain: string) {
+  const sign = shipWatch.shiplineSign, wasIn = shipWatch.shipIn;
+  const ev = shipWatch.line(plain);
+  if (!ev) { if (sign !== shipWatch.shiplineSign || wasIn !== shipWatch.shipIn) renderShipBar(); return; }
+  if (ev === 'in' && boardWait && dockCommand()) window.setTimeout(() => { if (boardWait && shipWatch.shipIn) boardShip(); }, 600);
+  // the captain's welcome: the ship is ready now (a ship only just in may refuse: "not ready for boarding")
+  else if (boardWait && dockCommand() && /Welcome to Genesis ShipLines!|Last Call from Genesis ShipLines!/i.test(plain)) window.setTimeout(() => { if (boardWait) boardShip(); }, 400);
+  // in port: get off, unless it's the port he boarded at (a ship can call there again just after he's aboard).
+  // (no timer: some legs take less than twenty seconds, Sparkle to Kalaman)
+  if (ev === 'docked' && isAboard() && autoDisembark && !voyage && !agent?.onVoyage && Date.now() - boardedAt > 3000 && Date.now() - disembarkSentAt > 30_000) {
+    const port = /\bwe have arrived at ([A-Z][\w' -]+?)\s*[!.]/i.exec(plain.replace(/^(?:>\s*)+/, ''))?.[1];
+    if (dockCall) { if (port) dockCall.port = port; }
+    else dockCall = { port, timer: window.setTimeout(() => {
+      const at = dockCall?.port; dockCall = null;
+      if (!isAboard() || !autoDisembark || voyage || agent?.onVoyage || Date.now() - disembarkSentAt < 30_000) return;
+      const from = boardedFromZone ? mapper.zoneTitle(mapper.zone(boardedFromZone)) : '';
+      if (at && from && from.toLowerCase().includes(at.toLowerCase())) { output.system(`The ship is back at ${at}, where Scar boarded: staying aboard.`); return; }
+      disembarkSentAt = Date.now();
+      output.system(`The ship is in port${at ? ` at ${at}` : ''}: disembarking. (Turn off "Disembark on arrival" to stay aboard.)`);
+      sendCommand(leaveCommand());
+    }, 1500) };
+  }
+  renderShipBar();
+}
+
+/** Getting off at a port, as "Disembark on arrival" says it (also for a trip's own stop, Claude's or the walker's). */
+function announceDisembark(port?: string) {
+  disembarkSentAt = Date.now();
+  output.system(`The ship is in port${port ? ` at ${port}` : ''}: disembarking.`);
+}
+/** Aboard on a trip (Claude's or the walker's): the port it gets off at, by its land's name. */
+function tripPort(): string | null {
+  const dest = agent?.walkingTo ?? (voyage ? travelDest : null);
+  if (!dest || !isAboard()) return null;
+  const leg = mapper.route(dest)?.find(l => l.kind === 'transit');
+  const to = leg ? mapper.data.rooms[leg.to] : undefined;
+  return to ? mapper.zoneTitle(to.zone) || roomTitle(to) : null;
+}
+/** The room panel's ship button: Board ship / Board next ship at a dock, the disembark toggle aboard. */
+function renderShipBar() {
+  const box = $('room-ship');
+  if (!box) return;
+  const aboard = isAboard();
+  const zone = aboard ? mapper.current!.zone ?? null : null;
+  if (zone && zone !== lastShipZone) { boardedAt = Date.now(); boardedFromZone = lastLandZone; boardWait = false; boardTries = 0; }
+  if (!aboard && mapper.current?.zone) lastLandZone = mapper.current.zone;
+  lastShipZone = zone;
+  const dock = dockCommand();
+  if (boardWait && !dock) { boardWait = false; boardTries = 0; output.system('Left the dock: stopped waiting for the ship.'); }
+  box.replaceChildren();
+  const here = shownRoom() === mapper.current && !!mapper.current;
+  box.hidden = !here || (!dock && !aboard);
+  if (box.hidden) return;
+  const b = document.createElement('button');
+  if (dock) {
+    b.className = `ship-btn${boardWait ? ' waiting' : ''}`;
+    b.textContent = boardWait ? '⛵ Waiting for the ship… (click to stop)' : shipWatch.shipIn ? '⛵ Board ship' : '⛵ Board next ship';
+    b.title = boardWait ? 'Boards the moment the next ship comes in ("buy ticket", then "' + dock + '"). Click to stop waiting.'
+      : shipWatch.shipIn ? `A ship is in: "buy ticket", then "${dock}".` : `Waits here for the next ship and boards it as soon as it's in ("buy ticket", then "${dock}").`;
+    b.onclick = () => {
+      if (boardWait) { boardWait = false; boardTries = 0; output.system('Stopped waiting for the ship.'); renderShipBar(); return; }
+      boardTries = 0;
+      if (shipWatch.shipIn) boardShip();
+      else { boardWait = true; output.system('Waiting for the next ship: boarding as soon as it comes in.'); renderShipBar(); }
+    };
+  } else if (tripPort()) {
+    // (a trip aboard: it gets off at its port by itself, whatever the toggle)
+    const port = tripPort()!;
+    b.className = 'ship-btn toggle on';
+    b.setAttribute('aria-pressed', 'true');
+    b.textContent = `⚓ Disembarking at ${port}`;
+    b.title = `On the way to ${port}: Scar gets off when the ship calls there (other ports, he stays aboard). Click to stop the trip and stay aboard.`;
+    b.onclick = () => stopClaudeControl();
+  } else {
+    b.className = `ship-btn toggle${autoDisembark ? ' on' : ''}`;
+    b.setAttribute('aria-pressed', String(autoDisembark));
+    b.textContent = `⚓ Disembark on arrival: ${autoDisembark ? 'On' : 'Off'}`;
+    b.title = autoDisembark ? 'At the next port the ship calls at, you get off. Click to stay aboard instead.' : 'You stay aboard at every port. Click to get off at the next one.';
+    b.onclick = () => { autoDisembark = !autoDisembark; localStorage.setItem('autoDisembark', autoDisembark ? 'on' : 'off'); renderShipBar(); };
+  }
+  box.append(b);
+}
+
+/** Waiting for a particular game line (a ship arriving). */
+const lineWaiters = new Set<(line: string) => void>();
+/** Waiting for the game's answer to a command, by the mapper's response id. */
+const responders = new Map<number, (reply: string) => void>();
+
+/**
+ * A trip to a room in another zone (by ship): runs until you arrive, it fails, or you take over
+ * (typing, Esc, /stop). Same-zone walks use the plain walker.
+ */
+let voyage: { cancel: boolean } | null = null;
+
+// ------------------------------------------------------------------ the travel arrow
+// While ScottMud (travel mode, double-click, /goto) or Claude (walk_to) is taking Scar somewhere, the
+// map shows an arrow pointing the way he's heading instead of the blue dot, so a managed trip is always
+// plain to see. The heading is the next step of the route; aboard a ship or on a step with no
+// direction, the way he last moved.
+/** Where ScottMud's own walker or voyage is taking Scar (null: not travelling, or a walk you typed). */
+let travelDest: string | null = null;
+let lastMove: { dx: number; dy: number } | null = null;
+let headingCache: { key: string; v: { dx: number; dy: number } | null } = { key: '', v: null };
+/**
+ * The map's "you are here" marker: blue while you have Scar (an arrow on a trip you started), purple
+ * while Claude is in control: an arrow walking, an arrow with a wizard's cap guiding a quest, a
+ * magnifying glass examining a room, a checklist checking or fetching supplies, a dot at other work.
+ * Back to a blue dot whenever Scar is being asked something or you've taken over.
+ */
+/**
+ * What Claude (or ScottMud acting for it) is doing with Scar outside a Claude run, the same states that
+ * turn the map marker purple: a trip it started, waiting for a ship, staying aboard to the port, the
+ * supply check. Null when Scar is yours.
+ */
+function claudeControl(): string | null {
+  if (claudePanel?.running) return null; // (a run: the button already says Stop)
+  if (!!askResolve || !!claudePanel?.picking) return null;
+  const tripDest = agent?.walkingTo ?? (travelMode && (walk.active || walk.queue.length > 0 || !!voyage) ? travelDest : null);
+  if (tripDest) { const r = mapper.data.rooms[tripDest]; return `taking Scar to ${r ? roomTitle(r) : 'somewhere'}`; }
+  if (boardWait && dockCommand()) return 'waiting for the ship to board it';
+  if (isAboard() && autoDisembark) return 'staying aboard to get off at the next port';
+  if (loginCheck && Date.now() - checkStartedAt < 15_000) return 'checking his supplies';
+  return null; // (grind mode isn't control: it has its own banner above the map, and Stop leaves it on)
+}
+
+/** The button's Stop: everything Claude has going with Scar ends, and he's yours. */
+function stopClaudeControl() {
+  if (walk.active || walk.queue.length || voyage) walk.stop();
+  travelMode = null;
+  agent?.stopTrip();
+  if (boardWait) { boardWait = false; boardTries = 0; renderShipBar(); }
+  if (isAboard() && autoDisembark) { autoDisembark = false; localStorage.setItem('autoDisembark', 'off'); renderShipBar(); output.system('Disembark on arrival is off: Scar stays aboard until you say.'); }
+  loginCheck = false;
+  exploreGrind.resume = false; // (grind mode stays on: its banner ends it)
+  output.system(grind.active ? 'Stopped: Scar is yours (still in grind mode).' : 'Stopped: Scar is yours.');
+  mapView?.draw();
+}
+
+function scarMarker(): ScarMarker {
+  const m = scarMarkerBase();
+  return grind.active ? { ...m, swords: true } : m;
+}
+function scarMarkerBase(): ScarMarker {
+  const asked = !!askResolve || !!claudePanel?.picking || agent?.status.state === 'paused';
+  if (asked) return { color: 'blue', shape: 'dot' };
+  const heading = travelHeading();
+  const claudeTravel = !!agent?.walkingTo || (!!travelMode && (walk.active || walk.queue.length > 0 || !!voyage));
+  const job = claudePanel?.running ? claudePanel.job : null; // (any work, the background kind too: purple means Claude is active)
+  const checking = (loginCheck && Date.now() - checkStartedAt < 15_000) || job === 'shoprun';
+  if (agent?.guiding) return { color: 'purple', shape: 'arrow', heading: heading ?? lastMove ?? { dx: 0, dy: -1 }, cap: true };
+  if (claudeTravel && heading && !(isAboard() || (voyage && dockCommand()))) return { color: 'purple', shape: 'arrow', heading };
+  // the ship: waiting at a berth to board one, or aboard to get off at the right port (ScottMud's doing)
+  const tripDest = agent?.walkingTo ?? travelDest;
+  const boardingHere = () => !!tripDest && mapper.route(tripDest)?.[0]?.kind === 'transit';
+  const atBerth = !!dockCommand() && !isAboard() && (boardWait || ((claudeTravel || !!voyage) && boardingHere()));
+  const aboard = isAboard() && (autoDisembark || claudeTravel || !!voyage);
+  if (atBerth || aboard) return { color: 'purple', shape: 'anchor' };
+  if (claudeTravel && heading) return { color: 'purple', shape: 'arrow', heading };
+  if (checking) return { color: 'purple', shape: 'checklist' };
+  if (job === 'describe' || job === 'explore' || job === 'quests' || job === 'library') return { color: 'purple', shape: 'glass' };
+  if (job) return { color: 'purple', shape: 'dot' };
+  if (heading) return { color: 'blue', shape: 'arrow', heading };
+  return { color: 'blue', shape: 'dot' };
+}
+
+function travelHeading(): { dx: number; dy: number } | null {
+  const dest = agent?.walkingTo ?? (walk.active || walk.queue.length || voyage ? travelDest : null);
+  const cur = mapper?.current;
+  if (!dest || !cur) return null;
+  const key = `${cur.id}>${dest}`;
+  if (headingCache.key === key) return headingCache.v;
+  let step = mapper.pathTo(dest)?.[0];
+  if (step === undefined) { const leg = mapper.route(dest)?.[0]; step = leg?.kind === 'walk' ? leg.path[0] : leg?.cmd; }
+  let v: { dx: number; dy: number } | null = null;
+  if (step !== undefined) {
+    const toId = cur.exits[step];
+    const to = toId ? mapper.data.rooms[toId] : undefined;
+    if (to && to.zone === cur.zone && (to.x !== cur.x || to.y !== cur.y)) v = { dx: to.x - cur.x, dy: to.y - cur.y };
+    else { const d = dirVector(normalizeDir(cur.implied?.[step] ?? step)); if (d && (d[0] || d[1])) v = { dx: d[0], dy: d[1] }; }
+  }
+  if (!v) { const t = mapper.data.rooms[dest]; v = t && t.zone === cur.zone && (t.x !== cur.x || t.y !== cur.y) ? { dx: t.x - cur.x, dy: t.y - cur.y } : lastMove ?? { dx: 0, dy: -1 }; }
+  headingCache = { key, v };
+  return v;
+}
+function startVoyage(room: Room, safe = false) {
+  if (voyage) voyage.cancel = true;
+  const v = { cancel: false };
+  voyage = v;
+  const io: VoyageIO = {
+    mapper,
+    send: cmd => new Promise<string>(res => {
+      const id = sendCommand(cmd, true);
+      if (id < 0) { v.cancel = true; res(''); return; }
+      const t = window.setTimeout(() => { responders.delete(id); res(''); }, 20_000);
+      responders.set(id, reply => { window.clearTimeout(t); res(reply); });
+    }),
+    waitLine: (match, ms) => new Promise<boolean>(res => {
+      const done = (ok: boolean) => { window.clearTimeout(t); window.clearInterval(iv); lineWaiters.delete(f); res(ok); };
+      const f = (l: string) => { if (match(l)) done(true); };
+      const t = window.setTimeout(() => done(false), ms);
+      const iv = window.setInterval(() => { if (v.cancel) done(false); }, 300);
+      lineWaiters.add(f);
+    }),
+    say: t => output.system(t),
+    cancelled: () => v.cancel,
+    pace: paceStep,
+    shipIn: () => shipWatch.shipIn,
+    disembark: (cmd, port) => { announceDisembark(port); return io.send(cmd); },
+    safe,
+  };
+  void travel(io, room.id).then(r => {
+    if (voyage === v) voyage = null;
+    if (r.status === 'arrived') output.system(r.message);
+    else if (r.status !== 'cancelled') output.system(`Stopped travelling: ${r.message}`);
+    if (voyage === null) { travelDest = null; travelModeEnded(r.status === 'arrived', r.status === 'cancelled' ? 'stopped' : r.message); }
+    mapView?.draw();
+  });
+}
+function stopVoyage(announce = true) {
+  if (!voyage) return false;
+  voyage.cancel = true; voyage = null;
+  travelDest = null;
+  mapView?.draw();
+  if (announce) output.system('Stopped travelling.');
+  return true;
+}
+
+// ------------------------------------------------------------------ sending
+/** Sends one command; returns the mapper's id for its response (or -1). */
+/** Commands you (or ScottMud's walker) sent, with the room they were sent from (for fallbacks on refusal). */
+const playerSent = new Map<number, string>();
+/** Fallback commands sent after a refused move: if they don't move you, the walk stops there. */
+const fallbackSent = new Set<number>();
+
+/** Depositing at the bank: "minimize coins" first, so the coins go in as few (and the heaviest denominations) as can be. */
+function minimizeBeforeDeposit(cmd: string) {
+  if (/^deposit\b/i.test(cmd.trim())) { lampLast = { cmd: '', at: 0 }; claudeSend('minimize coins'); }
+}
+
+function sendCommand(cmd: string, echo = true): number {
+  if (!connected) { if (!offlineWalk(cmd)) output.system('Not connected. Click Connect or type /connect. (Offline, directions and room exits walk the map, and "look" shows the room.)'); return -1; }
+  if (/^\s*quit\s*$/i.test(cmd)) quitting();
+  minimizeBeforeDeposit(cmd);
+  // A prompt still sitting unfinished on screen belongs to earlier output: close it before this command.
+  if (buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer))) onPrompt();
+  // A plain direction the room doesn't have, standing for a special exit that goes that way on the map ("u" -> "climb up").
+  // (and a direction pointing at a sub-map's tile stands for its door: "enter smial")
+  const special = serverEchoes ? null : mapper.exitTowardTile(mapper.current, cmd) ?? mapper.exitOutToward(mapper.current, cmd) ?? specialExitFor(mapper.current, cmd, mapper.data.rooms);
+  if (special) cmd = special;
+  // an exit that only opens after an action ("pull leather-bound book"): do that first
+  for (const pre of serverEchoes ? [] : mapper.prereqFor(mapper.current, cmd)) {
+    const pid = mapper.noteCommand(pre);
+    if (pid >= 0) transcriber.sent(pid, pre, 'player', mapper.current, Object.keys(mapper.current?.exits ?? {}));
+    if (echo && settings.echoCommands) output.echo(pre);
+    const sentAt = Date.now();
+    mud.send(pre, false);
+    // a search keeps him busy: the move goes once it's done (sooner, it's refused: "You are busy with other things")
+    if (isTimedAction(pre)) {
+      output.system(`(${pre} first: "${cmd}" goes when the search is done)`);
+      void afterSearch(sentAt).then(() => sendCommand(cmd, echo));
+      return -1;
+    }
+  }
+  const id = serverEchoes ? -1 : mapper.noteCommand(cmd);
+  if (id >= 0) playerSent.set(id, mapper.current?.id ?? '');
+  if (id >= 0) transcriber.sent(id, cmd, 'player', mapper.current, Object.keys(mapper.current?.exits ?? {}));
+  if (echo && settings.echoCommands && !serverEchoes) output.echo(cmd);
+  if (!serverEchoes) notePlay({ cmd });
+  mud.send(cmd, serverEchoes);
+  return id;
+}
+
+/**
+ * Walker: sends a list of commands one at a time, waiting for each response.
+ * Stops as soon as a move is refused, so one locked door doesn't scramble the rest.
+ */
+const walk = {
+  queue: [] as string[],
+  waiting: -1,          // response id we're waiting for
+  stoppedOn: -1,        // id of the refused move that stopped us (in case it recovers)
+  label: '',
+  echo: true,
+  start(cmds: string[], label: string, echo: boolean, paced = false) {
+    this.stop(false);
+    travelDest = null; // a walk you typed ("n;n;e"); travelTo names its destination after this
+    this.queue = [...cmds]; this.label = label; this.echo = echo; this.paced = paced;
+    this.step(); // the first step at once
+  },
+  next() {
+    // managed travel: the next step as soon as the last one's room is back, and a rest when Scar is worn out
+    if (this.queue.length && this.paced) {
+      this.waiting = -2; // (between steps: still walking)
+      void paceStep().then(() => { if (this.waiting === -2) this.step(); });
+      return;
+    }
+    this.step();
+  },
+  paced: false,
+  step() {
+    const cmd = this.queue.shift();
+    if (cmd === undefined) { this.waiting = -1; if (this.label) output.system(`Arrived: ${this.label}.`); this.label = ''; if (!voyage) { travelDest = null; travelModeEnded(true); } mapView?.draw(); return; }
+    this.waiting = sendCommand(cmd, this.echo);
+    if (this.waiting < 0) this.stop(false);
+  },
+  stop(announce = true) {
+    stopVoyage(announce);
+    if (announce && (this.queue.length || this.waiting >= 0)) travelModeEnded(false, 'stopped');
+    if (announce && (this.queue.length || this.waiting >= 0)) output.system(`Stopped walking (${this.queue.length} step${this.queue.length === 1 ? '' : 's'} not sent).`);
+    this.queue = []; this.waiting = -1; this.stoppedOn = -1; this.label = '';
+    if (!voyage) travelDest = null;
+    mapView?.draw();
+  },
+  get active() { return this.waiting >= 0 || this.waiting === -2; },
+  onResponse(id: number, cmd: string, outcome: MoveOutcome, message: string) {
+    if (id !== this.waiting) return;
+    if (outcome === 'refused' && /\btoo (?:tired|exhausted|weary)\b/i.test(message)) {
+      // worn out: rest, then the same step again
+      this.queue.unshift(cmd); this.waiting = -2;
+      output.system('Scar is too tired to go on: resting, then walking on.');
+      void (async () => { await new Promise(r => setTimeout(r, 8000)); await paceStep(); if (this.waiting === -2) this.step(); })();
+      return;
+    }
+    if (outcome === 'refused' || outcome === 'same-room') {
+      const left = this.queue.length;
+      output.system(`Stopped: "${cmd}" didn't move you${message ? ` — ${message}` : ''}${left ? ` (${left} step${left === 1 ? '' : 's'} not sent)` : ''}.`);
+      if (!voyage) travelModeEnded(false, `"${cmd}" didn't move you`);
+      this.stoppedOn = id; this.waiting = -1;
+      return; // keep queue in case the move turns out to have worked
+    }
+    this.next();
+  },
+  onRecovered(id: number) {
+    if (id !== this.stoppedOn) return;
+    this.stoppedOn = -1;
+    if (this.queue.length) { output.system('That move worked after all — continuing.'); this.next(); }
+  },
+};
+
+/** A line typed at the game prompt that was meant for Claude: asked there, and the Claude input takes over. */
+function toClaude(text: string) {
+  claudePanel.sendFromGame(text);
+  $<HTMLInputElement>('claude-input').focus();
+}
+
+/** A bare "kill": the first mob in the room (the Codex's word that it's a mob, not an NPC that's only maybe one,
+ *  never a player), named the way the game parses it: its first adjective and its last word ("widemouthed
+ *  female gibberer" -> "widemouthed gibberer"). The gender isn't one of its adjectives (genesis-mudlib
+ *  std/living/description.c builds the name as adjectives, gender, race), so it's left out. */
+/** How rare an item is, by the word the game puts in its name (unusual < peculiar < exotic): its icon's border colour. */
+function rarityClass(name: string | undefined): string {
+  const m = /\b(unusual|peculiar|exotic)\b/i.exec(name ?? '');
+  return m ? ` rare-${m[1].toLowerCase()}` : '';
+}
+/** Fights already warned about (hard or deadly), this session. */
+const riskTold = new Set<string>();
+function firstMobHere(): string | null {
+  const id = mapper.current?.id;
+  if (!id || !npcs) return null;
+  for (const d of roomPeople.get(id) ?? []) {
+    if (livingCount.get(id)?.get(d) === 0) continue; // (died or left since the look)
+    if (players?.find(d)) continue;
+    const n = npcs.find(d) ?? npcHere(d, id) ?? copyOfMob(d);
+    if (!n || npcs.classify(n).cls !== 'mob') continue;
+    const w = d.toLowerCase().replace(/^(?:an?|the) /, '').split(' ').filter(x => x !== 'male' && x !== 'female');
+    return w.length <= 2 ? w.join(' ') : `${w[0]} ${w[w.length - 1]}`;
+  }
+  return null;
+}
+
+function handleInput(line: string) {
+  // Password: send verbatim, never echo, log or expand. Also guards servers that don't use IAC WILL ECHO.
+  if (serverEchoes || PASSWORD_RE.test(lastLine)) { lastLine = ''; mud.send(line, true); return; }
+  if (line.startsWith('/') && clientCommand(line.slice(1))) return;
+  // logged off: what walks the map offline (a direction, an exit, "look", a speedwalk) still does; anything else is for Claude
+  if (!connected && line.trim() && !line.startsWith('/') && !/^#/.test(line.trim()) && !line.split(';').every(x => offlineWalk(x, true))) {
+    toClaude(line.trim());
+    return;
+  }
+  // a sentence typed here that's plainly for Claude ("what should I do next", "is this sword better?"), not an
+  // alias: Claude gets it and the Claude input takes over. A leading "\\" sends it to the game as it is.
+  if (meantForClaude(line, v => gameVerbs?.status(v)) && automation.matchAlias(line.trim()) === null) { toClaude(line.trim()); return; }
+  if (/^\s*\\/.test(line)) line = line.replace(/^\s*\\\s*/, '');
+  // "kill" with nothing to kill: the room's first mob
+  if (/^\s*kill\s*$/i.test(line)) { const mob = firstMobHere(); if (mob) line = `kill ${mob}`; else output.system('No mob here that the Codex knows for one: "kill" goes to the game as it is.'); }
+  // a fight with something sized up as hard or deadly: one line first, once a session for each (dying costs a
+  // quarter of his experience: sys/formulas.h F_DIE_REDUCE_XP). It isn't stopped: it's his call.
+  { const k = /^\s*(?:kill|attack)\s+(.+?)\s*$/i.exec(line); const n = k && npcs ? npcHere(k[1], mapper.current?.id) : undefined; const d = n ? npcs!.difficulty(n) : null;
+    if (n && d && d.level >= 3 && !riskTold.has(n.id)) { riskTold.add(n.id); output.system(`⚠ The ${n.descs[0] ?? n.kind} looked ${d.label} for Scar when he sized it up${d.stale || d.outgrown ? ' (a while ago)' : ''}. Dying costs ${DEATH_COST}.`); } }
+  if (line.trim()) lastTypedAt = Date.now();
+  if (line.trim()) { agent?.playerCommand(line); if (!LOOK_ONLY.test(line.trim())) agent?.playerTyped(line); }
+  // typing takes over from an automatic walk or voyage (but only looking, like examining, doesn't)
+  if (!LOOK_ONLY.test(line.trim())) { if (walk.active || voyage) walk.stop(); else if (walk.stoppedOn >= 0) walk.stop(false); }
+  const cmds = automation.expand(line);
+  // Several moves in one line (speedwalk, "n;n;e"): send them one by one so a refusal stops the rest.
+  const moves = cmds.filter(c => isStdDir(normalizeDir(c))).length;
+  if (moves >= 2) walk.start(cmds, '', true);
+  else for (const cmd of cmds) { const id = sendCommand(cmd); if (LOOK_ONLY.test(cmd.trim())) agent?.playerTyped(cmd, id); } // (looking: its reply is yours, Claude carries on)
+}
+
+// ------------------------------------------------------------------ Claude
+let askResolve: ((a: 'once' | 'always' | 'skip') => void) | null = null;
+let askTimer: number | undefined;
+
+function askPlayer(cmd: string, verb: string): Promise<'once' | 'always' | 'skip'> {
+  return new Promise(resolve => {
+    const bar = $('agent-ask');
+    $('agent-ask-cmd').textContent = cmd;
+    askTone(); // you're needed: Claude is waiting for Allow / Skip
+    $('agent-ask-always').textContent = `Always allow "${verb}"`;
+    bar.hidden = false;
+    const finish = (a: 'once' | 'always' | 'skip') => { window.clearTimeout(askTimer); bar.hidden = true; askResolve = null; resolve(a); };
+    askResolve = finish;
+    askTimer = window.setTimeout(() => { output.system(`(Claude's request "${cmd}" timed out — skipped.)`); finish('skip'); }, 90_000);
+  });
+}
+
+/** Paused for lack of keyboard/mouse activity: offer Resume, which also tells Claude to carry on. */
+const IDLE_PAUSE = /no keyboard or mouse activity/;
+let idleJob: PromptJob | null = null;
+function showIdleOverlay() {
+  const d = $<HTMLDialogElement>('idle-dlg');
+  idleJob = claudeBusy() ? claudePanel.job : null;
+  $('idle-job').textContent = idleJob ? `Resume lets Claude continue ${idleJob === 'describe' ? 'describing the room' : idleJob === 'explore' ? 'exploring the zone' : idleJob === 'quests' ? 'discovering quests' : 'what it was doing'} where it left off.` : 'Resume lets Claude continue where it left off.';
+  if (!d.open) d.showModal();
+}
+/** Run something once Claude's current turn has ended (it ends its turn after offering choices, noticing a pause…). */
+/**
+ * Suggested connections are Claude's to settle, not the player's: whenever Claude has been free for a
+ * couple of minutes and some are waiting, it works through a batch in the background (reading and
+ * linking only; anything you ask Claude stops it). A run that settles none backs off for half an hour.
+ */
+let settleBackoffUntil = 0;
+let settleBefore = -1;
+function settleConnections(now = false) {
+  if (!claudePanel || !links || !agent) return;
+  const waiting = links.suggested.length;
+  if (settleBefore >= 0 && !claudePanel.running) {
+    if (waiting >= settleBefore) settleBackoffUntil = Date.now() + 30 * 60_000;
+    settleBefore = -1;
+  }
+  if (!waiting || claudePanel.running || agent.status.state === 'off') return;
+  if (!now && (Date.now() < settleBackoffUntil || Date.now() - claudePanel.idleSince < 120_000)) return;
+  if (claudePanel.ask(BUILTIN_PROMPTS.connections, 'connections', { focus: false })) settleBefore = waiting;
+}
+// (no settling while the game idles: /maintain does it, and maintenance runs only offline, starting whenever Scar
+// leaves the game on purpose; the Connections panel's button still settles them on demand)
+
+/**
+ * Maintenance after Scar leaves the game on purpose (Disconnect clicked, /disconnect, or "quit" sent): it
+ * starts once the connection has closed and Claude is free. A dropped line or reloading the app doesn't.
+ */
+let quitAskedAt = 0;
+let maintainAfterQuit = false;
+function quitting() { quitAskedAt = Date.now(); }
+window.setInterval(() => {
+  if (!maintainAfterQuit) return;
+  if (connected) { maintainAfterQuit = false; return; } // (back in before it could start)
+  if (maintaining || claudeBusy()) return;
+  maintainAfterQuit = false;
+  output.system('Scar has left the game: maintenance starts (it runs only while offline).');
+  void maintain();
+}, 3000);
+
+/**
+ * /maintain: the regular upkeep, all from what's saved (so it's fine while disconnected). ScottMud's own
+ * part first, at once: quest leads synced into links, everything saved scanned for new suggestions, and
+ * missing pictures painted (the whole map, reusing near-identical rooms' pictures). Then Claude's part
+ * (BUILTIN_PROMPTS.maintain): every suggestion settled, open questions, blocked quests, new leads.
+ */
+let maintaining = false;
+/** A sell run is under way: what comes out of the pack is appraised and compared (as when grinding). */
+let selling = false;
+/** A Claude run ended. */
+function claudeRunEnded(job: string | null) {
+  if (job === 'shoprun') selling = false;
+}
+async function maintain() {
+  if (connected) { claudePanel.note('Maintenance runs only while offline: it starts by itself when you disconnect or Scar quits.', 'error'); return; }
+  if (claudeBusy()) { claudePanel.note('Claude is busy with something else. Click Stop first, then /maintain.', 'error'); return; }
+  if (maintaining) return;
+  maintaining = true;
+  claudePanel.note('Maintenance: looking through everything saved for new connections…');
+  const synced = links.syncLeads(quests.all);
+  // every described room checked for what open quests are after (a shop's display, a thing lying about): suggested links, settled below
+  let wanted = 0;
+  const replies = new Map<string, string[]>();
+  for (const e of transcriber.evidence) if (e.roomId) { const l = replies.get(e.roomId); if (l) l.push(e.reply); else replies.set(e.roomId, [e.reply]); }
+  for (const r of Object.values(mapper.data.rooms)) {
+    if (!r.summary) continue;
+    const text = `${r.desc}\n${r.summary}\n${(replies.get(r.id) ?? []).join('\n')}`;
+    for (const m of questItemsIn(text, quests.all)) {
+      if (links.between(`room:${r.id}`, `quest:${m.questId}`)) continue;
+      links.add({ a: `room:${r.id}`, b: `quest:${m.questId}`, kind: 'hint_for', evidence: m.line, note: `An open quest is after "${m.wants}", and this room has it.`, status: 'suggested', by: 'auto' });
+      wanted++;
+    }
+  }
+  if (wanted) output.system(`Maintenance: ${wanted} room${wanted === 1 ? '' : 's'} with something an open quest is after, suggested for Claude to settle.`);
+  let found = 0;
+  try { found = await scanAllAsync(correlator, links, { map: mapper.data, quests, library }); } finally { maintaining = false; }
+  output.system(`Maintenance: ${synced ? `${synced} quest lead${synced === 1 ? '' : 's'} added as links, ` : ''}${found} new connection suggestion${found === 1 ? '' : 's'} from everything saved; ${links.suggested.length} for Claude to settle.`);
+  // (no pictures: painting costs money, so it only happens when the player asks: /picture …)
+  claudePanel.ask(BUILTIN_PROMPTS.maintain, 'maintain');
+}
+
+/**
+ * Walking the map offline, to review it: logged off, a direction or one of the room's exits moves you on
+ * the map (nothing goes to the game) and shows the room as it was recorded, its pictures for the way you
+ * came in, and its area. Where Scar really is comes back on connecting.
+ */
+const offline: { realId: string | null; told: boolean } = { realId: localStorage.getItem('offlineRealId'), told: false };
+function offlineWalk(raw: string, dryRun = false): boolean {
+  const cmd = raw.trim();
+  const r = mapper.current;
+  if (!cmd || !r) return false;
+  if (dryRun) {
+    if (/^(?:l|look|glance)$/i.test(cmd)) return true;
+    const d = normalizeDir(cmd);
+    return cmd in r.exits || d in r.exits || Object.keys(r.exits).some(e => normalizeDir(e) === d) || !!(mapper.exitTowardTile(r, cmd) ?? mapper.exitOutToward(r, cmd) ?? specialExitFor(r, cmd, mapper.data.rooms));
+  }
+  const show = (room: Room, how?: string) => {
+    const a = mapper.areaOf(room);
+    const exits = Object.entries(room.exits).map(([e, to]) => (to ? e : `${e} (unexplored)`)).join(', ') || 'none';
+    output.system(`[offline${how ? `: ${how}` : ''}] ${roomTitle(room)}${a ? ` · ${a.name}` : ''} · ${mapper.zoneTitle(room.zone)}\n${room.desc.replace(/\s+/g, ' ').trim() || '(no description saved)'}\nExits: ${exits}`);
+  };
+  if (/^(?:l|look|glance)$/i.test(cmd)) { show(r); return true; }
+  // the exit meant: its own name, the direction it stands for ("n"), or the special exit a direction points at
+  const dir = normalizeDir(cmd);
+  const exit = cmd in r.exits ? cmd : dir in r.exits ? dir
+    : Object.keys(r.exits).find(e => normalizeDir(e) === dir)
+    ?? mapper.exitTowardTile(r, cmd) ?? mapper.exitOutToward(r, cmd) ?? specialExitFor(r, cmd, mapper.data.rooms) ?? undefined;
+  if (!exit || !(exit in r.exits)) return false;
+  const to = r.exits[exit] ? mapper.data.rooms[r.exits[exit]!] : undefined;
+  if (!to) { output.system(`[offline] ${exit}: not explored yet, so there's nothing on the map that way.`); return true; }
+  if (!offline.realId) { offline.realId = mapper.data.currentId; if (offline.realId) localStorage.setItem('offlineRealId', offline.realId); }
+  if (!offline.told) { offline.told = true; output.system('Walking the map offline: nothing is sent to the game, and Scar is put back where he really is when you connect.'); }
+  mapper.data.currentId = to.id; // (not an undo step, not a map change: a look around)
+  if (mapView) { mapView.selected = null; mapView.draw(); }
+  show(to, exit);
+  renderRoom();
+  return true;
+}
+
+/**
+ * Claude hands control back (its run is over, or what ScottMud was doing with Scar for it is): the game
+ * input gets the focus, so the player can just type. Not when Claude ended on a question (its answer box
+ * has it), and not taken from wherever the player is typing just now.
+ */
+let lastKey = 0;
+document.addEventListener('keydown', () => { lastKey = Date.now(); }, true);
+function focusGame() {
+  const game = document.getElementById('input') as HTMLInputElement | null;
+  const a = document.activeElement as HTMLElement | null;
+  if (!game || a === game) return;
+  if (Date.now() - lastKey < 2000) return;
+  const ci = document.getElementById('claude-input') as HTMLInputElement | null;
+  if (a === ci && ci?.value.trim()) return; // (an answer waiting there, or the player's own words)
+  if (a && a !== document.body && a !== ci && a.closest('input, textarea, select, dialog, [contenteditable]')) return;
+  game.focus();
+}
+let hadControl = false;
+window.setInterval(() => {
+  const has = (!!claudePanel?.running && claudePanel.job !== 'connections' && claudePanel.job !== 'maintain') || !!claudeControl();
+  if (hadControl && !has) focusGame();
+  hadControl = has;
+}, 400);
+
+/** Claude is working on something for you (a background connections run gives way to anything else, so it doesn't count). */
+function claudeBusy(): boolean { return !!claudePanel?.running && claudePanel.job !== 'connections'; }
+
+function whenIdle(fn: () => void) {
+  if (!claudeBusy()) { fn(); return; }
+  const t0 = Date.now();
+  const wait = window.setInterval(() => {
+    if (!claudeBusy()) { window.clearInterval(wait); fn(); }
+    else if (Date.now() - t0 > 90_000) window.clearInterval(wait);
+  }, 300);
+}
+
+function resumeAfterIdle() {
+  $<HTMLDialogElement>('idle-dlg').close();
+  agent.resume();
+  const job = idleJob ?? 'plain';
+  const go = () => claudePanel.ask("I'm back at the keyboard, and ScottMud has resumed you after the pause for inactivity. Carry on exactly where you left off: don't redo what's already done.", job, { focus: false });
+  // Claude's current turn ends when it sees the pause; tell it to continue as soon as it has.
+  if (!claudeBusy()) { go(); return; }
+  const t0 = Date.now();
+  const wait = window.setInterval(() => {
+    if (!claudeBusy()) { window.clearInterval(wait); go(); }
+    else if (Date.now() - t0 > 60_000) window.clearInterval(wait);
+  }, 300);
+}
+
+/**
+ * Attacked while Claude explores: one step back the way Scar came in (the room he was in before), sent
+ * once. Whatever happens next is the player's call.
+ */
+let retreatedAt = 0;
+function retreatOnce() {
+  // (attacked the moment he walks in: the room he came from may not be noted yet)
+  const cur = mapper.current, prevId = cur && entry.roomId !== cur.id ? entry.roomId : entry.prev, prev = prevId ? mapper.data.rooms[prevId] : undefined;
+  if (!connected || !cur || !prev || Date.now() - retreatedAt < 5000) return;
+  const back = Object.entries(cur.exits).find(([, to]) => to === prev.id)?.[0];
+  if (!back) { output.system(`Attacked: there's no known way straight back to ${roomTitle(prev)}. Scar is yours.`); return; }
+  retreatedAt = Date.now();
+  output.system(`Attacked while exploring: one try at going back ${back}, to ${roomTitle(prev)}. Scar is yours after that.`);
+  claudeSend(back);
+}
+
+let lastAgentState: AgentState | null = null;
+function showAgentState(state: AgentState, reason: string) {
+  if (state === 'paused' && lastAgentState !== 'paused' && IDLE_PAUSE.test(reason)) showIdleOverlay();
+  if (state !== 'paused') { const d = document.getElementById('idle-dlg') as HTMLDialogElement | null; if (d?.open) d.close(); } // resumed some other way
+  // Claude was busy and got paused (a stop pattern, you typing, a failed move, idle timeout…): chime.
+  // (under attack: the alarm instead)
+  if (state === 'paused' && lastAgentState !== 'paused' && (lastAgentState === 'working' || claudePanel?.running)) {
+    const said = /^the game said "(.*)"\.$/.exec(reason)?.[1];
+    if (said && isAttackLine(said)) {
+      alarm();
+      if (exploreGrind.explore && claudePanel?.job === 'explore') exploreGrind.resume = true;
+      // exploring (not grinding: then the fight is wanted): one try at going back the way Scar came
+      else if (claudePanel?.job === 'explore' && !grind.active) retreatOnce();
+    }
+    else chime();
+  }
+  lastAgentState = state;
+  claudePanel?.refreshButton(); // the button beside the Claude input shows it (Resume, Stop…)
+}
+
+/** Locate: find the room the game says you're in (its GMCP id) on the map and make it your position. */
+function locateMe(looked = false, before = mapper.current?.id) {
+  // First have the game show the room, which sends its id fresh over GMCP; then find that id on the map.
+  if (!looked && connected) { sendCommand('look'); window.setTimeout(() => locateMe(true, before), 2000); return; }
+  const r = mapper.locate();
+  if (r) {
+    mapView.selected = null;
+    mapView.multi.clear(); mapView.multiTiles.clear();
+    mapView.center();
+    renderRoom();
+    output.system(r.id === before ? `You're in "${roomTitle(r)}", where the map already had you.` : `Located: you're in "${roomTitle(r)}". The map now shows you there.`);
+    return;
+  }
+  // Couldn't place you by id: still centre the map on where it has you.
+  mapView.selected = null;
+  mapView.multi.clear(); mapView.multiTiles.clear();
+  mapView.center();
+  renderRoom();
+  if (!connected && !mapper.lastGmcpId) { output.system('Not connected, so the game can\'t say which room you\'re in: centred the map on where it last had you.'); return; }
+  output.system(mapper.lastGmcpId
+    ? 'The game says you\'re in a room that isn\'t on the map yet.'
+    : 'The game didn\'t say which room you\'re in (no GMCP room info arrived). Try walking one step and back, then Locate again.');
+}
+
+function arrangeMap() {
+  const anchor = mapView.selected ?? mapper.current?.id;
+  if (!anchor) { output.system('Select a room (or walk somewhere) to arrange the map around it.'); return; }
+  const n = mapper.arrange(anchor);
+  mapView.center();
+  output.system(`Re-arranged ${n} connected room${n === 1 ? '' : 's'}. Undo (⌘Z) puts them back.`);
+}
+
+/**
+ * Travel mode ("take me to …" in the Claude chat): ScottMud's own traveller takes you there, ships and
+ * tickets included, and rings the arrival tone when you're there and travel mode is over (the
+ * interruption chime if it stops short).
+ */
+let travelMode: { id: string; name: string } | null = null;
+function travelModeEnded(arrived: boolean, why?: string) {
+  const t = travelMode;
+  if (!t) return;
+  travelMode = null;
+  if (arrived && mapper.current?.id === t.id) { output.system(`Travel mode over: you're at ${t.name}.`); arrivedTone(); }
+  else { output.system(`Travel mode stopped before ${t.name}${why ? `: ${why}` : '.'}`); chime(); }
+}
+
+function takeMeTo(id: string): { ok: true; plan: string; zone?: string } | { ok: false; problem: string } {
+  const room = mapper.data.rooms[id];
+  if (!room) return { ok: false, problem: `No room "${id}" on the map.` };
+  if (!connected) return { ok: false, problem: 'Scar isn\'t in the game (not connected or not logged in), so he can\'t be taken anywhere. Connect and log in first.' };
+  if (mapper.current?.id === id) return { ok: false, problem: 'You are already there.' };
+  if (room.dangerous) return { ok: false, problem: `You marked ${roomTitle(room)} as dangerous, so Claude won't take you there. Walk there yourself (double-click it) if you mean to.` };
+  // Claude started this trip: never through a room marked dangerous
+  const path = mapper.pathTo(id, true);
+  const legs = path ? null : mapper.route(id, true);
+  if (!path && !legs && (mapper.pathTo(id) || mapper.route(id))) return { ok: false, problem: `Every known way to ${roomTitle(room)} goes through a room you marked as dangerous. Walk there yourself (double-click it) if you mean to.` };
+  if (!path && !legs) return { ok: false, problem: `No known way to ${roomTitle(room)}${room.zone !== mapper.current?.zone ? ` (in ${(mapper.zoneTitle(room.zone) || 'another zone')}; no ship we know of goes there from here)` : ''}.` };
+  travelMode = { id, name: roomTitle(room).replace(/\.$/, '') };
+  travelTo(room, true);
+  if (!walk.active && !voyage) { travelMode = null; return { ok: false, problem: 'Couldn\'t start (not connected?).' }; }
+  const plan = path ? describePath(path) : legs!.map(l => l.kind === 'walk' ? describePath(l.path) : `${l.cmd} → ${(mapper.zoneTitle(l.zone) || '?')}`).join(', ');
+  return { ok: true, plan, zone: mapper.zoneTitle(room.zone) };
+}
+
+function travelTo(room: Room, safe = false) {
+  const path = mapper.pathTo(room.id, safe);
+  if (!path) {
+    // another zone: by ship
+    const legs = mapper.route(room.id, safe);
+    if (!legs) { output.system(`No known way to "${room.name}"${room.zone !== mapper.current?.zone ? ` (it's in ${(mapper.zoneTitle(room.zone) || 'another zone')}, and no known ship goes there from here)` : ''}.`); travelModeEnded(false, 'no known way'); return; }
+    walk.stop(false);
+    const plan = legs.map(l => l.kind === 'walk' ? describePath(l.path) : `${l.cmd} → ${(mapper.zoneTitle(l.zone) || '?')}`).join(', ');
+    output.system(`Travelling to ${room.name} (${(mapper.zoneTitle(room.zone) || 'another zone')}): ${plan}. Type anything or press Esc to stop.`);
+    travelDest = room.id;
+    startVoyage(room, safe);
+    mapView?.draw();
+    return;
+  }
+  if (!path.length) { output.system('You are already there.'); return; }
+  const cur = mapper.current;
+  const risky = cur ? riskyStep(path) : null;
+  output.system(`Walking to ${room.name}: ${describePath(path)}${risky ? ` (note: ${risky})` : ''}`);
+  walk.start(path, room.name, false, true);
+  travelDest = room.id;
+  mapView?.draw();
+}
+
+/** Warn when the only path uses an exit that refused us before. */
+function riskyStep(path: string[]): string | null {
+  let r = mapper.current;
+  for (const step of path) {
+    if (!r) return null;
+    if (r.blocked?.[step]) return `${step} from ${r.name} refused you last time: ${r.blocked[step]}`;
+    const to = r.exits[step];
+    r = to ? mapper.data.rooms[to] : null;
+  }
+  return null;
+}
+
+const HELP = `Client commands:
+  /connect [host port]   connect (default from Settings)
+  /disconnect            close the connection
+  /autologin [on|off]    log in by itself (on: log in by hand once to keep it, in the keychain)
+  /goto <name|id>        walk to a mapped room
+  /find <words>          search the whole map: names, descriptions, findings, write-ups, notes, game text
+  /find unexplored       nearest rooms that haven't been described yet, and how to get there
+  /stop                  stop an automatic walk
+  /map undo              undo the last map change (also ⌘Z)
+  /map arrange           tidy the layout of the connected area (also the Arrange button)
+  /map here <id>         mark a room as your current location
+  /map merge <id> [into] merge a duplicate room into another (default: current room into <id>)
+  /map link <exit> <id>  set where an exit of the current room leads (/map unlink <exit>)
+  /map unblock <exit>    forget that an exit refused you
+  /map clear             erase the map
+  /gmcp <Package> [json] send a GMCP message
+  /log <note>            write a note into the session log
+  /clear                 clear the output window
+  /describe              Claude fully describes the room you're in (Claude tab)
+  /flag <why> | off      mark the selected room as of interest (purple dot on the map)
+  /picture               Gemini paints the room shown in the room panel (Settings → Pictures)
+  /room repaint          paint the selected room's picture (the view for the way Scar came in if missing, else another missing view, else the one shown)
+  /area repaint all      repaint the selected room's whole area (asks first): its pictures are deleted and it's painted again room by room
+  /area repaint missing  paint the views of that area that have no picture yet (asks first; Claude writes its style guide first if needed)
+  /area paint [status | cancel | resume]   how a batch paint is going (also the banner above the map), stop it, or try again after a stop
+  /area [<name> | off]   which area the selected room is in; put the selected rooms (box-select several) in an area of that name; or take them out
+  /discover              at a quest orb: Claude records every quest and hint, then looks for leads on the map
+  /guildtax [pct|auto]   his guild's tax on experience: show it, give the rate, or let ScottMud measure it
+  /quests                Claude picks the five quests we're best placed to solve; pick one for a hint where to start
+  /ask <question>        ask Claude anything, e.g. /ask where did we see a silver key?
+  /claude stop|resume    stop Claude, or let it continue after a stop
+Also: #3n2e speedwalks · ';' separates commands · numpad moves (8=n, 9=ne, 5=look, +/- = up/down)
+Logged off: directions and room exits walk the map (nothing is sent), "look" shows the room; Scar is put back on connecting
+      ⌘F search · PageUp/PageDown scroll · Esc jumps back to the bottom`;
+
+function clientCommand(text: string): boolean {
+  const [cmd, ...args] = text.trim().split(/\s+/);
+  const rest = args.join(' ');
+  switch (cmd.toLowerCase()) {
+    case 'help': HELP.split('\n').forEach(l => output.system(l)); return true;
+    case 'connect': connect(args[0], args[1] ? Number(args[1]) : undefined); return true;
+    case 'disconnect': quitting(); mud.disconnect(); return true;
+    case 'clear': $('output').replaceChildren(); return true;
+    case 'log': mud.logNote(rest); output.system('Noted in log.'); return true;
+    case 'gmcp': {
+      const [pkg, ...json] = args;
+      let data: unknown;
+      if (json.length) { try { data = JSON.parse(json.join(' ')); } catch { data = json.join(' '); } }
+      mud.sendGmcp(pkg, data); return true;
+    }
+    case 'find': {
+      if (rest === 'unexplored' || rest === 'undescribed') {
+        const near = mapper.nearest(r => ['none', 'partial'].includes(exploreStatus(r)), 10);
+        if (!near.length) output.system(mapper.current ? 'Every room you can reach on the map has been described.' : 'Your location is unknown — type look first.');
+        else {
+          output.system('Nearest rooms not yet described:');
+          near.forEach(n => output.system(`  [${n.room.id}] ${n.room.name.slice(0, 50)} — ${describePath(n.path)}${exploreStatus(n.room) === 'partial' ? ' (partly)' : ''}`));
+        }
+        return true;
+      }
+      if (!rest) { output.system('Usage: /find <words>   (searches names, descriptions, findings, write-ups, notes and recorded game text; "exact phrase", -exclude)'); return true; }
+      const hits = search.search(rest, 12);
+      if (!hits.length) { output.system('Nothing on the map matches.'); return true; }
+      const dist = mapper.distances();
+      for (const h of hits) {
+        const r = mapper.data.rooms[h.roomId];
+        const d = dist.get(h.roomId);
+        output.system(`  [${r.id}] ${r.name.slice(0, 60)}${d ? ` — ${d.length ? describePath(d) : 'here'}` : ''}`);
+        for (const m of h.matches.slice(0, 2)) output.system(`      ${m.label}: ${m.snippet}`);
+      }
+      return true;
+    }
+    case 'goto': {
+      const hits = mapper.findRooms(rest);
+      const exact = hits.find(r => r.id === rest) ?? hits.find(r => r.name.toLowerCase() === rest.toLowerCase());
+      const pick = exact ?? (hits.length === 1 ? hits[0] : null);
+      if (pick) { travelMode = null; travelTo(pick); }
+      else if (hits.length) { output.system('Several rooms match — use /goto <id>:'); hits.slice(0, 15).forEach(r => output.system(`  [${r.id}] ${r.name}`)); }
+      else output.system('No matching room.');
+      return true;
+    }
+    case 'stop': walk.stop(); return true;
+    case 'flag': {
+      const r = shownRoom();
+      if (!r) output.system('No room selected.');
+      else if (!rest) output.system(r.interest ? `Flagged: ${r.interest}   (/flag off removes it)` : 'Usage: /flag <why this room is interesting>   or /flag off');
+      else if (/^(off|clear|none|remove)$/i.test(rest)) { mapper.setInterest(r.id, null); output.system('Flag removed.'); }
+      else { mapper.setInterest(r.id, rest); output.system(`Flagged "${r.short || r.name.slice(0, 60)}": ${rest}`); }
+      return true;
+    }
+    case 'area': {
+      // the batch paint under way
+      if (/^paint(?:\s+status)?$/i.test(rest)) { output.system(pictures?.job ? pictures.jobSummary(pictures.job) : 'No paint under way.'); return true; }
+      if (/^paint\s+cancel$/i.test(rest)) { output.system(pictures?.cancelJob() ? 'Painting cancelled: views already painted stay; batches out with Gemini are left to finish unused.' : 'No paint under way.'); return true; }
+      if (/^paint\s+resume$/i.test(rest)) { output.system(pictures?.resumeStopped() ? 'Trying again.' : 'Nothing stopped to resume.'); return true; }
+      // pictures: the whole area again, or only what's missing
+      if (/^repaint\s+all$/i.test(rest)) { void repaintArea(); return true; }
+      if (/^repaint\s+missing$/i.test(rest)) { paintAreaMissing(); return true; }
+      if (/^repaint\b/i.test(rest)) { output.system('/area repaint all (every picture of the area, painted again) or /area repaint missing (only views with no picture yet).'); return true; }
+      // /area: which area this room is in; /area <name>: the selected rooms (box-select several) or this one go in it; /area off: out of any
+      const ids = mapView?.multi.size ? [...mapView.multi] : (shownRoom() ? [shownRoom()!.id] : []);
+      const r = ids.length ? mapper.data.rooms[ids[0]] : undefined;
+      if (!r || !r.zone) { output.system('Select a room on the map first.'); return true; }
+      try {
+        if (!rest) { const a = mapper.areaOf(r); const inside = !r.areaId && a; output.system(a ? `${roomTitle(r)} is in ${a.name}${inside ? ` (inside ${mapper.zone(r.zone)?.name ?? 'a building'}, entered from it)` : ''}: ${mapper.areaRooms(a.id).length} rooms and ${mapper.areaSubmaps(a.id).length} buildings or caves${a.note ? `. ${a.note}` : ''}.` : `${roomTitle(r)} is in no area of ${mapper.zoneTitle(r.zone)}. /area <name> puts it in one.`); return true; }
+        if (/^(?:off|none|clear|remove)$/i.test(rest)) { const n = mapper.leaveOutOfAreas(ids); output.system(`${n} room${n === 1 ? '' : 's'} taken out of ${n === 1 ? 'its area' : 'their areas'}.`); mapView?.draw(); return true; }
+        const zone = r.zone;
+        const inZone = ids.filter(id => mapper.data.rooms[id]?.zone === zone);
+        const a = mapper.createArea(zone, rest);
+        const n = mapper.assignArea(inZone, a.id);
+        output.system(`${n} room${n === 1 ? '' : 's'} put in ${a.name} (${mapper.areaRooms(a.id).length} rooms in it now)${inZone.length < ids.length ? `; ${ids.length - inZone.length} in another zone left out` : ''}.`);
+        mapView?.draw();
+      } catch (e) { output.system(e instanceof Error ? e.message : String(e)); }
+      return true;
+    }
+    case 'room': {
+      // /room repaint: the selected room's picture (the view for the way Scar came in if it's missing, else another missing view, else the one shown)
+      if (!/^repaint$/i.test(rest)) { output.system('Usage: /room repaint   (paints the picture of the room you\'re in, or the one selected)'); return true; }
+      const r = mapView?.selected && mapView.selected !== mapper.current?.id ? shownRoom() : mapper.current ?? shownRoom();
+      if (!r) output.system('No room selected.');
+      else if (describeFirst([r], `"${roomTitle(r)}"`)) { /* told why */ }
+      else if (pictures) { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it appears under the room's description.`); }
+      return true;
+    }
+    case 'assess_supplies': case 'assess': startAssessment(); return true;
+    case 'grind': grindAsk(rest); return true;
+    case 'guildtax': {
+      if (!guildInfo) { output.system('Scar isn\'t in a guild that ScottMud knows of (it notices "You are now a member of …" when he joins).'); return true; }
+      const v = rest.trim().replace(/%$/, '');
+      if (/^(?:auto|measure|clear)$/i.test(v)) delete guildInfo.taxPct;
+      else if (/^\d+(?:\.\d+)?$/.test(v) && Number(v) < 100) guildInfo.taxPct = Number(v);
+      else if (v) { output.system('Usage: /guildtax <percent> (the rate, if you know it), or /guildtax auto (ScottMud measures it).'); return true; }
+      if (v) { void mud.saveStore('guild', guildInfo); xpChanges++; }
+      xpFits(); const t = xpMeter?.tax;
+      output.system(`${guildInfo.name} (joined ${guildInfo.joined.slice(0, 10)}): tax ${t?.pct == null ? 'not measured yet (it needs readings since he joined, of foes measured before)' : `${t.pct.toFixed(1)}%${t.given ? ' (as you gave it)' : ` measured, ±${(t.sd ?? 0).toFixed(1)} from ${t.readings} reading${t.readings === 1 ? '' : 's'}`}`}.`);
+      return true;
+    }
+    case 'shoprun': case 'shop_run': shopRun(); return true;
+    case 'sell': void sellRun(); return true;
+    case 'catchup': void catchUp(); return true;
+    case 'autologin': {
+      const arg = (args[0] ?? '').toLowerCase();
+      if (arg === 'on') void mud.autologinSet(true).then(() => output.system('Auto-login: log in by hand once (name, then password) and it\'s kept, encrypted in the macOS keychain; every connection after logs in by itself. Already logged in: it waits for the next login.'));
+      else if (arg === 'off') void mud.autologinSet(false).then(() => output.system('Auto-login off: the saved login is forgotten.'));
+      else void mud.autologinStatus().then(st => output.system(st.arming ? 'Auto-login: waiting for the next login typed by hand, to keep it.' : st.name ? `Auto-login is on: ${st.name} logs in by himself at each connection. "/autologin off" forgets it.` : 'Auto-login is off. "/autologin on", then log in by hand once, and it\'s kept (encrypted in the macOS keychain).'));
+      return true;
+    }
+    case 'walk': setWalkMode(/^(?:on|)$/i.test(rest) ? (rest ? true : !walkMode.on) : false); return true;
+    case 'picture': case 'pic': {
+      if (/^(missing|catch ?up|all)$/i.test(rest)) { void catchUpPictures(); return true; }
+      if (/^(?:cleanup|clean|prune)$/i.test(rest)) {
+        void pictures?.prune(desc => !!npcs?.all.some(n => n.descs.includes(desc) || n.name?.toLowerCase() === desc)).then(n => output.system(n ? `${n} picture${n === 1 ? '' : 's'} nothing shows any more deleted from disk.` : 'No unused pictures.'));
+        return true;
+      }
+      if (/^(?:repaint|area)\b/i.test(rest)) { output.system('Area pictures are /area repaint all or /area repaint missing now; one room is /room repaint.'); return true; }
+      const r = shownRoom();
+      if (!r) output.system('No room to paint yet.');
+      else if (pictures) { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it appears under the room's description.`); }
+      return true;
+    }
+    case 'describe': case 'discover': {
+      const job = cmd.toLowerCase() === 'describe' ? 'describe' : 'quests';
+      claudePanel.ask(BUILTIN_PROMPTS[job], job);
+      return true;
+    }
+    case 'ask':
+      if (!rest) output.system('Usage: /ask <question>   e.g. /ask what is left to explore near here?');
+      else claudePanel.ask(rest);
+      return true;
+    case 'claude': {
+      if (args[0] === 'resume') agent.resume();
+      else if (args[0] === 'stop') { askResolve?.('skip'); agent.pause('you typed /claude stop.'); }
+      else output.system(`Claude is ${agent.status.state}${agent.status.reason ? ` (${agent.status.reason})` : ''}. Use /claude stop or /claude resume.`);
+      return true;
+    }
+    case 'map': {
+      const cur = mapper.current;
+      const need = () => { if (!cur) output.system('Your current location is unknown — select a room and click Here first.'); return !!cur; };
+      switch (args[0]) {
+        case 'clear': if (confirm('Erase the whole map? Undo (⌘Z) brings it back until you reload ScottMud; after that it is gone for good.')) mapper.clear(); break;
+        case 'arrange': arrangeMap(); break;
+        case 'undo': output.system(mapper.undo() ? 'Undid the last map change.' : 'Nothing to undo.'); break;
+        case 'here': if (!args[1] || !mapper.data.rooms[args[1]]) output.system('Usage: /map here <id>'); else mapper.setCurrent(args[1]); break;
+        case 'merge': {
+          const [from, into] = args[2] ? [args[1], args[2]] : [cur?.id, args[1]];
+          if (from && into && mapper.data.rooms[from] && mapper.data.rooms[into]) { quests.remapRoom(from, into, mapper.data.rooms[into].name); library.remapRoom(from, into, mapper.data.rooms[into].name); links.remapRoom(from, into); }
+          output.system(from && into && mapper.merge(from, into) ? `Merged ${from} into ${into}.` : 'Usage: /map merge <duplicate-id> <real-id>  (or /map merge <real-id> to merge your current room into it)');
+          break;
+        }
+        case 'link': if (need()) output.system(args[1] && args[2] && mapper.link(cur!.id, args[1], args[2]) ? `Linked ${args[1]} → ${args[2]}.` : 'Usage: /map link <exit> <room-id>'); break;
+        case 'unlink': if (need()) output.system(args[1] && mapper.link(cur!.id, args[1], null) ? `Unlinked ${args[1]}.` : 'Usage: /map unlink <exit>'); break;
+        case 'unblock': if (need()) output.system(args[1] && mapper.unblock(cur!.id, args[1]) ? `${args[1]} is no longer marked as refused.` : `No refused exit "${args[1] ?? ''}" here.`); break;
+        default: output.system('Usage: /map undo | arrange | here <id> | merge <id> [into] | link <exit> <id> | unlink <exit> | unblock <exit> | clear');
+      }
+      return true;
+    }
+    default: return false; // not a client command: send as-is
+  }
+}
+
+// ------------------------------------------------------------------ connection
+function connect(host?: string, port?: number) {
+  ansi.reset();
+  buffer = '';
+  mud.connect(host ?? settings.host, port ?? settings.port);
+}
+
+function setStatus(isConnected: boolean, message: string) {
+  // back in the game: Scar is where he really was, not where the offline walk left the map
+  if (isConnected && !connected && offline.realId) { if (mapper.data.rooms[offline.realId]) mapper.data.currentId = offline.realId; offline.realId = null; localStorage.removeItem('offlineRealId'); mapView?.draw(); renderRoom(); }
+  if (!isConnected && connected && Date.now() - quitAskedAt < 120_000) { quitAskedAt = 0; maintainAfterQuit = true; }
+  connected = isConnected;
+  $('status').textContent = message;
+  window.setTimeout(renderClaudeControl, 0);
+  window.setTimeout(renderHerbs, 0); // (its buttons work only in the game)
+  const b = $('btn-connect');
+  b.textContent = isConnected ? 'Disconnect' : 'Connect';
+  b.classList.toggle('primary', !isConnected);
+  if (!isConnected) { setSecret(false); mapper.gmcpAvailable = false; mapper.gmcpRooms = false; mapper.clearPendingMoves(); mapper.forgetAct(); walk.stop(false); } // (cut off: nothing sent before it took him anywhere)
+}
+
+function setSecret(on: boolean) {
+  serverEchoes = on;
+  const input = $<HTMLInputElement>('input');
+  input.classList.toggle('secret', on);
+  input.placeholder = on ? 'Password (hidden)…' : '';
+  if (on) input.value = '';
+}
+
+function onEvent(ev: TelnetEvent) {
+  switch (ev.type) {
+    case 'status': if (/still connected after reload/.test(ev.message)) replayingUntil = Date.now() + 3000; setStatus(ev.connected, ev.message); output.system(ev.message); break;
+    case 'text': onText(ev.text); break;
+    case 'prompt': onPrompt(); break;
+    case 'echo': setSecret(ev.serverEchoes); break;
+    case 'note': output.system(ev.message); break;
+    case 'gmcpEnabled': mapper.gmcpAvailable = true; break;
+    case 'gmcp': onGmcp(ev.pkg, ev.data); break;
+  }
+}
+
+function onGmcp(pkg: string, data: unknown) {
+  gmcpLatest.set(pkg, data);
+  const p = pkg.toLowerCase();
+  // only the vitals get bars; Char.Status (strength, wisdom, race, mail…) is still kept for Claude
+  if (p === 'char.vitals') {
+    { const h = (data as Record<string, unknown>)?.health; if (typeof h === 'string') { scarHealth.confirm(h); combatLog?.myHealth(h, Date.now(), scarRegenPct()); } }
+    vitals.feedGmcp(data);
+    { const ix = (data as Record<string, unknown>)?.intoxication; if (typeof ix === 'string') intoxChanged(ix); } // (after: the bottle's mark reads the new word)
+    // quest experience since login went up: a quest was solved (it's also sent, as "no measurable",
+    // at login and after death)
+    const pq = (data as Record<string, unknown>)?.progress_quest;
+    if (typeof pq === 'string' && pq !== 'no measurable' && Date.now() - lastLoginAt > 15_000) questSolved(pq);
+    const pg = (data as Record<string, unknown>)?.progress;
+    if (typeof pg === 'string') xpMeter?.progress(pg);
+  } else if (p === 'char.login') {
+    lastLoginAt = Date.now();
+    // (the name typed at the login prompt, then Scar where he logs in: not a portal; and any it was taken for, gone)
+    mapper.forgetAct();
+    const who = (data as { name?: string } | null)?.name;
+    if (who) { const n = mapper.dropPortal(who); if (n) output.system(`Map: "${who}" (the name typed to log in) had been taken for a portal in ${n} room${n === 1 ? '' : 's'}: removed.`); }
+    // the supply check only on a real login: not the session replayed after ScottMud reloads, not a
+    // reconnect from linkdead ("You were linkdead … instantly connecting")
+    if (Date.now() < replayingUntil) return;
+    window.setTimeout(() => xpStatsCheck(false), 8000);
+    window.setTimeout(() => selfExamDue(true), 15000);
+    window.setTimeout(() => {
+      if (Date.now() - linkdeadAt < 20_000) return;
+      loginCheck = true; checkStartedAt = Date.now(); claudeSend('i');
+    }, 5000);
+  }
+  else if (p === 'char.status') {
+    growth?.onStatus(data);
+    stats?.status(data);
+    character?.status(data);
+    // Scar's stat words: a change is a step of growth, which old strength readings allow for
+    if (npcs && data && typeof data === 'object') {
+      const { up, down } = npcs.scarStatus(data as Record<string, unknown>);
+      if (up.length) output.system(`Scar grew (${up.join(', ')}): strength readings of foes are adjusted for it.`);
+      if (down.length) output.system(`Scar shrank (${down.join(', ')}): his death took experience, and strength readings of foes are adjusted for it (they look that much harder).`);
+      if (up.length || down.length) renderHere();
+    }
+  }
+  else if (p === 'room.info' && data && typeof data === 'object') mapper.gmcpRoomInfo(data as Record<string, unknown>);
+}
+
+// ------------------------------------------------------------------ map persistence & room panel
+let saveTimer: number | undefined;
+let lastCurrent: string | null | undefined;
+function mapChanged() {
+  search?.invalidate();
+  renderQuestPanel();
+  correlator?.invalidate();
+  // When Scar moves, the panel (picture, description, …) follows the new room, even if another room was clicked earlier.
+  const cur = mapper.current?.id ?? null;
+  if (lastCurrent !== undefined && cur !== lastCurrent && mapView && !mapView.multi.size) mapView.selected = null;
+  if (lastCurrent !== undefined && cur !== lastCurrent && mapper.current) {
+    encounter.end(); // (left the room: fled, or walked off after the fight)
+    lampOnArrival(mapper.current);
+    const was = lastCurrent ? mapper.data.rooms[lastCurrent] : undefined, now = mapper.current;
+    if (was && was.zone === now.zone && (was.x !== now.x || was.y !== now.y)) lastMove = { dx: now.x - was.x, dy: now.y - was.y };
+  }
+  lastCurrent = cur;
+  mapView?.draw();
+  renderRoom();
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => mud.saveMap(mapper.data), 1000);
+}
+
+/** Show a thing a connection points at: a room on the map, a quest, a book passage, the open questions. */
+function openRef(ref: string) {
+  const id = refId(ref);
+  const show = (x: string) => openPop(x.replace(/-dlg$/, '') as PopName, x);
+  switch (refKind(ref)) {
+    case 'room': if (roomDetails?.isOpen) roomDetails.open(id); showRoomOnMap(id); break;
+    case 'quest': show('quests-dlg'); questView.reveal(id); break;
+    case 'book': show('library-dlg'); libraryView?.reveal(id); break;
+    case 'passage': { const [b, n] = id.split('#'); show('library-dlg'); libraryView?.reveal(b, Number(n)); break; }
+    case 'question': show('connections-dlg'); renderConnections(); break;
+    case 'name': {
+      const n = correlator.name(id);
+      output.system(`"${n.name}" is mentioned in: ${n.mentions.map(m => m.title).join('; ') || 'nothing yet'}.`);
+      break;
+    }
+  }
+}
+
+function renderConnections() {
+  const n = connView?.pending() ?? 0;
+  // (no Connections button any more: Claude settles connections itself; the window still opens from a question link)
+  const b = document.getElementById('btn-connections');
+  if (b) { b.textContent = n ? `Connections (${n})` : 'Connections'; b.classList.toggle('has-pending', n > 0); }
+  if (isOpen('connections')) connView?.renderInbox($('connections-dlg-body'));
+}
+
+function linksChanged() {
+  correlator?.invalidate();
+  renderConnections();
+  questView?.render();
+  libraryView?.render();
+  roomDetails?.refresh();
+  window.clearTimeout(linksSaveTimer);
+  linksSaveTimer = window.setTimeout(() => mud.saveStore('links', links.data), 500);
+}
+
+function playersChanged() {
+  playerLinker.dirty();
+  if (playersView && isOpen('players')) playersView.render();
+  if (npcsView && isOpen('npcs')) npcsView.render();
+  window.clearTimeout(playersSaveTimer);
+  playersSaveTimer = window.setTimeout(() => mud.saveStore('players', players.data), 500);
+}
+
+/**
+ * Examining players you meet: someone tracked who hasn't been examined in the last 12 hours, still in
+ * the room after a moment, while you aren't walking and Claude isn't running (its replies would mix).
+ */
+const lastAutoExa = new Map<string, number>();
+let autoExaTimer: number | undefined;
+function maybeExamine(p: Person, how: string) {
+  if (!$<HTMLInputElement>('players-autoexa').checked || how === 'left' || how === 'examined' || how === 'talked' || how === 'who') return;
+  const look = p.looks.at(-1);
+  if (look && Date.now() - Date.parse(look.at) < 12 * 3600_000) return;
+  if (Date.now() - (lastAutoExa.get(p.id) ?? 0) < 30 * 60_000) return;
+  const room = mapper.current?.id;
+  window.clearTimeout(autoExaTimer);
+  autoExaTimer = window.setTimeout(() => {
+    if (!connected || mapper.current?.id !== room || walk.active || walk.queue.length || voyage || claudeBusy() || serverEchoes) return;
+    if ($<HTMLInputElement>('input').value.trim()) return; // you're typing
+    const last = p.sightings.at(-1);
+    if (last?.how === 'left' && last.roomId === room) return;
+    // "exa volin", or "exa cheery half-elf" (first adjective and race) for someone not introduced
+    const w = (p.descs[0] ?? '').split(' ');
+    const target = p.name ? p.name.toLowerCase() : w.length >= 4 ? `${w[0]} ${w[w.length - 1]}` : p.descs[0];
+    if (!target) return;
+    lastAutoExa.set(p.id, Date.now());
+    output.system(`(Codex: examining ${players.label(p)})`);
+    sendCommand(`exa ${target}`, true);
+  }, 1500);
+}
+
+/** Examining someone, or reading something that names a player: into the dossier. */
+function dossierFromReply(e: TranscriptEntry) {
+  if (!players) return;
+  const where = mapper.data.rooms[e.roomId];
+  dossierFromCommand(players, e.cmd, e.reply, e.roomId, e.by === 'claude' ? 'claude' : 'player', where ? where.name : e.roomName);
+  npcFromReply(e.cmd, e.reply, e.roomId);
+  objectFromExamine(e);
+  describeFollow(e);
+  equipFromReply(e.cmd, e.reply);
+}
+
+/**
+ * A "compare stats with" reply, filed on the right NPC. The reply names it the way the room does ("The rumpled
+ * cold-eyed male dwarf is stronger than you"), which its examine may not ("a rumpled cold-eyed off-duty dwarf"):
+ * the NPC with that name; else the one just examined here (and that name joins its descriptions, so the room's
+ * card finds it); else one here the name's words fit. Never just whichever NPC anywhere the typed word fits.
+ */
+let lastExamined: { id: string; roomId?: string; at: number } | null = null;
+function fileCompare(reply: string, roomId: string | undefined, justExamined?: import('./npcs').Npc, typed?: string) {
+  if (!npcs || !reply.trim() || !/\bthan\b/i.test(reply)) return;
+  const full = (/^The (.+?) (?:is|are|seems?) .*\bthan you\b/im.exec(reply) ?? /\bthan the (.+?)\.?$/im.exec(reply))?.[1]?.toLowerCase();
+  if (playerDesc(full)) return; // (a player's strength isn't an NPC's reading)
+  const fits = (x: import('./npcs').Npc) => !!full && x.descs.some(d => full.split(' ').filter(w => w !== 'male' && w !== 'female').every(w => d.split(' ').includes(w)));
+  const n = (full ? npcs.find(full) : undefined) ?? justExamined ?? (full && roomId ? npcs.all.find(x => x.places.some(p => p.roomId === roomId) && fits(x)) : undefined) ?? (!full && typed ? npcHere(typed, roomId) : undefined);
+  if (!n) return;
+  if (full && full.split(' ').length >= 2 && !n.descs.includes(full)) n.descs.push(full); // (the room's name for it)
+  npcs.appraised(n.id, reply, roomId);
+  npcsChanged();
+  renderHere();
+}
+
+/** Examining someone who turns out to be an NPC (one examine tells): into the Codex's NPCs, and off its Players. */
+function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
+  if (!npcs) return;
+  // "compare stats with impressive human": sizing it up, kept on its entry with Scar's appraise skill then
+  const cmp = /^compare\s+(?:stats\s+)?(?:with|to)\s+(.+)$/i.exec(cmd.trim());
+  if (cmp && reply.trim()) {
+    // the reply names it in full ("The serene swarthy male dwarf is stronger than you.", "You are stronger than
+    // the orcish runt."): filed by that, never by whichever NPC anywhere the short word fits
+    fileCompare(reply, roomId, lastExamined && Date.now() - lastExamined.at < 60_000 && lastExamined.roomId === roomId ? npcs.get(lastExamined.id) : undefined, cmp[1]);
+    return;
+  }
+  // an examine: "exa kobold", or a short alias of the player's own the game expands ("ee") whose reply is plainly a living thing's examine
+  const exa = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(cmd.trim())
+    ?? (/^\w{1,4}$/.test(cmd.trim()) && !/^(?:l|look|i|inv|n|s|e|w|ne|nw|se|sw|u|d|v|h|who|sc|score)$/i.test(cmd.trim()) && looksLiving(reply) ? [cmd, examinedDesc(reply) ?? encounter.focus?.desc ?? cmd.trim()] : null);
+  if (!exa) return;
+  // "exa enemy": the one Scar is fighting
+  if (/^enemy$/i.test(exa[1].trim())) { const d = examinedDesc(reply) ?? encounter.focus?.desc; if (!d) return; exa[1] = d; }
+  // examining Scar's own backpack: how it's used (its commands)
+  if (supplies?.data.pack && PACK.test(exa[1]) && reply.trim()) { supplies.packExamined(reply); return; }
+  const zone = roomId ? mapper.data.rooms[roomId]?.zone : undefined;
+  const n = npcs.examined(exa[1], reply, roomId, zone);
+  if (!n) return;
+  lastExamined = { id: n.id, roomId, at: Date.now() };
+  npcs.assignTemplate(n, placeName(roomId));
+  if (!/^enemy$/i.test(exa[1].trim()) && /^(?:exa|examine|x|look at|l at)\s/i.test(cmd.trim())) npcs.learnWords(n.id, exa[1].replace(/^(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)\s+/i, ''), true); // (not the "third" of "third dwarf") // (the game took that word for it)
+  // examined by a description of its own ("stunted male kobold") whose reply doesn't say it: that's one of its looks too
+  const said = examinedDesc(reply);
+  const short = exa[1].trim().toLowerCase();
+  // the description it goes by here: a foe's, or one of the room's people the command names ("exa seadog" for the brawny salty seadog)
+  // (when the examine names it, "serene swarthy dwarf", only the room's description that has all its words: not another dwarf there)
+  const people = roomId ? roomPeople.get(roomId) ?? [] : [];
+  const ORD = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+  const ord = /^(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+)(?:st|nd|rd|th)?\s+(.+)$/i.exec(short);
+  const word = ord ? ord[2] : short;
+  const fitsWord = (d: string) => word.split(/\s+/).every(w => d.split(' ').includes(w));
+  // "exa third dwarf": the third of the room's people the word fits, in the game's order
+  const byOrd = ord ? people.filter(fitsWord)[(ORD.indexOf(ord[1].toLowerCase()) + 1 || Number(ord[1])) - 1] : undefined;
+  // else the one with all of the examine's words, or all but one ("mean short-legged off-duty dwarf" for the room's
+  // "mean short-legged male dwarf"), and only if just one person here fits that
+  const near = (d: string) => { if (!said) return false; const sw = said.split(' '), dw = d.split(' '); return sw[sw.length - 1] === dw[dw.length - 1] && sw.filter(w => !dw.includes(w)).length <= 1; };
+  const nearOnes = said ? people.filter(d => fitsWord(d) && near(d)) : [];
+  const inRoom = byOrd ?? people.find(d => [...word.split(/\s+/), ...(said ? said.split(' ') : [])].every(w => d.split(' ').includes(w))) ?? (nearOnes.length === 1 ? nearOnes[0] : undefined);
+  const asked = encounter.list.find(f => foeWord(f) === short)?.desc ?? inRoom ?? (ord ? '' : short); // ("exa stunted kobold" for the stunted male kobold; never "third dwarf")
+  if ((!said || inRoom) && asked.split(' ').length >= 2 && !n.descs.includes(asked)) { n.descs.push(asked); npcsChanged(); } // (the room's "serene swarthy male dwarf" for the examine's "serene swarthy dwarf")
+  reappraiseNote(n);
+  for (const d of n.descs) { const p = players.find(d); if (p && p.status !== 'player' && p.status !== 'npc') players.update(p.id, { status: 'npc' }, 'claude'); }
+}
+
+let npcsHereTimer: number | undefined;
+/** One NPC's Codex entry, in a card over the main window (the Mobs screen without its list), like an item's. */
+let npcCard: NpcsView | undefined;
+function showNpc(id: string) {
+  const dlg = document.getElementById('npc-dlg') as HTMLDialogElement | null;
+  if (!dlg || !npcCard) { openPop('npcs', 'npcs-dlg'); npcsView?.reveal(id); return; }
+  // open at once, with its name and a spinner (as the item card does); the card fills it after
+  const body = document.getElementById('npc-dlg-body');
+  const n = npcs?.get(id);
+  const wait = document.createElement('div'); wait.className = 'item-loading';
+  wait.append(Object.assign(document.createElement('div'), { className: 'item-spinner' }), Object.assign(document.createElement('div'), { className: 'item-loading-name', textContent: n ? npcs!.label(n) : '' }));
+  body?.querySelectorAll('.item-loading').forEach(e => e.remove());
+  body?.classList.add('item-busy'); body?.prepend(wait);
+  if (!dlg.open) dlg.showModal();
+  const token = (showNpcToken = (showNpcToken + 1) % 1e9);
+  requestAnimationFrame(() => window.setTimeout(() => {
+    if (token !== showNpcToken) return;
+    try { npcCard!.reveal(id); } finally { wait.remove(); body?.classList.remove('item-busy'); }
+  }, 0));
+}
+let showNpcToken = 0;
+function npcsChanged() {
+  mobFactsDirty();
+  if (npcsView && isOpen('npcs')) npcsView.render();
+  if (npcCard && (document.getElementById('npc-dlg') as HTMLDialogElement | null)?.open) npcCard.render();
+  // (the room's cards follow the Codex: a dwarf just filed joins his template's stack at once)
+  window.clearTimeout(npcsHereTimer); npcsHereTimer = window.setTimeout(renderHere, 250);
+  window.clearTimeout(npcsSaveTimer);
+  npcsSaveTimer = window.setTimeout(() => mud.saveStore('npcs', npcs!.data), 500);
+}
+
+/** The NPC in this room the words name ("impressive human", "goblin", its name). */
+function npcHere(words: string, roomId: string | undefined) {
+  const w = words.toLowerCase().split(/\s+/).filter(Boolean);
+  const fits = (x: import('./npcs').Npc) => x.name?.toLowerCase() === words.toLowerCase() || x.descs.some(d => w.every(t => d.split(' ').includes(t))) || (!!x.called && w.every(t => x.called!.includes(t)));
+  // (made-up words, "grim female orc": only this area's; the same words elsewhere are another mob)
+  const anywhere = GENERATED.test(words.toLowerCase().trim()) ? (x: import('./npcs').Npc) => npcs!.inArea(x, roomId) : () => true;
+  return npcs!.all.find(x => x.places.some(p => p.roomId === roomId) && fits(x)) ?? npcs!.all.find(x => fits(x) && anywhere(x));
+}
+
+/** Seen again after Scar's appraise enemy improved: say once that it's worth sizing up again. */
+const reappraiseTold = new Set<string>();
+function reappraiseNote(n: import('./npcs').Npc | undefined) {
+  if (!n || !npcs) return;
+  // outgrown (Scar two steps or more stronger, more agile or healthier since): in codex maintenance, sized up again
+  // now, quietly, once a session (not while Claude works: its commands and these would cross)
+  if (connected && npcs.outgrown(n) && !comparedThisSession.has(n.id) && !claudePanel?.running && !encounter.active) {
+    comparedThisSession.add(n.id);
+    const d = n.descs[0]?.split(' ') ?? [];
+    const word = d.length >= 2 ? `${d[0]} ${d[d.length - 1]}` : n.called ?? n.kind;
+    const roomId = mapper.current?.id;
+    output.system(`Codex maintenance: Scar has grown since ${npcs.label(n)} was sized up; comparing stats again.`);
+    describing = describing.then(async () => { const reply = await q(`compare stats with ${word}`); if (!USELESS.test(reply.trim())) fileCompare(reply, roomId, n, word); });
+    return;
+  }
+  if (!npcs.needsReappraisal(n) || reappraiseTold.has(n.id)) return;
+  reappraiseTold.add(n.id);
+  const d = n.descs[0]?.split(' ') ?? [];
+  output.system(`Codex: ${npcs.label(n)} was sized up before Scar's appraise enemy improved; "compare stats with ${d.length >= 2 ? `${d[0]} ${d[d.length - 1]}` : n.called ?? n.kind}" again for a truer measure.`);
+}
+
+/**
+ * Fights, from the encounter: every foe that joins is a fight with its NPC in the Codex, ending won (it
+ * died), lost (Scar died), fled (Scar ran) or it fled. A foe not filed yet (its examine comes a moment
+ * later) is matched again when the fight ends.
+ */
+const fightsOpen = new Map<string, string | null>(); // foe description -> NPC id (null: not known yet)
+function npcFight(desc: string, what: 'joined' | 'killed' | 'fled' | 'lost' | 'escaped', ms?: number) {
+  if (!npcs) return;
+  const room = mapper.current?.id;
+  const find = () => npcHere(desc, room)?.id ?? null;
+  if (what === 'joined') { const id = find(); fightsOpen.set(desc, id); if (id) npcs.fight(id, 'started', room); return; }
+  const id = fightsOpen.get(desc) ?? find();
+  fightsOpen.delete(desc);
+  if (!id) return;
+  const outcome = what === 'killed' ? 'won' : what === 'fled' ? 'it fled' : what === 'lost' ? 'lost' : 'fled';
+  npcs.fight(id, outcome, room, undefined, what === 'killed' ? ms : undefined);
+}
+
+
+/** First run: the Codex's NPCs from what's saved already (Claude's NPC write-ups, and examines in the recorded game text). */
+function backfillNpcs() {
+  if (!npcs || npcs.all.length) return;
+  for (const e of transcriber.evidence) if (/^(?:exa|examine|x|look at|l at)\s/i.test(e.cmd.trim())) npcFromReply(e.cmd, e.reply, e.roomId);
+  for (const r of Object.values(mapper.data.rooms)) for (const f of r.findings ?? []) if (f.kind === 'npc') npcs.fromFinding(f.item, f.description, r.id, f.at);
+  if (npcs.all.length) output.system(`Codex · NPCs started: ${npcs.all.length} NPCs from what's already saved (Codex → NPCs in the top bar).`);
+}
+
+function libraryChanged() {
+  correlator?.invalidate();
+  libraryView?.render();
+  renderRoom();
+  window.clearTimeout(librarySaveTimer);
+  librarySaveTimer = window.setTimeout(() => mud.saveStore('library', library.data), 500);
+}
+
+function questsChanged() {
+  correlator?.invalidate();
+  renderQuestPanel(true);
+  links?.syncLeads(quests.all);
+  questView?.render();
+  renderRoom();
+  mapView?.draw(); // quest tie-in dots
+  window.clearTimeout(questSaveTimer);
+  questSaveTimer = window.setTimeout(() => mud.saveStore('quests', quests.data), 500);
+}
+
+function showRoomOnMap(roomId: string) {
+  mapView.reveal(roomId);
+  renderRoom();
+  window.focus(); // the map is in the main window: bring it forward
+  $('room-pane').scrollTop = 0;
+}
+
+/**
+ * The described rooms of the domain you're in: the map you're on (up to the land it's inside), the
+ * other pieces of the same continent, and every sub-map inside any of them.
+ */
+function domainRooms(): { rooms: Room[]; label: string } | null {
+  let z = mapper.zone((mapper.current ?? shownRoom())?.zone);
+  if (!z) return null;
+  for (let i = 0; z.kind === 'interior' && z.parent && mapper.zone(z.parent) && i < 20; i++) z = mapper.zone(z.parent)!;
+  const all = Object.values(mapper.data.zones ?? {});
+  const top = z.kind === 'land' && z.continent ? all.filter(o => o.kind === 'land' && o.continent?.toLowerCase() === z!.continent!.toLowerCase()) : [z];
+  const ids = new Set(top.map(o => o.id));
+  for (let grew = true; grew;) { grew = false; for (const o of all) if (o.kind === 'interior' && o.parent && ids.has(o.parent) && !ids.has(o.id)) { ids.add(o.id); grew = true; } }
+  const rooms = Object.values(mapper.data.rooms).filter(r => r.zone && ids.has(r.zone) && r.summary?.trim());
+  return { rooms, label: z.kind === 'land' && z.continent ? z.continent : z.name };
+}
+
+/**
+ * A stretch's key: the one its style guide was saved under if it has one (any of its rooms: a stretch
+ * changes as the map grows and is split, its guide stays with it), else its first room's.
+ */
+function stretchKey(st: { id: string; rooms: string[] }): string {
+  const ids = new Set(st.rooms);
+  const saved = Object.keys(artStyles.zones).find(k => k.startsWith('stretch:') && ids.has(k.slice(8)));
+  return saved ?? `stretch:${st.id}`;
+}
+setStretchGroup(r => { const st = mapper.stretchOf(r.id); return st ? stretchKey(st) : undefined; });
+/** The stretch an art key names (by any of its rooms). */
+const stretchFor = (key: string) => (key.startsWith('stretch:') ? mapper.stretchOf(key.slice(8)) : undefined);
+/** The room a sub-map is entered from (its door), for a building off a road with no area to take its look from. */
+function doorRoom(zoneId: string | undefined): Room | undefined {
+  const z = zoneId ? mapper.zone(zoneId) : undefined;
+  if (!z || z.kind !== 'interior') return undefined;
+  for (const r of Object.values(mapper.data.rooms)) if (r.zone === z.parent && Object.values(r.exits).some(to => to && mapper.data.rooms[to]?.zone === z.id)) return r;
+  return undefined;
+}
+
+/** What an art group is called: a map area ("Orc camp, in Eriador"), a stretch ("Orc road, between Bree and Orc camp") or a zone. */
+function artGroupName(key: string): string {
+  if (key.startsWith('area:')) { const a = mapper.area(key.slice(5)); return a ? `${a.name}, in ${mapper.zoneTitle(a.zone)}` : key; }
+  if (key.startsWith('stretch:')) { const st = stretchFor(key); return st ? `${mapper.stretchName(st)} (${mapper.zoneTitle(st.zone)})` : key; }
+  return mapper.zone(key) ? mapper.zoneTitle(key) : key;
+}
+/** An art group's rooms worth a picture (described): a map area's, or a zone's that are in no area. */
+const zoneRooms = (key: string) => Object.values(mapper.data.rooms).filter(r => artGroup(r) === key && (r.desc.trim() || r.name.length > 80));
+
+/** Art groups (map areas, and zones for their rooms in no area) with rooms still without a picture (or with a guide). */
+async function artAreas(): Promise<{ zone: string; name: string; rooms: number; unpainted: number; guide?: string; anchor?: string }[]> {
+  const keys = await mud.imageList().catch(() => [] as string[]);
+  const have = new Set(keys.map(k => k.split('|')[0])); // (a room with any view painted)
+  mapper.repairAreas();
+  const by = new Map<string, Room[]>();
+  for (const r of Object.values(mapper.data.rooms)) { const g = artGroup(r); if (g && r.summary?.trim()) by.set(g, [...(by.get(g) ?? []), r]); }
+  return [...by.entries()].map(([zone, rs]) => ({ zone, name: artGroupName(zone), rooms: rs.length, unpainted: rs.filter(r => !have.has(r.id)).length, guide: artStyles.zones[zone]?.guide, anchor: artStyles.zones[zone]?.anchor }))
+    .filter(a => a.unpainted || a.guide).sort((a, b) => b.unpainted - a.unpainted);
+}
+
+/** An art group's rooms for Claude to write its style guide from: titles and descriptions (trimmed), and which are painted. */
+async function artArea(zone: string) {
+  const isArea = zone.startsWith('area:');
+  const a = isArea ? mapper.area(zone.slice(5)) : undefined;
+  const st = stretchFor(zone);
+  const z = mapper.zone(isArea ? a?.zone : st ? st.zone : zone);
+  if (!z || (isArea && !a) || (zone.startsWith('stretch:') && !st)) throw new Error(`No area "${zone}". list_art_areas names them.`);
+  const have = new Set((await mud.imageList().catch(() => [] as string[])).map(k => k.split('|')[0]));
+  const rooms = zoneRooms(zone);
+  return {
+    zone, name: artGroupName(zone), kind: z.kind, parent: z.parent ? mapper.zone(z.parent)?.name : undefined,
+    guide: artStyles.zones[zone]?.guide ?? null, anchor: artStyles.zones[zone]?.anchor ?? null,
+    zone_guide: isArea || st ? artStyles.zones[z.id]?.guide ?? null : undefined,
+    ...(st ? { stretch: 'The rooms between areas: roads, countryside and the places along them. Its guide sets the land they share (terrain, ground, plants, weather, light) and names the places along it that stand out; it is painted from its ends, carrying on from the areas there.', ends: mapper.stretchEnds(st).map(e => ({ area: e.name, guide: artStyles.zones[`area:${e.id}`]?.guide ?? null })) } : {}),
+    rooms: rooms.slice(0, 120).map(r => ({ id: r.id, title: r.short || r.name.slice(0, 80), desc: r.desc.replace(/\s+/g, ' ').trim().slice(0, 400), painted: have.has(r.id) })),
+    more: Math.max(0, rooms.length - 120),
+  };
+}
+
+/**
+ * /area repaint all: the player's own choice to paint a whole area again. Asked first (it costs a Gemini
+ * image a room); then every room's picture in it is deleted and the area is painted room by room from its
+ * anchor outward. With no style guide yet, Claude writes one first and the repaint follows.
+ */
+let repaintAfterGuide: string | null = null;
+/**
+ * Walk mode: the map turns so the way Scar faces points up, and the arrow keys walk him: ↑ goes the way
+ * he faces, ← and → turn to the next way out of the room (only ways it has), ↓ turns to the way out
+ * nearest behind him. Online the step goes to the game; offline it walks the map.
+ */
+const walkMode: { on: boolean; heading?: string } = { on: localStorage.getItem('walkMode') === 'on' };
+const planarAngle = (dir: string) => { const v = dirVector(normalizeDir(dir)); return v && v[2] === 0 && (v[0] || v[1]) ? Math.atan2(v[1], v[0]) : null; };
+function applyHeading() {
+  if (!mapView) return;
+  const a = walkMode.on && walkMode.heading ? planarAngle(walkMode.heading) : null;
+  mapView.rotation = a === null ? 0 : -Math.PI / 2 - a;
+  if (walkMode.on) mapView.follow = true;
+  mapView.draw();
+  const b = document.getElementById('map-walk');
+  if (b) { b.classList.toggle('active', walkMode.on); b.title = walkMode.on ? `Walk mode on: ↑ walks ${walkMode.heading ?? 'ahead'}, ← → turn to the room's ways out, ↓ turns back (⌥↑ ⌥↓ for command history). Click to turn it off.` : 'Walk mode: the map turns with Scar and the arrow keys walk him (↑ ahead, ← → turn, ↓ back)'; }
+}
+function setWalkMode(on: boolean) {
+  walkMode.on = on; localStorage.setItem('walkMode', on ? 'on' : 'off');
+  if (on && !walkMode.heading) walkMode.heading = entry.facing && planarAngle(entry.facing) !== null ? entry.facing : Object.keys(mapper.current?.exits ?? {}).map(normalizeDir).find(d => planarAngle(d) !== null);
+  applyHeading();
+  if (pictures) pictures.show(shownRoom());
+  output.system(on ? 'Walk mode on: ↑ walks the way you face, ← and → turn to the room\'s ways out, ↓ turns back. ⌥↑/⌥↓ bring back earlier commands.' : 'Walk mode off.');
+}
+/** An arrow key in walk mode. */
+function walkKey(key: string) {
+  const r = mapper.current;
+  if (!r) return;
+  const ways = Object.keys(r.exits).map(e => ({ exit: e, dir: normalizeDir(e), ang: planarAngle(e) })).filter((x): x is { exit: string; dir: string; ang: number } => x.ang !== null);
+  const cur = walkMode.heading ? planarAngle(walkMode.heading) : null;
+  if (key === 'ArrowUp') {
+    const ahead = walkMode.heading ? Object.keys(r.exits).find(e => normalizeDir(e) === walkMode.heading) : undefined;
+    if (!ahead) { output.system(`No way ${walkMode.heading ?? 'ahead'} from here. ${ways.length ? `← → turn to the ways out (${ways.map(w => w.dir).join(', ')}).` : 'This room has no compass ways out: type the exit.'}`); return; }
+    sendCommand(ahead);
+    return;
+  }
+  if (!ways.length) { output.system('This room has no compass ways out to turn to: type the exit.'); return; }
+  const base = cur ?? -Math.PI / 2;
+  const turn = (d: number) => ((d % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  let pick: typeof ways[number] | undefined;
+  if (key === 'ArrowRight') pick = [...ways].filter(w => w.dir !== walkMode.heading).sort((a, b) => (turn(a.ang - base) || 7) - (turn(b.ang - base) || 7))[0];
+  else if (key === 'ArrowLeft') pick = [...ways].filter(w => w.dir !== walkMode.heading).sort((a, b) => (turn(base - a.ang) || 7) - (turn(base - b.ang) || 7))[0];
+  else if (key === 'ArrowDown') pick = [...ways].filter(w => w.dir !== walkMode.heading).sort((a, b) => Math.abs(Math.PI - turn(a.ang - base)) - Math.abs(Math.PI - turn(b.ang - base)))[0];
+  if (!pick) { output.system(`The only way out here is ${walkMode.heading}.`); return; }
+  walkMode.heading = pick.dir;
+  applyHeading();
+  if (pictures) pictures.show(shownRoom());
+}
+
+/**
+ * An NPC talking unprompted ("The brawny salty seadog says: Many a treasure lost in the great reef in
+ * Branchala Bay!"): kept with the room as evidence (searches and /maintain see it) and on the NPC's Codex
+ * entry. Only NPCs: a description ("The …"), or a name the Codex has as an NPC; players talk by name.
+ */
+const SPEECH = /^(?:(?:The|An?)\s+([a-z][\w' -]{2,60}?)|([A-Z][a-z'-]+))\s+(?:says|asks|exclaims|shouts|whispers|mutters|sings|cries|yells|rumbles|growls|grumbles|sighs|mumbles|murmurs|declares|announces)(?:[^:]{0,40})?:\s*(.+)$/;
+function overheard(plain: string) {
+  const t = plain.replace(/^(?:>\s*)+/, '').trim();
+  const m = SPEECH.exec(t);
+  const r = mapper.current;
+  if (!m || !r || !transcriber) return;
+  const who = (m[1] ?? m[2]).toLowerCase();
+  const n = npcs ? (m[1] ? npcs.find(who) ?? npcHere(who, r.id) : npcs.all.find(x => x.name?.toLowerCase() === who)) : undefined;
+  if (m[2] && !n) return; // (a name the Codex doesn't know as an NPC: maybe a player)
+  const person = players?.find(m[1] ? descKey(m[1]) : m[2]);
+  if (person && person.status !== 'npc') return; // a player (or likely one) talking: theirs, kept with the conversation, not an NPC's
+  if (!transcriber.overheard({ id: r.id, name: r.name }, t)) return;
+  correlator?.invalidate();
+  if (n && !n.talk.some(x => x.text === t)) { n.talk.push({ at: new Date().toISOString(), text: t, by: 'auto', roomId: r.id, source: 'overheard' }); npcsChanged(); }
+}
+
+/**
+ * Lines that come after a room's exits but aren't its contents: the fight ("You are in combat with…",
+ * "The runt is fighting you."), what someone does or says, Scar's own doings. Only "A …, two … and …" lists are.
+ */
+const NOT_CONTENTS = /^(?:You\b|Your\b|.+\b(?:is|are) (?:fighting|attacking) you\b|.+\b(?:says|asks|shouts|whispers|tells you|exclaims|sings)\b|.+:\s)/i;
+
+/** What each room was last seen holding (the lines after its exits), kept across sessions: who and what is there. */
+/** (living: the descriptions of who's living there: the game's second line, or what arrived since) */
+let lastContents = new Map<string, { at: string; parts: string[]; living?: string[] }>();
+let contentsNow: { roomId: string; parts: string[]; lines: string[][] } | null = null;
+/** Creatures by kind (not "male"/"female": the game's things are called those too). */
+const CREATURE = /\b(?:grasshoppers?|midges?|insects?|beetles?|flies|fly|bees?|wasps?|hornets?|butterfl(?:y|ies)|moths?|mosquito(?:e?s)?|gnats?|crickets?|locusts?|dragonfl(?:y|ies)|ants|worms?|slugs?|snails?|frogs?|toads?|lizards?|rabbits?|squirrels?|mice|mouse|hares?|ducks?|geese|goose|swans?|chickens?|hens?|roosters?|pigs?|cows?|sheep|goats?|foxe?s?|badgers?|bats?|man|men|woman|women|boy|girl|child|children|lady|gentleman|human|humans|elf|elves|half-elf|dwarf|dwarves|hobbit|hobbits|gnome|gnomes|goblin|goblins|hobgoblin|orc|orcs|uruk|uruks|kobold|kobolds|troll|trolls|ogre|ogres|giant|giants|runts?|warriors?|guards?|soldiers?|knights?|wolf|wolves|rats?|spiders?|snakes?|bears?|dogs?|cats?|horses?|birds?|crows?|deer|boar|creature|beast|undead|skeleton|zombie|ghost|minotaur|troloby|trolobies|merchant|shopkeeper|innkeeper|sailor|captain|pirate|thug|beggar|citizen|priest|monk|wizard|mage|witch|wardens?|road-wardens?|sentr(?:y|ies)|sentinels?|rangers?|riders?|horsem[ae]n|traders?|peddlers?|pedlars?|farmers?|peasants?|villagers?|travell?ers?|hunters?|fisherm[ae]n|shepherds?|herdsm[ae]n|nuns?|thie(?:f|ves)|bandits?|brigands?|ruffians?|outlaws?|mercenar(?:y|ies)|militi(?:a|am[ae]n)|watchm[ae]n|townsfolk|townsm[ae]n|maidens?|squires?|nobles?|lords?|ladies|kings?|queens?|princes?|princess(?:es)?|servants?|maids?|cooks?|bakers?|butchers?|blacksmiths?|smiths?|tanners?|scouts?|patrols?|archers?|swordsm[ae]n|students?|apprentices?|teachers?|scholars?|healers?|clerics?|druids?|sorcerers?|necromancers?|warlocks?|youths?|elders?|old-timers?|drunks?|drunkards?|wolfhounds?|hounds?|lions?|tigers?|apes?|monkeys?|boars?|stags?|elks?|moose|bulls?|oxen|ponies|pony|mules?|donkeys?|eagles?|hawks?|owls?|ravens?|vultures?|gulls?|seagulls?|crabs?|fish|eels?|sharks?|scorpions?|dragons?|wyverns?|drakes?|wights?|wraiths?|spectres?|specters?|ghouls?|demons?|imps?|golems?|elementals?|gibberers?|draconians?|centaurs?|harpies|harpy|griffins?|gryphons?)\b/i;
+/** Someone living, with nothing but the room's one line to go on: known to the Codex, a name, or a creature word. */
+/** Genesis's player races: a description ending in one may be a player. */
+const PLAYER_RACES = /^(?:humans?|elf|elves|dwarf|dwarves|hobbits?|gnomes?|goblins?|half-elf|half-elves)$/;
+/** The head noun of a description: "deranged female gibberer" -> "gibberer". */
+const headNoun = (d: string) => d.toLowerCase().trim().split(/\s+/).pop() ?? '';
+/** A mob the Codex knows comes in random-adjective copies (each "deranged female gibberer", "jabbering male
+ *  gibberer" a new one), whose kind this description shares: a new copy, not yet seen itself. */
+function copyOfMob(desc: string): import('./npcs').Npc | undefined {
+  const k = headNoun(desc);
+  // (never by a player race: a player not introduced is shown just so, "tall thin male human")
+  if (!npcs || k.length < 3 || PLAYER_RACES.test(k)) return undefined;
+  return npcs.all.find(n => n.descs.length >= 3 && n.descs.some(d => headNoun(d) === k) && npcs!.classify(n).cls === 'mob');
+}
+
+function livingGuess(part: string, roomId: string): boolean {
+  if (/\bcorpses?\b/i.test(part)) return false;
+  const c = counted(part);
+  if (npcs?.find(c.desc) || npcHere(c.desc, roomId) || copyOfMob(c.desc)) return true;
+  // (a thing that's never loot is never living either, capitalised or not: "Genesis ShipLines sign")
+  const lastWord = c.desc.trim().split(/\s+/).pop() ?? '';
+  if (NEVER_LOOT.test(lastWord) && !CREATURE.test(lastWord)) return false;
+  const first = /^[A-Z][a-z'-]+/.exec(part.trim())?.[0];
+  if (first && !/^(?:A|An|The|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Eleven|Twelve|Several|Many|Some)$/.test(first)) return true; // (a name: someone there)
+  // (by its kind: "calm limping male dwarf" is a dwarf, "little female human scrubbing the floor" a human)
+  return CREATURE.test(splitKind(c.desc).kind);
+}
+
+/**
+ * A room's fixed things (a poster, a statue, a tent, a ship at the pier): kept out of "In this room". The game
+ * lists a room's things before its living, in one sentence, but loose things (loot, a corpse) are in that
+ * sentence too, so a thing counts as fixed when:
+ *   - you said so (right-click its card), or
+ *   - it's been seen here on two visits or more (an hour apart), and Scar has never had one, or
+ *   - the room's own description names it ("A tall rubbish bin" in a room that mentions its bin), or
+ *   - it's the kind of thing that's never loot (sign, poster, board, statue, ship…).
+ * Never a corpse, coins, someone living, or something the Codex · Objects has appraised (Scar has held one).
+ */
+type FixedNote = { hours: string[]; manual?: 'fixed' | 'loose' };
+let roomFixed: Record<string, Record<string, FixedNote>> = {};
+let fixedTimer: number | undefined;
+const saveFixed = () => { window.clearTimeout(fixedTimer); fixedTimer = window.setTimeout(() => mud.saveStore('roomfixed', roomFixed), 2000); };
+const NEVER_LOOT = /\b(?:signs?|posters?|board|noticeboard|bulletin board|statues?|column|pillar|tent|ship|boat|barque|vessel|trawler|clipper|galleon|ferry|raft|fountain|altar|orb|bin|well|bench|counter|plaque|monument|shrine|cart|wagon|stall|anvil|forge|furnace|cauldron|hooks?|rack|shelf|shelves|table|tables|chairs?|stool|throne|bed|chest of drawers|wardrobe|cabinet|barrel|barrels|crates|lamp-post|lamppost|totem|obelisk|gate|door|ladder|rope|mailbox|machine|map|tapestry|banner|painting)\b/i;
+function fixedKey(part: string) { return counted(part).desc.toLowerCase(); }
+function noteSightings(roomId: string, parts: string[], at: string) {
+  const hour = at.slice(0, 13);
+  const room = (roomFixed[roomId] ??= {});
+  for (const part of parts) {
+    const k = fixedKey(part);
+    if (!k || /^corpses? of\b/.test(k) || isCoins(k)) continue;
+    const f = (room[k] ??= { hours: [] });
+    if (!f.hours.includes(hour)) { f.hours.push(hour); if (f.hours.length > 6) f.hours.shift(); }
+  }
+  saveFixed();
+}
+function isFixed(roomId: string, part: string): boolean {
+  const k = fixedKey(part);
+  if (!k || /^corpses? of\b/.test(k) || isCoins(k)) return false;
+  const f = roomFixed[roomId]?.[k];
+  if (f?.manual) return f.manual === 'fixed';
+  if (npcs?.find(k) || npcHere(k, roomId) || players?.find(k)) return false;
+  // (judged by what it is, not what it's of: "a statue of a grand stately human" is a statue)
+  const head = k.replace(/\s+of\s+.*$/, '');
+  // (someone living not filed yet: "A skillful experienced goblin", by the room's own line for the living, or its kind)
+  if (lastContents.get(roomId)?.living?.includes(k) || CREATURE.test(head)) return false;
+  if (equipment?.find(oneOfItem(k))?.readings.length) return false; // (Scar has held one: loot)
+  if (NEVER_LOOT.test(head)) return true;
+  if ((f?.hours.length ?? 0) >= 2) return true;
+  const r = mapper.data.rooms[roomId];
+  const noun = k.split(' ').pop()!.replace(/s$/, '');
+  if (r && noun.length >= 4 && new RegExp(`\\b${noun.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?\\b`, 'i').test(r.desc)) return true;
+  return false;
+}
+/** Right-click a card in "In this room": mark it fixed (hidden here) or loose (shown). */
+function setFixed(roomId: string, part: string, how: 'fixed' | 'loose') { ((roomFixed[roomId] ??= {})[fixedKey(part)] ??= { hours: [] }).manual = how; saveFixed(); renderHere(); }
+/** What the saved game text already shows of each room's things (once, at start): sightings to learn from. */
+function backfillSightings(entries: { roomId: string; at: string; reply: string }[]) {
+  const EX = /^(?:There (?:is|are) [a-z]+ obvious exits?|Obvious exits?)/;
+  for (const e of entries) {
+    const lines = e.reply.split('\n');
+    const i = lines.findIndex(l => EX.test(l.trim()));
+    if (i < 0) continue;
+    const first = lines.slice(i + 1).map(l => l.trim()).find(l => l && !l.startsWith('>'));
+    if (!first || NOT_CONTENTS.test(first)) continue;
+    noteSightings(e.roomId, splitContents(first), e.at);
+  }
+}
+let contentsTimer = 0;
+const saveContents = () => { window.clearTimeout(contentsTimer); contentsTimer = window.setTimeout(() => mud.saveStore('roomcontents', Object.fromEntries(lastContents)), 2000); };
+
+/**
+ * First time: what each room was last seen holding, from its recorded game text (the lines after the exits
+ * line in its latest look or arrival), so "Last seen here" has something before you go back.
+ */
+function backfillContents() {
+  if (lastContents.size || !transcriber) return;
+  const exitsRe = settings.mapper.exitsRegex.map(x => { try { return new RegExp(x); } catch { return null; } }).filter((x): x is RegExp => !!x);
+  for (const [roomId, es] of transcriber.byRoom(true)) {
+    for (const e of [...es].reverse()) {
+      const lines = e.reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim());
+      const at = lines.findIndex(l => exitsRe.some(re => re.test(l)));
+      if (at < 0) continue;
+      const parts: string[] = [];
+      for (const l of lines.slice(at + 1)) { if (!l || /^(?:The|An?) [\w' -]+ (?:says|asks|looks|arrives|leaves|attacks)\b/.test(l)) break; if (NOT_CONTENTS.test(l)) continue; parts.push(...splitContents(l)); }
+      lastContents.set(roomId, { at: e.at, parts });
+      break;
+    }
+  }
+  if (lastContents.size) saveContents();
+}
+
+/**
+ * The room's contents kept current between looks, from what the game says happens in it: you drop or take
+ * something, someone arrives or leaves, a mob flees or dies (leaving its corpse), a corpse rots away,
+ * someone else drops or picks something up. The next look sets it right again anyway.
+ */
+const NUMWORD = ['', 'a', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+/** "a orcish runt" -> "an orcish runt"; n of a thing, as the game writes it ("two orcish runts", "two corpses of orcish runts"). */
+function someOf(n: number, desc: string): string {
+  if (n === 1) return `${/^[aeiou]/i.test(desc) ? 'an' : 'a'} ${desc}`;
+  const plural = (x: string) => (/(?:ch|sh|x|s)$/.test(x) ? `${x}es` : /[^aeiou]y$/.test(x) ? `${x.slice(0, -1)}ies` : x === 'man' ? 'men' : `${x}s`);
+  const w = desc.split(' ');
+  const of = w.indexOf('of');
+  if (of > 0) { w[of - 1] = plural(w[of - 1]); const rest = w.slice(of + 1).join(' ').replace(/^(?:an?|the)\s+/, ''); return `${NUMWORD[n] ?? n} ${w.slice(0, of).join(' ')} of ${rest.replace(/(\w+)$/, x => plural(x))}`; }
+  w[w.length - 1] = plural(w[w.length - 1]);
+  return `${NUMWORD[n] ?? n} ${w.join(' ')}`;
+}
+/** "The X died." then "You killed the X.": one death told twice. */
+let lastDeath: { desc: string; at: number } | null = null;
+function contentsEvent(plain: string) {
+  const r = mapper.current;
+  if (!r || inRoomContents) return;
+  const t = plain.replace(/^(?:>\s*)+/, '').trim();
+  if (!t) return;
+  const now = lastContents.get(r.id) ?? { at: new Date().toISOString(), parts: [] };
+  const list = (s: string) => splitContents(s);
+  const same = (part: string, what: string) => { const a = counted(part).desc.replace(/\s*\(.*?\)\s*$/, ''), b = counted(what).desc.replace(/\s*\(.*?\)\s*$/, ''); return a === b || oneOfItem(a) === oneOfItem(b); };
+  const remove = (what: string) => {
+    const i = now.parts.findIndex(p => same(p, what));
+    if (i < 0) return false;
+    const c = counted(now.parts[i]);
+    if (c.n > 1) now.parts[i] = someOf(c.n - 1, c.desc); else now.parts.splice(i, 1);
+    return true;
+  };
+  const add = (what: string) => {
+    const i = now.parts.findIndex(p => same(p, what));
+    // (the room's contents are a stack: what arrived last is listed first)
+    if (i < 0) { now.parts.unshift(someOf(1, counted(what.replace(/^(?:the)\s+/i, 'a ')).desc)); return; }
+    const c = counted(now.parts.splice(i, 1)[0]);
+    now.parts.unshift(someOf(c.n + 1, c.desc));
+  };
+  let m: RegExpExecArray | null, changed = false;
+  // things, not doings: "drops a rusty sword and two coins", never "drops to the ground and does a few pushups"
+  const THINGS = /^(?:an?|the|some|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|many|\d+)\s+(?!(?:few|little|bit|moment|while|look|glance|step|breath|deep)\b)/i;
+  const things = (s: string) => THINGS.test(s) && list(s).every(x => THINGS.test(x) && !/\b(?:then|and then|his|her|its|their)\b/i.test(x) && x.split(' ').length <= 8);
+  // where someone goes: a direction or a way ("leaves north", "wanders off into the forest"), never "runs his fingers through his beard"
+  const AWAY = /^(?:(?:in|out|inside|outside)$|(?:north|south|east|west|northeast|northwest|southeast|southwest|up|down|away|off|home|back)\b|(?:into|through|out of|towards?|to the|across|along|down the|up the|over the|past)\s)/i;
+  if ((m = /^You drop (.+?)\.?$/i.exec(t))) { for (const x of list(m[1])) if (!/\bcoins?\b/i.test(x)) { add(x); changed = true; } }
+  else if ((m = /^You (?:get|take|pick up) (.+?)\.?$/i.exec(t)) && !/\bfrom\b/i.test(m[1]) && !notAPickup(m[1])) { for (const x of list(m[1])) changed = remove(x) || changed; }
+  else if ((m = /^(.+?) (?:drops|puts down) (.+?)\.?$/.exec(t)) && !/^You\b/.test(t) && things(m[2])) { for (const x of list(m[2])) add(x); changed = true; }
+  else if ((m = /^(.+?) (?:picks up|gets|takes) (.+?)\.?$/.exec(t)) && !/^You\b/.test(t) && !/\bfrom\b/i.test(m[2]) && things(m[2])) { for (const x of list(m[2])) changed = remove(x) || changed; }
+  else if ((m = /^(.+?) arrives(?:\s+(?:from|through|out of|by)\b.*)?\.?$/.exec(t)) && !/^You\b/.test(t)) { add(m[1]); const d = counted(m[1].replace(/^(?:the)\s+/i, 'a ')).desc; if (!(now.living ??= []).includes(d)) now.living.push(d); changed = true; }
+  else if ((m = /^(.+?) (?:leaves|wanders|walks|runs|staggers|limps|crawls|slithers|flies|swims|climbs|sneaks|departs|disappears|vanishes|panics and flees|flees)(?:\s+(.+?))?\.?$/.exec(t)) && !/^You\b/.test(t) && (!m[2] || AWAY.test(m[2]))) changed = remove(m[1]);
+  else if ((m = /^(?:You killed (.+?)|The (.+?) died)\.?$/.exec(t))) {
+    const who = (m[1] ?? m[2]).replace(/^(?:the|an?)\s+/i, '').toLowerCase();
+    // (one death, told twice: "The orcish runt died." then "You killed the orcish runt.")
+    if (lastDeath && lastDeath.desc === who && Date.now() - lastDeath.at < 2000) { lastDeath = null; return; }
+    lastDeath = { desc: who, at: Date.now() };
+    if (remove(who)) { add(`corpse of ${/^[aeiou]/i.test(who) ? 'an' : 'a'} ${who}`); changed = true; }
+  }
+  else if ((m = /^The corpse of (.+?) (?:rots|decays|crumbles|turns to dust|is gone|disappears)\b/i.exec(t))) changed = remove(`corpse of ${m[1]}`);
+  if (!changed) return;
+  now.at = new Date().toISOString();
+  lastContents.set(r.id, now);
+  saveContents();
+  renderHere();
+}
+
+/** Pictures for the cards, loaded once each. */
+const herePics = new Map<string, string | null>();
+async function herePic(key: string): Promise<string | null> {
+  if (!herePics.has(key)) herePics.set(key, await mud.imageLoad(key).catch(() => null));
+  return herePics.get(key) ?? null;
+}
+
+/**
+ * "In this room": a card for each thing in the room's contents, matched to its codex: an NPC (its portrait),
+ * a player, an object (smaller), or not in a codex yet. The room you're in shows what's there now; another
+ * room, what was last seen there. A card opens its codex entry.
+ */
+const herePinned: { fixed: string | null } = { fixed: null };
+/**
+ * Which template someone not examined yet most likely comes from, by how the room names them and where they are:
+ * the same kind ("dwarf") and gender, worded the same way (as many adjectives before it as its members have:
+ * "calm limping male dwarf"), met where its members are (this room, else this place, else this zone). Only when
+ * one template fits; none when two could. Nothing is filed: a guess for the room's cards and pictures.
+ */
+function guessTemplate(desc: string, roomId: string): import('./npcs').NpcTemplate | undefined {
+  if (!npcs) return undefined;
+  const words = desc.toLowerCase().split(/\s+/);
+  const kind = splitKind(desc).kind;
+  const gender = words.includes('male') ? 'male' : words.includes('female') ? 'female' : undefined;
+  const shape = (d: string) => { const w = d.split(' '); return w.filter(x => x !== 'male' && x !== 'female').length; };
+  const r = mapper.data.rooms[roomId];
+  const place = placeName(roomId);
+  const fits: { t: import('./npcs').NpcTemplate; score: number }[] = [];
+  for (const t of Object.values(npcs.templates)) {
+    if (t.kind !== kind || (t.gender && gender && t.gender !== gender) || (!!t.gender !== !!gender && t.gender && !gender)) continue;
+    const members = npcs.members(t);
+    // worded like its members are in rooms ("adjective adjective male dwarf": as many words)
+    const roomNames = members.flatMap(m => m.descs).filter(d => /\b(?:male|female)\b/.test(d) === !!gender && splitKind(d).kind === kind);
+    if (roomNames.length && !roomNames.some(d => shape(d) === shape(desc))) continue;
+    const here = members.some(m => m.places.some(p => p.roomId === roomId));
+    const samePlace = !!place && t.place === place;
+    const sameZone = !!r?.zone && members.some(m => m.places.some(p => mapper.data.rooms[p.roomId]?.zone === r.zone));
+    const score = here ? 3 : samePlace ? 2 : sameZone ? 1 : 0;
+    if (score) fits.push({ t, score });
+  }
+  if (!fits.length) return undefined;
+  const best = Math.max(...fits.map(f => f.score));
+  const top = fits.filter(f => f.score === best);
+  return top.length === 1 ? top[0].t : undefined;
+}
+/** Rename a template where its name shows (a card's label): Enter keeps it, Esc leaves it as it was. */
+function renameTemplateInline(label: HTMLElement, t: import('./npcs').NpcTemplate) {
+  const inp = document.createElement('input');
+  inp.className = 'here-rename'; inp.value = t.name;
+  label.replaceChildren(inp);
+  inp.focus(); inp.select();
+  const done = (save: boolean) => { if (save && inp.value.trim() && inp.value.trim() !== t.name) { npcs?.renameTemplate(t.id, inp.value); output.system(`Template renamed: ${inp.value.trim()}.`); } renderHere(); };
+  inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); };
+  inp.onblur = () => done(true);
+  inp.onclick = e => e.stopPropagation();
+}
+/**
+ * Someone's description split into their broad kind and the rest: "serene swarthy male dwarf" -> dwarf +
+ * "serene swarthy male"; "little female human scrubbing the floor" -> human + "little female" (what they're
+ * doing left off); "orcish runts" -> runt + "orcish".
+ */
+function splitKind(desc: string): { kind: string; rest: string } {
+  const words = desc.toLowerCase().replace(/[.,]/g, '').split(/\s+/).filter(Boolean);
+  // (what they're doing starts at an -ing word followed by what it's done to, "scrubbing the floor", "sitting on a
+  // bench", or at "of", "with", "is"…; an -ing word before more description, "a calm limping male dwarf", describes them)
+  const cut = words.findIndex((w, i) => i > 0 && ((/ing$/.test(w) && w.length > 4 && (i === words.length - 1 || /^(?:the|a|an|his|her|its|their|on|in|at|by|to|from|with|into|over|under|around|through|about|for|up|down|away|quietly|slowly)$/.test(words[i + 1] ?? ''))) || /^(?:of|with|from|in|on|at|who|that|is|are|wearing|holding)$/.test(w)));
+  const core = cut > 0 ? words.slice(0, cut) : words;
+  const last = core.pop() ?? '';
+  const kind = last.replace(/(?:ves)$/, 'f').replace(/([^s])s$/, '$1'); // (dwarves -> dwarf, runts -> runt)
+  return { kind, rest: core.join(' ') };
+}
+function renderHere() {
+  const box = document.getElementById('room-here');
+  if (!box) return;
+  const r = shownRoom();
+  const seen = r ? lastContents.get(r.id) : undefined;
+  box.replaceChildren();
+  if (!r || !seen || !seen.parts.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const live = connected && mapper.current?.id === r.id && Date.now() - Date.parse(seen.at) < 30 * 60_000;
+  const mins = Math.round((Date.now() - Date.parse(seen.at)) / 60000);
+  const when = mins < 60 ? `${mins} min ago` : mins < 2880 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} days ago`;
+  const head = document.createElement('div'); head.className = 'here-head'; head.textContent = live ? 'In this room' : `Last seen here (${when})`;
+  const row = document.createElement('div'); row.className = 'here-row';
+  box.append(head, row);
+  const coins: string[] = [], litter: string[] = [];
+  // the room's fixed things: left out (the heading says how many; a click shows them)
+  const fixed = seen.parts.filter(p => isFixed(r.id, p));
+  const showFixed = herePinned.fixed === r.id;
+  if (fixed.length) {
+    const t = document.createElement('span'); t.className = 'here-fixed-toggle';
+    t.textContent = showFixed ? ` · hide ${fixed.length} fixed` : ` · ${fixed.length} fixed hidden`;
+    t.title = `${fixed.join(', ')}\n(click to ${showFixed ? 'hide' : 'show'} them; right-click a card to mark it fixed or not)`;
+    t.onclick = () => { herePinned.fixed = showFixed ? null : r.id; renderHere(); };
+    head.append(t);
+  }
+  // many made from one template ("a calm limping male dwarf", "a mean short-legged male dwarf"…): one card, "×3"
+  const tplOf = new Map<string, { t: import('./npcs').NpcTemplate; members: string[]; guessed: string[]; known?: import('./npcs').Npc }>();
+  const shown: string[] = [];
+  {
+    const at = new Map<string, number>();
+    for (const part of seen.parts) {
+      if (!showFixed && fixed.includes(part)) continue;
+      const c0 = counted(part);
+      const dead = /\bcorpses?\b/i.test(part);
+      const who = npcs && !dead && !playerDesc(c0.desc) ? npcs.find(c0.desc) ?? npcHere(c0.desc, r.id) : undefined;
+      // (not examined yet: the template its wording and whereabouts point to, as a guess; never a player)
+      const living = !dead && (seen.living ? seen.living.includes(c0.desc) : livingGuess(part, r.id));
+      // (not someone known to be a player; a "suspected" one in the Players codex may well be one of these guards)
+      const guessed = !who && living && !playerDesc(c0.desc) ? guessTemplate(c0.desc, r.id) : undefined;
+      const t = who ? npcs!.template(who) : guessed;
+      if (!t) { shown.push(part); continue; }
+      const i = at.get(t.id);
+      if (i === undefined) { at.set(t.id, shown.length); shown.push(part); tplOf.set(part, { t, members: [part], guessed: guessed ? [part] : [], known: who ?? undefined }); continue; }
+      const first = shown[i], entry = tplOf.get(first)!;
+      // (the stack's card shows its first examined member: its codex entry and meter)
+      const lead = !entry.known && who ? part : first;
+      const merged = someOf(counted(first).n + c0.n, counted(lead).desc);
+      shown[i] = merged; tplOf.delete(first); entry.members.push(part); if (guessed) entry.guessed.push(part); if (!entry.known && who) entry.known = who; tplOf.set(merged, entry);
+    }
+  }
+  for (const part of shown) {
+    const c = counted(part);
+    if (isCoins(c.desc)) { coins.push(part); continue; }
+    if (!/^[A-Z][a-z'-]+/.test(part.trim()) || /^(?:A|An|The|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Several|Many)\b/.test(part.trim())) {
+      const living = npcs ? npcs.find(c.desc) ?? npcHere(c.desc, r.id) : undefined;
+      if (!living && !/^corpses? of\b/i.test(c.desc) && junk(part)) { litter.push(part); continue; }
+    }
+    const card = document.createElement('div');
+    const thumb = document.createElement('div'); thumb.className = 'here-thumb';
+    const label = document.createElement('div'); label.className = 'here-label';
+    let kind: 'npc' | 'player' | 'object' | 'unknown' | 'corpse' = 'unknown', key = '', open: (() => void) | null = null, name = c.desc;
+    // a corpse isn't anything of its own: the creature it was, crossed out
+    const dead = /^corpses? of (?:an? |the )?(.+)$/i.exec(c.desc)?.[1];
+    if (dead) {
+      const was = npcs ? npcs.find(dead) ?? npcHere(dead, r.id) : undefined;
+      card.className = 'here-card here-corpse';
+      thumb.textContent = (dead[0] ?? '?').toUpperCase();
+      label.textContent = `corpse${c.n > 1 ? `s ×${c.n}` : ''} of ${was?.name ?? dead}`;
+      card.title = `${part}${was ? ' (click: the creature it was)' : ''}`;
+      if (was) { card.classList.add('clickable'); card.onclick = () => showNpc(was.id); }
+      card.append(thumb, label);
+      row.append(card);
+      void (async () => {
+        let url = await herePic(`mob:${dead}`);
+        if (!url && was) for (const d of was.descs) { url = await herePic(`mob:${d}`); if (url) break; }
+        if (url) { const img = document.createElement('img'); img.className = 'here-thumb'; img.src = url; img.alt = ''; thumb.replaceWith(img); }
+      })();
+      continue;
+    }
+    const named = /^[A-Z][a-z'-]+/.exec(part.trim())?.[0];
+    const person = (named && !/^(?:A|An|The|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Several|Many)$/.test(named) ? players?.find(named) : undefined)
+      ?? (playerDesc(c.desc) ? players?.find(c.desc) : undefined); // (one not introduced yet, known by description)
+    const npc = !person && npcs ? npcs.find(c.desc) ?? npcHere(c.desc, r.id) : undefined;
+    const obj = !person && !npc && equipment ? equipment.find(oneOfItem(c.desc)) : undefined;
+    if (person) { kind = 'player'; name = person.name ?? c.desc; key = playerPicKey(person); open = () => { openPop('players', 'players-dlg'); playersView?.reveal(person.id); }; }
+    else if (npc) { kind = 'npc'; name = npc.name ?? c.desc; key = `mob:${c.desc}`; open = () => showNpc(npc.id); }
+    else if (obj) { kind = 'object'; name = obj.name; key = `obj:${obj.name}`; open = () => { showItem(obj.id); }; }
+    card.className = `here-card here-${kind}`;
+    thumb.textContent = kind === 'unknown' ? '?' : (name[0] ?? '?').toUpperCase();
+    label.textContent = `${name}${c.n > 1 ? ` ×${c.n}` : ''}`;
+    // someone living: their broad kind above the portrait ("dwarf"), and below just what sets them apart ("serene swarthy male")
+    const living = kind === 'npc' || kind === 'player' || !!tplOf.get(part) || (kind === 'unknown' && (seen.living ? seen.living.includes(c.desc) : livingGuess(part, r.id)));
+    if (living) {
+      card.dataset.living = '1';
+      const sk = splitKind(kind === 'player' ? person?.descs[0] ?? c.desc : c.desc);
+      if (kind === 'player') {
+        // a player: their name above the portrait (white, bold), what they look like below
+        const top = document.createElement('div'); top.className = 'here-class here-pname'; top.textContent = person?.name ?? sk.kind ?? '';
+        card.append(top);
+        card.classList.add('has-class');
+        label.textContent = person?.name ? (person.descs[0] ?? '') : sk.rest || c.desc;
+      } else if (sk.kind) {
+        // (how many: with the kind, "runt ×6")
+        const cls = document.createElement('div'); cls.className = 'here-class'; cls.textContent = `${sk.kind}${c.n > 1 ? ` ×${c.n}` : ''}`;
+        card.append(cls);
+        card.classList.add('has-class');
+        label.textContent = name.toLowerCase() === c.desc.toLowerCase() && sk.rest ? sk.rest : name;
+      }
+      // one of a template's many: its template's name beneath, not its own adjectives (right-click to rename it)
+      const tp = tplOf.get(part);
+      if (tp) {
+        label.textContent = tp.t.name;
+        card.classList.add('here-template');
+        card.title = `${tp.t.name}${tp.members.length > 1 || c.n > 1 ? ` ×${c.n}` : ''}: ${tp.members.join(', ')}${tp.guessed.length ? `\n(${tp.guessed.length === tp.members.length ? 'not examined: a guess' : `${tp.guessed.length} not examined: guessed`} from how the room names ${tp.guessed.length === 1 ? 'him' : 'them'} and where)` : ''}\n(one picture for them all; right-click to rename the ${tp.t.named ? 'template' : 'template, named by ScottMud for now'})`;
+        if (tp.guessed.length === tp.members.length) card.classList.add('here-guessed');
+        if (kind === 'unknown') { kind = 'npc'; card.className = card.className.replace('here-unknown', 'here-npc'); }
+        card.oncontextmenu = ev => { ev.preventDefault(); renameTemplateInline(label, tp.t); };
+      }
+    } else if (kind === 'object' || kind === 'unknown') {
+      // a thing: its broad class above (the game's own word for it when the Codex has one: the short broad cutlass is a
+      // "sword"), and below what sets it apart, or its whole name when the class isn't part of it
+      const plain = (x: string) => x.toLowerCase().replace(/^(?:a |an |the )?(?:pair|set|suit) of /, '');
+      const sk = splitKind(plain(name));
+      const clsWord = (obj?.classWord ?? sk.kind).toLowerCase();
+      if (clsWord) {
+        const cls = document.createElement('div'); cls.className = 'here-class'; cls.textContent = `${clsWord}${c.n > 1 ? ` ×${c.n}` : ''}`;
+        card.append(cls);
+        card.classList.add('has-class', 'thing');
+        const same = sk.kind === clsWord || sk.kind === clsWord.replace(/s$/, '');
+        // (what's left of its name as written: "friendly WELCOME" from "friendly WELCOME poster")
+        const ws = name.replace(/^(?:a |an |the )?(?:pair|set|suit) of /i, '').split(/\s+/);
+        const at = ws.map(w => w.toLowerCase().replace(/[.,]/g, '')).lastIndexOf(sk.kind) >= 0 ? ws.map(w => w.toLowerCase().replace(/[.,]/g, '')).lastIndexOf(sk.kind) : ws.findIndex(w => w.toLowerCase().startsWith(sk.kind));
+        const rest = at > 0 ? ws.slice(0, at).join(' ') : '';
+        label.textContent = same && rest ? rest : name;
+      }
+    }
+    card.title = kind === 'unknown' ? `${part}: not in the Codex yet` : `${part}: ${kind === 'npc' ? 'Codex · NPCs' : kind === 'player' ? 'Codex · Players' : 'Codex · Objects'} (click to open)`;
+    if (open) { card.classList.add('clickable'); card.onclick = open; }
+    // right-click: fixed here (hidden) or not
+    if (kind === 'object' || kind === 'unknown') {
+      const isF = fixed.includes(part);
+      if (isF) card.classList.add('here-fixed');
+      card.oncontextmenu = ev => { ev.preventDefault(); setFixed(r.id, part, isF ? 'loose' : 'fixed'); output.system(isF ? `"${c.desc}" counts as something loose here now (shown in In this room).` : `"${c.desc}" counts as fixed here now (left out of In this room).`); };
+      card.title += isF ? '\n(fixed here: right-click if it isn\'t)' : '\n(right-click: it\'s fixed here, leave it out)';
+      // something loose: dragged onto his inventory (or one of his containers) to pick it up
+      if (!isF) {
+        card.draggable = true;
+        card.addEventListener('dragstart', e => { e.dataTransfer?.setData(DRAG_TYPE, JSON.stringify({ name: c.desc, from: GROUND })); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; card.classList.add('dragging'); });
+        card.addEventListener('dragend', () => card.classList.remove('dragging'));
+        card.title += '\nDrag onto your inventory or a container to pick it up.';
+      }
+    }
+    card.append(thumb, label);
+    // how hard a fight it looks (its last "compare stats with"): a five-step meter across the bottom of its picture
+    const diff = npc && npcs ? npcs.difficulty(npc) : null;
+    if (diff) {
+      const meter = document.createElement('div');
+      meter.className = `here-diff d${diff.level}${diff.rough || diff.stale || diff.outgrown ? ' rough' : ''}`;
+      for (let i = 0; i < 5; i++) { const pip = document.createElement('span'); if (i <= diff.level) pip.className = 'on'; meter.append(pip); }
+      card.append(meter);
+      card.title += `\n\nLooks ${diff.label === 'even match' ? 'like an even match' : diff.label} for Scar${diff.grown ? ` (adjusted for his growth since it was sized up: ${diff.grown} step${diff.grown === 1 ? '' : 's'}${diff.outgrown ? '; worth comparing stats again' : ''})` : ''}${diff.rough ? ' (rough: his appraise enemy is untrained)' : ''}${diff.stale ? ' (sized up before his appraise improved: compare stats again)' : ''}:\n${diff.lines.join('\n')}`;
+      const xp = killXpText(npc!);
+      if (xp) card.title += `\n\nA kill: ${xp}`;
+      const sp = combatLog?.specialsOf(npc!.id) ?? [];
+      if (sp.length) card.title += `\n\nSpecial moves seen: ${sp.slice(0, 3).map(([m, k]) => { const h = combatLog?.specialHurtText(npc!.id, m, scarMaxHp() ?? undefined); return `${m.replace('{foe}', 'it')} (×${k}${h ? `, ${h}` : ''})`; }).join('; ')}`;
+    }
+    if (kind === 'object' || kind === 'unknown') card.className += rarityClass(c.desc);
+    row.append(card);
+    // its picture, if there is one (an NPC's, by this description or another it goes by)
+    const tpl = tplOf.get(part)?.t ?? (npc ? npcs?.template(npc) : undefined);
+    if (!key && tpl) key = `tpl:${tpl.id}`; // (a guessed one: its template's picture)
+    if (key) void (async () => {
+      // (a template's one picture first: every one of them shows the same; else its own)
+      let url = tpl ? await herePic(`tpl:${tpl.id}`) : null;
+      url ??= await herePic(key);
+      if (!url && npc) for (const d of npc.descs) { url = await herePic(`mob:${d}`); if (url) break; }
+      if (url) { const img = document.createElement('img'); img.className = 'here-thumb'; img.src = url; img.alt = ''; thumb.replaceWith(img); }
+    })();
+  }
+  lumpCard(row, '🪙', 'coins', coins);
+  lumpCard(row, '🦴', `odds and ends ×${lumpCount(litter)}`, litter);
+  // players on a row of their own at the top, then NPCs, then things (each in the order the game listed them)
+  const groups: Record<'player' | 'npc' | 'item', HTMLElement[]> = { player: [], npc: [], item: [] };
+  for (const el of [...row.children] as HTMLElement[]) {
+    const g = el.classList.contains('here-player') ? 'player' : el.classList.contains('here-npc') || (el.classList.contains('here-unknown') && el.classList.contains('has-class') && el.dataset.living === '1') ? 'npc' : 'item';
+    groups[g].push(el);
+  }
+  row.remove();
+  for (const g of ['player', 'npc', 'item'] as const) {
+    if (!groups[g].length) continue;
+    const r2 = document.createElement('div'); r2.className = `here-row here-row-${g}`;
+    r2.append(...groups[g]);
+    box.append(r2);
+  }
+}
+
+/**
+ * Codex maintenance (always on): everything examined is followed up, out of sight. Someone living: "compare
+ * stats with" them (appraising them says nothing). An object Scar carries or that lies in the room (never the
+ * room's fixed features): appraised, its hints chased ("carvings on the handle": exa carvings, read carvings),
+ * all of it kept on its Codex · Objects entry, then a small picture painted for it, and the room's "In this room"
+ * refreshed. Always on (Gemini's price is no object for the Codex; a picture already painted is never painted again).
+ */
+/** A quiet command and its reply; never waits more than 10 s (a lost reply mustn't stall what follows). */
+const q = (cmd: string) => new Promise<string>(res => { let done = false; const t = window.setTimeout(() => { if (!done) { done = true; res(''); } }, 10_000); quietly(cmd, r => { if (!done) { done = true; window.clearTimeout(t); res(r); } }); });
+// (whole words: "There is nothing lovely about…" is a description, not "There is no breastplate here")
+const USELESS = /^(?:you find no\b|you see no\b|there is no\b|there are no\b|examine what|read what|what\?|you cannot read|you can't read|appraise what)/i;
+let describing: Promise<void> = Promise.resolve();
+const comparedThisSession = new Set<string>();
+function describeFollow(e: { cmd: string; reply: string; roomId: string; by: string }) {
+  // (Claude's own "compare stats with …": that one's done, whoever sent it)
+  const cs = /^compare stats with\s+(.+)$/i.exec(e.cmd.trim());
+  if (cs) { const n = npcs ? npcHere(cs[1].trim(), e.roomId) : undefined; comparedThisSession.add(n?.id ?? cs[1].trim().toLowerCase()); }
+  if (!connected || (e.by !== 'player' && e.by !== 'claude')) return;
+  const m = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(e.cmd.trim());
+  if (!m || !e.reply.trim() || USELESS.test(e.reply.trim())) return;
+  const target = m[1].trim();
+  if (e.by === 'claude' && claudePanel?.running && looksLiving(e.reply)) { codexPortrait(e.reply, target); const d = examinedDesc(e.reply); window.setTimeout(() => { const pl = d && playerDesc(d) ? players?.find(d) : undefined; if (pl) void codexPlayerPortrait(pl); }, 600); }
+  // Claude's examines, while it's at work: ScottMud sends nothing in among its commands (their replies would
+  // cross). Someone living: Claude is told to size it up itself (codexNote, in its command's result); something
+  // Scar holds: followed up here once Claude's run is over.
+  if (e.by === 'claude' && claudePanel?.running) {
+    if (looksLiving(e.reply)) return;
+    if (examinedObject(target, e.reply, e.roomId, true) && !codexLater.some(x => x.cmd === e.cmd)) codexLater.push({ ...e, by: 'player' });
+    return;
+  }
+  // someone living: painted if it has no picture yet (codex maintenance is the player's say-so for that)
+  if (looksLiving(e.reply)) codexPortrait(e.reply, target);
+  // a player: their own portrait (after the Players list has filed this examine)
+  if (looksLiving(e.reply)) { const d = examinedDesc(e.reply); window.setTimeout(() => { const pl = d && playerDesc(d) ? players?.find(d) : players?.find(target); if (pl && (pl.status === 'player' || pl.status === 'likely')) void codexPlayerPortrait(pl); }, 600); }
+  // someone living: sized up (appraising a creature tells nothing)
+  if (looksLiving(e.reply)) {
+    // (the one this examine filed: by its own description, not whichever NPC the typed word fits)
+    const said = examinedDesc(e.reply);
+    const n = npcs ? (said ? npcs.find(said) : undefined) ?? (lastExamined && Date.now() - lastExamined.at < 5000 ? npcs.get(lastExamined.id) : undefined) ?? npcHere(target, e.roomId) : undefined;
+    const key = n?.id ?? target.toLowerCase();
+    if (comparedThisSession.has(key)) return;
+    comparedThisSession.add(key);
+    describing = describing.then(async () => { const reply = await q(`compare stats with ${target}`); fileCompare(reply, e.roomId, n, target); });
+    return;
+  }
+  // an object: only one Scar carries or that lies in the room (not the room's fixed features)
+  // only what Scar holds: the game won't appraise anything else (not in a container, not on the floor)
+  const name = examinedObject(target, e.reply, e.roomId, true);
+  if (!name || !equipment) {
+    // (not on the lists: it may have come some way ScottMud doesn't follow, "pay for armour", a reward, a gift; the
+    // inventory read again first, then once more)
+    if (!(e as { retried?: boolean }).retried && equipment) { quietly('i', () => describeFollow({ ...e, retried: true } as typeof e)); return; }
+    output.system(`Codex maintenance: "${target}" isn't something Scar holds, so it isn't filed (the game only appraises what's in his hands or inventory; take it out or pick it up, then examine it again).`);
+    return;
+  }
+  if (junk(name)) { output.system(`Codex maintenance: the ${name} is odds and ends, not filed (nothing about it marks it out, and no quest is after it).`); return; }
+  const word = objWord(name);
+  equipment.learnWords(name, target, true); // (the game took it: the examine worked)
+  // done already (hints chased, appraised at his skill now, a picture): left alone; after an appraise lesson it's due again
+  if (equipment.fullyDescribed(name)) {
+    void mud.imageLoad(`obj:${equipment.find(name)!.name}`).catch(() => null).then(pic => {
+      if (pic) output.system(`Codex maintenance: the ${name} is already fully described, with its picture: nothing more to learn.`);
+      else describeFollowPicture(name, e.reply);
+    });
+    return;
+  }
+  const queued = describingCount++;
+  if (queued) output.system(`Codex maintenance: the ${name} is queued (${queued} ahead of it).`);
+  describing = describing.then(() => Promise.race([new Promise<void>(res => window.setTimeout(() => { output.system(`Codex maintenance: gave up on the ${name} after two minutes (the game didn't answer); examine it again to retry.`); res(); }, 120_000)), (async () => {
+    output.system(`Codex maintenance: learning all about the ${name}…`);
+    // its hints: markings on it (carvings, runes, an inscription: examined, then read) and parts of it
+    // (handle, hilt, gem, lid: examined once), followed one level further; never what it's compared to
+    // ("suited for cramped conditions like in a forest")
+    const MARKS = /^(?:carvings?|inscriptions?|runes?|engravings?|etchings?|markings?|marks?|symbols?|glyphs?|letters?|words?|writing|script|labels?|seals?|crests?|emblems?|sigils?|insignias?|signatures?|stamps?|initials?|motto|pattern|patterns|design|designs|picture|pictures|map)$/;
+    const PARTS = /^(?:handle|hilt|grip|pommel|guard|crossguard|blade|edge|point|tip|shaft|haft|head|sheath|scabbard|gems?|jewels?|stones?|crystal|lid|lock|clasp|buckle|strap|chain|pendant|cover|spine|pages?|binding|band|setting|hinge|latch|cork|stopper|label|bottom|base|back|inside|lining|pocket|pouch|string|feather|fletching)$/;
+    const own = new Set(name.split(/[\s-]+/));
+    const details: { cmd: string; text: string }[] = [];
+    const asked = new Set<string>();
+    const chase = async (text: string, depth: number) => {
+      // nouns in a comparison ("like in a forest", "as a farmer would") aren't about it
+      const about = text.replace(/\b(?:like|as|than|such as|resembling|similar to|suited for|suitable for|used for|meant for|made for)\b[^.]*\./gi, '.');
+      for (const noun of nounsIn(about).filter(x => !own.has(x) && (MARKS.test(x) || PARTS.test(x))).slice(0, 4)) {
+        if (asked.has(noun) || asked.size >= 8) continue;
+        asked.add(noun);
+        const mark = MARKS.test(noun);
+        let cmd = `exa ${noun}`, reply = await q(cmd);
+        if (USELESS.test(reply.trim()) && mark) { cmd = `exa ${noun} on ${word}`; reply = await q(cmd); }
+        if (USELESS.test(reply.trim())) continue;
+        details.push({ cmd, text: reply.trim() });
+        if (mark || /\b(?:carv|inscri|rune|writ|letter|engrav|etch|words?\b|script|symbol|glyph)/i.test(reply)) {
+          const r2 = await q(`read ${noun}`);
+          if (!USELESS.test(r2.trim())) details.push({ cmd: `read ${noun}`, text: r2.trim() });
+        }
+        if (depth < 1) await chase(reply, depth + 1);
+      }
+    };
+    await chase(e.reply, 0);
+    // appraised (unless it already is, at his skill now): what files it
+    const known = equipment!.find(name);
+    if (!known?.readings.some(r => r.skill === equipment!.skill)) {
+      // the word the player used first (the game took it), then the Codex's
+      const ap = await new Promise<string>(res => { let done = false; const t = window.setTimeout(() => { if (!done) { done = true; res(''); } }, 20_000); appraiseObject(name, target, r => { if (!done) { done = true; window.clearTimeout(t); res(r); } }); });
+      if (USELESS.test(ap.trim())) output.system(`Codex maintenance: the game wouldn't appraise the ${name}. It's filed from its examine for now.`);
+      else { const it = equipment!.appraised(name, ap); supplies?.keepFromText(it?.name ?? name, ap); }
+    }
+    const it = equipment!.described(name, e.reply, details);
+    if (ownsSpare(it)) compareWithMine(it); // (one of his own, not on him: better than what he has on?)
+    output.system(`Codex maintenance: the ${it.name} is filed in the Codex · Objects${details.length ? ` with ${details.length} more thing${details.length === 1 ? '' : 's'} found on it` : ''}.`);
+    await describeFollowPicture(it.name, e.reply, details);
+    renderHere(); renderInventory();
+  })()])).catch(err => { console.warn('codex maintenance', err); output.system(`Codex maintenance stopped on the ${name}: ${err instanceof Error ? err.message : String(err)}`); }).finally(() => { describingCount = Math.max(0, describingCount - 1); });
+}
+let describingCount = 0;
+/** A player's picture key: by their Players entry (stays the same once they give their name). */
+const playerPicKey = (p: Person) => `player:${p.id}`;
+const playerPainting = new Set<string>();
+/**
+ * Codex maintenance: a player just examined, with no picture yet: painted once from that examine (their
+ * looks and exactly their gear). Never painted again by itself (Gemini costs money).
+ */
+async function codexPlayerPortrait(p: Person) {
+  const key = playerPicKey(p);
+  if (playerPainting.has(key) || await herePic(key)) return;
+  if (!(await mud.geminiHasKey().catch(() => false))) return;
+  const look = p.looks.at(-1);
+  if (!look) return;
+  const who = p.name ?? p.descs[0] ?? 'this adventurer';
+  playerPainting.add(key);
+  output.system(`Codex maintenance: painting ${who}…`);
+  const body = look.text.split('\n').filter(l => !look.possessions.includes(l.trim())).join(' ').replace(/\s+/g, ' ').slice(0, 700);
+  const gear = look.possessions.length ? `Their equipment, exactly and only this: ${look.possessions.join(' ')} Give them no other weapon, armour or gear.` : 'They wield, wear and carry nothing at all.';
+  const prompt = [
+    'A painterly fantasy portrait of this adventurer: their whole figure in natural light against a plain muted background. A square picture, the figure centred in it. No text, no lettering, no frames, no other figures.',
+    `Adventurer: ${p.descs[0] ?? who}.`,
+    body ? `What they look like: ${body}` : '',
+    gear,
+  ].filter(Boolean).join('\n\n');
+  try {
+    const res = await mud.imageGenerate(key, prompt, settings.pictures?.model ?? '', '1:1');
+    if (res.ok) { herePics.delete(key); output.system(`Codex maintenance: a picture of ${who} is ready.`); renderHere(); }
+    else output.system(`Codex maintenance: couldn't paint ${who} (${res.error}).`);
+  } catch (e) { output.system(`Codex maintenance: couldn't paint ${who} (${e instanceof Error ? e.message : String(e)}).`); }
+  finally { playerPainting.delete(key); }
+}
+/** A description the Players list takes for a player (or a likely one): never filed on an NPC, never painted as one. */
+function playerDesc(desc: string | undefined): boolean { const st = desc ? players?.find(desc)?.status : undefined; return st === 'player' || st === 'likely'; }
+/** Codex maintenance: an NPC or mob just examined (and filed) with no picture of it yet: painted, once (by its description). */
+function codexPortrait(reply: string, target?: string) {
+  if (!npcs) return;
+  const said = examinedDesc(reply);
+  // (an examine that opens in prose, "The eyes of this elf tell tales…", as a captain's or a shopkeeper's does,
+  // names no short description: the NPC it was just filed on, else the one here the typed word fits)
+  if (!said) { window.setTimeout(() => { const n = lastExamined && Date.now() - lastExamined.at < 5000 ? npcs!.get(lastExamined.id) : target ? npcHere(target, mapper.current?.id) : undefined; const d = n?.descs[0] ?? n?.called; if (n && d) paintNpcFor(n, d); }, 400); return; }
+  const n = npcHere(said, mapper.current?.id) ?? npcs.find(said);
+  if (n) paintNpcFor(n, said);
+}
+function paintNpcFor(n: import('./npcs').Npc, desc: string) {
+  if (!npcs || playerDesc(desc)) return;
+  // one of a template's many: the template's one picture, never one for each of them
+  const t = npcs.template(n);
+  if (t) { void paintTemplate(t, 'Codex maintenance'); return; }
+  void mud.imageLoad(`mob:${desc}`).catch(() => null).then(pic => {
+    if (pic) return;
+    output.system(`Codex maintenance: painting ${npcs!.label(n)}…`);
+    void foePicture({ desc, since: Date.now() } as Foe).then(() => { if (foePics.get(`mob:${desc}`)) { herePics.delete(`mob:${desc}`); output.system(`Codex maintenance: a picture of ${npcs!.label(n)} is ready.`); renderHere(); } else if (foeErrors.get(`mob:${desc}`)) output.system(`Codex maintenance: couldn't paint ${npcs!.label(n)} (${foeErrors.get(`mob:${desc}`)}).`); });
+  });
+}
+/** Where a room is, for naming a template: its area, else its zone. */
+function placeName(roomId: string | undefined): string | undefined {
+  const r = roomId ? mapper.data.rooms[roomId] : undefined;
+  if (!r) return undefined;
+  // its area; else the place its own text names ("the central courtyard of Fort Sybarus"); else its zone
+  const named = (t: string | undefined) => {
+    for (const m of (t ?? '').matchAll(/\b(?:of|in|at|to|near|outside|inside)\s+((?:[A-Z][a-z'-]+\s){0,2}[A-Z][a-z'-]+)/g)) {
+      const p = m[1].replace(/^(?:The|A|An)\s+/, '');
+      if (p.split(' ').length >= 1 && !/^(?:The|A|An|You|Your|He|She|It|They|This|That|North|South|East|West)$/.test(p) && p.length > 3) return p;
+    }
+    return undefined;
+  };
+  return mapper.areaOf(r)?.name ?? named(r.short) ?? named(r.name) ?? named(r.desc) ?? (r.zone ? mapper.zoneTitle(r.zone) : undefined);
+}
+/**
+ * A template's one picture (painted once, from what its members share: none of one guard's own beard or eyes).
+ * Never painted again by itself once it has one.
+ */
+const templatePainting = new Set<string>();
+async function paintTemplate(t: import('./npcs').NpcTemplate, who = 'Codex', repaint = false): Promise<string | null> {
+  const key = `tpl:${t.id}`;
+  if (!repaint) { const have = await herePic(key); if (have) return have; }
+  if (templatePainting.has(key) || !(await mud.geminiHasKey().catch(() => false))) return null;
+  templatePainting.add(key);
+  output.system(`${who}: painting the ${t.name} (one picture for every one of them)…`);
+  const prompt = [
+    'A painterly fantasy illustration of a typical member of this kind of creature: its whole figure in natural light against a plain muted background, neither cute nor horrifying. A square picture, the figure centred in it. No text, no lettering, no frames, no other figures.',
+    `Who: a ${t.gender ? `${t.gender} ` : ''}${t.kind}${t.role ? `, a ${t.role}` : ''}${t.place ? ` of ${t.place}` : ''}.`,
+    `What every one of them is like: ${t.lines.join(' ').replace(/\s+/g, ' ').slice(0, 700)}`,
+    'Give it an ordinary face and build for its kind, nothing that marks out one individual.',
+  ].join('\n\n');
+  try {
+    if (repaint) await mud.imageDelete(key).catch(() => undefined);
+    const res = await mud.imageGenerate(key, prompt, settings.pictures?.model ?? '', '1:1').catch(err => ({ ok: false as const, error: String(err) }));
+    herePics.delete(key);
+    if (res.ok) { output.system(`${who}: the ${t.name}'s picture is ready.`); renderHere(); encounterView?.render(); return res.dataUrl; }
+    output.system(`${who}: couldn't paint the ${t.name} (${res.error}).`);
+    return null;
+  } finally { templatePainting.delete(key); }
+}
+
+/** What Claude examined (that Scar holds) while it worked, for codex maintenance once it's done. */
+const codexLater: { cmd: string; reply: string; roomId: string; by: string }[] = [];
+function codexCatchUp() {
+  if (claudePanel?.running) return;
+  const todo = codexLater.splice(0);
+  if (todo.length) output.system(`Codex maintenance: following up ${todo.length} thing${todo.length === 1 ? '' : 's'} Claude examined.`);
+  for (const e of todo) describeFollow(e);
+}
+/**
+ * Codex maintenance, on Claude's own examine (while it works): what to do next, for the command's result
+ * (Claude sends it itself, so nothing crosses). Someone living not sized up yet this session: compare stats.
+ */
+function codexCompare(cmd: string, reply: string): string | undefined {
+  if (!connected) return undefined;
+  const m = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(cmd.trim());
+  if (!m || !reply.trim() || USELESS.test(reply.trim()) || !looksLiving(reply)) return undefined;
+  const target = m[1].trim();
+  const n = npcs ? npcHere(target, mapper.current?.id ?? '') : undefined;
+  if (comparedThisSession.has(n?.id ?? target.toLowerCase())) return undefined;
+  if (players?.find(target)?.status === 'player') return undefined;
+  if (n) comparedThisSession.add(n.id);
+  return target;
+}
+
+/** Paint an object's picture again (the player asked: the Objects codex's ↻, or by name): the old one goes first. */
+async function repaintObject(name: string): Promise<boolean> {
+  const it = equipment?.find(name);
+  if (!it) return false;
+  const key = `obj:${it.name}`;
+  await mud.imageDelete(key).catch(() => undefined);
+  herePics.delete(key);
+  try { await describeFollowPicture(it.name, it.desc ?? it.readings.at(-1)?.text ?? it.name); }
+  finally { equipmentView?.render(); itemCard?.render(); } // (both: the Codex window and the item card, either may be the one open)
+  return !!(await mud.imageLoad(key).catch(() => null));
+}
+
+/** Codex maintenance's last step: a small picture of the object (cheaper: objects are shown small), unless it has one. */
+async function describeFollowPicture(name: string, look: string, details: { cmd: string; text: string }[] = equipment?.find(name)?.details ?? []) {
+  const it = equipment?.find(name);
+  if (!it) return;
+  {
+    const e = { reply: look };
+    const key = `obj:${it.name}`;
+    if (!(await mud.imageLoad(key).catch(() => null)) && await mud.geminiHasKey().catch(() => false)) {
+      const s = { ...DEFAULT_PICTURES, ...(settings.pictures ?? {}) };
+      const prompt = [
+        `A painterly fantasy illustration of a single object, centred, filling most of a square picture, brightly and evenly lit, on a plain light background (warm pale parchment or soft cream), so it stands out clearly at a small size. A soft shadow under it. No text, no lettering, no hands, no people, no frame, no dark backdrop.`,
+        `Object: ${it.name}.`,
+        `What it looks like: ${e.reply.replace(/\s+/g, ' ').trim().slice(0, 600)}`,
+        details.length ? `Details: ${details.map(d => d.text.replace(/\s+/g, ' ')).join(' ').slice(0, 600)}` : '',
+      ].filter(Boolean).join('\n\n');
+      const res = await mud.imageGenerate(key, prompt, s.model, '1:1', undefined, '512').catch(err => ({ ok: false as const, error: String(err) }));
+      if (res.ok) { herePics.delete(key); output.system(`Codex maintenance: a picture of the ${it.name} is ready.`); }
+      else output.system(`Codex maintenance: couldn't paint the ${it.name} (${res.error}).`);
+    }
+    renderHere(); renderInventory();
+  }
+}
+
+/**
+ * A heading that folds what's under it (a click), remembered: "In this room", "My inventory", each container.
+ * `body` is everything it hides; returns whether it's folded now.
+ */
+function foldable(head: HTMLElement, key: string, body: () => HTMLElement[]): boolean {
+  const folded = localStorage.getItem(`fold:${key}`) === '1';
+  const label = head.textContent ?? '';
+  head.textContent = `${folded ? '▸' : '▾'} ${label}`;
+  head.classList.add('here-fold');
+  head.title = folded ? 'Show' : 'Hide';
+  head.onclick = () => {
+    const now = localStorage.getItem(`fold:${key}`) !== '1';
+    localStorage.setItem(`fold:${key}`, now ? '1' : '0');
+    head.textContent = `${now ? '▸' : '▾'} ${label}`;
+    head.title = now ? 'Show' : 'Hide';
+    for (const el of body()) el.hidden = now;
+  };
+  return folded;
+}
+
+/** An empty slot's shadow: a plain silhouette of what goes there (24×24). */
+const SLOT_SHAPES: Record<Slot, string> = {
+  head: 'M4 15c0-5 3.5-9 8-9s8 4 8 9v1H4zM3 17h18v2H3z',
+  face: 'M12 3c4.4 0 8 3.6 8 8.5S16.4 21 12 21s-8-5-8-9.5S7.6 3 12 3zM8 10h3v2H8zm5 0h3v2h-3zm-4 5h6v1.5H9z',
+  shoulders: 'M2 14c0-3 2.5-5 6-5h8c3.5 0 6 2 6 5v2h-5v-3H7v3H2z',
+  wrists: 'M7 4h10v4H7zm0 6h10v4H7zm2 6h6v4H9z',
+  hips: 'M3 8h18v3l-3 2v6h-4l-2-5-2 5H6v-6l-3-2zm11 2h4v4h-4z',
+  ankles: 'M8 2h4v12h-4zm-2 13h8l6 3v3H6z',
+  ears: 'M9 4a3 3 0 0 1 0 6 3 3 0 0 1 0-6zm0 7l-1.5 5h3zM16 4a3 3 0 0 1 0 6 3 3 0 0 1 0-6zm0 7l-1.5 5h3z',
+  neck: 'M5 3c0 6 3 10 7 10s7-4 7-10h-2c0 5-2 8-5 8S7 8 7 3zM12 14l3 3.5-3 3.5-3-3.5z',
+  cloak: 'M9 3h6l1 2c2 5 4 11 4 16H4c0-5 2-11 4-16z',
+  chest: 'M8 3l-5 3 2 5 2-1v11h10V10l2 1 2-5-5-3c-1 1.5-2 2-4 2s-3-.5-4-2z',
+  back: 'M8 4h8a3 3 0 0 1 3 3v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a3 3 0 0 1 3-3zm1 9h6v4H9z',
+  arms: 'M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z',
+  hands: 'M7 21v-8L5 9.5a1.2 1.2 0 0 1 2-1.2L8 10V4a1.2 1.2 0 0 1 2.4 0v5h.6V3a1.2 1.2 0 0 1 2.4 0v6h.6V4a1.2 1.2 0 0 1 2.4 0v6h.6V6a1.2 1.2 0 0 1 2.4 0v9l-2 6z',
+  finger: 'M12 6a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm0 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM9 2h6l-1.5 3h-3z',
+  waist: 'M2 10h20v4H2zm8-1.5h4v7h-4zm1.2 1.7v3.6h1.6v-3.6z',
+  legs: 'M6 3h12l-1 18h-4l-1-11-1 11H7z',
+  feet: 'M6 3h5v11l8 3v4H6z',
+  rhand: 'M17 2l3 1-1 3-9.5 9.5 1.5 1.5-1.5 1.5-1.5-1.5-3 3-2-2 3-3-1.5-1.5L6 12l1.5 1.5z',
+  lhand: 'M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z',
+};
+
+/**
+ * The equipment row, in the Inventory panel above its bars: one square per place on Scar the game has
+ * (head, neck, body, hands, each hand…). A thing worn or wielded there shows its Codex picture (or its
+ * initial); an empty place, a faint silhouette of what goes there. Several things in one place (a pin
+ * under a vest): the last put on shows, the tooltip lists them all.
+ */
+/** Marked to keep in the game ("keep <item>": the shops won't buy it): a little lock on its card, slot or panel. */
+function isKeptItem(raw: string): boolean {
+  if (!supplies) return false;
+  const n = oneOfItem(raw.replace(/\s*\(.*?\)\s*$/, '')).toLowerCase();
+  const bare = n.replace(/^(?:open|closed)\s+/, '');
+  return [n, bare, `open ${bare}`, `closed ${bare}`].some(x => supplies!.isKept(x));
+}
+const LOCK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 7V5a3 3 0 0 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5A1.5 1.5 0 0 1 11.5 15h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5zm1.5 0h3V5a1.5 1.5 0 0 0-3 0v2z" fill="currentColor"/></svg>';
+function keepLock(): HTMLElement { const l = document.createElement('span'); l.className = 'keep-lock'; l.title = 'Kept: the shops won\'t buy it'; l.innerHTML = LOCK_SVG; return l; }
+/**
+ * The paper doll, as in an MMO: his figure, front on, with the places his armour and weapons go set on it where they
+ * are on him (x, y in the figure's 140 × 200 box; his right hand is on the viewer's left), and the odd places (ears,
+ * face, back, hips, wrists, a finger, ankles) and his bottle in a row under it.
+ */
+const DOLL_ON_BODY: Partial<Record<Slot, [number, number]>> = {
+  head: [70, 15], neck: [70, 45], chest: [70, 75], waist: [70, 105], legs: [70, 141], feet: [70, 182],
+  shoulders: [40, 50], cloak: [100, 50], arms: [30, 84], hands: [110, 84], rhand: [16, 120], lhand: [124, 120],
+};
+const DOLL_LEFT: Slot[] = ['ears', 'face', 'back', 'hips'];
+const DOLL_RIGHT: Slot[] = ['wrists', 'finger', 'ankles']; // (and the bottle under them)
+const DOLL_FIGURE = '<svg class="doll-figure" viewBox="0 0 140 200" preserveAspectRatio="none" aria-hidden="true"><g fill="currentColor" stroke="rgba(255,255,255,0.16)" stroke-width="0.8" stroke-linejoin="round">'
+  + '<ellipse cx="70" cy="15" rx="10" ry="12"/>'
+  + '<path d="M65 25h10l1 10h-12z"/>'
+  + '<path d="M45 35h50q7 2 5 12l-8 45 2 12H46l2-12-8-45q-2-10 5-12z"/>'
+  + '<path d="M45 36l-9 3-14 68-8 10 6 7 10-12 14-52z"/>'
+  + '<path d="M95 36l9 3 14 68 8 10-6 7-10-12-14-52z"/>'
+  + '<path d="M47 102h22l-1 38-4 42H54l-4-42z"/>'
+  + '<path d="M93 102H71l1 38 4 42h10l4-42z"/>'
+  + '<path d="M50 180h16v12H46zM90 180H74v12h20z"/>'
+  + '</g></svg>';
+/** The worn and wielded, dragged off the doll (moveItem: unwield or remove first). */
+const WORN = '\u0000worn';
+/**
+ * The paper doll, beside his portrait: one square per place on Scar the game has (head, neck, body, hands, each
+ * hand…), laid out down a figure. A thing worn or wielded there shows its Codex picture (or its initial); an empty
+ * place, a faint silhouette of what goes there. Several things in one place (a pin under a vest): the last put on
+ * shows, the tooltip lists them all. Drag a thing from the inventory or a pack onto the doll to put it on
+ * (equipSwap); drag one off the doll onto the inventory or a pack to take it off.
+ */
+function renderSlots() {
+  const box = document.getElementById('paper-doll');
+  if (!box || !supplies) return;
+  const raw = supplies.data.slots ?? {};
+  // a shield is worn on the arm, but it's held up like a weapon: shown in a hand (the left, unless that's taken)
+  const SHIELD = /\b(?:shield|buckler|targe|pavise)\b/i;
+  // each worn thing in every place its own text says it covers ("made to be worn on the chest and on the back"), which
+  // the wear message often doesn't say; what has no such text stays where the message (or its name) put it
+  const slots: Partial<Record<Slot, string[]>> = {};
+  for (const [sl, items] of Object.entries(raw) as [Slot, string[]][]) for (const item of items ?? []) {
+    const cover = sl === 'rhand' || sl === 'lhand' ? null : supplies.slotGuess?.(item);
+    for (const x of cover ?? [sl]) { const l = (slots[x] ??= []); if (!l.includes(item)) l.push(item); }
+  }
+  const shields = (raw.arms ?? []).filter(x => SHIELD.test(x));
+  if (shields.length) {
+    slots.arms = (raw.arms ?? []).filter(x => !SHIELD.test(x));
+    const hand: Slot = (raw.lhand ?? []).length && !(raw.rhand ?? []).length ? 'rhand' : 'lhand';
+    slots[hand] = [...(raw[hand] ?? []), ...shields];
+    // (two of the same shield worn: one on each arm, with both hands free of weapons)
+    const two = shields.find(x => (supplies!.data.wornCount?.[x] ?? 1) > 1);
+    if (two && hand === 'lhand' && !(raw.rhand ?? []).length) slots.rhand = [two];
+  }
+  // (the stage: the side columns and the figure between them, sized to the room it's given)
+  const stage = document.createElement('div'); stage.className = 'doll-stage';
+  const figure = document.createElement('div'); figure.className = 'doll-body'; figure.innerHTML = DOLL_FIGURE;
+  // (the odd places, and the bottle, in a row under the figure)
+  const extras = document.createElement('div'); extras.className = 'doll-extras';
+  const left = extras, right = extras;
+  stage.append(figure, extras);
+  box.replaceChildren(stage);
+  if (!box.dataset.dropWired) {
+    box.dataset.dropWired = '1';
+    box.addEventListener('dragover', e => { if (!e.dataTransfer?.types.includes(DRAG_TYPE)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; box.classList.add('drop-ok'); });
+    box.addEventListener('dragleave', e => { if (!box.contains(e.relatedTarget as Node | null)) box.classList.remove('drop-ok'); });
+    box.addEventListener('drop', e => {
+      box.classList.remove('drop-ok');
+      let d: { name: string; from: string | null } | null = null;
+      try { d = JSON.parse(e.dataTransfer?.getData(DRAG_TYPE) || 'null'); } catch { /* not ours */ }
+      if (!d || d.from === WORN) return;
+      e.preventDefault();
+      const name = oneOfItem(d.name.replace(/\s*\(.*?\)\s*$/, ''));
+      if (!canEquip(name)) { output.system(`The ${name} isn't something he can wear or wield.`); return; }
+      void equipSwap(d.name, d.from ?? undefined);
+    });
+  }
+  const ORDER: Slot[] = ['rhand', 'head', 'lhand', 'ears', 'face', 'neck', 'shoulders', 'chest', 'back', 'arms', 'cloak', 'hands', 'wrists', 'waist', 'finger', 'hips', 'legs', 'ankles', 'feet'];
+  for (const sl of ORDER) {
+    const items = slots[sl] ?? [];
+    const top = items.at(-1);
+    const cell = document.createElement('div');
+    cell.className = `slot${top ? ' filled' : ''}${rarityClass(top)}`;
+    cell.dataset.slot = sl;
+    const at = DOLL_ON_BODY[sl];
+    if (at) { cell.classList.add('on-body'); cell.style.left = `${(at[0] / 140) * 100}%`; cell.style.top = `${(at[1] / 200) * 100}%`; }
+    // a two-handed weapon shows in both hands: the left one dims
+    const twoHanded = !SHIELD.test(top ?? "") && (sl === 'lhand' && top && (slots.rhand ?? []).includes(top));
+    if (twoHanded) cell.classList.add('both');
+    const obj = top ? equipment?.find(top) : undefined;
+    cell.title = top ? `${SLOT_LABEL[sl]}: ${items.slice().reverse().join(', ')}${twoHanded ? ' (in both hands)' : ''}${obj ? '\nClick: its Codex entry.' : ''}\nDrag it onto the inventory or a pack to take it off; double-click to take it off.` : `${SLOT_LABEL[sl]}: empty. Drag something here to put it on.`;
+    if (top) {
+      const t = document.createElement('div'); t.className = 'slot-letter'; t.textContent = (top.replace(/^pair of /, '')[0] ?? '?').toUpperCase();
+      cell.append(t);
+      if (items.length > 1) { const b = document.createElement('span'); b.className = 'slot-more'; b.textContent = `+${items.length - 1}`; cell.append(b); }
+      if (isKeptItem(top)) { cell.append(keepLock()); cell.title += '\nKept (marked with keep).'; }
+      let clickT: number | undefined;
+      if (obj) { cell.classList.add('clickable'); cell.onclick = () => { window.clearTimeout(clickT); clickT = window.setTimeout(() => showItem(obj.id), 260); }; }
+      cell.ondblclick = ev => { ev.preventDefault(); window.clearTimeout(clickT); void moveItem(top, WORN, null); };
+      cell.draggable = true;
+      cell.addEventListener('dragstart', e => { e.dataTransfer?.setData(DRAG_TYPE, JSON.stringify({ name: top, from: WORN })); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; cell.classList.add('dragging'); });
+      cell.addEventListener('dragend', () => cell.classList.remove('dragging'));
+      const key = `obj:${obj?.name ?? top}`;
+      void herePic(key).then(url => { if (url) { const img = document.createElement('img'); img.src = url; img.alt = ''; img.draggable = false; t.replaceWith(img); } });
+    } else {
+      cell.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${SLOT_SHAPES[sl]}" fill="currentColor" fill-rule="evenodd"/></svg>`;
+    }
+    (DOLL_ON_BODY[sl] ? figure : DOLL_LEFT.includes(sl) ? left : DOLL_RIGHT.includes(sl) ? right : left).append(cell);
+  }
+  right.append(bottleCell());
+  renderCombatEstimate(slots);
+}
+
+/** Where blows land on him, and how often (std/combat/humunarmed.c: % of blows), with his armour's AC there added up. */
+const HITLOCS = [['head', 'Head', 15], ['body', 'Body', 45], ['larm', 'L arm', 10], ['rarm', 'R arm', 10], ['legs', 'Legs', 20]] as const;
+/** The game's name for each place blows land (as in "…, but your chainmail protects you"). */
+const HITLOC_WORD: Record<string, string> = { head: 'head', body: 'body', larm: 'left arm', rarm: 'right arm', legs: 'legs' };
+/** Blows landed at a spot before its AC is shown as the fights measured it, not as its appraisals allow. */
+const MY_AC_BLOWS = 20;
+type Hitloc = typeof HITLOCS[number][0];
+/**
+ * The hit locations a place he wears something protects (std/armour.c query_protects): the chest the body, a robe or
+ * cloak the body and legs, arms both arms, a shield its arm. Ears, neck, hands, fingers, waist, feet and back protect
+ * nothing (boots and gloves add no armour class).
+ */
+function protects(slot: Slot, item: string): Hitloc[] {
+  if (/\b(?:shield|buckler|targe|pavise)\b/i.test(item)) return slot === 'rhand' ? ['rarm'] : ['larm'];
+  switch (slot) {
+    case 'head': return ['head'];
+    case 'chest': return ['body'];
+    case 'cloak': return ['body', 'legs'];
+    case 'arms': return ['larm', 'rarm'];
+    case 'legs': return ['legs'];
+    // (std/armour.c query_protects: every other place, face, shoulders, back, wrists, hands, hips, feet…, protects nothing)
+    default: return [];
+  }
+}
+/**
+ * Under the doll: his weapon's hit and pen, and his armour class at each place blows land, as estimated. A weapon's
+ * hit × pen and an armour's class come from its worth (sys/formulas.h: worth is at least 20 + hit × pen, or 20 +
+ * ac(ac + 21)/3: so these are at most), hit and pen split by his compares; pen as his fights measured it where they
+ * have. ACs at one place add up (std/combat/ctool.c adjust_ac), at most 100.
+ */
+function renderCombatEstimate(slots: Partial<Record<Slot, string[]>>) {
+  const host = document.getElementById('scar-body');
+  if (!host || !supplies || !equipment) return;
+  let el = document.getElementById('scar-combat');
+  if (!el) { el = document.createElement('div'); el.id = 'scar-combat'; }
+  if (el.parentElement !== host) host.append(el);
+  const r1 = (x: number) => Math.round(x);
+  const parts: HTMLElement[] = [];
+  // the weapon(s)
+  const wielded = [...new Set(supplies.data.wielded ?? [])];
+  const titleCase = (t: string) => t.replace(/(^|[\s-])([a-z])/g, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+  if (!wielded.length) { const w = document.createElement('div'); w.className = 'sc-row'; w.innerHTML = '<span class="sc-name">Bare Hands</span>'; parts.push(w); }
+  for (const name of wielded) {
+    const it = equipment.find(name);
+    const row = document.createElement('div'); row.className = 'sc-row';
+    const val = document.createElement('span'); val.className = 'sc-val';
+    const split = it ? equipment.weaponSplit(it) : null;
+    const cb = it ? equipment.combat(it) : null;
+    let hit: number | null = null, pen: number | null = null, how = '';
+    if (split) { hit = split.hit; pen = split.pen; how = `split by ${split.compares} compare${split.compares === 1 ? '' : 's'}`; }
+    else if (cb && cb.value > 0) { hit = pen = Math.sqrt(cb.value); how = 'an even split (no compares yet)'; }
+    const meas = measuredPen(name);
+    // worn: the pen it hits with now (std/weapon.c query_modified_pen: dullness and corrosion off its pen, by its kind
+    // of blow); its hit isn't touched
+    const w = it?.wear?.at(-1);
+    const loss = w ? penLoss(w.dull, w.corr, it!.damage) : 0;
+    const wornPen = pen !== null && loss >= 0.5 ? Math.max(0, pen - loss) : null;
+    if (hit === null || pen === null) { val.textContent = 'not appraised yet'; val.classList.add('sc-dim'); }
+    else {
+      // in boxes, like the AC's: Hit, then Pen (what it hits with now in parentheses; what fights measured under it)
+      val.classList.add('sc-wbox');
+      val.innerHTML = `<span class="sc-loc"><span class="sc-loc-name">Hit</span><span class="sc-loc-val">${r1(hit)}</span></span>`
+        + `<span class="sc-loc"><span class="sc-loc-name">Pen</span><span class="sc-loc-val">${r1(pen)}${wornPen !== null ? `<span class="sc-worn"> (${r1(wornPen)})</span>` : ''}</span>${meas ? `<span class="sc-loc-sub sc-meas">fights ${r1(meas.pen)}</span>` : ''}</span>`;
+    }
+    row.title = `${name}${cb ? `\nhit × pen at most ≈ ${r1(cb.value)} (${r1(cb.lo)}–${r1(cb.hi)}), from its worth` : ''}${how ? `; ${how}` : ''}.${wornPen !== null ? `\nWorn (dull ${w!.dull}${w!.corr ? `, corroded ${w!.corr}` : ''}): about ${r1(loss)} pen lost, so it hits at ${r1(wornPen)} now until a smith repairs it (std/weapon.c query_modified_pen).` : ''}${meas ? `\nPen as his fights measured it: ${r1(meas.pen)}, over ${meas.blows} blows.` : ''}`;
+    const n = document.createElement('span'); n.className = 'sc-name'; n.textContent = titleCase(name);
+    row.append(n, val);
+    parts.push(row);
+  }
+  // armour class where blows land
+  const ac: Record<Hitloc, number> = { head: 0, body: 0, larm: 0, rarm: 0, legs: 0 };
+  // worn: each step of an armour's wear is a point of AC off it (std/armour.c query_ac: base - condition + repair)
+  const acWorn: Record<Hitloc, number> = { head: 0, body: 0, larm: 0, rarm: 0, legs: 0 };
+  const by: Record<Hitloc, string[]> = { head: [], body: [], larm: [], rarm: [], legs: [] };
+  let unknown = false;
+  const seen = new Set<string>();
+  for (const [sl, items] of Object.entries(slots) as [Slot, string[]][]) for (const item of items ?? []) {
+    const locs = protects(sl, item).filter(l => !seen.has(`${item}|${l}`));
+    if (!locs.length) continue;
+    const it = equipment.find(item), cb = it ? equipment.combat(it) : null;
+    for (const l of locs) {
+      seen.add(`${item}|${l}`);
+      if (!cb) { by[l].push(`${item}: not appraised`); unknown = true; continue; }
+      const cond = it?.slot === 'armour' ? Math.round(it.wear?.at(-1)?.dull ?? 0) : 0;
+      ac[l] += cb.value; acWorn[l] += Math.max(0, cb.value - cond);
+      by[l].push(`${item}: ${r1(cb.value)}${cond ? ` (${r1(Math.max(0, cb.value - cond))} worn: ${cond} step${cond === 1 ? '' : 's'} of wear)` : ''}`);
+    }
+  }
+  const acRow = document.createElement('div'); acRow.className = 'sc-ac';
+  let avg = 0, avgWorn = 0, anyWorn = false;
+  for (const [k, lab, pct] of HITLOCS) {
+    const est = Math.min(100, ac[k]);
+    const estWorn = Math.min(100, acWorn[k]);
+    // as the fights measured it, wearing just what he wears there now (armourAt: as the combat log files a blow)
+    const word = HITLOC_WORD[k];
+    const meas = combatLog?.myAcAt(word, armourAt(word)) ?? null;
+    const measured = !!meas && meas.blows >= MY_AC_BLOWS;
+    const v = measured ? meas!.ac : est; avg += v * pct / 100;
+    // (a measured figure is what the armour did as it was: wear's in it already)
+    const worn = !measured && r1(estWorn) < r1(est);
+    avgWorn += (worn ? estWorn : v) * pct / 100; if (worn) anyWorn = true;
+    const c = document.createElement('div'); c.className = 'sc-loc';
+    c.innerHTML = `<span class="sc-loc-name">${lab}</span><span class="sc-loc-val${measured ? ' sc-meas' : ''}">${r1(v)}${worn ? `<span class="sc-worn"> (${r1(estWorn)})</span>` : ''}</span>`;
+    const fights = meas
+      ? measured
+        ? `Measured in fights: ${r1(meas.ac)} ± ${r1(meas.margin)} (${meas.stops} of ${meas.blows} blows landing here stopped outright; AC = 200 × stopped ÷ landed). Appraisals allow at most ${r1(est)}.`
+        : `Fights so far: ${meas.stops} of ${meas.blows} blows stopped here (${r1(meas.ac)}); measured once ${MY_AC_BLOWS} have landed.`
+      : `No blows have landed here in this armour yet; measured once ${MY_AC_BLOWS} have.`;
+    c.title = `${lab}: ${pct}% of blows land here.\n${by[k].length ? by[k].join('\n') : 'Nothing worn here protects it.'}\n${fights}`;
+    if (!v) c.classList.add('sc-dim');
+    acRow.append(c);
+  }
+  const a = document.createElement('div'); a.className = 'sc-loc sc-avg';
+  a.innerHTML = `<span class="sc-loc-name">Avg</span><span class="sc-loc-val">${r1(avg)}${anyWorn && r1(avgWorn) < r1(avg) ? `<span class="sc-worn"> (${r1(avgWorn)})</span>` : ''}</span>`;
+  a.title = `His armour class, averaged over where blows land (head 15%, body 45%, arms 10% each, legs 20%).${unknown ? '\nSome of what he wears isn\'t appraised yet: it counts as nothing.' : ''}\nGreen: as fights measured it (${MY_AC_BLOWS}+ blows landed there in what he wears now). Otherwise each piece's AC is the most its worth allows (sys/formulas.h), so those are at most.\nIn parentheses: less its wear, a point of AC for each step (std/armour.c query_ac), until a smith repairs it.`;
+  acRow.append(a);
+  parts.push(acRow);
+  el.replaceChildren(...parts);
+}
+/** How full the bottle is, from what the game says of it ("completely filled with…", "half full", "empty"): 0 to 1. */
+function bottleFill(says: string): number {
+  const s = says.toLowerCase();
+  if (/\bempty\b/.test(s) && !/\bfilled\b/.test(s)) return /\b(?:almost|nearly)\b/.test(s) ? 0.12 : 0;
+  if (/\b(?:completely|totally|entirely)\b|\bto the brim\b|^full\b|^filled\b/.test(s)) return 1;
+  if (/\b(?:almost|nearly) (?:full|filled|completely)\b/.test(s)) return 0.85;
+  if (/\bthree quarters\b/.test(s)) return 0.75; // ("about three quarters of Gontish grog")
+  if (/\bhalf\b/.test(s)) return 0.5;
+  if (/\bfew drops\b/.test(s)) return 0.08;
+  if (/\b(?:quarters?|little|bit|some)\b/.test(s)) return 0.25;
+  if (/^refilled$/.test(s)) return 0.75;
+  return 0.6;
+}
+/** The intox meter on the bottle: 12 segments, lit to how drunk he is (the ladder's place). */
+const VU_SEGS = 12;
+function intoxMeter(now: number | null): HTMLElement {
+  const m = document.createElement('div'); m.className = 'vu-meter';
+  const top = INTOX_LADDER.length - 1;
+  const lit = now === null ? 0 : Math.ceil((now / top) * VU_SEGS);
+  for (let i = 0; i < VU_SEGS; i++) {
+    const seg = document.createElement('i');
+    seg.className = `vu-seg ${i >= VU_SEGS - 2 ? 'vu-red' : i >= VU_SEGS - 5 ? 'vu-amber' : 'vu-green'}${i < lit ? ' on' : ''}`;
+    m.append(seg); // (first is the bottom: the column runs bottom to top)
+  }
+  return m;
+}
+const BOTTLE_PATH = 'M10 2h4v2h-.5v3.2c2.2.9 3.5 2.8 3.5 5.3V20a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-7.5c0-2.5 1.3-4.4 3.5-5.3V4H10z';
+/**
+ * The bottle, in the doll's lower right: how full it is (the game's last word on it), whether Scar keeps himself drunk
+ * from it, the level kept and how long a tick takes. Click: a drink from it (his own, so it sets the level to keep);
+ * right-click: keeping drunk on or off.
+ */
+function bottleCell(): HTMLElement {
+  const cell = document.createElement('div');
+  const name = bottleName();
+  cell.className = `slot bottle-slot${name ? ' filled clickable' : ''}${bottleOn ? '' : ' bottle-off'}`;
+  const f = name && bottleState ? bottleFill(bottleState.says) : 0;
+  const y = 22 - 15 * f;
+  cell.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="bottle-clip"><path d="${BOTTLE_PATH}"/></clipPath></defs><path d="${BOTTLE_PATH}" fill="currentColor" opacity="${name ? 0.28 : 1}"/>${name && f > 0 ? `<rect x="0" y="${y.toFixed(2)}" width="24" height="${(22 - y).toFixed(2)}" fill="#c98a2b" clip-path="url(#bottle-clip)"/>` : ''}</svg>`;
+  if (!bottleOn && name) { const b = document.createElement('span'); b.className = 'slot-more'; b.textContent = 'off'; cell.append(b); }
+  // how drunk he is: a VU meter up its right side (lit segments green, then amber, then red)
+  const now = intoxNow();
+  cell.append(intoxMeter(now));
+  // not as drunk as the level kept (or no level to keep yet): a mark on the bottle
+  const low = now !== null && (intoxTarget === null ? now < INTOX_LADDER.length - 1 : now < intoxTarget);
+  if (name && low) { const b = document.createElement('span'); b.className = 'bottle-low'; b.textContent = '▼'; cell.append(b); cell.classList.add('bottle-under'); }
+  const tk = intoxTick();
+  cell.title = name
+    ? [`Bottle: ${name}${bottleState ? `, ${bottleState.says}` : ' (not looked at yet)'}.`,
+      bottleOn ? `Keeping Scar drunk from it: ${intoxTarget !== null ? `at "${INTOX_LADDER[intoxTarget]}" (where his own drinking last took him)` : 'from the level his next drink takes him to'}.` : 'Keeping drunk from it: off.',
+      now !== null ? `Intox: ${INTOX_LADDER[now]} (the meter up its side).` : '',
+      low ? `▼ Not fully drunk: he's "${INTOX_LADDER[now!]}"${intoxTarget !== null ? `, below "${INTOX_LADDER[intoxTarget]}"` : ', and no level to keep is set yet (drink once yourself to set it)'}.` : now !== null ? `At the level kept ("${INTOX_LADDER[now]}").` : '',
+      tk ? `A tick (one intox word) takes about ${tk} seconds.` : '',
+      'Click: drink from it. Right-click: keeping drunk on or off.'].filter(Boolean).join('\n')
+    : 'Bottle: none carried. Buy one at a tavern ("For the road") to keep Scar drunk from it.';
+  if (name) cell.onclick = () => void sipBottle();
+  cell.oncontextmenu = ev => { ev.preventDefault(); toggleBottle(); };
+  return cell;
+}
+/** A drink from the bottle the player asked for: his own drinking, so the level it takes him to is the one kept. */
+async function sipBottle() {
+  if (!connected) { output.system('Not connected.'); return; }
+  if (bottleState?.empty) { bottleAlert('it\'s empty: refill it at a tavern.'); return; }
+  const r = await new Promise<string>(res => quietly('drink from bottle', res));
+  const first = r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean)[0] ?? 'no reply';
+  output.system(`Drink from bottle: ${first}`);
+  if (/\b(?:empty|nothing (?:in|left))\b/i.test(r)) setBottle('empty', true);
+  quietly('exa bottle', () => {});
+}
+
+/** A gem left at or taken from a bank: the gnomes' statement afterwards says what's in their care now. */
+function gemBankCommand(cmd: string) {
+  const c = cmd.trim().toLowerCase();
+  const m = /^(deposit|retrieve)\s+(.+)$/.exec(c);
+  if (!m || /^(?:coins|all coins|money|\d+\s+(?:platinum|gold|silver|copper)(?:\s+coins?)?|(?:platinum|gold|silver|copper)(?:\s+coins?)?)$/.test(m[2])) return;
+  window.setTimeout(() => quietly('account', () => {}), 1500);
+}
+/** Gems carried with no worth known: appraised once each, quietly (at most one a minute). */
+let gemAppraisedAt = 0;
+const gemAppraised = new Set<string>();
+function appraiseGemsSoon() {
+  if (!finances || Date.now() - gemAppraisedAt < 60_000) return;
+  const g = finances.unvaluedGems().find(n => !gemAppraised.has(n));
+  if (!g) return;
+  gemAppraised.add(g); gemAppraisedAt = Date.now();
+  window.setTimeout(() => quietly(`appraise ${g}`, () => {}), 2000);
+}
+
+/**
+ * Finances, above Inventory: the bank (the gnomes' last word, exact), what Scar carries (exact where the game
+ * has counted it, else at least / about: see finances.ts), and the two together.
+ */
+function renderFinances() {
+  const box = document.getElementById('finances-body');
+  if (!box || !finances) return;
+  const f = finances.data, h = f.held;
+  const ago = (iso?: string) => { if (!iso) return ''; const m = Math.round((Date.now() - Date.parse(iso)) / 60_000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  const rows: [string, string, string, string, string?][] = [];
+  const exact = finances.heldExact;
+  if (f.bank) rows.push(['Bank', worthWords(worth(f.bank.coins)), coinsShort(f.bank.coins), `The gnomes' statement, ${ago(f.bank.at)}${f.bank.room ? ` (${f.bank.room})` : ''}. Exact.`]);
+  else rows.push(['Bank', 'not known yet', '', 'Known once Scar deposits or asks for his account at a bank (account).']);
+  rows.push(['Carried', `${exact ? '' : '≈ '}${worthWords(worth(h.coins))}`, coinsShort(h.coins, h.exact), exact ? 'Exact: every coin counted since the game last said.' : 'An estimate: the inventory says "many" past eleven of a kind, so those are followed from what he was paid, looted and spent since (≥: at least that many). Depositing all at a bank, or minimizing coins, makes it exact again.']);
+  // gems: in the bank (each bank keeps its own) and carried, each at what it's worth where that's known
+  const gt = finances.gemTotals();
+  const titleCase = (t: string) => t.replace(/(^|[\s-])([a-z])/g, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+  const gemList = (g?: Record<string, number>) => Object.entries(g ?? {}).map(([n, k]) => `${k > 1 ? `${k} × ` : ''}${n}`).join(', ');
+  const gemTip = (g?: Record<string, number>) => Object.entries(g ?? {}).map(([n, k]) => { const v = f.gemValue?.[n]; return `${k} × ${n}: ${v ? `${worthWords(v.cc)} each (${v.how === 'sold' ? 'what a shop paid' : "Scar's appraisal"})` : 'worth not known yet (appraised when he next can)'}`; }).join('\n');
+  const banked = Object.entries(f.bankGems ?? {}).filter(([, g]) => Object.keys(g).length);
+  if (banked.length) for (const [bank, g] of banked) rows.push(['Bank gems', gemList(g), '', `In the gnomes' care at ${bank} (gems stay at the bank they were left in).\n${gemTip(g)}`]);
+  if (Object.keys(f.gems ?? {}).length) rows.push(['Gems', gemList(f.gems), '', `Carried.\n${gemTip(f.gems)}`]);
+  // coins that aren't money: a sybarun coin (Sybarus's token of a deed done; opens its gates), arena coins
+  for (const [n, k] of Object.entries(f.tokens ?? {})) rows.push([titleCase(n.replace(/ coin$/, '')), `${k} ${k === 1 ? 'coin' : 'coins'}`, '', n === 'sybarun coin' ? 'A token granted by Sybarus for a deed well done: it opens the restricted parts of Sybarus. Not money.' : 'A token, not money.']);
+  const gemsCc = gt.carried + gt.banked;
+  const approx = !(exact && f.bank) || gt.appraised || gt.unknown.length > 0;
+  rows.push(['Total', `${approx ? '≈ ' : ''}${worthWords(worth(h.coins) + (f.bank ? worth(f.bank.coins) : 0) + gemsCc)}`, '', gemsCc || gt.unknown.length ? `Coins${gemsCc ? ` and gems (${worthWords(gemsCc)})` : ''}.${gt.unknown.length ? ` Not counted, worth not known yet: ${gt.unknown.join(', ')}.` : ''}${gt.appraised ? ' Gem values are Scar\'s appraisals.' : ''}` : '', 'fin-total']);
+  box.replaceChildren(...rows.flatMap(([label, value, , tip, cls]) => {
+    const a = document.createElement('div'); a.className = `fin-label${cls ? ` ${cls}` : ''}`; a.textContent = label;
+    const b = document.createElement('div'); b.className = `fin-value${cls ? ` ${cls}` : ''}`; b.textContent = value;
+    if (tip) a.title = b.title = tip;
+    const out: HTMLElement[] = [a, b];
+    return out;
+  }));
+}
+
+/** Scar's portrait: one picture, painted only when the player asks (it costs), never again once it exists. */
+const portraitKey = () => `char:${(character?.data.name ?? 'scar').toLowerCase()}`;
+let portraitPainting = false;
+async function paintPortrait() {
+  if (!character || portraitPainting) return;
+  const key = portraitKey();
+  if (await herePic(key)) { renderCharacter(); return; } // (he has one: never painted again)
+  if (!(await mud.geminiHasKey().catch(() => false))) { output.system('Portrait: no Gemini key set (Settings → Pictures).'); return; }
+  portraitPainting = true; renderCharacter();
+  output.system(`Painting ${character.data.name ?? 'Scar'}'s portrait (one picture)…`);
+  try {
+    const res = await mud.imageGenerate(key, character.portraitPrompt(), settings.pictures?.model ?? '', '1:1').catch(err => ({ ok: false as const, error: String(err) }));
+    herePics.delete(key);
+    output.system(res.ok ? 'The portrait is ready.' : `Couldn't paint the portrait (${res.error}).`);
+  } finally { portraitPainting = false; renderCharacter(); }
+}
+
+/** What he wears and wields now, each thing once, where it is (the doll's places) and as the game describes it (its Codex entry). */
+function wornGear(): { place: string; name: string; desc?: string }[] {
+  const raw = supplies?.data.slots ?? {};
+  const seen = new Map<string, string[]>();
+  for (const sl of Object.keys(SLOT_LABEL) as Slot[]) for (const item of raw[sl] ?? []) {
+    const places = seen.get(item) ?? []; places.push(SLOT_LABEL[sl].replace(/\s*\(.*\)$/, '').toLowerCase()); seen.set(item, places);
+  }
+  // (its description shortened to its first two sentences: what it looks like, not every detail)
+  const short = (t?: string) => t?.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+/).slice(0, 2).join(' ').slice(0, 260) || undefined;
+  return [...seen].map(([name, places]) => ({ place: places.join(', '), name, desc: short(equipment?.find(name)?.desc) }));
+}
+/** The text the geared portrait was last painted from: the same text again (nothing changed) isn't sent again. */
+const gearPromptKey = () => `portraitGear:${portraitKey()}`;
+/** Repaint his portrait in what he wears and wields now: one picture, his first (gear-free) portrait kept for his face. */
+async function repaintPortraitInGear() {
+  if (!character || portraitPainting) return;
+  const key = portraitKey(), base = `${key}:base`;
+  if (!(await herePic(key))) { void paintPortrait(); return; }
+  const prompt = character.gearedPortraitPrompt(wornGear());
+  if (localStorage.getItem(gearPromptKey()) === prompt) { output.system('Portrait: he was last painted in exactly this gear, so there is nothing new to paint (no picture spent).'); return; }
+  if (!(await mud.geminiHasKey().catch(() => false))) { output.system('Portrait: no Gemini key set (Settings → Pictures).'); return; }
+  portraitPainting = true; renderCharacter();
+  output.system(`Repainting ${character.data.name ?? 'Scar'} in what he's wearing now (one picture)…`);
+  try {
+    // (his first portrait, kept once under its own name, is the face every repaint starts from: no drift)
+    if (!(await mud.imageLoad(base).catch(() => null))) await mud.imageShare(base, key).catch(() => null);
+    const res = await mud.imageGenerate(key, prompt, settings.pictures?.model ?? '', '1:1', [base]).catch(err => ({ ok: false as const, error: String(err) }));
+    herePics.delete(key);
+    if (res.ok) localStorage.setItem(gearPromptKey(), prompt);
+    output.system(res.ok ? 'The new portrait is ready.' : `Couldn't repaint the portrait (${res.error}).`);
+  } finally { portraitPainting = false; renderCharacter(); }
+}
+
+/** The Character panel: Scar's portrait and who he is (see character.ts). */
+function renderCharacter() {
+  const box = document.getElementById('scar-body');
+  if (!box || !character) return;
+  const d = character.data;
+  const pic = document.createElement('div'); pic.className = 'scar-portrait';
+  // his name is the panel's title; under his portrait, his titles (the mortal one now; guild titles join it as he gets them)
+  // (the title bar: his name, then the rest of how the who list shows him, smaller: "the Apprentice Pupil of the Elemental Arts, wanderer")
+  const head = document.getElementById('scar-head');
+  if (head) {
+    const nm = d.name ?? 'Scar';
+    const rest = d.title && d.title.toLowerCase().startsWith(nm.toLowerCase()) ? d.title.slice(nm.length).trim() : '';
+    const n = document.createElement('span'); n.className = 'scar-head-name'; n.textContent = nm;
+    const r = document.createElement('span'); r.className = 'scar-head-rest'; r.textContent = rest;
+    head.replaceChildren(n, ...(rest ? [r] : []));
+    head.title = d.title ? `${d.title} (as the who list shows him)` : '';
+  }
+  // (his level and guild title aren't shown inside the portrait: the player asked; the title bar has his who-list title)
+  const doll = document.createElement('div'); doll.id = 'paper-doll';
+  // (the portrait and the doll share a row, so the doll is exactly the portrait's height)
+  // (the experience and quest progress bars ride along the bottom of the portrait)
+  const top = document.createElement('div'); top.className = 'scar-top'; top.append(pic);
+  box.replaceChildren(top, doll);
+  renderSlots();
+  void herePic(portraitKey()).then(url => {
+    // his portrait, once painted, is the whole panel's background (behind the doll and his titles), not a tile in it
+    const card = document.getElementById('scar-card');
+    card?.classList.toggle('scar-has-bg', !!url);
+    // (a portrait in his gear: his whole figure stands at the left of it, so the panel shows it from its left edge)
+    card?.classList.toggle('scar-bg-full', !!url && !!localStorage.getItem(gearPromptKey()));
+    if (url) card?.style.setProperty('--scar-bg', `url(${JSON.stringify(url)})`); else card?.style.removeProperty('--scar-bg');
+    if (url) {
+      if (!pic.isConnected) return; // (a later redraw replaced this portrait)
+      pic.replaceChildren();
+      // top right of the portrait: repaint him in what he wears now
+      const rb = document.createElement('button'); rb.type = 'button'; rb.className = 'scar-repaint';
+      rb.textContent = portraitPainting ? 'Painting…' : '🖌'; rb.disabled = portraitPainting;
+      rb.title = 'Repaint him in what he\'s wearing and wielding now (costs one picture). If his gear hasn\'t changed since the last repaint, nothing is sent.';
+      rb.onclick = e => { e.stopPropagation(); void repaintPortraitInGear(); };
+      box.querySelector('.scar-repaint')?.remove();
+      box.append(rb);
+    } else {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'scar-paint';
+      b.textContent = portraitPainting ? 'Painting…' : 'Paint portrait'; b.disabled = portraitPainting;
+      b.title = 'Paints one portrait with Gemini (costs one picture), from his looks only, never his gear. Once painted it is kept.';
+      b.onclick = () => void paintPortrait();
+      if (!pic.isConnected) return;
+      pic.replaceChildren(b);
+    }
+  });
+}
+
+/** The Quests panel: the ten quests in the domain Scar is in (the map zone's continent: Cadu is in
+ *  Khalakhor) that are likeliest solved now, by how much of what a solve needs is known (the quest window's
+ *  know-how), each a bar with its name in it. Solved and blocked quests aren't listed. */
+let questPanelKey = '';
+/** The quest book's domain for a land's name ("Khalakhor"). */
+function questDomain(name: string): string | undefined {
+  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (!name) return undefined;
+  const ids = Object.keys(quests.data.zones);
+  const exact = ids.find(k => slug(k) === slug(name) || slug(quests.data.zones[k].name) === slug(name));
+  if (exact) return exact;
+  // a domain named in it: "Last Town (Terel)" is Terel, "Gelan (Calia)" Calia
+  const word = ids.find(k => new RegExp(`\\b${quests.data.zones[k].name.replace(/[^\w ]/g, '')}\\b`, 'i').test(name));
+  if (word) return word;
+  // the harbours whose names don't say (Genesis's own geography)
+  const ALIAS: [RegExp, string][] = [[/\b(?:gont|roke|earthsea)\b/i, 'earthsea'], [/\b(?:grey havens|hobbiton|michel delving|bree|shire)\b/i, 'shire'], [/\b(?:pelargir|minas tirith|gondor)\b/i, 'gondor']];
+  const a = ALIAS.find(([re]) => re.test(name))?.[1];
+  return a && quests.data.zones[a] ? a : undefined;
+}
+/**
+ * The quest domain a map zone is in: by its name first ("Last Town (Terel)": the whole of Terel, not just the
+ * town), then its continent; failing both, the domain of the quests whose leads are in its rooms.
+ */
+function zoneQuestDomain(z: { id: string; name: string; continent?: string } | undefined): string | undefined {
+  if (!z) return undefined;
+  const byName = questDomain(z.name) ?? (z.continent ? questDomain(z.continent) : undefined);
+  if (byName) return byName;
+  const count = new Map<string, number>();
+  for (const q of quests.all) for (const l of q.leads ?? []) if (l.roomId && mapper.data.rooms[l.roomId]?.zone === z.id && q.zone) count.set(q.zone, (count.get(q.zone) ?? 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+}
+/** A stat's bounds as the Stats panel has them (from its word, and meditation's fifth), or null when unknown. */
+function statBounds(k: import('./stats').StatKey): { lo: number; hi: number } | null {
+  const r = stats?.ranges().find(x => x.stat === k);
+  return r ? { lo: r.lo, hi: r.hi } : null;
+}
+const span = (lo: number, hi: number, unit = '') => (Math.round(lo) === Math.round(hi) ? `${Math.round(lo)}${unit}` : `${Math.round(lo)}–${Math.round(hi)}${unit}`);
+
+/** Scar's maximum hit points, the middle of what his constitution allows (F_MAX_HP, mechanics.ts): null until it's known. */
+function scarMaxHp(): number | null { const con = statBounds('constitution'); return con ? (maxHp(con.lo) + maxHp(con.hi)) / 2 : null; }
+/** What he heals, % of his maximum a second (F_HEAL_FORMULA every 20 s: hpPerTick, mechanics.ts): 0 until his constitution is known. */
+function scarRegenPct(): number { const con = statBounds('constitution'); if (!con) return 0; const c = (con.lo + con.hi) / 2; return (hpPerTick(c) / maxHp(c)) * 100 / 20; }
+
+/**
+ * What the game's arithmetic makes of a vital's word, for its bar's tooltip (src/renderer/mechanics.ts): the load
+ * in kilograms against what his strength lets him carry, and his coins' weight; hit points and mana; where panic
+ * makes him flee; how long a rest takes on what's in his stomach.
+ */
+function vitalTip(key: string, word: string): string | undefined {
+  const ladder = vitalLadder(key);
+  const i = ladder.indexOf(word.trim().toLowerCase());
+  const str = statBounds('strength'), con = statBounds('constitution'), int = statBounds('intelligence'), dis = statBounds('discipline');
+  if (key === 'encumbrance') {
+    const b = encBand(word);
+    const lines: string[] = [];
+    if (b && str) {
+      const capLo = capacityKg(str.lo), capHi = capacityKg(str.hi);
+      lines.push(`Carrying ${span(b[0] * capLo, b[1] * capHi, ' kg')} of the ${span(capLo, capHi, ' kg')} his strength lets him carry ((STR + 10) kg: std/living/inventory.c).`);
+      if (b[0] < 0.75) lines.push(`Room for about ${span(Math.max(0, 0.75 * capLo - b[1] * capLo), 0.75 * capHi - b[0] * capHi, ' kg')} more before "over taxed".`);
+    }
+    const c = finances?.data.held.coins;
+    if (c) { const g = Object.entries(COIN_GRAMS).reduce((s, [d, w]) => s + (c[d as keyof typeof c] ?? 0) * w, 0); if (g >= 100) lines.push(`His coins weigh ${(g / 1000).toFixed(1)} kg (sys/money.h): a bank deposit lightens him.`); }
+    return lines.join('\n') || undefined;
+  }
+  if (key === 'health' && i >= 0 && con) {
+    const n = ladder.length, a = maxHp(con.lo), z = maxHp(con.hi);
+    return `About ${span((i / n) * a, ((i + 1) / n) * z, ' hp')} of ${span(a, z)} (F_MAX_HP from CON ${span(con.lo, con.hi)}); back ${span(hpPerTick(con.lo), hpPerTick(con.hi))} every 20 seconds.`;
+  }
+  if (key === 'mana' && i >= 0 && int) {
+    const n = ladder.length, a = maxMana(int.lo), z = maxMana(int.hi);
+    return `About ${span((i / n) * a, ((i + 1) / n) * z)} of ${span(a, z)} mana (F_MAX_MANA from INT ${span(int.lo, int.hi)}).`;
+  }
+  if (key === 'panic') return `Full means he flees: the words are steps up to a panic of 10 + 3 × DIS${dis ? ` (${span(fleeAt(dis.lo), fleeAt(dis.hi))})` : ''}. It eases every 20 seconds.`;
+  if (key === 'fatigue' && i >= 0 && con) {
+    const down = ladder.length - 1 - i;
+    if (!down) return 'Fully rested.';
+    const food = vitalWord('food'), fl = vitalLadder('food'), fi = food ? fl.indexOf(food) : -1;
+    const full = fi >= 0 ? (fi + 0.5) / fl.length : 0.5;
+    const mins = (s: number) => restMinutes(down, con.lo, s);
+    return `Resting: about ${mins(full)} min to be fully rested on what's in his stomach${fi < fl.length - 1 ? ` (about ${mins(1)} min with a full one: a full stomach rests ten times as fast as an empty one)` : ''}. F_FATIGUE_FORMULA, max fatigue CON + 50.`;
+  }
+  return undefined;
+}
+
+/** What killing it gives Scar (exp_on_kill on its size and his), for a tooltip. Also: dying costs a quarter of his experience. */
+function killXpText(n: import('./npcs').Npc): string | undefined {
+  const f = mobFacts(n), xp = f.xp;
+  if (xp?.measured) return `about ${Math.round(xp.measured.xp)} ±${Math.round(xp.measured.margin)} combat experience a kill, measured from the progress words over ${xp.measured.kills} kills (after his brutality${f.brute ? `, ${f.brute.word}` : ''}: the kill itself is worth about ${Math.round(xp.measured.raw)}).`;
+  if (xp) return `about ${Math.round(xp.lo)}–${Math.round(xp.hi)} combat experience a kill, predicted from its size and his, after his brutality${f.brute ? ` (${f.brute.word})` : ''}: not measured yet.`;
+  const sc = Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }]));
+  const size = npcs?.size(n, sc);
+  const vals = Object.values(sc);
+  if (!size || vals.length < 6) return undefined;
+  const ka = { lo: vals.reduce((s, x) => s + x.lo, 0) / 6, hi: vals.reduce((s, x) => s + x.hi, 0) / 6 };
+  const a = expOnKill(Math.round(ka.hi), Math.round(size.lo)), b = expOnKill(Math.round(ka.lo), Math.round(size.hi));
+  return `about ${Math.min(a, b)}–${Math.max(a, b)} combat experience (its stats average ${Math.round(size.lo)}–${Math.round(size.hi)}, his ${Math.round(ka.lo)}–${Math.round(ka.hi)}).`;
+}
+
+/** The quests in a domain (default: where Scar is, as the panel last saw it) not solved or blocked, likeliest solved first. */
+function questsHere(name = questPanelKey) {
+  const zid = questDomain(name);
+  const list = zid ? quests.all.filter(q => q.zone === zid && q.status !== 'solved' && !quests.isBlocked(q)) : [];
+  return list.map(q => ({ q, k: questKnowhow(q, questExtras(q.id)) })).sort((a, b) => b.k.score - a.k.score);
+}
+function renderQuestPanel(force = false) {
+  const box = document.getElementById('quests-body'), head = document.getElementById('quests-head');
+  if (!box || !quests || !mapper) return;
+  // the domain: the zone's continent (a building or a ship: the land it's in, or the last one)
+  let z = mapper.zone(mapper.current?.zone);
+  if (z?.kind === 'interior' && z.parent) z = mapper.zone(z.parent);
+  // (by the quest domain it's in, so a town shows its whole domain's quests: Last Town is Terel)
+  const dom = z?.kind === 'ship' ? undefined : zoneQuestDomain(z ?? undefined);
+  const land = z?.kind === 'ship' ? null : dom ?? z?.continent ?? z?.name ?? null;
+  const name = land ?? questPanelKey;
+  if (!force && name === questPanelKey) return;
+  questPanelKey = name;
+  const zid = questDomain(name);
+  if (head) head.firstChild!.textContent = zid ? `Quests · ${quests.data.zones[zid].name}` : 'Quests';
+  const ranked = questsHere(name).slice(0, 10);
+  if (!ranked.length) {
+    const e = document.createElement('div'); e.className = 'quests-empty';
+    e.textContent = !name ? 'Where Scar is isn\'t known yet.' : zid ? `Every known quest in ${quests.data.zones[zid].name} is solved or blocked.` : `No quests known for ${name} yet (its quest orb hasn't been read).`;
+    box.replaceChildren(e);
+    return;
+  }
+  box.replaceChildren(...ranked.map(({ q, k }) => {
+    const bar = document.createElement('div'); bar.className = 'vital quest-bar clickable';
+    const f = document.createElement('div'); f.className = 'vital-fill'; f.style.width = `${k.score}%`; f.style.background = '#c9a227';
+    const l = document.createElement('div'); l.className = 'vital-label'; l.textContent = quests.title(q);
+    bar.append(f, l);
+    bar.title = `${quests.title(q)}: ${k.score}% of what a solve usually needs is known (${k.label}).\nClick: a hint for it, from where Scar is now. Right-click: open it.`;
+    bar.onclick = () => requestHint(q.id);
+    bar.oncontextmenu = e => { e.preventDefault(); openPop('quests', 'quests-dlg'); questView?.render(); questView?.reveal(q.id); };
+    return bar;
+  }));
+}
+
+/** Scar's six stats as bars (see stats.ts): each word is a step on a fixed scale, meditating narrows it to a
+ *  fifth of the step. The bar runs to where "epic" begins; solid up to the least it can be, a lighter band
+ *  over what it might be, faint ticks where each word starts. */
+function renderStats() {
+  const box = document.getElementById('stats-body');
+  if (!box || !stats) return;
+  const ago = (iso?: string) => { if (!iso) return ''; const m = Math.round((Date.now() - Date.parse(iso)) / 60_000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  const ranges = STAT_KEYS.map(s => { const r = stats!.data.stats[s]; return r ? rangeOf(s, r) : null; });
+  const scale = stats.scale;
+  const SCALE_TEXT: Record<StatScale, [string, string]> = {
+    epic: ['to epic', 'Bars run to where epic begins (165).'],
+    impossible: ['to impossible', 'Bars run all the way to impossible (600).'],
+    next: ['to next word', 'Each bar is the current step: from where this word begins to where the next one does.'],
+  };
+  const tog = document.getElementById('stats-scale');
+  if (tog) { tog.textContent = SCALE_TEXT[scale][0]; tog.title = `${SCALE_TEXT[scale][1]} Click to cycle: to epic, to impossible, to next word.`; tog.onclick = () => stats?.cycleScale(); }
+  const epicTop = Math.max(BAR_TOP, ...ranges.map(r => r ? (LEVELS[r.level + 1] ?? r.hi) : 0));
+  box.replaceChildren(...STAT_KEYS.map((s, i) => {
+    const r = ranges[i];
+    const row = document.createElement('div'); row.className = 'stat-row';
+    const name = document.createElement('span'); name.className = 'stat-name'; name.textContent = STAT_SHORT[s];
+    const word = document.createElement('span'); word.className = 'stat-word'; word.textContent = r ? (scale === 'next' && r.next ? `${r.word} → ${r.next}` : r.word) : '?';
+    const bar = document.createElement('div'); bar.className = 'stat-bar';
+    // the span this bar covers, and its ticks (each word's start; in a single step, its fifths)
+    const last = LEVELS.length - 1;
+    const [base, top] = scale === 'next' ? (r && r.level < last ? [LEVELS[r.level], LEVELS[r.level + 1]] : [LEVELS[last] - 1, LEVELS[last]]) : [0, scale === 'impossible' ? LEVELS[last] : epicTop];
+    const pct = (v: number) => `${Math.max(0, Math.min(100, ((v - base) / (top - base)) * 100)).toFixed(2)}%`;
+    const ticks = scale === 'next' ? [1, 2, 3, 4].map(k => base + (top - base) * k / 5) : LEVELS.filter(l => l > 1 && l < top && (scale !== 'impossible' || l >= BAR_TOP));
+    for (const l of ticks) { const tk = document.createElement('i'); tk.className = 'stat-tick'; tk.style.left = pct(l); bar.append(tk); }
+    if (r) {
+      const fill = document.createElement('div'); fill.className = 'stat-fill'; fill.style.width = pct(r.lo);
+      const band = document.createElement('div'); band.className = `stat-band${r.fifth === undefined ? ' stat-band-wide' : ''}`; band.style.left = pct(r.lo); band.style.width = `calc(${pct(r.hi + 1)} - ${pct(r.lo)})`;
+      bar.append(fill, band);
+      const step = r.next ? `${r.word} (${LEVELS[r.level]}–${LEVELS[r.level + 1] - 1}), then ${r.next} at ${LEVELS[r.level + 1]}` : r.word;
+      row.title = `${s[0].toUpperCase()}${s.slice(1)}: ${r.lo === r.hi ? r.lo : `${r.lo} to ${r.hi}`}\n${step}\n` + (r.fifth !== undefined
+        ? `Meditating said ${['very far from', 'far from', 'halfway to', 'close to', 'very close to'][r.fifth]} ${r.next}, ${ago(r.at)} (it may have grown since).`
+        : 'Only the word is known: meditate to narrow it to a fifth of the step.')
+        // what the next word costs: a stat is its experience to the power 0.278 (sys/formulas.h F_EXP_TO_STAT)
+        + (r.next ? `\n${r.next} needs about ${span(statToExp(LEVELS[r.level + 1]) - statToExp(r.hi), statToExp(LEVELS[r.level + 1]) - statToExp(r.lo))} more experience in it (the step after costs more: experience grows as the stat to the power 3.6).` : '');
+    } else row.title = `${s}: not known yet (it comes with login, "stats" or meditating)`;
+    for (const el of [name, word, bar]) el.title = row.title;
+    row.append(name, word, bar);
+    return row;
+  }));
+}
+
+/** One card for a lump of small things (coins, odds and ends), its tooltip listing them. */
+function lumpCard(row: HTMLElement, glyph: string, label: string, items: string[]) {
+  if (!items.length) return;
+  const c = document.createElement('div'); c.className = 'here-card here-object here-lump';
+  const t = document.createElement('div'); t.className = 'here-thumb'; t.textContent = glyph;
+  const l = document.createElement('div'); l.className = 'here-label'; l.textContent = label;
+  c.title = items.join('\n');
+  c.append(t, l);
+  row.append(c);
+}
+const lumpCount = (items: string[]) => items.reduce((a, x) => a + counted(x).n, 0);
+
+/**
+ * "My inventory": a card for each thing Scar carries (what he wields or wears marked), then what's in each
+ * of his containers, matched to the Codex · Objects (its picture, when it has one; click to open it). From
+ * the last inventory look (ScottMud's own, or yours).
+ */
+// ------------------------------------------------------------------ herbs: the cooldown
+// std/herb.c: a herb taken starts a cooldown (LIVE_I_HERB_INTERVAL, else F_HERB_INTERVAL: 60 seconds); one taken
+// sooner is refused, "The <herb> is too much for you." (as it is on a full stomach). Any herb command (a click in
+// the panel, typed, or Claude's) counts once the game hasn't refused it; the countdown sits in the panel's header.
+// Scar's own cooldown is shorter than the default (about 48 seconds, as the player timed it), and it's learnt from
+// play: a herb that goes down sooner than thought shortens it, one refused after it ran out lengthens it.
+let herbCooldownMs = Number(localStorage.getItem('herbCooldownMs') ?? 0) || 48_000;
+let herbLastAt = Number(localStorage.getItem('herbLastAt') ?? 0) || 0;
+let herbReadyAt = Number(localStorage.getItem('herbReadyAt') ?? 0) || 0;
+function setHerbCooldown(ms: number, why: string) {
+  ms = Math.round(Math.max(5_000, Math.min(180_000, ms)) / 1000) * 1000;
+  if (ms === herbCooldownMs) return;
+  herbCooldownMs = ms; localStorage.setItem('herbCooldownMs', String(ms));
+  output.system(`Herb cooldown: ${ms / 1000} seconds now (${why}).`);
+}
+let herbPending: { at: number; timer: number } | null = null, herbCoolTimer: number | undefined;
+// (singular: supplies.ts, as the game makes its plurals)
+/** "eat berry", "apply salve": a herb verb on one of his herbs (not food: "eat fresh berries" isn't a herb). */
+function isHerbCommand(cmd: string): boolean {
+  const m = /^\s*(eat|apply|chew|smoke|inhale|drink)\s+(.+?)\s*$/i.exec(cmd);
+  if (!m || !supplies) return false;
+  const want = m[2].toLowerCase().replace(/^(?:a|an|the|one|1)\s+/, '').split(/\s+/).map(singular);
+  const herbs = [...(supplies.data.containers?.qarraba?.contents ?? []).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)].map(n => herbKey(n).split(/\s+/).map(singular));
+  return herbs.some(ws => want[want.length - 1] === ws[ws.length - 1] && want.every(w => ws.includes(w)));
+}
+function herbCommand(cmd: string) {
+  if (!isHerbCommand(cmd)) return;
+  if (herbPending) window.clearTimeout(herbPending.timer);
+  const at = Date.now();
+  // (no refusal by then: it went down, and the cooldown runs from when it was sent)
+  herbPending = { at, timer: window.setTimeout(() => {
+    herbPending = null;
+    // (went down while the timer still ran: the cooldown is no longer than the time since the last one)
+    const since = at - herbLastAt;
+    if (herbLastAt && at < herbReadyAt && since > 0) setHerbCooldown(Math.floor(since / 1000) * 1000, 'a herb went down sooner than the timer said');
+    herbLastAt = at; localStorage.setItem('herbLastAt', String(at));
+    setHerbReady(at + herbCooldownMs);
+  }, 2500) };
+}
+function herbCooldownLine(t: string) {
+  if (!herbPending) return;
+  if (/\bis too much for you\.$|^What\?$|^You find no\b|^(?:Eat|Apply|Chew|Smoke|Inhale|Drink) what\?$/i.test(t)) {
+    window.clearTimeout(herbPending.timer);
+    // refused after the timer ran out, soon enough after the last that it's the cooldown (not a full stomach): longer than that
+    const since = herbPending.at - herbLastAt;
+    if (/too much for you/i.test(t) && herbLastAt && herbPending.at >= herbReadyAt && since < herbCooldownMs + 30_000) {
+      setHerbCooldown(Math.ceil(since / 1000) * 1000 + 1000, 'a herb was refused after the timer had run out');
+      setHerbReady(herbLastAt + herbCooldownMs);
+    }
+    herbPending = null;
+  }
+}
+function setHerbReady(at: number) { herbReadyAt = at; localStorage.setItem('herbReadyAt', String(at)); renderHerbCooldown(); }
+/** The header's countdown: "Next herb 0:42" while it runs, "Herb ready" after (nothing until a herb has been taken). */
+function renderHerbCooldown() {
+  const el = document.getElementById('herbs-cool');
+  if (!el) return;
+  window.clearTimeout(herbCoolTimer);
+  if (!herbReadyAt) { el.hidden = true; return; }
+  const left = Math.ceil((herbReadyAt - Date.now()) / 1000);
+  el.hidden = false;
+  el.classList.toggle('cooling', left > 0); el.classList.toggle('ready', left <= 0);
+  el.textContent = left > 0 ? `Next herb ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Herb ready';
+  el.title = `Herb cooldown: ${herbCooldownMs / 1000} seconds after each herb (learnt from play). ${left > 0 ? 'A herb taken before this runs out is refused ("…is too much for you").' : 'It has run out.'}`;
+  if (left > 0) herbCoolTimer = window.setTimeout(renderHerbCooldown, 1000 - (Date.now() % 1000) + 5);
+}
+/** The ways a herb is taken (std/herb.c: "eat" unless the herb sets its own ingest verb), with the panel's icon for each. */
+const HERB_VERBS: Record<string, string> = { eat: '🌿', apply: '🩹', chew: '🦷', smoke: '💨', inhale: '👃', drink: '💧' };
+/** A herb's name as the game takes it: "[green onion] little green onion" is the little green onion. */
+const herbKey = (name: string) => name.replace(/^\[[^\]]*\]\s*/, '').trim().toLowerCase();
+const herbVerb = (name: string) => supplies?.data.herbVerbs?.[herbKey(name)] ?? 'eat';
+let herbBusy = false;
+/**
+ * A click on a herb in the Herbs panel: open the qarraba, take one out, close it, and eat it (or apply, smoke…: the
+ * verb chosen for that herb). Refused (too soon after the last, or not understood): it goes back in.
+ */
+async function useHerb(rawName: string, loose: boolean) {
+  const sp = supplies;
+  if (!sp || !connected) { output.system('Not connected.'); return; }
+  if (herbBusy) return;
+  herbBusy = true; renderHerbs();
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const name = herbKey(rawName), verb = herbVerb(rawName);
+  const first = (r: string) => r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' ');
+  try {
+    if (!loose) {
+      await step('open qarraba');
+      const g = await itemCmd(step, w => `get ${w} from qarraba`, name);
+      await step('close qarraba');
+      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${name} out of the qarraba: ${first(g) || 'no reply'}`); return; }
+    }
+    const r = await itemCmd(step, w => `${verb} ${w}`, name);
+    const refused = !r.trim() || NOT_UNDERSTOOD.test(r) || /\b(?:You can(?:no|')t|You are unable|unable to|You don't have|You have no|too soon|can't stomach|is too much for you)\b/i.test(r);
+    output.system(`${verb[0].toUpperCase()}${verb.slice(1)} ${name}: ${first(r) || 'no reply'}`);
+    if (refused) {
+      // (still in his hands: back into the qarraba)
+      if (!loose) { await step('open qarraba'); await itemCmd(step, w => `put ${w} in qarraba`, name); await step('close qarraba'); }
+      return;
+    }
+    const none = sp.data.herbNoEffect ??= [];
+    if (verb === 'eat' && /don't feel any effect/i.test(r)) {
+      if (!none.includes(name)) none.push(name);
+      output.system(`The ${name} did nothing eaten: it may want another verb (right-click it in Herbs to choose one), or there was nothing for it to do.`);
+    } else if (none.includes(name)) none.splice(none.indexOf(name), 1);
+    sp.touch();
+  } finally {
+    herbBusy = false;
+    if (sp.herbBox()) await step('qlist');
+    renderHere();
+  }
+}
+/** Right-click on a herb: how it's taken. */
+function herbMenu(ev: MouseEvent, rawName: string) {
+  ev.preventDefault();
+  document.getElementById('inv-menu')?.remove();
+  const m = document.createElement('div'); m.id = 'inv-menu'; m.className = 'inv-menu';
+  const name = herbKey(rawName), cur = herbVerb(rawName);
+  for (const [v, icon] of Object.entries(HERB_VERBS)) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = `${v === cur ? '✓ ' : ''}${icon} ${v[0].toUpperCase()}${v.slice(1)}`;
+    b.onclick = () => {
+      m.remove();
+      const vs = supplies!.data.herbVerbs ??= {};
+      if (v === 'eat') delete vs[name]; else vs[name] = v;
+      supplies!.touch(); renderHerbs();
+      output.system(`A click on the ${name} will ${v} it now.`);
+    };
+    m.append(b);
+  }
+  m.style.left = `${Math.min(ev.clientX, window.innerWidth - 170)}px`; m.style.top = `${Math.min(ev.clientY, window.innerHeight - 220)}px`;
+  document.body.append(m);
+  const away = (e: Event) => { if (!m.contains(e.target as Node)) { m.remove(); window.removeEventListener('mousedown', away, true); } };
+  window.addEventListener('mousedown', away, true);
+}
+/**
+ * The Herbs panel, under the inventory: what's in the qarraba (from its "qlist") and any herbs carried loose, a line
+ * each with its count. Each line is a button: a click takes one and eats it (or its chosen verb); right-click chooses the verb.
+ */
+function renderHerbs() {
+  renderHerbCooldown();
+  const box = document.getElementById('herbs-body'), card = document.getElementById('herbs-card');
+  if (!box || !card || !supplies) return;
+  const inBox = supplies.data.containers?.qarraba?.contents ?? [];
+  const loose = supplies.looseHerbs();
+  const jar = supplies.herbBox();
+  card.hidden = !jar && !loose.length && !inBox.length;
+  const row = (name: string, count: number, note?: string) => {
+    const r = document.createElement('button'); r.type = 'button'; r.className = 'herb-row'; r.disabled = herbBusy || !connected;
+    const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose';
+    const flag = supplies!.data.herbNoEffect?.includes(key) ? ' (last time it did nothing eaten)' : '';
+    r.title = `Click: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
+    r.onclick = () => void useHerb(name, loose);
+    r.oncontextmenu = ev => herbMenu(ev, name);
+    const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = HERB_VERBS[verb] ?? '🌿';
+    const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = key;
+    const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
+    r.append(i);
+    const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
+    r.append(n, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), v, c);
+    return r;
+  };
+  const rows = [...inBox.map(h => row(h.name, h.count)), ...loose.map(h => row(h.name, h.count, 'loose'))].sort((a, b) => (a.textContent ?? '').localeCompare(b.textContent ?? ''));
+  if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? 'The qarraba is empty.' : 'No herbs.'; box.replaceChildren(e); return; }
+  box.replaceChildren(...rows);
+}
+/** Something Scar could put on: a weapon or armour in the Codex, or a name that says where it's worn (boots, a cloak…). */
+function canEquip(name: string): boolean {
+  const it = equipment?.find(name);
+  if (it?.slot === 'weapon' || it?.slot === 'armour') return true;
+  if (PACK.test(name) || HERB_BOX.test(name)) return false;
+  return slotsFromName(name).length > 0;
+}
+/**
+ * Double-click on a thing carried (or in a container): it goes on. Out of the container first if it's in one; what it
+ * replaces comes off (the weapon he wields, or what he wears where it goes) and into his pack if he has one; then it's
+ * wielded or worn. Each step by its full name, so two swords aren't mistaken for each other.
+ */
+async function equipSwap(rawName: string, fromBox?: string) {
+  const sp = supplies;
+  // (the player's own doing: shown as ScottMud's, not Claude's)
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  if (!sp || !connected) { output.system('Not connected.'); return; }
+  const name = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, ''));
+  const it = equipment?.find(name);
+  const weapon = it?.slot === 'weapon' || (!it && /\b(?:sword|axe|club|mace|dagger|knife|spear|polearm|staff|hammer|maul|morningstar|glaive|halberd|scimitar|cutlass|rapier|whip|flail)\b/i.test(name));
+  const ok = (r: string) => !/\b(?:What\?|You don't|You can't|can not|cannot|isn't|You have no|not possible|too heavy|You are already|You fail)\b/i.test(r);
+  const packName = sp.data.pack?.name;
+  const packNoun = packName ? packName.split(' ').pop()! : null;
+  const hasPack = !!packName && (sp.data.carried ?? []).some(c => c.name === packName || c.name.startsWith(`${packName} `));
+  output.system(`Putting on the ${name}…`);
+  // out of the container
+  if (fromBox) {
+    const r = await itemCmd(step, n_ => `get ${n_} from ${fromBox.split(' ').pop()}`, name);
+    if (!/^You (?:get|take)\b/im.test(r)) { output.system(`Couldn't take the ${name} out of the ${fromBox}: ${r.split('\n')[0]}`); return; }
+  }
+  // what it replaces: the weapon(s) he wields, or what he wears where it goes
+  const slots = weapon ? [] : (sp.slotGuess?.(name) ?? slotsFromName(name));
+  const old = weapon ? [...(sp.data.wielded ?? [])] : [...new Set(slots.flatMap(sl => sp.data.slots?.[sl] ?? []))].filter(x => x !== name);
+  for (const o of old) {
+    const r = await itemCmd(step, n_ => `${weapon ? 'unwield' : 'remove'} ${n_}`, o);
+    if (!ok(r)) { output.system(`Couldn't take off the ${o}: ${r.split('\n')[0]}`); return; }
+  }
+  // on with it
+  const r = await itemCmd(step, n_ => `${weapon ? 'wield' : 'wear'} ${n_}`, name);
+  if (!ok(r)) {
+    output.system(`Couldn't ${weapon ? 'wield' : 'wear'} the ${name}: ${r.split('\n')[0]}${old.length ? ` (putting the ${old.join(', ')} back on)` : ''}`);
+    for (const o of old) await itemCmd(step, n_ => `${weapon ? 'wield' : 'wear'} ${n_}`, o);
+    if (fromBox && hasPack) await itemCmd(step, n_ => `put ${n_} in ${fromBox.split(' ').pop()}`, name);
+    await step('i');
+    return;
+  }
+  // the old one into the pack
+  const stored: string[] = [];
+  if (hasPack && packNoun) for (const o of old) { const p = await itemCmd(step, n_ => `put ${n_} in ${packNoun}`, o); if (/^You (?:put|store)\b/im.test(p)) stored.push(o); }
+  await step('i');
+  if (hasPack) await step(`look in ${packNoun}`);
+  output.system(`${weapon ? 'Wielding' : 'Wearing'} the ${name}${old.length ? `; the ${old.join(', ')} ${stored.length === old.length && stored.length ? `went into his ${packNoun}` : 'stayed in hand'}` : ''}.`);
+}
+/**
+ * Drag and drop between the inventory and a container panel (or one container and another): "get … from …" and/or
+ * "put … in …", by the item's full name so two swords aren't mistaken for each other. A closed container is opened
+ * for it and closed again. One at a time (a stack: the top one). Then "i" and "look in" to see where things are.
+ */
+/**
+ * The words to call one of his things by, most specific first. The game knows a thing by its noun and its own
+ * adjectives, not by everything shown: "burning", "lit", "open" are its state, and "bowl of onion soup" is a soup
+ * ("eat soup"; "eat bowl of onion soup" is "Eat what?"). So: the whole name without its state, then its last two
+ * words, then its noun (for "X of Y": Y's, then X's).
+ */
+const PORTION = /^(?:pairs?|sets?|bundles?|bunches?|piles?|heaps?|coils?|lengths?|bolts?|bales?|bowls?|cups?|mugs?|glass(?:es)?|goblets?|tankards?|pints?|flasks?|bottles?|jugs?|vials?|plates?|platters?|slices?|pieces?|chunks?|loa(?:f|ves)|handfuls?|bunch(?:es)?|sprigs?|bags?|sacks?|pouch(?:es)?|portions?|helpings?|skins?|kegs?|barrels?|jars?|pots?|baskets?|strips?|hunks?|wedges?|sticks?|rolls?|bars?|pinch(?:es)?|cans?)$/;
+function itemWords(name: string): string[] {
+  const n = oneOfItem(name.replace(/\s*\(.*?\)\s*$/, '')).toLowerCase().replace(/^(?:an?|the|some)\s+/, '')
+    .replace(/\b(?:burning|lit|unlit|open|opened|closed|empty|full|lighted|extinguished)\s+/g, '').trim();
+  const out: string[] = [n];
+  const last = (s: string, k: number) => s.split(' ').slice(-k).join(' ');
+  const of = /^(.+?) of (?:the |an? )?(.+)$/.exec(n);
+  // "X of Y": a portion or vessel of something is known by what's in it ("bowl of onion soup": soup); anything
+  // else by X, with Y only a name ("staff of the Medusa" is a staff: "medusa" and "the medusa" are "What?")
+  if (of && PORTION.test(last(of[1], 1))) out.push(last(of[2], 2), last(of[2], 1), last(of[1], 1));
+  else if (of) out.push(last(of[1], 2), last(of[1], 1));
+  else out.push(last(n, 2), last(n, 1));
+  return [...new Set(out.filter(Boolean))];
+}
+// ("Drop what?", "What?", "You find no plate of spiced potatoes." to an exa, "What do you mean by put of?" to a drop)
+const NOT_UNDERSTOOD = /^\s*(?:>\s*)*(?:[A-Z][a-z]+ what(?: (?:in|into|from|on|with) what)?\?|What\?|You find no .+\.|What do you mean by .+\?)\s*$/m;
+/** A command about one of his things: tried by its whole name, then less of it, while the game doesn't know what's meant. */
+async function itemCmd(step: (cmd: string) => Promise<string>, make: (word: string) => string, name: string): Promise<string> {
+  let r = '';
+  const cands = itemWords(name), key = cands[0], failed: string[] = [];
+  for (const w of orderWords(key, cands, itemWordsLearnt)) {
+    r = await step(make(w));
+    if (!NOT_UNDERSTOOD.test(r)) { if (learnWords(key, failed, w, itemWordsLearnt)) localStorage.setItem('itemWordsLearnt', JSON.stringify(itemWordsLearnt)); return r; }
+    failed.push(w);
+  }
+  return r;
+}
+/** What the game turned out to call his things (see itemwords.ts), kept between sessions. */
+const itemWordsLearnt: ItemWordsLearnt = (() => { try { return { ...emptyLearnt(), ...JSON.parse(localStorage.getItem('itemWordsLearnt') ?? '{}') }; } catch { return emptyLearnt(); } })();
+/**
+ * A click on one of his things the Codex doesn't have yet: examined (in its container if it's in one), its
+ * description filed as a new entry, and the entry opened. (Appraising waits until it's in his hands: the game
+ * won't appraise what's in a pack.)
+ */
+async function examineAndShow(rawName: string, box?: string) {
+  if (!connected || !equipment) { output.system(`The ${rawName} isn't in the Codex yet, and Scar has to be in the game to examine it.`); return; }
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const reply = await itemCmd(step, w => (box ? `exa ${w} in ${box.split(' ').pop()}` : `exa ${w}`), rawName);
+  const look = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).join('\n');
+  if (!look || NOT_UNDERSTOOD.test(reply) || USELESS.test(look)) { output.system(`Couldn't examine the ${rawName}: ${look || 'no answer'}`); return; }
+  const name = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, ''));
+  const it = equipment.described(name, look, []);
+  equipmentChanged();
+  renderCharacter();
+  showItem((equipment.find(name) ?? it).id);
+}
+/** Food by its name (things in a container have no inventory category): what the supplies count as food. */
+function isFoodName(name: string): boolean { return !!supplies && (supplies.data.food?.some(f => f.name === name) || !!supplies.data.foods?.[name]); }
+/** Double-click: eat, drink, light or put out one of his things (out of its container first, back in after). */
+async function useItem(rawName: string, verb: 'eat' | 'drink' | 'light' | 'extinguish', box?: string) {
+  if (!connected) { output.system('Not connected.'); return; }
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const full = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, '')).replace(/^(?:an?|the)\s+/i, '').toLowerCase();
+  if (box) { const r = await itemCmd(step, n_ => `get ${n_} from ${box.split(' ').pop()}`, full); if (!/You (?:get|take)\b/i.test(r)) { output.system(`Couldn't take the ${full} out of the ${box}: ${r.split('\n').find(l => l.trim()) ?? ''}`); return; } }
+  { const r = await itemCmd(step, n_ => `${verb} ${n_}`, full); const said = (r: string) => r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' '); if (said(r)) output.system(said(r)); }
+  if (box && (verb === 'light' || verb === 'extinguish')) await itemCmd(step, n_ => `put ${n_} in ${box.split(' ').pop()}`, full);
+}
+/** Right-click, Drop: out of its container first if it's in one. */
+async function dropItem(rawName: string, box?: string) {
+  if (!connected) { output.system('Not connected.'); return; }
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const full = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, '')).replace(/^(?:an?|the)\s+/i, '').toLowerCase();
+  if (box) { const r = await itemCmd(step, n_ => `get ${n_} from ${box.split(' ').pop()}`, full); if (!/You (?:get|take)\b/i.test(r)) { output.system(`Couldn't take the ${full} out of the ${box}: ${r.split('\n').find(l => l.trim()) ?? ''}`); return; } }
+  { const r = await itemCmd(step, n_ => `drop ${n_}`, full); const said = (r: string) => r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' '); if (said(r)) output.system(said(r)); }
+  if (box) await step(`look in ${box.split(' ').pop()}`);
+}
+const DRAG_TYPE = 'application/x-scottmud-item';
+/** The ground of the room he's in, as a place things are dragged from or to. */
+const GROUND = '\u0000ground';
+async function moveItem(rawName: string, from: string | null, to: string | null) {
+  if (from === to) return;
+  if (!connected) { output.system('Not connected.'); return; }
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const name = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, ''));
+  const full = name.replace(/^(?:an?|the)\s+/i, '').toLowerCase();
+  const noun = (box: string) => box.split(' ').pop()!;
+  const closed = (r: string) => /\bis closed\b/i.test(r);
+  // (a closed container: open, do it, close again)
+  const inBox = async (box: string, make: (w: string) => string, done: RegExp) => {
+    let r = await itemCmd(step, make, full);
+    if (closed(r)) { await step(`open ${noun(box)}`); r = await itemCmd(step, make, full); await step(`close ${noun(box)}`); }
+    if (!done.test(r)) { output.system(`Couldn't: ${make(full)} (${r.split('\n').find(l => l.trim()) ?? 'no answer'})`); return false; }
+    return true;
+  };
+  if (from === WORN) {
+    // off him: unwielded (a weapon or shield held) or removed
+    const wielded = (supplies?.data.wielded ?? []).some(w => oneOfItem(w).toLowerCase() === full);
+    const r = await itemCmd(step, n_ => `${wielded ? 'unwield' : 'remove'} ${n_}`, full);
+    if (!/^\s*(?:>\s*)*You (?:stop wielding|remove|take off|release|unwield)\b/im.test(r)) { output.system(`Couldn't take off the ${name}: ${r.split('\n').find(l => l.trim()) ?? 'no answer'}`); return; }
+    from = null;
+    if (!to) { await step('i'); return; }
+  }
+  // off the ground: picked up (then on into a container, if that's where it was dragged)
+  if (from === GROUND) {
+    const r = await itemCmd(step, w => `get ${w}`, full);
+    if (!/^\s*(?:>\s*)*You (?:get|take|pick up)\b/im.test(r)) { output.system(`Couldn't pick up the ${name}: ${r.split('\n').find(l => l.trim()) ?? 'no answer'}`); return; }
+    from = null;
+    if (!to) { await step('i'); return; }
+  }
+  if (from && !(await inBox(from, w => `get ${w} from ${noun(from)}`, /^\s*(?:>\s*)*You (?:get|take)\b/im))) return;
+  // onto the ground: dropped (out of its container first, above)
+  if (to === GROUND) {
+    const r = await itemCmd(step, w => `drop ${w}`, full);
+    if (!/^\s*(?:>\s*)*You drop\b/im.test(r)) output.system(`Couldn't drop the ${name}: ${r.split('\n').find(l => l.trim()) ?? 'no answer'}`);
+    await step('i');
+    if (from) await step(`look in ${noun(from)}`);
+    return;
+  }
+  if (to && !(await inBox(to, w => `put ${w} in ${noun(to)}`, /^\s*(?:>\s*)*You (?:put|store|place)\b/im))) {
+    if (from) await inBox(from, w => `put ${w} in ${noun(from)}`, /You (?:put|store|place)\b/i); // (back where it was)
+    await step('i');
+    return;
+  }
+  await step('i');
+  for (const b of new Set([from, to].filter((x): x is string => !!x))) await step(`look in ${noun(b)}`);
+}
+/** A drop target: things dragged from elsewhere go into (or out to) `box` (null: the inventory itself). */
+function dropTarget(el: HTMLElement, box: string | null) {
+  const read = (e: DragEvent) => { try { return JSON.parse(e.dataTransfer?.getData(DRAG_TYPE) || 'null') as { name: string; from: string | null; bound?: boolean } | null; } catch { return null; } };
+  el.addEventListener('dragover', e => { if (!e.dataTransfer?.types.includes(DRAG_TYPE)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drop-ok'); });
+  el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget as Node | null)) el.classList.remove('drop-ok'); });
+  el.addEventListener('drop', e => {
+    el.classList.remove('drop-ok');
+    const d = read(e);
+    if (!d) return;
+    e.preventDefault();
+    if (box === GROUND && d.bound) { output.system(`The ${oneOfItem(d.name)} is bound to Scar (permanent or a quest item): it isn't dropped.`); return; }
+    if (box === GROUND && isImbued(d.name) && !window.confirm(`The ${oneOfItem(d.name)} is imbued. Drop it on the ground here?`)) return;
+    if (d.from !== box) void moveItem(d.name, d.from, box);
+  });
+}
+/**
+ * How full an open container says it is when appraised (std/container.c appraise_object): "The stout black haversack
+ * (open) appears to be about empty." Seven words, each a seventh of what it holds (sys/state_desc.h SD_CONTAINER_FILLED,
+ * get_num_desc), by weight or volume, whichever is fuller. What's in it by weight is then at most the top of that band:
+ * what it holds is at least kg ÷ top; and (its weight being what fills it, as with gear) at most kg ÷ bottom.
+ */
+const CONTAINER_FILLED = ['about empty', 'relatively empty', 'nearly half full', 'half full', 'moderately full', 'quite full', 'very full'];
+function packFillLine(t: string) {
+  const m = /^The (.+?) \(open\) appears to be ([a-z ]+)\.$/.exec(t);
+  if (!m || !supplies) return;
+  const band = CONTAINER_FILLED.indexOf(m[2]);
+  const cn = Object.keys(supplies.data.containers ?? {}).find(k => k === m[1] || m[1].endsWith(` ${k}`) || k.endsWith(` ${m[1]}`));
+  if (band < 0 || !cn) return;
+  const kg = packLoad(cn).kg;
+  (supplies.data.packFill ??= {})[cn] = { band, kg, at: new Date().toISOString() };
+  if (kg > 0) {
+    const caps = (supplies.data.packCaps ??= {});
+    const was = caps[cn];
+    const lo = Math.max(was?.lo ?? 0, kg / ((band + 1) / 7));
+    const hiNew = band > 0 ? kg / (band / 7) : Infinity;
+    let hi = Math.min(was?.hi ?? Infinity, hiNew);
+    if (hi < lo) hi = Math.max(lo, hiNew); // (the two disagree, volume filling it first: this reading wins)
+    caps[cn] = { lo, hi, at: new Date().toISOString() };
+  }
+  supplies.touch();
+}
+/** A container's load not well known (no upper bound on what it holds, or much put in or taken out since it was read): appraised, quietly. */
+function packFillDue(cn: string) {
+  if (!supplies || !connected || encounter.active || quiet || quietQueue.length || claudeBusy()) return;
+  if (!(supplies.data.carried ?? []).some(c => c.name === cn || c.name.endsWith(` ${cn}`))) return;
+  const load = packLoad(cn), f = supplies.data.packFill?.[cn], cap = supplies.data.packCaps?.[cn];
+  if (!load.kg) return;
+  const changed = !f || Math.abs(load.kg - f.kg) > Math.max(1, f.kg * 0.3);
+  const loose = !cap || !Number.isFinite(cap.hi) || cap.hi > cap.lo * 1.6;
+  if (!changed || !loose) return;
+  const key = `packFillAsked:${cn}`;
+  if (Date.now() - Number(sessionStorage.getItem(key) ?? 0) < 10 * 60_000) return;
+  sessionStorage.setItem(key, String(Date.now()));
+  // (closed, it says no fill: not tried again for an hour)
+  quietly(`appraise ${cn.split(' ').pop()}`, reply => { if (/\bIt is closed\b/i.test(reply) && !/appears to be/i.test(reply)) sessionStorage.setItem(key, String(Date.now() + 50 * 60_000)); renderInventory(); });
+}
+/** What's in a container by weight: the Codex's weights of what's in it (things not weighed yet left out, and counted), and what it holds if learnt. */
+function packLoad(cn: string): { kg: number; unweighed: number; capKg: number | null } {
+  let kg = 0, unweighed = 0;
+  for (const c of supplies?.data.containers?.[cn]?.contents ?? []) {
+    const it = equipment?.find(c.name.replace(/\s*\(.*?\)\s*$/, ''));
+    const w = it ? equipment!.weight(it) : null;
+    if (w) kg += w.kg * c.count; else unweighed += c.count;
+  }
+  const cap = supplies?.data.packCaps?.[cn];
+  return { kg, unweighed, capKg: cap && Number.isFinite(cap.hi) && cap.hi > 0 ? (cap.lo + cap.hi) / 2 : null };
+}
+/**
+ * A container refusing something while Scar fills it ("The patchwork fur is too heavy." just after "fill backpack" or
+ * "put … in backpack": cmd/live/things.c move_err_short, its weight or volume full): what it holds is about what's in
+ * it now, and less than that plus the refused thing.
+ */
+let packPutAt = 0, packPutBox = '';
+function packCapacityLine(line: string) {
+  const t = line.replace(/^(?:>\s*)+/, '').trim();
+  const m = /^The (.+?) (?:is|are) too (?:heavy|big)\.$/.exec(t);
+  if (!m || Date.now() - packPutAt > 4000 || !packPutBox || !supplies) return;
+  const load = packLoad(packPutBox);
+  if (!load.kg) return;
+  const it = equipment?.find(m[1]);
+  const extra = it ? equipment!.weight(it)?.kg ?? 1 : 1;
+  const caps = (supplies.data.packCaps ??= {});
+  const was = caps[packPutBox];
+  caps[packPutBox] = { lo: Math.max(was?.lo ?? 0, load.kg), hi: Math.max(load.kg, Math.min(was?.hi ?? Infinity, load.kg + extra)), at: new Date().toISOString() };
+  supplies.touch();
+}
+function packPutCommand(cmd: string) {
+  const c = cmd.trim().toLowerCase();
+  const pack = supplies?.data.pack?.name;
+  const fill = supplies?.packCommands()?.fill;
+  if ((fill && c === fill) || /^fillpack\b/.test(c)) { packPutAt = Date.now(); packPutBox = pack ?? ''; return; }
+  const m = /^(?:put|store)\s+.+?\s+(?:in|into)\s+(?:the\s+|my\s+)?(.+)$/.exec(c);
+  if (m) { const box = Object.keys(supplies?.data.containers ?? {}).find(k => k === m[1] || k.endsWith(` ${m[1]}`)); if (box) { packPutAt = Date.now(); packPutBox = box; } }
+}
+// ---- the fare: ships charge for a ticket, so a deposit that leaves him with no coins gets a word, and a refused fare
+// says where the money went
+function fareLine(t: string) {
+  const held = finances?.data.held.coins, bank = finances?.data.bank;
+  const none = !!held && Object.values(held).every(v => !v);
+  const banked = bank ? worthWords(worth(bank.coins)) : null;
+  if (/^You (?:cannot|can'?t) afford the ticket\b/i.test(t)) {
+    output.system(`Fare refused: Scar has ${none ? 'no coins on him' : 'too little on him'}${banked && banked !== 'nothing' ? ` (the bank holds ${banked})` : ''}. Withdraw some at a bank, then buy the ticket.`);
+    return;
+  }
+  // (after a deposit: the purse is read a moment later)
+  if (/^The gnome says: You deposited\b/i.test(t)) window.setTimeout(() => {
+    const h = finances?.data.held.coins;
+    if (h && Object.values(h).every(v => !v)) output.system('Scar has no coins on him now: a ship\'s ticket needs a fare. Keep a few gold back ("withdraw 5 gold") before sailing.');
+  }, 800);
+}
+
+// ---- the "!" by Inventory: something left loose, not something passing through
+// A thing loose in his main inventory (not permanent, a quest item, or anything with a panel of its own) is "unsorted".
+// It's only flagged once it has stayed loose while nothing was going on: no command that moves things in the last 15
+// seconds, no line saying something moved, no background step, sale, fight or Claude errand under way. So loot on its
+// way into the pack, or things out of it to be sold, never set it off; what's still there afterwards does.
+const UNSORTED_SETTLE_MS = 15_000;
+const unsortedSince = new Map<string, number>();
+let possessionsAt = 0;
+function noteUnsorted(names: string[]) {
+  const now = Date.now(), set = new Set(names);
+  for (const n of [...unsortedSince.keys()]) if (!set.has(n)) unsortedSince.delete(n);
+  for (const n of set) if (!unsortedSince.has(n)) unsortedSince.set(n, now);
+  renderUnsortedMark();
+}
+function renderUnsortedMark() {
+  const mark = document.getElementById('inv-unsorted');
+  if (!mark) return;
+  const now = Date.now();
+  const busy = !!quiet || quietQueue.length > 0 || sellingNow || encounter.active || claudeBusy() || now - possessionsAt < UNSORTED_SETTLE_MS;
+  // (busy: what's shown stays as it was; a "!" already up doesn't flicker off and on mid-errand)
+  if (busy) { if (unsortedSince.size === 0) mark.hidden = true; return; }
+  const left = [...unsortedSince].filter(([, t]) => now - t >= UNSORTED_SETTLE_MS).map(([n]) => n);
+  mark.hidden = !left.length;
+  mark.title = left.length ? `Left loose in his inventory, not sorted anywhere:\n${left.map(n => `• ${n}`).join('\n')}\n\nPut it in a container, or right-click it (Inventory panel) and mark it Permanent if it belongs here.` : '';
+}
+window.setInterval(renderUnsortedMark, 3000);
+
+// (the grabbing hand: only while a drag is under way, from its start to its end)
+document.addEventListener('dragstart', () => document.body.classList.add('is-dragging'), true);
+for (const ev of ['dragend', 'drop']) document.addEventListener(ev, () => document.body.classList.remove('is-dragging'), true);
+// ---- the right side's panels, rearranged by dragging a title bar (the order remembered)
+const PANEL_DRAG = 'application/x-scottmud-panel';
+const panelKey = (card: HTMLElement) => card.dataset.panel ?? card.id;
+let draggingPanel: HTMLElement | null = null;
+/** The panels in the order last arranged; a panel not in it (a new container's) stays after the one it follows now. */
+function applyPanelOrder() {
+  const col = document.getElementById('character');
+  if (!col) return;
+  let saved: string[] = [];
+  try { saved = JSON.parse(localStorage.getItem('panelOrder') ?? '[]'); } catch { /* none */ }
+  if (!saved.length) return;
+  const cards = [...col.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('side-card'));
+  let lastRank = -1;
+  const ranked = cards.map((c, i) => { const r = saved.indexOf(panelKey(c)); const rank = r >= 0 ? r : lastRank + 0.001 * (i + 1); if (r >= 0) lastRank = r; return { c, rank }; });
+  const sorted = [...ranked].sort((a, b) => a.rank - b.rank).map(x => x.c);
+  if (sorted.every((c, i) => c === cards[i])) return;
+  for (const c of sorted) col.append(c);
+}
+function savePanelOrder() {
+  const col = document.getElementById('character');
+  if (!col) return;
+  localStorage.setItem('panelOrder', JSON.stringify([...col.children].filter(c => c.classList.contains('side-card')).map(c => panelKey(c as HTMLElement))));
+}
+/** Drag a panel by its title bar; dropped on another panel, it goes above or below it (whichever half it's over). */
+function wirePanelDrag(card: HTMLElement, head: HTMLElement) {
+  head.draggable = true;
+  head.addEventListener('dragstart', e => {
+    if ((e.target as HTMLElement) !== head && (e.target as HTMLElement).closest('[draggable="true"]') !== head) return; // (an item's own drag)
+    draggingPanel = card;
+    e.dataTransfer?.setData(PANEL_DRAG, panelKey(card));
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    card.classList.add('panel-dragging');
+  });
+  head.addEventListener('dragend', () => { card.classList.remove('panel-dragging'); draggingPanel = null; document.querySelectorAll('.panel-drop-above, .panel-drop-below').forEach(x => x.classList.remove('panel-drop-above', 'panel-drop-below')); });
+  const above = (e: DragEvent) => { const r = card.getBoundingClientRect(); return e.clientY < r.top + Math.min(r.height / 2, 40); };
+  card.addEventListener('dragover', e => {
+    if (!e.dataTransfer?.types.includes(PANEL_DRAG) || !draggingPanel || draggingPanel === card) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    const up = above(e);
+    card.classList.toggle('panel-drop-above', up); card.classList.toggle('panel-drop-below', !up);
+  });
+  card.addEventListener('dragleave', e => { if (!card.contains(e.relatedTarget as Node | null)) card.classList.remove('panel-drop-above', 'panel-drop-below'); });
+  card.addEventListener('drop', e => {
+    if (!e.dataTransfer?.types.includes(PANEL_DRAG) || !draggingPanel || draggingPanel === card) return;
+    e.preventDefault();
+    card.classList.remove('panel-drop-above', 'panel-drop-below');
+    // (the inventory may have been drawn again mid-drag, its container panels made anew: the panel moved is the one on the
+    // page now with the dragged one's key, never the old one held, which would be put back as a second copy)
+    const col = document.getElementById('character');
+    const key = e.dataTransfer.getData(PANEL_DRAG) || panelKey(draggingPanel);
+    const live = (k: string) => col ? [...col.children].find((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('side-card') && panelKey(c) === k) : undefined;
+    const moving = live(key), target = card.isConnected ? card : live(panelKey(card));
+    if (!moving || !target || moving === target) return;
+    if (above(e)) target.before(moving); else target.after(moving);
+    savePanelOrder();
+  });
+}
+/** Every panel down the right side folds by a click on its title bar (remembered); a fold shows only the title. */
+function initPanelFolding() {
+  applyPanelOrder();
+  document.querySelectorAll<HTMLElement>('#character > .side-card').forEach(card => {
+    const head = card.firstElementChild as HTMLElement | null;
+    if (!head) return;
+    const key = card.dataset.panel ?? card.id;
+    card.classList.toggle('folded', localStorage.getItem(`fold:${key}`) === '1');
+    if (head.dataset.foldWired) return;
+    head.dataset.foldWired = '1';
+    head.classList.add('fold-head');
+    wirePanelDrag(card, head);
+    head.addEventListener('click', e => {
+      if ((e.target as HTMLElement).closest('button, a, input, select')) return; // (its own buttons still work)
+      const on = !card.classList.contains('folded');
+      card.classList.toggle('folded', on);
+      localStorage.setItem(`fold:${key}`, on ? '1' : '0');
+      window.requestAnimationFrame(layoutScarCard);
+    });
+  });
+}
+window.setTimeout(initPanelFolding, 0); // (at start too: the inventory may have nothing to draw yet)
+/**
+ * The Character panel is the one flexible panel: every other is as tall as what's in it, and Character takes the rest
+ * of the column. The doll always comes first: as big as the panel's width allows, and only once it has that does the
+ * picture get room, richest first: the portrait full width over his titles ("large"), a small portrait beside them
+ * ("normal"), his titles alone ("compact"), nothing but the doll and the weapon and AC boxes ("mini"), where the doll
+ * shrinks to what's left. Squeezed past its smallest, the panels that hold things give way.
+ */
+const SCAR_MODES = ['large', 'normal', 'compact', 'mini'] as const;
+type ScarMode = typeof SCAR_MODES[number];
+/** The doll's width for its height (the figure 140:200, a slot column either side), and its smallest height. */
+const DOLL_ASPECT = 0.7, DOLL_MIN = 150, DOLL_MAX = 250;
+let scarLayoutBusy = false;
+function setScarMode(body: HTMLElement, mode: ScarMode) {
+  for (const m of SCAR_MODES) body.classList.toggle(`scar-${m}`, m === mode);
+}
+function layoutScarCard() {
+  if (scarLayoutBusy) return;
+  const card = document.getElementById('scar-card'), body = document.getElementById('scar-body'), doll = document.getElementById('paper-doll');
+  if (!card || !body || !doll || card.classList.contains('folded')) { fitSideFiller(); return; }
+  scarLayoutBusy = true;
+  const filler = document.getElementById('side-filler');
+  try {
+    // (measured with it taking the column's leftover space, the filler out of the way: then it goes back to hugging what's in it)
+    if (filler && !filler.hidden) filler.hidden = true;
+    card.classList.add('scar-measuring');
+    const head = (card.firstElementChild as HTMLElement).getBoundingClientRect().height;
+    const room = card.clientHeight - head; // (its share of the column: it grows from nothing, so what's in it never sets this)
+    card.classList.remove('scar-measuring');
+    const cs = getComputedStyle(body);
+    const w = body.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const full = Math.round(Math.min(w / DOLL_ASPECT, DOLL_MAX)); // (the doll at its biggest: compact, and never wider than the panel)
+    const was = SCAR_MODES.find(m => body.classList.contains(`scar-${m}`));
+    // each layout tried, richest first, with the doll at its biggest: the first that fits (a little give for the one
+    // it's in, so it doesn't flicker); failing all, the doll takes what's left
+    body.style.setProperty('--doll-h', `${full}px`);
+    let pick: ScarMode = 'mini';
+    for (const m of SCAR_MODES) {
+      setScarMode(body, m);
+      if (m === 'mini' || body.scrollHeight <= room + (m === was ? 6 : -6)) { pick = m; break; }
+    }
+    setScarMode(body, pick);
+    let h = full;
+    if (pick === 'mini') {
+      const over = body.scrollHeight - room;
+      h = Math.max(DOLL_MIN, full - Math.max(0, over));
+      body.style.setProperty('--doll-h', `${h}px`);
+    }
+    // (at its smallest it keeps the doll and the boxes: below that, the other panels give way)
+    card.style.minHeight = pick === 'mini' && h === DOLL_MIN ? `${head + body.scrollHeight}px` : '';
+  } finally {
+    card.classList.remove('scar-measuring');
+    fitSideFiller();
+    scarLayoutBusy = false;
+  }
+}
+/** The empty panel at the bottom of the column: there only when the panels, each as tall as what's in it, leave room. */
+function fitSideFiller() {
+  const col = document.getElementById('character');
+  if (!col) return;
+  let filler = document.getElementById('side-filler');
+  if (!filler) { filler = document.createElement('div'); filler.id = 'side-filler'; filler.setAttribute('aria-hidden', 'true'); }
+  if (col.lastElementChild !== filler) col.append(filler); // (always last, whatever panels were added or moved)
+  if (filler.hidden) filler.hidden = false;
+  // (with no room left it has no height at all: hidden then, so it doesn't add a gap either)
+  if (filler.getBoundingClientRect().height < 2) filler.hidden = true;
+}
+/** The last panel showing in the column sits at the bottom (a class on it), whatever's hidden, folded or moved. */
+function markBottomPanel() {
+  const col = document.getElementById('character');
+  if (!col) return;
+  const shown = [...col.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('side-card') && !c.hidden);
+  const last = shown.at(-1);
+  for (const c of shown) if (c !== last && c.classList.contains('pin-bottom')) c.classList.remove('pin-bottom');
+  if (last && !last.classList.contains('pin-bottom')) last.classList.add('pin-bottom');
+}
+// (panels added, moved, shown or hidden: the whole column watched, panels made later included)
+{ const col = document.getElementById('character'); if (col) {
+  const relayout = () => { markBottomPanel(); window.requestAnimationFrame(layoutScarCard); };
+  // (the bottom filler showing, hiding or going last is the layout's own doing: not a reason to lay out again)
+  const isFiller = (n: Node) => n instanceof HTMLElement && n.id === 'side-filler';
+  new MutationObserver(recs => { if (recs.some(r => !isFiller(r.target) && !(r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isFiller)))) relayout(); })
+    .observe(col, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  { const ro = new ResizeObserver(() => window.requestAnimationFrame(layoutScarCard)); ro.observe(col); const sc = document.getElementById('scar-card'); if (sc) ro.observe(sc); }
+  relayout();
+} }
+let inventoryTimer = 0;
+/** The Food panel shows once the game has said how full he is, or he has food. */
+function renderFoodHead() {
+  const card = document.getElementById('food-card'), body = document.getElementById('food-body');
+  if (!card) return;
+  const hasFood = !!body?.querySelector('.here-card');
+  card.hidden = !vitals.words().food && !hasFood;
+  const head = document.getElementById('food-head');
+  if (head) head.title = `${vitals.words().food ? `Stuffed: he can ${vitals.words().food}. ` : ''}His food and drink, carried or in his containers. Double-click one to eat or drink it. Click the title to fold.`;
+}
+function renderInventory() {
+  renderSlots();
+  renderHerbs();
+  const box = document.getElementById('my-inventory');
+  if (!box || !supplies) return;
+  const carried = supplies.data.carried ?? [];
+  box.replaceChildren();
+  if (!carried.length) { box.hidden = true; return; }
+  box.hidden = false;
+  // first, what he has for good (the bone flute, the magic map: see permanent.ts), worn or not
+  const perm = (supplies.data.permanent ??= emptyPermanent());
+  const acquired = (name: string) => (equipment?.find(name)?.sources ?? []).some(x => /^(?:bought|looted|ground|container)$/.test(x.how));
+  const whyOf = (name: string, category: string) => permanentWhy(perm, name, category, acquired(name));
+  const permanentNames = new Set(carried.filter(c => whyOf(c.name, c.category)).map(c => c.name));
+  const WHY: Record<string, string> = { yours: 'you marked it permanent', refused: 'the game won\'t let him part with it', 'every login': 'it has come back with him at every login, and he never bought, looted or picked it up' };
+  // quest items (the iron ring the fortune teller gave, Carlsan's checklist): see permanent.ts
+  const questTexts = quests ? quests.all.filter(q => q.status !== 'solved').map(q => ({ quest: q.name ?? q.alias ?? `quest ${q.number ?? q.id}`,
+    text: [q.summary ?? '', ...q.leads.flatMap(l => [l.text, l.evidence ?? '']), ...(q.blocked ?? []).map(b => `${b.what ?? ''} ${b.reason ?? ''}`)].join(' \n ') })) : [];
+  const questOf = (name: string, category: string) => {
+    if (permanentNames.has(name)) return null;
+    const srcs = equipment?.find(name)?.sources ?? [];
+    const givenBy = /^(?:food|drinks?)$/i.test(category) ? [] : srcs.filter(x => x.how === 'given' && x.from && players?.find(x.from)?.status !== 'player').map(x => x.from!);
+    return questWhy(perm, name, givenBy, srcs.some(x => x.how === 'bought'), questTexts);
+  };
+  const questNames = new Set(carried.filter(c => questOf(c.name, c.category)).map(c => c.name));
+  /** Right-click: what it is (permanent, a quest item, or neither: the signs decide), as a little menu. */
+  const itemMenu = (ev: MouseEvent, name: string, category: string, box?: string) => {
+    ev.preventDefault();
+    document.getElementById('inv-menu')?.remove();
+    const m = document.createElement('div'); m.id = 'inv-menu'; m.className = 'inv-menu';
+    const isPerm = !!whyOf(name, category), isQuest = !!questOf(name, category);
+    const opt = (label: string, on: boolean, act: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = `${on ? '✓ ' : ''}${label}`; b.onclick = () => { m.remove(); act(); supplies!.touch(); }; m.append(b); };
+    if (!box) opt('Permanent', isPerm, () => { markPermanent(perm, name, !isPerm); if (!isPerm) markQuest(perm, name, false); output.system(isPerm ? `"${name}" is no longer counted as permanent.` : `"${name}" is counted as permanent now.`); });
+    if (!box) opt('Quest item', isQuest, () => { markQuest(perm, name, !isQuest); if (!isQuest && isPerm) markPermanent(perm, name, false); output.system(isQuest ? `"${name}" is no longer counted as a quest item.` : `"${name}" is counted as a quest item now.`); });
+    if (!box) opt('Let ScottMud decide', false, () => { markPermanent(perm, name, null); markQuest(perm, name, null); output.system(`"${name}": back to what the signs say.`); });
+    // drop it (not something bound to him: permanent or a quest item); out of its container first
+    if (!isPerm && !isQuest) {
+      const sep = document.createElement('div'); sep.className = 'inv-menu-sep'; m.append(sep);
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Drop';
+      b.onclick = () => { m.remove(); void dropItem(name, box); };
+      m.append(b);
+    }
+    m.style.left = `${Math.min(ev.clientX, window.innerWidth - 170)}px`; m.style.top = `${Math.min(ev.clientY, window.innerHeight - 100)}px`;
+    document.body.append(m);
+    const away = (e: Event) => { if (!m.contains(e.target as Node)) { m.remove(); window.removeEventListener('mousedown', away, true); } };
+    window.addEventListener('mousedown', away, true);
+  };
+  let permRow: HTMLElement | null = null;
+  const permHead = document.createElement('div'); permHead.className = 'here-head'; permHead.textContent = 'Permanent';
+  if (permanentNames.size) {
+    permRow = document.createElement('div'); permRow.className = 'here-row here-permanent-row';
+    box.append(permHead, permRow);
+    const pr = permRow;
+    if (foldable(permHead, 'permanent', () => [pr])) pr.hidden = true;
+  }
+  let questRow: HTMLElement | null = null;
+  if (questNames.size) {
+    const qh = document.createElement('div'); qh.className = 'here-head'; qh.textContent = 'Quest items';
+    questRow = document.createElement('div'); questRow.className = 'here-row here-quest-row';
+    box.append(qh, questRow);
+    const qr = questRow;
+    if (foldable(qh, 'questitems', () => [qr])) qr.hidden = true;
+  }
+  // his food and drink (what the inventory lists under Food and Drinks: mead, ale…, and food in his containers) are
+  // never shown here: they have a panel of their own, the Food panel, its title bar his stuffed bar
+  const isFood = (c: { name: string; category: string }) => /^(?:food|drinks?)$/i.test(c.category) && !permanentNames.has(c.name) && !questNames.has(c.name);
+  const foodRow = document.getElementById('food-body')!;
+  foodRow.replaceChildren();
+  // then his herbs (what the inventory lists under Herbs), apart from everything else
+  const isHerb = (c: { name: string; category: string }) => /^herbs?$/i.test(c.category) && !permanentNames.has(c.name) && !questNames.has(c.name);
+  let herbRow: HTMLElement | null = null;
+  // (herbs have their own panel, under this one: renderHerbs)
+  if (false as boolean) {
+    const herbHead = document.createElement('div'); herbHead.className = 'here-head'; herbHead.textContent = 'Herbs';
+    herbRow = document.createElement('div'); herbRow.className = 'here-row here-herb-row';
+    box.append(herbHead, herbRow);
+    const hr = herbRow;
+    if (foldable(herbHead, 'herbs', () => [hr])) hr.hidden = true;
+  }
+  // what's left loose: nothing should be (all of it has a panel: permanent things here, the rest in containers, the
+  // Food and Herbs panels, the doll); anything that stays loose gets a "!" by the panel's title (renderUnsortedMark)
+  const head = document.createElement('div'); head.className = 'here-head'; head.textContent = 'Unsorted';
+  let row = document.createElement('div'); row.className = 'here-row';
+  box.append(head, row);
+  // folding "My inventory" hides everything under it, containers too; each container folds on its own as well
+  const under: HTMLElement[] = [row];
+  const invFolded = foldable(head, 'unsorted', () => under.filter(x => !x.dataset.folded || x.classList.contains('here-subhead')));
+  const using = new Set([...(supplies.data.wielded ?? []), ...(supplies.data.worn ?? [])].map(x => oneOfItem(x)));
+  let coins: string[] = [], litter: string[] = [];
+  const card = (rawName: string, count: number, note?: string, category = '', into?: HTMLElement, atLeast = false) => {
+    const name = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, ''));
+    if (isCoins(name)) { coins.push(`${count > 1 ? `${count} × ` : ''}${rawName}`); return; }
+    if (junk(name) && !using.has(name)) { litter.push(`${count > 1 ? `${count} × ` : ''}${rawName}`); return; }
+    const obj = equipment?.find(name);
+    const c = document.createElement('div');
+    c.className = `here-card here-object${using.has(name) ? ' here-using' : ''}${rarityClass(rawName)}`;
+    const thumb = document.createElement('div'); thumb.className = 'here-thumb'; thumb.textContent = (name[0] ?? '?').toUpperCase();
+    const label = document.createElement('div'); label.className = 'here-label'; label.textContent = `${obj?.name ?? name}${count > 1 || atLeast ? ` ×${count}${atLeast ? '+' : ''}` : ''}`;
+    const why = note ? null : whyOf(rawName, category);
+    const qw = note || why ? null : questOf(rawName, category);
+    const QWHY = { yours: 'you marked it one', given: `${qw?.quest ?? 'an NPC'} gave it to him`, named: `${qw?.quest ?? 'a quest'} (not solved yet) is about it` };
+    c.title = `${rawName}${using.has(name) ? ' (in use: wielded or worn)' : ''}${note ? ` (in his ${note})` : ''}${obj ? ': Codex · Objects (click to open)' : ': not in the Codex yet (click to examine it and open its entry)'}${why ? `\nPermanent: ${WHY[why]}.` : ''}${qw ? `\nQuest item: ${QWHY[qw.why]}.` : ''}${note ? '' : '\nRight-click: permanent, quest item, or neither'}`;
+    // a click opens its Codex entry; a double-click on something he can wear or wield puts it on (equipSwap)
+    const wearable = !using.has(name) && canEquip(name);
+    let clickT: number | undefined;
+    // (not in the Codex yet: the click examines it first, which files it, then opens it)
+    const open = () => (obj ? showItem(obj.id) : void examineAndShow(rawName, note));
+    const dbl = wearable || /^(?:food|drinks?)$/i.test(category) || (!!note && isFoodName(name)) || /\blamp\b|\blantern\b|\btorch\b/i.test(name);
+    c.classList.add('clickable');
+    c.onclick = () => { window.clearTimeout(clickT); clickT = window.setTimeout(open, dbl ? 260 : 0); };
+    if (wearable) { c.ondblclick = ev => { ev.preventDefault(); window.clearTimeout(clickT); void equipSwap(rawName, note); }; c.title += '\nDouble-click: wear or wield it (what it replaces goes into his pack).'; }
+    // food: eaten (drink: drunk); a lamp: lit, or put out if it's burning
+    else if (/^(?:food|drinks?)$/i.test(category) || (note && isFoodName(name))) {
+      const drink = /^drinks?$/i.test(category);
+      c.ondblclick = ev => { ev.preventDefault(); window.clearTimeout(clickT); void useItem(rawName, drink ? 'drink' : 'eat', note); };
+      c.title += `\nDouble-click: ${drink ? 'drink' : 'eat'} one.`;
+    } else if (/\blamp\b|\blantern\b|\btorch\b/i.test(name)) {
+      const lit = /\((?:lit|burning)\)/i.test(rawName) || (!!supplies?.data.lit && !note);
+      c.ondblclick = ev => { ev.preventDefault(); window.clearTimeout(clickT); void useItem(rawName, lit ? 'extinguish' : 'light', note); };
+      c.title += `\nDouble-click: ${lit ? 'put it out' : 'light it'}.`;
+    }
+    c.oncontextmenu = ev => itemMenu(ev, rawName, category, note);
+    // drag it to a container's panel (or out of one, onto the inventory): moveItem
+    if (!using.has(name)) {
+      c.draggable = true;
+      const bound = !!whyOf(rawName, category) || !!questOf(rawName, category);
+      c.addEventListener('dragstart', e => { e.dataTransfer?.setData(DRAG_TYPE, JSON.stringify({ name: rawName, from: note ?? null, bound })); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; c.classList.add('dragging'); });
+      c.addEventListener('dragend', () => c.classList.remove('dragging'));
+      c.title += note ? '\nDrag onto the inventory (or another container) to take it out.' : '\nDrag onto a container\'s panel to put it in.';
+    }
+    c.append(thumb, label);
+    if (isKeptItem(rawName)) { c.append(keepLock()); c.title += '\nKept (marked with keep): the shops won\'t buy it.'; }
+    (into ?? row).append(c);
+    if (obj) void herePic(`obj:${obj.name}`).then(url => { if (url) { const img = document.createElement('img'); img.className = 'here-thumb'; img.src = url; img.alt = ''; thumb.replaceWith(img); } });
+  };
+  // what he wields and wears: a stack of its own above ("Equipped"), not repeated here
+  // what he carries (the stack: newest first), then coins and odds and ends
+  { const done = new Set<string>(); for (const it of carried) if (permanentNames.has(it.name) && !done.has(it.name)) { done.add(it.name); card(it.name, it.count, undefined, it.category, permRow!); } }
+  { const done = new Set<string>(); for (const it of carried) if (questNames.has(it.name) && !done.has(it.name)) { done.add(it.name); card(it.name, it.count, undefined, it.category, questRow!); } }
+  // (food the game called "many" of: at least that many, followed exactly when it can be)
+  for (const it of carried) if (isFood(it)) card(it.name, it.count, undefined, it.category, foodRow, !!supplies.data.food?.find(f => f.name === it.name)?.atLeast);
+  void herbRow;
+  // (a container with a panel of its own, below (the qarraba: the Herbs panel): not shown here as well)
+  // (and his bottle: it has its own place on the doll)
+  const paneled = (n: string) => { const base = oneOfItem(n.replace(/\s*\(.*?\)\s*$/, '')); return HERB_BOX.test(base) || n === bottleName() || Object.keys(supplies!.data.containers ?? {}).some(cn => base === cn || base.endsWith(` ${cn}`)); };
+  const loose = carried.filter(it => !permanentNames.has(it.name) && !questNames.has(it.name) && !isHerb(it) && !isFood(it) && !paneled(it.name) && !using.has(oneOfItem(it.name.replace(/\s*\(.*?\)\s*$/, ''))));
+  for (const it of loose) card(it.name, it.count, undefined, it.category);
+  lumpCard(row, '🦴', `odds and ends ×${lumpCount(litter)}`, litter);
+  // (coins aren't loose: the Finances panel has them)
+  noteUnsorted(loose.map(it => oneOfItem(it.name.replace(/\s*\(.*?\)\s*$/, ''))).filter(n => !isCoins(n)));
+  if (!row.childElementCount) { head.hidden = true; row.hidden = true; under.length = 0; }
+  // each container (but the qarraba: the Herbs panel) in a panel of its own under this one, its load as a bar in its
+  // title: what's in it by the Codex's weights, against what it holds (learnt the first time it refused something)
+  document.querySelectorAll('.pack-card').forEach(e => e.remove());
+  let after: Element | null = document.getElementById('inventory-card');
+  { const inv = after as HTMLElement | null; if (inv && !inv.dataset.dropWired) { inv.dataset.dropWired = '1'; dropTarget(inv, null); } }
+  for (const [cn, b] of Object.entries(supplies.data.containers ?? {})) {
+    if (!(carried.some(c => c.name === cn || c.name.endsWith(` ${cn}`)))) continue; // (a container he no longer has; "closed qarraba" is the qarraba)
+    if (HERB_BOX.test(cn)) continue;
+    const load = packLoad(cn);
+    const sec = document.createElement('section'); sec.className = 'side-card pack-card'; sec.dataset.panel = `pack:${cn}`;
+    const head = document.createElement('div'); head.className = 'panel-head pack-head';
+    const fill = document.createElement('div'); fill.className = 'pack-fill';
+    const name = document.createElement('span'); name.className = 'pack-name'; name.textContent = cn;
+    const amt = document.createElement('span'); amt.className = 'pack-amt';
+    if (load.capKg) {
+      const f = Math.max(0, Math.min(1, load.kg / load.capKg));
+      fill.style.width = `${Math.round(f * 100)}%`;
+      fill.style.background = `hsl(${Math.round(120 * (1 - f))}, 55%, 32%)`;
+      amt.textContent = `${load.kg.toFixed(1)} / ${load.capKg.toFixed(0)} kg`;
+      const capInfo = supplies.data.packCaps?.[cn];
+      head.title = `About ${load.kg.toFixed(1)} kg in it (the Codex's weights${load.unweighed ? `; ${load.unweighed} thing${load.unweighed === 1 ? '' : 's'} not weighed yet left out` : ''}), of about ${load.capKg.toFixed(0)} kg it holds${capInfo ? ` (${capInfo.lo.toFixed(0)}–${capInfo.hi.toFixed(0)} kg)` : ''}: from how full appraising it says it is, and when it last refused something as too heavy. Click to fold.`;
+    } else if (supplies.data.packFill?.[cn]) {
+      // only a fill word so far (no upper bound on what it holds): the word's band, scaled by what's gone in or out since
+      const pf = supplies.data.packFill[cn], cap = supplies.data.packCaps?.[cn];
+      const f = Math.max(0, Math.min(1, ((pf.band + 0.5) / 7) * (pf.kg > 0 ? load.kg / pf.kg : 1)));
+      fill.style.width = `${Math.round(f * 100)}%`;
+      fill.style.background = `hsl(${Math.round(120 * (1 - f))}, 55%, 32%)`;
+      amt.textContent = `${load.kg.toFixed(1)} kg · ~${Math.round(f * 100)}%`;
+      head.title = `About ${load.kg.toFixed(1)} kg in it. Appraised, it said it was "${CONTAINER_FILLED[pf.band]}" (with ${pf.kg.toFixed(1)} kg in it): about ${Math.round(f * 100)}% full now.${cap && cap.lo > 0 ? ` It holds at least ${cap.lo.toFixed(0)} kg.` : ''} It's appraised again once more is in it, to pin down what it holds. Click to fold.`;
+    } else {
+      fill.style.width = '0';
+      amt.textContent = `${load.kg.toFixed(1)} kg · holds ?`;
+      head.title = `About ${load.kg.toFixed(1)} kg in it (the Codex's weights${load.unweighed ? `; ${load.unweighed} not weighed yet` : ''}). How much it holds is learnt from appraising it open (it says how full it is) and when it refuses something ("…is too heavy."). Click to fold.`;
+    }
+    { const c = cn; window.setTimeout(() => packFillDue(c), 2000); }
+    if (isKeptItem(cn)) name.append(keepLock());
+    head.append(fill, name, amt);
+    const body = document.createElement('div'); body.className = 'pack-body here-row here-inside-row';
+    sec.append(head, body);
+    dropTarget(sec, cn);
+    after?.after(sec); after = sec;
+    if (!b.contents.length) { const e = document.createElement('div'); e.className = 'pack-empty'; e.textContent = 'Empty.'; body.append(e); continue; }
+    row = body;
+    coins = []; litter = [];
+    for (const it of b.contents) card(it.name, it.count, cn, '', isFoodName(oneOfItem(it.name.replace(/\s*\(.*?\)\s*$/, ''))) ? foodRow : undefined, !!it.atLeast);
+    lumpCard(row, '🦴', `odds and ends ×${lumpCount(litter)}`, litter);
+    if (!body.childElementCount) { const e = document.createElement('div'); e.className = 'pack-empty'; e.textContent = 'Only food (in the Food panel).'; body.append(e); }
+  }
+  if (!foodRow.childElementCount) { const e = document.createElement('div'); e.className = 'pack-empty'; e.textContent = 'No food.'; foodRow.append(e); }
+  renderFoodHead();
+  initPanelFolding();
+  if (invFolded) for (const el of under) el.hidden = true;
+}
+
+/**
+ * Claude Control, at the bottom of the room panel: what Claude (or ScottMud for it) is doing, the Stop /
+ * Resume button, a toggle for each mode, and Claude's question when it asks one, as buttons.
+ */
+const JOB_NAMES: Record<string, string> = { explore: 'exploring', describe: 'describing the room', maintain: 'doing maintenance', shoprun: 'on a shop run', grind: 'grinding', guide: 'guiding you through a quest', hint: 'working out a hint', quests: 'reading the quest orb', library: 'reading books', connections: 'settling connections', plain: 'answering', pickquests: 'choosing quests' };
+let ccShown = '';
+function renderClaudeControl() {
+  const status = document.getElementById('cc-status'), modes = document.getElementById('cc-modes'), q = document.getElementById('cc-question');
+  if (!status || !modes || !q || !claudePanel) return;
+  const job = claudePanel.running ? claudePanel.job : null;
+  const st = agent?.status;
+  status.textContent = job ? `Claude is ${JOB_NAMES[job] ?? job}…` : st?.state === 'paused' ? `Claude is paused: ${st.reason ?? ''}` : claudeControl() ? `Claude is ${claudeControl()}` : '';
+  status.hidden = !status.textContent; // (nothing said while Claude is idle)
+  status.classList.toggle('cc-busy', !!job || !!claudeControl());
+  // the modes: lit while on; a click turns one on or off
+  const m: { key: string; label: string; on: boolean; tip: string; toggle: () => void }[] = [
+    { key: 'explore', label: claudePanel.armedJob === 'explore' ? 'Explore…' : 'Explore', on: job === 'explore' || claudePanel.armedJob === 'explore', tip: 'Claude explores this zone: describes every room and tests every exit. A click asks first for anything Claude should know (Enter to start, an empty Enter just starts; Esc cancels). Click again while it runs to stop after the room it\'s in.', toggle: () => { if (job === 'explore') $('claude-stop').click(); else if (claudePanel.armedJob === 'explore') claudePanel.disarm(); else if (!claudeBusy()) claudePanel.arm('explore', BUILTIN_PROMPTS.explore, 'exploring'); else output.system('Claude is busy: stop it first.'); } },
+    { key: 'grind', label: 'Grind', on: grind.active, tip: 'Grind mode here: after each kill, attack the next mob in the room, and, with Loot on, offer a shop run when he\'s over taxed (looting is the Loot toggle\'s)', toggle: () => (grind.active ? grindStop() : grindAsk('')) },
+    { key: 'loot', label: 'Loot', on: lootMode, tip: 'Loot: every kill\'s corpse is looted ("get all from corpse", then into his pack), whatever else is on. Off: corpses are left alone, except that anything imbued (unusual, peculiar or exotic) is still taken. Remembered.', toggle: () => setLootMode(!lootMode) },
+  ];
+  const sig = m.map(x => `${x.key}:${x.on}`).join(',');
+  if (sig !== ccShown) {
+    ccShown = sig;
+    modes.replaceChildren(...m.map(x => { const b = document.createElement('button'); b.type = 'button'; b.className = `cc-mode${x.on ? ' on' : ''}`; b.textContent = x.label; b.title = x.tip; b.onclick = () => { x.toggle(); window.setTimeout(renderClaudeControl, 50); }; return b; }));
+  }
+  // Claude's question, as buttons (the keyboard still works in the window too)
+  const ask = claudePanel.question;
+  q.hidden = !ask;
+  if (ask && q.dataset.sig !== `${ask.title}|${ask.items.length}`) {
+    q.dataset.sig = `${ask.title}|${ask.items.length}`;
+    const t = document.createElement('div'); t.className = 'cc-q-title'; t.textContent = ask.title;
+    const row = document.createElement('div'); row.className = 'cc-q-row';
+    ask.items.forEach((c, i) => { const b = document.createElement('button'); b.type = 'button'; b.className = `cc-q-opt${i === 0 ? ' primary' : ''}`; b.textContent = c.title; if (c.detail) b.title = c.detail; b.onclick = () => claudePanel.choose(i); row.append(b); });
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'cc-q-dismiss'; x.textContent = '✕'; x.title = 'Set it aside'; x.onclick = () => claudePanel.dismissQuestion();
+    row.append(x);
+    q.replaceChildren(t, row);
+  }
+  if (!ask) delete q.dataset.sig;
+  // the game's input says where its typing goes (logged off: to Claude, but for walking the map)
+  const gi = document.getElementById('input') as HTMLInputElement | null;
+  if (gi) { const ph = connected ? 'Game  ·  Tab: Claude' : 'Offline: to Claude (directions and look walk the map)  ·  Tab: Claude'; if (gi.placeholder !== ph) gi.placeholder = ph; }
+  // Maintain: an action, run and done (Stop stops it); while it runs it says so
+  // Hint: a push-button (one answer, then done)
+  const hb = document.getElementById('cc-hint') as HTMLButtonElement | null;
+  if (hb) { const h = job === 'hint'; hb.textContent = h ? '💡 Thinking…' : '💡 Hint'; hb.disabled = h; }
+  const mb = document.getElementById('cc-maintain') as HTMLButtonElement | null;
+  if (mb) {
+    mb.hidden = connected; // (maintenance is for offline: it starts by itself when Scar leaves the game)
+    const running = job === 'maintain';
+    mb.textContent = running ? '🔧 Maintaining…' : '🔧 Maintain';
+    mb.disabled = running || (!!job && !running);
+    mb.title = running ? 'Claude is doing maintenance: Stop ends it' : job ? 'Claude is busy: Maintain when it\'s done' : 'Upkeep from what\'s saved: connections, questions, quests, areas, style guides (never paints). Runs until done; Stop ends it early';
+  }
+  // Repaint: the area or stretch Scar is standing in (asks first, with the count and how long)
+  const rb = document.getElementById('cc-repaint') as HTMLButtonElement | null;
+  if (rb) {
+    const sr = mapper.current ?? shownRoom(), z = sr ? artGroup(sr) : undefined;
+    const name = z ? artGroupName(z) : '';
+    rb.hidden = connected; // (repainting is for offline, like maintenance)
+    rb.disabled = !z || !!pictures?.job;
+    rb.title = pictures?.job ? `Another paint is under way: ${pictures.jobLine(pictures.job)}` : z ? `Repaint ${name}: every picture of it deleted and painted again in batch mode at half price. Asks first, with how many views and how long it may take.` : 'Stand in (or select) a room to repaint its area';
+  }
+}
+
+/** The people last seen in each room's contents (this session). */
+const roomPeople = new Map<string, string[]>();
+/** How many of each living thing are in a room, from its contents, then kept up between looks: one fewer
+ *  when one dies or leaves, one more when one arrives (so a bare "kill" moves on to the next). */
+const livingCount = new Map<string, Map<string, number>>();
+function livingMoved(line: string, roomId: string) {
+  const m = /^(?:The |An? )?(.+?) (died|leaves\b.*|arrives\b.*|flees\b.*|panics and flees\b.*)\.?$/i.exec(line);
+  if (!m || /^You\b/.test(line)) return;
+  const desc = counted(m[1]).desc;
+  const n = livingCount.get(roomId) ?? new Map<string, number>();
+  const people = roomPeople.get(roomId) ?? [];
+  if (/^arrives/i.test(m[2])) { n.set(desc, (n.get(desc) ?? 0) + 1); if (!people.includes(desc)) roomPeople.set(roomId, [...people, desc]); }
+  else if (people.includes(desc)) n.set(desc, Math.max(0, (n.get(desc) ?? 1) - 1));
+  else return;
+  livingCount.set(roomId, n);
+}
+/** The things lying in each room's contents, last seen (this session). */
+const roomItems = new Map<string, string[]>();
+
+/**
+ * An object examined (by you or Claude): appraised too, out of sight, so it's filed in the Codex · Objects
+ * (an appraise is what files it). Only something Scar carries or that lies in the room he's in: examining
+ * a wall or the sky sends nothing. Not again once it's been appraised at his skill now.
+ */
+const appraisingNow = new Set<string>();
+/**
+ * Which object an examine meant: one Scar carries or that lies in the room, whose name every word of the
+ * command fits the way the game's own matching does ("pack" fits "leather backpack", "vest" fits "crude
+ * leather vest"); where several fit, the one the reply's first line names.
+ */
+function examinedObject(target: string, reply: string, roomId: string, heldOnly = false): string | undefined {
+  const words = target.toLowerCase().replace(/\s+(?:in|on|from)\s+.*$/, '').split(/\s+/).filter(w => !/^(?:the|a|an|my|\d+|first|second|third)$/.test(w));
+  if (!words.length) return undefined;
+  // (the game only appraises what Scar holds: with heldOnly, nothing in a container or on the floor)
+  // (what he wears and wields is his too: putting it on takes it off the carried list, and the game appraises it)
+  const carried = [...(supplies?.data.carried ?? []).map(c => c.name), ...(supplies?.data.worn ?? []), ...(supplies?.data.wielded ?? []), ...(heldOnly ? [] : Object.values(supplies?.data.containers ?? {}).flatMap(b => b.contents.map(c => c.name)))];
+  const names = [...new Set([...carried, ...(heldOnly ? [] : roomItems.get(roomId) ?? [])].map(n => oneOfItem(n)))];
+  const fits = (n: string) => words.every(w => n.split(/[\s-]+/).some(x => x === w || x.endsWith(w) || x.startsWith(w) || x === `${w}s` || `${x}s` === w));
+  const found = names.filter(fits);
+  if (found.length <= 1) return found[0];
+  const first = reply.split('\n')[0].toLowerCase();
+  return found.find(n => first.includes(n.split(' ').pop()!)) ?? found[0];
+}
+function objectFromExamine(e: { cmd: string; reply: string; roomId: string; by?: string }) {
+  if (!equipment || !connected) return;
+  const m = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(e.cmd.trim());
+  if (!m || !e.reply.trim() || looksLiving(e.reply) || USELESS.test(e.reply.trim())) return;
+  const name = examinedObject(m[1], e.reply, e.roomId, true);
+  if (!name || junk(name)) return;
+  equipment.learnWords(name, m[1], true); // (the game took it: the examine worked)
+  if (appraisingNow.has(name)) return;
+  const known = equipment.find(name);
+  if (known?.readings.some(r => r.skill === equipment!.skill)) { if (ownsSpare(known)) compareWithMine(known); return; }
+  if (e.by === 'player') return; // (codex maintenance appraises it itself, after its hints)
+  appraisingNow.add(name);
+  appraiseObject(name, m[1], reply => { appraisingNow.delete(name); const it = equipment!.appraised(name, reply); supplies?.keepFromText(it?.name ?? name, reply); if (it && ownsSpare(it)) compareWithMine(it); });
+}
+/** Why a described room is due another look (empty: it isn't). */
+function roomStale(r: Room): string[] { return staleWhy(r, s => growth?.trained(s) ?? 0); }
+
+/** The way Scar walked into the room he's in ("north", "enter gate"): which view of it to show. */
+const entry: { roomId: string | null; facing?: string; prev: string | null } = { roomId: null, prev: null };
+window.setInterval(() => {
+  const cur = mapper.current?.id ?? null;
+  if (cur === entry.roomId) return;
+  const from = entry.roomId ? mapper.data.rooms[entry.roomId] : undefined;
+  const exit = from ? Object.entries(from.exits).find(([, to]) => to === cur)?.[0] : undefined;
+  entry.prev = entry.roomId; entry.roomId = cur; entry.facing = exit ? facingOf(exit) : undefined;
+  if (entry.facing && planarAngle(entry.facing) !== null) { walkMode.heading = entry.facing; if (walkMode.on) applyHeading(); }
+  if (pictures && cur && shownRoom()?.id === cur) pictures.show(shownRoom());
+}, 250);
+/** /area repaint missing on an area with no guide: once Claude has written it, its missing pictures are painted. */
+let paintAfterGuide: string | null = null;
+async function repaintArea() { await askBatchPaint(true); }
+/** /area repaint missing: paint the views of the selected room's area that have no picture yet (asks first). */
+function paintAreaMissing() { void askBatchPaint(false); }
+
+/**
+ * /area repaint all and /area repaint missing: asked first, with how many views and waves it takes and
+ * how long that may be; then (after Claude writes the area's style guide, if it has none) painted in
+ * Gemini's batch mode at half price, unattended, a wave at a time from the anchor outward.
+ */
+/**
+ * Rooms not described yet (Claude's describe routine hasn't been through them: "described", or "nothing"
+ * to find): a picture of a room is only as good as what's known of it, so painting waits for that.
+ */
+function undescribed(rooms: Room[]): Room[] { return rooms.filter(r => { const st = exploreStatus(r); return st !== 'described' && st !== 'nothing'; }); }
+function describeFirst(rooms: Room[], what: string): boolean {
+  const left = undescribed(rooms);
+  if (!left.length) return false;
+  const names = left.slice(0, 6).map(r => `"${roomTitle(r)}"`).join(', ');
+  output.system(`${what} can't be painted yet: ${left.length} of its ${rooms.length} room${rooms.length === 1 ? ' isn\'t' : 's aren\'t'} fully described (${names}${left.length > 6 ? ', …' : ''}). Describe ${left.length === 1 ? 'it' : 'them'} first (/describe in each, or /explore the area), so the pictures show what's really there.`);
+  return true;
+}
+
+async function askBatchPaint(repaint: boolean) {
+  // the area Scar is standing in (the map remembers it while offline), else the room selected
+  const sr = mapper.current ?? shownRoom(), z = sr ? artGroup(sr) : undefined;
+  if (!z || !pictures) { output.system('Select a room of the area on the map first.'); return; }
+  if (pictures.job) { output.system(`Another paint is under way: ${pictures.jobLine(pictures.job)}. /area paint cancel stops it.`); return; }
+  const zn = artGroupName(z);
+  if (!zoneRooms(z).length) { output.system(`${zn} has no described rooms to paint.`); return; }
+  if (describeFirst(zoneRooms(z), zn)) return;
+  // no style guide yet: Claude writes it first (no cost), and the summary to approve comes after
+  if (!artStyles.zones[z]) {
+    if (claudeBusy()) { output.system(`${zn} has no style guide yet, and Claude is busy. Try again when it's free.`); return; }
+    if (repaint) repaintAfterGuide = z; else paintAfterGuide = z;
+    output.system(`${zn} has no art style guide yet: Claude writes one first (nothing is painted), then you get the summary to approve.`);
+    claudePanel.ask(`Write the art style guide for "${zn}" (art area ${z}): get_art_area, then set_art_style, picking the room that best shows it as its anchor. Send no game commands and paint nothing: the player approves the painting afterwards. Then tell me in two lines what look you chose.`, 'maintain');
+    return;
+  }
+  await confirmBatchPaint(z, repaint);
+}
+
+/**
+ * The summary to approve, right before anything goes to Gemini: the rooms and views, the waves, the
+ * style guide it's painted to, and how long it may take. Only "Yes" starts it.
+ */
+async function confirmBatchPaint(z: string, repaint: boolean) {
+  if (!pictures) return;
+  const pics = pictures;
+  const zn = artGroupName(z);
+  const rooms = zoneRooms(z);
+  if (describeFirst(rooms, zn)) return;
+  const plan = await pics.planBatch(rooms, repaint);
+  if (!plan.items.length) { output.system(`Every view of ${zn} already has a picture.`); return; }
+  const n = plan.items.length, w = plan.waves, rn = new Set(plan.items.map(i => i.roomId)).size;
+  const guide = artStyles.zones[z]?.guide ?? '';
+  const anchor = artStyles.zones[z]?.anchor ? mapper.data.rooms[artStyles.zones[z]!.anchor!] : undefined;
+  const summary = [
+    `${repaint ? `Repaint all of ${zn}` : `Paint the missing views of ${zn}`}: ${n} view${n === 1 ? '' : 's'} of ${rn} room${rn === 1 ? '' : 's'} (one per way in, up to four; one wide view for a room with more)${repaint ? `, after deleting their pictures` : ''}. Near-identical rooms share a picture where they can, so it may be fewer.`,
+    `In ${w} wave${w === 1 ? '' : 's'} from ${anchor ? `"${roomTitle(anchor)}"` : 'its anchor'} outward, each one Gemini batch at half price. A batch is usually back within minutes to a few hours, at most 24 hours: expect roughly ${w <= 1 ? 'an hour or two' : `${Math.max(1, Math.round(w * 0.3))} to ${w * 3} hours`}, up to ${w} day${w === 1 ? '' : 's'} at worst. Leave ScottMud open (connected or not).`,
+    guide ? `Style: ${guide.length > 260 ? `${guide.slice(0, 260)}…` : guide}` : '',
+  ].filter(Boolean).join('\n\n');
+  claudePanel.choices(summary, [
+    { id: 'no', title: repaint ? 'No, keep the pictures' : 'No' },
+    { id: 'yes', title: repaint ? `Yes, repaint ${zn}` : `Yes, paint ${n}` },
+  ], c => { if (c.id === 'yes') void startBatchPaint(z, repaint); else output.system(`Nothing painted in ${zn}.`); });
+}
+async function startBatchPaint(z: string, repaint: boolean) {
+  if (!pictures) return;
+  const problem = await pictures.startBatch(zoneRooms(z), artGroupName(z), repaint);
+  if (problem) output.system(problem);
+  else output.system(`Painting ${artGroupName(z)} in batch mode: the banner above the map shows how it's going (click it for more).`);
+  renderRoom();
+}
+
+/** Claude's style guide for an art group: saved, then its rooms without a picture painted to it (never one that has a picture). */
+async function setArtStyle(zone: string, guide: string, anchor?: string) {
+  const name = artGroupName(zone);
+  if (zone.startsWith('area:') ? !mapper.area(zone.slice(5)) : zone.startsWith('stretch:') ? !stretchFor(zone) : !mapper.zone(zone)) throw new Error(`No area "${zone}".`);
+  if (anchor && (!mapper.data.rooms[anchor] || artGroup(mapper.data.rooms[anchor]) !== zone)) throw new Error(`Room ${anchor} isn't in ${name}.`);
+  artStyles.zones[zone] = { guide: guide.trim(), anchor: anchor || artStyles.zones[zone]?.anchor, at: new Date().toISOString() };
+  saveArtStyles();
+  // painting only when the player asked for it (/area repaint missing or /area repaint all, which may have had Claude write this guide first)
+  // the player asked for painting: now they get the summary to approve (nothing is painted until they say yes)
+  if (repaintAfterGuide === zone || paintAfterGuide === zone) { const repaint = repaintAfterGuide === zone; repaintAfterGuide = paintAfterGuide = null; window.setTimeout(() => void confirmBatchPaint(zone, repaint), 1500); return { saved: true, area: name, note: 'Saved. The player now gets the summary of the painting to approve; you paint nothing.' }; }
+  return { saved: true, area: name, note: 'Saved. Nothing is painted now: pictures are painted only when the player asks (/area repaint missing).' };
+}
+
+async function catchUpPictures(): Promise<{ started: boolean; todo: number; domain?: string }> {
+  const d = domainRooms();
+  if (!d || !pictures) { output.system('Where you are isn\'t on a map yet, so there is no domain to catch up.'); return { started: false, todo: 0 }; }
+  // asked first: it can be a lot of pictures
+  const pics = pictures;
+  if (pics.job) { output.system(`Another paint is under way: ${pics.jobLine(pics.job)}.`); return { started: false, todo: 0, domain: d.label }; }
+  if (describeFirst(d.rooms, d.label)) return { started: false, todo: 0, domain: d.label };
+  const plan = await pics.planBatch(d.rooms, false);
+  const n = plan.items.length, w = plan.waves;
+  if (!n) { output.system(`Every view in ${d.label} already has a picture.`); return { started: false, todo: 0, domain: d.label }; }
+  claudePanel.choices(`Paint ${n} missing view${n === 1 ? '' : 's'} in ${d.label}? Gemini's batch mode, at half price, in ${w} wave${w === 1 ? '' : 's'} per area; each wave is usually back within minutes to a few hours, at most 24 hours (up to ${w} day${w === 1 ? '' : 's'} at worst). Leave ScottMud open.`, [
+    { id: 'no', title: 'No' }, { id: 'yes', title: `Yes, paint ${n}` },
+  ], async c => { if (c.id !== 'yes') return; const problem = await pics.startBatch(d.rooms, d.label, false); output.system(problem ?? `Painting ${d.label} in batch mode: the banner above the map shows how it's going.`); });
+  return { started: false, todo: n, domain: d.label };
+}
+
+function shownRoom(): Room | null {
+  const sel = mapView?.selected ? mapper.data.rooms[mapView.selected] : null;
+  return sel ?? mapper.current;
+}
+
+/**
+ * The Hint button: one hint for the quest Scar is most likely on, from what just happened. What he typed and
+ * what the game said lately (a quest just given, something just found), where he is, and the quests touched
+ * lately go with it; Claude works out which quest that is, looks up what we know, and answers in a few words.
+ * It reads only: no game commands. questId: a hint for that quest (from its page or the Quests panel).
+ */
+function requestHint(questId?: string) {
+  if (!claudePanel || !quests) return;
+  const room = mapper.current;
+  const lines = agent?.recentLines(80) ?? [];
+  const since = Date.now() - 45 * 60_000;
+  const open = quests.all.filter(q => q.status !== 'solved');
+  const fmt = (q: Quest) => `${q.id}: ${quests.label(q)} (${q.status}${q.summary ? `; ${q.summary.length > 140 ? `${q.summary.slice(0, 137)}…` : q.summary}` : ''})`;
+  const touched = open.filter(q => Date.parse(q.updated) > since).sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 6);
+  const here = room ? open.filter(q => q.leads.some(l => l.roomId === room.id) || q.orbRoomId === room.id).slice(0, 6) : [];
+  const going = open.filter(q => q.status === 'in_progress').slice(0, 6);
+  const named = questId ? quests.get(questId) : undefined;
+  const section = (title: string, qs: Quest[]) => (qs.length ? `${title}:\n${qs.map(q => `- ${fmt(q)}`).join('\n')}` : '');
+  const prompt = [
+    named
+      ? `Hint, please, for "${quests.label(named)}" (quest_id ${named.id}).`
+      : 'Hint, please. I just pressed the Hint button: most likely I was just given a quest, or found or was told something for one. Work out from the game text below which quest I\'m on right now (what just happened matters most; if it\'s a quest the library doesn\'t have yet, save it, with the game\'s exact words).',
+    'Quietly look up what we know (get_quest, find_connections, get_transcript of its rooms, locate_clue with the game\'s exact words, search_map, get_room), then give me the ONE most useful hint to make progress from exactly where I am: the next thing to do, made concrete (where to go, who to ask about what, what to examine, give or say). Our map, transcripts and books are Scar\'s own memory, so use them freely; where nobody knows the answer yet, the likeliest discovery step. Record anything new the game told me (add_quest_lead with the evidence). Send no game commands and don\'t move Scar.',
+    'Answer in two or three short lines: first the quest\'s name, then the hint. No walkthrough, no list of options.',
+    `Where I am: ${room ? `${(room.short || room.name).replace(/\.$/, '')} (room ${room.id})` : 'unknown'}.`,
+    section('Quests touched in the last 45 minutes', touched),
+    section('Quests with leads in this room', here.filter(q => !touched.includes(q))),
+    section('Quests in progress', going.filter(q => !touched.includes(q) && !here.includes(q))),
+    lines.length ? `The last of the game ("> " is what I typed):\n${lines.join('\n')}` : 'No game text yet this session.',
+  ].filter(Boolean).join('\n\n');
+  if (claudePanel.running && claudePanel.job === 'hint') return;
+  if (claudeBusy()) output.system(`Hint: Claude is ${JOB_NAMES[claudePanel.job ?? ''] ?? 'busy'}; the hint comes once it's done.`);
+  whenIdle(() => claudePanel.ask(prompt, 'hint'));
+}
+
+/** What Connections know about a quest: confirmed book passages (a guide when they're a hint or an answer), rooms, open questions. */
+function questExtras(questId: string): QuestExtras {
+  const ref = `quest:${questId}`;
+  const x: QuestExtras = { guides: 0, readings: 0, places: 0, openQuestions: 0, giverKnown: false };
+  if (!links) return x;
+  for (const l of links.forRef(ref)) {
+    if (l.status !== 'confirmed') continue;
+    const other = l.a === ref ? l.b : l.a;
+    const k = other.slice(0, other.indexOf(':'));
+    if (k === 'passage' || k === 'book') { if (l.kind === 'hint_for' || l.kind === 'answers') x.guides++; else x.readings++; }
+    else if (k === 'room') x.places++;
+    if (l.kind === 'gives_quest') x.giverKnown = true;
+  }
+  x.openQuestions = links.questions.filter(q => q.status === 'open' && q.about.includes(ref)).length;
+  return x;
+}
+
+/** The room panel's exit buttons are gone (the compass rose went, and its special-exit buttons with it): exits are on the map. */
+function renderExits(_r: Room | null) {
+  $('room-other-exits').replaceChildren();
+  $('room-nav').hidden = true;
+}
+
+/** Map toolbar buttons that act on the selected room are only active when one is selected. */
+function updateMapButtons() {
+  // Merge needs exactly two rooms picked (click one, Shift+click the other): the first goes into the second.
+  const merge = $<HTMLButtonElement>('map-merge');
+  const pair = mergePair();
+  merge.hidden = !pair;
+  if (pair) merge.title = `Merge "${roomTitle(pair[0])}" into "${roomTitle(pair[1])}" (the second room keeps its place on the map)`;
+}
+
+/** The two rooms picked for Merge, in the order they were clicked: [merged away, kept]. */
+function mergePair(): [Room, Room] | null {
+  if (mapView?.multi.size !== 2) return null;
+  const [a, b] = [...mapView.multi].map(id => mapper.data.rooms[id]);
+  return a && b ? [a, b] : null;
+}
+
+/**
+ * The direction pad beside the room panel, laid out like a number keypad: the eight directions around, up and down in
+ * the middle. A direction is lit when it's an exit where Scar is (as the map knows it); a click goes that way, as if
+ * typed.
+ */
+const PAD: [string, string, string][] = [['northwest', 'nw', '↖'], ['north', 'n', '↑'], ['northeast', 'ne', '↗'], ['west', 'w', '←'], ['', '', ''], ['east', 'e', '→'], ['southwest', 'sw', '↙'], ['south', 's', '↓'], ['southeast', 'se', '↘']];
+function renderPad() {
+  const box = document.getElementById('room-pad');
+  if (!box) return;
+  const r = mapper.current;
+  const exits = new Set(Object.keys(r?.exits ?? {}).map(e => e.toLowerCase()));
+  const btn = (dir: string, short: string, glyph: string, cls = '') => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = `pad-btn ${cls}`; b.textContent = glyph;
+    const lit = exits.has(dir);
+    b.classList.toggle('lit', lit);
+    const to = lit && r?.exits[dir] ? mapper.data.rooms[r.exits[dir]!] : undefined;
+    b.title = lit ? `${dir}${to ? `: ${roomTitle(to)}` : ' (not explored yet)'}` : `${dir} (no exit known here: tries it anyway)`;
+    b.onclick = () => { handleInput(short); focusGame(); };
+    return b;
+  };
+  box.replaceChildren(...PAD.map(([dir, short, glyph]) => {
+    if (dir) return btn(dir, short, glyph);
+    const mid = document.createElement('div'); mid.className = 'pad-mid';
+    mid.append(btn('up', 'u', '▲', 'half'), btn('down', 'd', '▼', 'half'));
+    return mid;
+  }));
+}
+function renderRoom() {
+  renderPad();
+  updateMapButtons();
+  renderShipBar();
+  const r = shownRoom();
+  pictures?.show(r);
+  roomDetails?.refresh();
+  // The magnifying glass on the map describes the room you're in; while Claude describes, it pulses and clicking stops it.
+  const describe = $<HTMLButtonElement>('map-describe');
+  const describing = !!claudePanel?.running && claudePanel.job === 'describe';
+  describe.classList.toggle('describing', describing);
+  if (describing) {
+    describe.hidden = false;
+    describe.disabled = false;
+    describe.title = 'Claude is describing the room. Click to stop it.';
+  } else {
+    const st = r ? exploreStatus(r) : 'none';
+    describe.hidden = !r || r !== mapper.current || !claudePanel;
+    describe.disabled = claudeBusy();
+    describe.title = st === 'partial' ? 'Finish describing this room'
+      : st === 'described' || st === 'nothing' ? 'Describe this room again (it was already described)'
+      : 'Describe this room: Claude examines everything here, talks to NPCs, reads any books, tests for hidden exits and writes it up';
+  }
+  // Genesis rooms often have no short name: the "name" is the first paragraph of the description.
+  // Then the heading is its first sentence, and the full description follows (never cut, never twice).
+  const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
+  const name = r ? flat(r.name) : '';
+  const desc = r ? r.desc : '';
+  const longName = name.length > 80;
+  const heading = longName ? (name.match(/^.{20,}?[.!?](?=\s|$)/)?.[0] ?? name.slice(0, 80) + '…') : name;
+  $('room-name').textContent = r ? (r.short || heading) : '—';
+  $('room-name').title = r ? name : '';
+  // the room's name: the Room panel's title (the map no longer carries it)
+  $('map-roomname').hidden = true;
+  const roomHead = $('room-head');
+  roomHead.textContent = r ? (r.short || heading).replace(/\.$/, '') : 'Room';
+  roomHead.title = r ? name : '';
+  $('room-desc').textContent = longName && !flat(desc).startsWith(name) ? `${r!.name}\n\n${desc}`.trim() : desc;
+  renderHere();
+  renderInventory();
+  renderExits(r);
+}
+
+// ------------------------------------------------------------------ input & keys
+const history: string[] = [];
+let histIdx = -1;
+
+const NUMPAD: Record<string, string> = {
+  Numpad8: 'n', Numpad2: 's', Numpad4: 'w', Numpad6: 'e', Numpad7: 'nw', Numpad9: 'ne', Numpad1: 'sw', Numpad3: 'se',
+  Numpad5: 'look', NumpadAdd: 'u', NumpadSubtract: 'd',
+};
+
+function setupInput() {
+  const input = $<HTMLInputElement>('input');
+  input.addEventListener('keydown', e => {
+    if (NUMPAD[e.code] && !serverEchoes) { e.preventDefault(); sendCommand(NUMPAD[e.code]); return; }
+    // Tab: over to the Claude input (Tab there comes back)
+    if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $<HTMLInputElement>('claude-input').focus(); return; }
+    // "/" on an empty game prompt: commands live in the Claude input now (it shows the list)
+    const allSelected = input.selectionStart === 0 && input.selectionEnd === input.value.length; // the kept last command
+    if (e.key === '/' && (!input.value || allSelected) && !serverEchoes && !PASSWORD_RE.test(lastLine) && claudePanel) { e.preventDefault(); claudePanel.startSlash(); return; }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const line = input.value;
+      const secret = serverEchoes || PASSWORD_RE.test(lastLine);
+      handleInput(line);
+      if (document.activeElement?.id === 'claude-input') { input.value = ''; histIdx = -1; return; } // (it went to Claude)
+      if (!secret && line.trim() && history[history.length - 1] !== line) history.push(line);
+      if (history.length > 500) history.shift();
+      histIdx = -1;
+      if (settings.keepInput && !secret) input.select(); else input.value = '';
+      output.scrollToBottom();
+    } else if (walkMode.on && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && /^Arrow(?:Up|Down|Left|Right)$/.test(e.key) && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || input.selectionStart === input.selectionEnd && input.value === '' || input.selectionStart === 0 && input.selectionEnd === input.value.length)) {
+      // walk mode: the arrows walk (←/→ still move the caret while you're typing a command)
+      e.preventDefault();
+      walkKey(e.key);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!history.length) return;
+      histIdx = histIdx < 0 ? history.length - 1 : Math.max(0, histIdx - 1);
+      input.value = history[histIdx];
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (histIdx < 0) return;
+      histIdx++;
+      if (histIdx >= history.length) { histIdx = -1; input.value = ''; } else input.value = history[histIdx];
+    } else if (e.key === 'PageUp') { e.preventDefault(); output.page(-1); }
+    else if (e.key === 'PageDown') { e.preventDefault(); output.page(1); }
+    else if (e.key === 'Escape') { if (walk.active || walk.queue.length || voyage) walk.stop(); output.scrollToBottom(); }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && input.value === '') {
+      e.preventDefault(); output.system(mapper.undo() ? 'Undid the last map change.' : 'Nothing to undo.');
+    }
+  });
+  // Typing anywhere focuses the input (except in other fields / dialogs).
+  document.addEventListener('keydown', e => {
+    const t = e.target as HTMLElement;
+    if (t.closest('input, textarea, select, dialog')) return;
+    if (walkMode.on && !e.altKey && !e.metaKey && !e.ctrlKey && /^Arrow(?:Up|Down|Left|Right)$/.test(e.key)) { e.preventDefault(); walkKey(e.key); return; }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearch(); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key.length === 1 || NUMPAD[e.code]) input.focus();
+  });
+  input.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearch(); } });
+  // Don't steal focus while selecting text to copy. (A click in the game window goes back to whichever input is in use.)
+  $('output').addEventListener('mouseup', () => { if (!window.getSelection()?.toString()) activeInput().focus(); });
+  // A click on free space anywhere else (the panels' text, the gaps between, a heading): back to the input in use,
+  // the game's or Claude's (no switching), with what's in it selected. Not on anything that does something (a
+  // button, a card, a link, the map, a divider, an open window), nor while selecting text.
+  document.addEventListener('mouseup', e => {
+    if (e.button !== 0 || window.getSelection()?.toString()) return;
+    const t = e.target as HTMLElement | null;
+    if (!t || !(t instanceof HTMLElement)) return;
+    if (t.closest('#output-wrap, #map-wrap, dialog, .ctx-menu, input, textarea, select, button, a, summary, label, [contenteditable], [tabindex], [onclick], .pane-split, #divider, #divider2, .clickable, .here-fold, .here-fixed-toggle, #cc-question')) return;
+    for (let el: HTMLElement | null = t; el; el = el.parentElement) { if (el.onclick || el.oncontextmenu || getComputedStyle(el).cursor === 'pointer') return; }
+    const inp = activeInput();
+    inp.focus(); inp.select();
+  });
+}
+
+/** The input in use: Claude's after Tab (until Tab again or the game's is clicked), else the game's. */
+function activeInput(): HTMLInputElement {
+  return $<HTMLInputElement>(document.getElementById('input-row')?.classList.contains('claude-active') ? 'claude-input' : 'input');
+}
+
+function openSearch() {
+  const bar = $('search-bar'), inp = $<HTMLInputElement>('search-input');
+  bar.hidden = false; inp.focus(); inp.select();
+}
+
+function setupSearch() {
+  const bar = $('search-bar'), inp = $<HTMLInputElement>('search-input'), count = $('search-count');
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { const n = output.search(inp.value, !e.shiftKey); count.textContent = n ? `${n} matches` : 'No matches'; }
+    if (e.key === 'Escape') { bar.hidden = true; output.clearSearch(); count.textContent = ''; output.scrollToBottom(); $('input').focus(); }
+  });
+}
+
+// ------------------------------------------------------------------ layout bits
+function setupLayout() {
+  if (navigator.platform.toLowerCase().includes('mac')) document.body.classList.add('mac');
+  // Quests, Library, Players and Connections each open in a window of their own.
+  for (const [btn, name] of [['btn-quests', 'quests'], ['btn-library', 'library'], ['btn-players', 'players'], ['btn-npcs', 'npcs'], ['btn-equipment', 'equipment']] as const) {
+    $(btn).onclick = () => {
+      openPop(name, `${name}-dlg`);
+      if (name === 'players') playersView?.render();
+      if (name === 'npcs') npcsView?.render();
+      if (name === 'equipment') equipmentView?.full();
+      if (name === 'quests') questView?.render();
+    };
+  }
+  const characterCol = $('character');
+  const leftCol = $('left');
+  const savedLeft = Number(localStorage.getItem('leftWidth'));
+  fitColumns = () => {
+    // the game output: its own width (its divider, remembered), never under the 80 columns Genesis lays its
+    // text out for (help pages, the who list, tables; genesis-mudlib's help is written to 80). The map
+    // column takes the rest beside the Inventory column; neither divider moves the other's columns.
+    leftMin = output.widthFor(GAME_COLUMNS);
+    leftCol.style.minWidth = `${leftMin}px`;
+    const want = Math.max(leftMin, leftCol.getBoundingClientRect().width || savedLeft || leftMin);
+    const room = window.innerWidth - EDGES; // (the page's edge and the two dividers)
+    let cw = characterCol.getBoundingClientRect().width;
+    // too little room: the map column first (down to 240), then the output (down to its least), then Inventory
+    const lw = Math.max(leftMin, Math.min(want, room - cw - 240));
+    leftCol.style.width = `${lw}px`;
+    if (room - lw - cw < 240) { cw = Math.max(180, room - lw - 240); characterCol.style.width = `${cw}px`; }
+  };
+  if (savedLeft > 0) leftCol.style.width = `${savedLeft}px`;
+  fitColumns();
+  $('divider').addEventListener('mousedown', e => {
+    e.preventDefault();
+    const move = (m: MouseEvent) => {
+      const most = window.innerWidth - EDGES - characterCol.getBoundingClientRect().width - 240;
+      leftCol.style.width = `${Math.max(leftMin, Math.min(most, m.clientX - leftCol.getBoundingClientRect().left))}px`;
+    };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); localStorage.setItem('leftWidth', String(Math.round(leftCol.getBoundingClientRect().width))); sendSize(); mapView?.draw(); };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+  });
+  // The Inventory panel: sized on its own (its divider), remembered
+  const character = $('character');
+  const savedChar = Number(localStorage.getItem('characterWidth'));
+  if (savedChar > 0) character.style.width = `${savedChar}px`;
+  $('divider2').addEventListener('mousedown', e => {
+    e.preventDefault();
+    const move = (m: MouseEvent) => { character.style.width = `${Math.max(180, Math.min(window.innerWidth - EDGES - leftCol.getBoundingClientRect().width - 240, window.innerWidth - m.clientX))}px`; };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); localStorage.setItem('characterWidth', String(Math.round(character.getBoundingClientRect().width))); sendSize(); mapView?.draw(); };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+  });
+  // The right bar: map on top, the room in the middle, Claude below. Both splits are draggable and remembered.
+  const splitter = (handle: string, pane: string, key: string, min: number, maxShare: number) => {
+    const el = $(pane);
+    const saved = Number(localStorage.getItem(key));
+    if (saved > 0) el.style.flex = `0 0 ${Math.max(min, Math.min(saved, window.innerHeight * maxShare))}px`;
+    $(handle).addEventListener('mousedown', e => {
+      e.preventDefault();
+      const top = el.getBoundingClientRect().top;
+      const bottom = $('right').getBoundingClientRect().bottom;
+      const move = (m: MouseEvent) => {
+        const h = Math.max(min, Math.min(bottom - top - 140, m.clientY - top)); // (always leave room for the room below)
+        el.style.flex = `0 0 ${h}px`;
+        if (pane === 'map-wrap') mapView?.draw();
+      };
+      const up = () => {
+        window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+        localStorage.setItem(key, String(Math.round(el.getBoundingClientRect().height)));
+      };
+      window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    });
+  };
+  splitter('map-split', 'map-wrap', 'mapSplit', 120, 0.55);
+  // (Claude is in the game window now: the room takes the rest of the right bar)
+  $('room-pane').style.flex = '1 1 auto';
+  let resizeTimer: number | undefined;
+  window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { fitColumns(); sendSize(); }, 200); });
+}
+
+function sendSize() { const { cols, rows } = output.measure(); mud.resize(cols, rows); }
+
+function applySettings(s: Settings) {
+  // Fill in anything missing (older settings files, hand-edited JSON).
+  // (saved prompts were retired: drop them from older settings files)
+  const old = s as Settings & { prompts?: unknown; promptsAdded?: unknown };
+  const hadPrompts = 'prompts' in old || 'promptsAdded' in old;
+  delete old.prompts; delete old.promptsAdded;
+  s = { ...DEFAULT_SETTINGS, ...s, mapper: { ...DEFAULT_SETTINGS.mapper, ...(s.mapper ?? {}), enabled: true /* mapping is always on */ }, agent: migrateAgent({ ...DEFAULT_SETTINGS.agent, ...(s.agent ?? {}) }) };
+  if (hadPrompts) void mud.saveSettings(s);
+  settings = s;
+  document.documentElement.style.setProperty('--font-size', `${s.fontSize}px`);
+  fitColumns(); // (a bigger font, a wider least for the output)
+  output.maxLines = s.scrollbackLines;
+  if (automation) { automation.setAliases(s.aliases); automation.setTriggers(s.triggers); automation.setSeparator(s.commandSeparator); }
+  else automation = new Automation(s.aliases, s.triggers, s.commandSeparator);
+  vitals.setRegexes(s.vitals);
+  agent?.reconfigure();
+  pictures?.keyChanged();
+  if (mapper) renderRoom();
+  if (mapper) mapper.configure(s.mapper);
+}
+
+// ------------------------------------------------------------------ boot
+async function main() {
+  applySettings(await mud.loadSettings());
+  const saved = (await mud.loadMap()) as MapData | null;
+  mapper = new Mapper(saved && saved.version === 1 ? saved : emptyMap(), settings.mapper, mapChanged);
+  transcriber = new Transcriber(() => settings.mapper.promptRegex, e => mud.appendTranscript(e), e => { search.invalidate(); renderRoom(); dossierFromReply(e); });
+  transcriber.load(await mud.loadTranscripts().catch(() => []));
+  { const f = await mud.loadStore('roomfixed').catch(() => null) as typeof roomFixed | null; if (f && typeof f === 'object') roomFixed = f; else backfillSightings(transcriber.entries); }
+  search = new MapSearch(() => mapper.data, () => transcriber.evidence);
+  quests = new QuestBook(await mud.loadStore('quests').catch(() => null), questsChanged);
+  window.setTimeout(() => renderQuestPanel(true), 0); // (once the map and links are loaded too)
+  // Stand-in names for quests whose real name isn't known yet (quest-aliases.json, written once from the hints)
+  const aliases = await mud.loadStore('quest-aliases').catch(() => null) as { aliases?: Record<string, string> } | null;
+  if (aliases?.aliases) { const n = quests.applyAliases(aliases.aliases); if (n) output.system(`Gave ${n} quests a short stand-in name (until their real names are revealed).`); }
+  const lookAgain = (why: string, qs: Quest[]) => {
+    output.system(`${why}: ${qs.length === 1 ? 'a blocked quest' : `${qs.length} blocked quests`} may be possible now (${qs.slice(0, 4).map(q => quests.label(q)).join('; ')}${qs.length > 4 ? '…' : ''}). ${qs.length === 1 ? 'It\'s' : 'They\'re'} marked ⟳ in Quests.`);
+    questView?.render();
+  };
+  quests.onRecheck = lookAgain;
+  growth = new GrowthWatch(() => quests, lookAgain, s => { window.clearTimeout(growthSaveTimer); growthSaveTimer = window.setTimeout(() => mud.saveStore('charstatus', s), 1000); });
+  growth.restore(await mud.loadStore('charstatus').catch(() => null));
+  finances = new Finances(await mud.loadStore('finances').catch(() => null), () => { window.clearTimeout(financesSaveTimer); financesSaveTimer = window.setTimeout(() => mud.saveStore('finances', finances!.data), 1000); renderFinances(); });
+  gameVerbs = new GameVerbs(await mud.loadStore('verbs').catch(() => null), () => { window.clearTimeout(gameVerbsSaveTimer); gameVerbsSaveTimer = window.setTimeout(() => mud.saveStore('verbs', gameVerbs!.data), 3000); });
+  combatLog = new CombatLog(await mud.loadStore('combat').catch(() => null), () => { window.clearTimeout(combatSaveTimer); combatSaveTimer = window.setTimeout(() => { mud.saveStore('combat', combatLog!.data); renderSlots(); }, 2000); equipment?.recalc(); mobFactsDirty(); if (equipmentView && isOpen('equipment')) equipmentView.render(); });
+  // a weapon's own blow message seen for the first time: learnt by its name, its damage fitted from the foe's health
+  combatLog.onNewHit = (gear, phrase) => output.system(`New blow of the ${gear}: "${phrase}". Its damage will be learnt from the foe's health readings.`);
+  // (Scar's fights before the log was kept, replayed from the session logs: merged in once)
+  combatLog.mergeSeed(await mud.loadStore('combat-seed').catch(() => null));
+  { let saveT: number | undefined;
+    const raw = await mud.loadStore('xp').catch(() => null) as { rebuiltAt?: string } | null;
+    const seed = await mud.loadStore('xp-seed').catch(() => null) as { rebuiltAt?: string } | null;
+    // (a newer rebuild from the logs replaces what was counted live)
+    // his guild (guild.json): when he joined, and its tax if he gave it ("/guildtax"); the meter measures it otherwise
+    guildInfo = await mud.loadStore('guild').catch(() => null) as XpGuild | null;
+    xpMeter = new XpMeter(!raw || (seed?.rebuiltAt && seed.rebuiltAt !== raw.rebuiltAt) ? seed : raw, () => { xpChanges++; window.clearTimeout(saveT); saveT = window.setTimeout(() => mud.saveStore('xp', xpMeter!.data), 3000); },
+      undefined, () => guildInfo, name => { guildInfo = { name, joined: new Date().toISOString() }; void mud.saveStore('guild', guildInfo); xpChanges++; renderCharacter(); output.system(`Joined ${name}: from now on his guild takes its tax off every kill's experience. ScottMud measures the rate from his next kills (or "/guildtax <percent>" if you know it).`); }); }
+  character = new Character(await mud.loadStore('character').catch(() => null), () => { window.clearTimeout(characterSaveTimer); characterSaveTimer = window.setTimeout(() => mud.saveStore('character', character!.data), 1000); renderCharacter(); });
+  if (growth) character.status(growth.status);
+  gameVerbs.self = (character.data.name ?? 'scar').toLowerCase();
+  renderCharacter();
+  stats = new Stats(await mud.loadStore('stats').catch(() => null), () => { window.clearTimeout(statsSaveTimer); statsSaveTimer = window.setTimeout(() => mud.saveStore('stats', stats!.data), 1000); renderStats(); });
+  if (growth) stats.status(growth.status); // (the words last seen, until GMCP says them again)
+  renderStats();
+  renderFinances();
+  supplies = new Supplies(await mud.loadStore('supplies').catch(() => null), () => { window.clearTimeout(suppliesSaveTimer); suppliesSaveTimer = window.setTimeout(() => mud.saveStore('supplies', supplies!.data), 1000); window.clearTimeout(inventoryTimer); inventoryTimer = window.setTimeout(renderInventory, 300); },
+    () => ({ stomach: vitalWord('food'), con: growth?.status.constitution, fatigue: vitalWord('fatigue') }));
+  // (once: what came back at each login in the old session logs, worked out from them: permanent-seed.json)
+  if (!supplies.data.permanent?.logins) { const sd = await mud.loadStore('permanent-seed').catch(() => null) as Partial<PermanentData> | null; if (sd) { seedPermanent(supplies.data.permanent!, sd); supplies.touch(); } }
+  // where a thing is worn, when the game didn't say as he put it on: its Codex text ("made to be worn on the chest…")
+  supplies.slotGuess = name => {
+    const it = equipment?.find(name);
+    const text = it ? [it.desc ?? '', ...it.readings.map(r => r.text), ...(it.details ?? []).map(d => d.text)].join(' ') : '';
+    const s = slotsFromText(text);
+    return s.length ? s : undefined;
+  };
+  library = new Library(await mud.loadStore('library').catch(() => null), libraryChanged);
+  { const w = await mud.loadStore('vitals').catch(() => null) as Record<string, string> | null; if (typeof w?.health === 'string') scarHealth.confirm(w.health); vitals.restore(w); }
+  let vitalsSaveTimer = 0;
+  vitals.onChange = w => { clearTimeout(vitalsSaveTimer); vitalsSaveTimer = window.setTimeout(() => mud.saveStore('vitals', w), 1000); eatIfHungry(); if (tooTired()) eatToRest(); if (encounter.active) encounterView?.render(); };
+  links = new Links(await mud.loadStore('links').catch(() => null), linksChanged);
+  players = new Players(await mud.loadStore('players').catch(() => null), playersChanged);
+  const convChanged = () => { window.clearTimeout(convSaveTimer); convSaveTimer = window.setTimeout(() => { if (conversations) void mud.saveStore('conversations', conversations.data); }, 2000); };
+  conversations = new Conversations(await mud.loadStore('conversations').catch(() => null), convChanged);
+  lore = new Lore(await mud.loadStore('lore').catch(() => null), () => { if (lore) void mud.saveStore('lore', lore.data); });
+  conversations.self = () => players.self() ?? 'Scar';
+  conversations.person = who => {
+    const w = who.trim();
+    if (!w || w.toLowerCase() === (players.self() ?? '').toLowerCase()) return null;
+    const p = players.find(w) ?? players.find(descKey(w));
+    if (p) return p.status === 'npc' ? null : { label: players.label(p), id: p.id };
+    if (/^[A-Z][a-z']+$/.test(w)) return npcs?.all.some(n => n.name?.toLowerCase() === w.toLowerCase()) ? null : { label: w };
+    const k = descKey(w);
+    return playerLike(k) && !npcs?.find(k) ? { label: k } : null;
+  };
+  window.setInterval(() => conversations?.tick(), 30_000);
+  npcs = new Npcs(await mud.loadStore('npcs').catch(() => null), npcsChanged);
+  // a sub-map counts as the map it's in: an NPC's area is the land (or ship) map its rooms are on
+  npcs.zoneOf = id => { let z = mapper.zone(mapper.data.rooms[id]?.zone); for (let i = 0; z?.kind === 'interior' && z.parent && i < 20; i++) z = mapper.zone(z.parent); return z?.id; };
+  npcs.hereNow = () => mapper.current?.id;
+  // what its special moves take off Scar a fight (learnt from his health readings, combatlog.ts), for its Danger
+  npcs.specialToll = n => {
+    const t = combatLog?.specialToll(n.id);
+    if (!t) return null;
+    const fights = Math.max(1, n.fights.filter(f => f.outcome !== 'started').length);
+    // (only the uses whose word is learnt are in t.pct: spread over the fights in the same share)
+    const share = t.uses / (t.uses + t.unlearnt);
+    return { perFight: t.pct / (fights * share), sd: t.sd / (fights * share), uses: t.uses, fights };
+  };
+  // (new information corrects how NPCs are filed: merged entries take their fights with them; fights filed under a
+  // bare description go to the entry it has now; then every entry looked at once more, duplicates merged, mixes split)
+  npcs.onMerged = (from, into) => { const k = combatLog?.rekey(from, into) ?? 0; output.system(`NPC Codex: ${npcs!.get(into) ? npcs!.label(npcs!.get(into)!) : into}: two entries were one NPC, merged${k ? ` (${k} fight${k === 1 ? '' : 's'} moved with it)` : ''}.`); };
+  npcs.onSplit = (from, to) => output.system(`NPC Codex: ${npcs!.label(npcs!.get(to)!)} was filed with another NPC that only looks like it; it has an entry of its own now.`);
+  npcs.reconcile();
+  combatLog?.resolveFoes(desc => npcs!.find(desc)?.id);
+  // every NPC examined before templates: with its template (from its latest examine), named after where it was met
+  for (const n of npcs.all) if (!n.template && n.looks.length) npcs.assignTemplate(n, placeName(n.looks.at(-1)!.roomId ?? n.places.at(-1)?.roomId));
+  // (a template ScottMud named after a whole zone, "Avenir Dwarf Guard", where its rooms name a place, "Fort Sybarus": renamed. Never one you named.)
+  for (const t of Object.values(npcs.templates)) {
+    if (t.named || !t.place) continue;
+    const m = npcs.members(t)[0];
+    const p = m ? placeName(m.looks.at(-1)?.roomId ?? m.places.at(-1)?.roomId) : undefined;
+    if (p && p !== t.place && t.name.startsWith(`${t.place} `)) { t.name = `${p}${t.name.slice(t.place.length)}`; t.place = p; npcsChanged(); }
+  }
+  { const c = await mud.loadStore('roomcontents').catch(() => null) as Record<string, { at: string; parts: string[]; living?: string[] }> | null; if (c && typeof c === 'object') lastContents = new Map(Object.entries(c)); }
+  window.setTimeout(() => { backfillContents(); renderHere(); }, 1500);
+  if (npcs.dropped) { void mud.saveStore('npcs', npcs.data); output.system(`Codex · NPCs: ${npcs.dropped} NPC${npcs.dropped === 1 ? '' : 's'} never examined removed (only examined NPCs are kept; write-ups and introductions join them once examined).`); }
+  // (a player's creature examined before ScottMud knew the sign: "He is Yanvar's Minion, Moly the Skinwalker.")
+  { let k = 0; for (const n of npcs.all) if (!n.owner) { const o = n.looks.length ? ownerIn(n.looks.at(-1)!.text) : null; if (o) { n.owner = o.owner; n.name ??= o.name; n.title ??= o.title; k++; } } if (k) npcsChanged(); }
+  equipment = new Equipment(await mud.loadStore('equipment').catch(() => null), equipmentChanged);
+  // (once: old readings and quotes relabelled with the skills Scar really had then, from skill-history.json)
+  { const n = equipment.relabel(await mud.loadStore('skill-history').catch(() => null)); if (n) console.info(`Codex: ${n} readings and quotes relabelled with Scar's skills at the time.`); }
+  equipment.combatOf = it => weaponFights(it);
+  equipment.armourBlowsOf = it => combatLog?.blowsTakenIn(it.name) ?? 0;
+  equipment.weaponHitsOf = it => combatLog?.hitsWith(it.name) ?? 0;
+  equipment.onImbued = it => {
+    celebrate();
+    output.system(`✦ Imbued: the ${it.name} carries ${describeImbuements(it.imbuements ?? [])}. It's kept, and will never be sold.`);
+    const carried = (supplies?.data.carried ?? []).find(c => oneOfItem(c.name) === it.name || equipment!.find(oneOfItem(c.name)) === it);
+    if (carried && !supplies!.isKept(carried.name)) claudeSend(`keep ${itemWord(it.name)}`);
+  };
+  window.setTimeout(() => { const gone = equipment?.removeWhere(it => junk(it.name)) ?? 0; if (gone) output.system(`Codex · Objects: ${gone} entr${gone === 1 ? 'y' : 'ies'} of odds and ends (bones, rocks, broken leavings) taken out.`); }, 2500);
+  players.npcIntroduced = (desc, title, roomId) => !playerDesc(descKey(desc)) && !!npcs?.introduced(desc, title, roomId);
+  growth!.onTrained = what => { if (/^trad(?:e|ing)$/i.test(what.trim()) && equipment) { equipment.setTrading(tradingNext ?? 'improved'); tradingNext = null; output.system(`Scar's trading improved (${equipment.trading}): shop quotes from before are due again.`); return; } if (/appraise\s+object/i.test(what) && equipment) { equipment.setSkill(objectNext ?? `improved`); objectNext = null; output.system(`Scar's appraise object improved (${equipment.skill}): readings from now on count for more.`); return; } if (/appraise\s+enemy|^appraise$/i.test(what) && npcs) { npcs.appraiseImproved(appraiseNext ?? undefined); appraiseNext = null; output.system(`Scar's appraise enemy improved${npcs.appraise.level ? ` (${npcs.appraise.level})` : ''}: NPCs sized up before are due another "compare stats".`); } };
+  players.isKnownNpc = desc => !!npcs?.find(desc) || Object.values(mapper.data.rooms).some(r => (r.findings ?? []).some(f => f.kind === 'npc' && descKey(`${f.item} ${f.description}`).includes(desc)));
+  players.self = () => { const l = gmcpLatest.get('char.login') as { name?: string } | undefined; return l?.name; };
+  players.onSeen = (p, how) => maybeExamine(p, how);
+  // newly named: boards and books read earlier may mention them
+  players.onNamed = () => {
+    for (const e of transcriber.evidence) if (/^(?:exa|examine|x|read|mread|browse|study)\s|^(?:look|l) at\s/i.test(e.cmd.trim())) {
+      const r = mapper.data.rooms[e.roomId];
+      players.mentionsIn(e.reply, `"${e.cmd.trim()}" in ${r ? r.name : e.roomName}`, e.roomId);
+    }
+  };
+  playerWatcher = new PlayerWatcher(() => players, () => mapper.current?.id);
+  correlator = new Correlator({ map: () => mapper.data, quests: () => quests, library: () => library, links: () => links,
+    heard: () => { const m = new Map<string, string[]>(); for (const e of transcriber.evidence) if (e.cmd === '(overheard)') { const l = m.get(e.roomId); if (l) l.push(e.reply); else m.set(e.roomId, [e.reply]); } return m; } });
+  connView = new ConnectionsView({ links: () => links, cor: () => correlator, open: openRef,
+    scanAll: () => scanAllAsync(correlator, links, { map: mapper.data, quests, library }), resolveNow: () => settleConnections(true) });
+  links.syncLeads(quests.all); // quest leads that point at a room are links too
+  const cx = { connections: (ref: string) => connView?.block(ref) ?? null, connectionCount: (ref: string) => connView?.count(ref) ?? 0 };
+  playersView = new PlayersView($('players-dlg-body'), { players: () => players,
+    roomName: id => { const r = mapper.data.rooms[id]; return r ? roomTitle(r) : undefined; }, showRoom: showRoomOnMap,
+    picture: p => herePic(playerPicKey(p)) });
+  const npcDeps: import('./npcsview').NpcsViewDeps = { npcs: () => npcs!, facts: n => mobFacts(n), rankFacts: n => mobRankFacts(n),
+    unexamined: () => players.all.filter(p => p.status !== 'player' && p.status !== 'npc' && !p.looks.length).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
+    roomName: id => { const r = mapper.data.rooms[id]; return r ? roomTitle(r) : undefined; }, showRoom: showRoomOnMap,
+    showPerson: id => { openPop('players', 'players-dlg'); playersView?.reveal(id); },
+    domainOf: id => domainOfRoom(id),
+    sellValue: item => equipment?.sellValue(item) ?? null,
+    estimate: item => equipment?.estimatedSellValue(item) ?? null,
+    picture: async desc => foePics.get(`mob:${desc}`) ?? mud.imageLoad(`mob:${desc}`).catch(() => null),
+    repaint: desc => repaintFoe(desc),
+    hereDomain: () => (mapper.current ? domainOfRoom(mapper.current.id) : undefined) };
+  npcsView = new NpcsView($('npcs-dlg-body'), npcDeps);
+  // one NPC's entry in a card over the main window (clicking one anywhere), like an item's
+  npcCard = new NpcsView($('npc-dlg-body'), npcDeps);
+  npcCard.card = true;
+  { const dlg = $<HTMLDialogElement>('npc-dlg');
+    dlg.querySelector<HTMLButtonElement>('.item-close')!.onclick = () => dlg.close();
+    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); }); }
+  backfillNpcs();
+  if (equipment && !equipment.all.length) for (const e of transcriber.evidence) if (/^(?:appraise|compare)\s/i.test(e.cmd.trim())) equipFromReply(e.cmd, e.reply);
+  // where things were found, read once from the transcripts of everything before
+  if (equipment && !equipment.data.sourcesBackfilled) {
+    for (const e of transcriber.entries) for (const l of e.reply.split('\n')) itemSources(l, { roomId: e.roomId || undefined, room: e.roomName || undefined, at: e.at });
+    lastPaid = null;
+    equipment.data.sourcesBackfilled = true;
+    equipmentChanged();
+  }
+  // shop quotes asked for before this was kept ("value shortsword")
+  // shop quotes in the recorded game text ("value vest"), so none is asked for twice (one already kept isn't added again)
+  if (equipment) for (const e of transcriber.evidence) if (/^value\s/i.test(e.cmd.trim())) for (const l of e.reply.split('\n')) { const o = OFFER.exec(l.trim()); const cc = o ? coinsToCc(o[1]) : undefined; if (o && cc !== undefined) equipment.quoted(o[2].toLowerCase(), cc, e.roomId, e.at); }
+  equipmentView = new EquipmentView($('equipment-dlg-body'), { equipment: () => equipment!, wielded: () => [...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])], picture: name => herePic(`obj:${name}`), repaint: name => repaintObject(name), combat: () => combatLog, foeLabel, scarStat: k => statBounds(k), measuredPen,
+    // (looted: whether the creature had it on, from what its examine showed it wielding or wearing)
+    carriedBy: (item, from) => { const n = npcs?.find(from.replace(/^(?:the|an?)\s+/i, '')); if (!n) return undefined; const words = item.toLowerCase().split(' '); const noun = words[words.length - 1]; for (const l of [...n.looks].reverse()) for (const p of l.possessions) { if (!p.toLowerCase().includes(noun)) continue; return /\bwield/i.test(p) ? 'wielded' : /\bwear/i.test(p) ? 'wore' : /\bhold/i.test(p) ? 'held' : 'carried'; } return undefined; } });
+  itemCard = new EquipmentView($('item-dlg-body'), { autoPaint: true, equipment: () => equipment!, wielded: () => [...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])], picture: name => herePic(`obj:${name}`), repaint: name => repaintObject(name), combat: () => combatLog, foeLabel, scarStat: k => statBounds(k), measuredPen,
+    // (looted: whether the creature had it on, from what its examine showed it wielding or wearing)
+    carriedBy: (item, from) => { const n = npcs?.find(from.replace(/^(?:the|an?)\s+/i, '')); if (!n) return undefined; const words = item.toLowerCase().split(' '); const noun = words[words.length - 1]; for (const l of [...n.looks].reverse()) for (const p of l.possessions) { if (!p.toLowerCase().includes(noun)) continue; return /\bwield/i.test(p) ? 'wielded' : /\bwear/i.test(p) ? 'wore' : /\bhold/i.test(p) ? 'held' : 'carried'; } return undefined; } });
+  itemCard.reveal('', true);
+  { const dlg = $<HTMLDialogElement>('item-dlg');
+    dlg.querySelector<HTMLButtonElement>('.item-close')!.onclick = () => dlg.close();
+    // (a click outside the card, on the backdrop, closes it)
+    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); }); }
+  const autoExa = $<HTMLInputElement>('players-autoexa');
+  autoExa.checked = localStorage.getItem('autoExaminePlayers') !== 'off';
+  autoExa.onchange = () => localStorage.setItem('autoExaminePlayers', autoExa.checked ? 'on' : 'off');
+  libraryView = new LibraryView({ ...cx, library: () => library, showRoom: showRoomOnMap, roomExists: id => !!mapper.data.rooms[id],
+    showTab: () => { openPop('library', 'library-dlg'); } });
+  libraryView.render();
+  { const a = await mud.loadStore('artstyles').catch(() => null) as { zones?: Record<string, ArtStyle> } | null; if (a?.zones) artStyles = { zones: a.zones }; }
+  pictures = new RoomPictures({ mud, settings: () => settings.pictures, shown: shownRoom, notice: t => output.system(t), rooms: () => Object.values(mapper.data.rooms),
+    background: img => { if (!mapView) return; mapView.background = img; mapView.draw(); },
+    room: id => mapper.data.rooms[id], prepare: img => mapView?.prepareBackground(img),
+    facing: r => (mapper.current?.id !== r.id ? undefined : walkMode.on && walkMode.heading ? walkMode.heading : entry.roomId === r.id ? entry.facing : undefined),
+    // a map area's own guide, else its zone's (its anchor only from its own)
+    // inside a building of an area (a sub-map), the area's guide stands in when the building has none of its own
+    area: r => {
+      const g = artGroup(r); const own = g ? artStyles.zones[g] : undefined; const sub = mapper.submapArea(r.zone);
+      const door = !own && !sub ? doorRoom(r.zone) : undefined; // (a building off a road: the road's look)
+      const st = own ?? (r.zone ? artStyles.zones[r.zone] : undefined) ?? (sub ? artStyles.zones[`area:${sub.id}`] : undefined) ?? (door ? artStyles.zones[artGroup(door) ?? ''] : undefined);
+      return g && st ? { zone: g, guide: st.guide, anchor: own?.anchor } : undefined;
+    },
+    // a stretch is painted from its ends: its rooms that lead into an area
+    starts: (key, rooms) => key.startsWith('stretch:') ? rooms.filter(r => Object.values(r.exits).some(to => to && mapper.data.rooms[to]?.areaId)).map(r => r.id) : [],
+  });
+  roomDetails = new RoomDetails({ ...cx,
+    mapper: () => mapper, quests: () => quests, library: () => library,
+    transcript: id => transcriber.forRoom(id, true),
+    revealBook: id => libraryView?.reveal(id),
+    showRoom: id => { mapView.reveal(id); renderRoom(); },
+  });
+  questView = new QuestView({ ...cx, book: () => quests, showRoom: showRoomOnMap, roomExists: id => !!mapper.data.rooms[id], extras: questExtras, guide: requestHint, baseline: (kind, what) => growth?.baseline(kind, what) });
+  renderConnections();
+  mapView = new MapView($<HTMLCanvasElement>('map'), mapper, $('map-tooltip'));
+  mapView.onSelect = () => renderRoom();
+  mapView.staleWhy = r => roomStale(r);
+  // rooms where drinks can be bought (refreshed now and then: menus and write-ups come in as you explore)
+  const refreshDrinks = () => { if (!mapView) return; const before = mapView.drinkRooms.size; const byRoom = transcriber.byRoom(true); mapView.drinkRooms = drinkPlaces(Object.values(mapper.data.rooms), id => byRoom.get(id) ?? []);
+    // banks: a room titled as one or with a deposit in it, or anywhere Scar has deposited coins
+    const banks = new Set(bankPlaces(Object.values(mapper.data.rooms)).map(b => b.roomId));
+    for (const [id, es] of byRoom) if (es.some(e => /\bYou deposited\b/i.test(e.reply))) banks.add(id);
+    // food: a menu, price list or write-up showing food for sale (the same finder Food uses)
+    const food = new Set(foodPlaces(Object.values(mapper.data.rooms), id => byRoom.get(id) ?? []).map(f => f.roomId));
+    const changed = mapView.drinkRooms.size !== before || banks.size !== mapView.bankRooms.size || food.size !== mapView.foodRooms.size;
+    mapView.bankRooms = banks;
+    mapView.foodRooms = food;
+    // shops for weapons and armour: their stock lists, what Scar has sold there, what they said they buy
+    const gear = gearPlaces(Object.values(mapper.data.rooms), id => byRoom.get(id) ?? []);
+    const all = Object.values(mapper.data.rooms);
+    const light = lightPlaces(all, id => byRoom.get(id) ?? [], supplies?.data.suppliers ?? []);
+    const train = trainingPlaces(all, id => byRoom.get(id) ?? []);
+    // libraries: rooms holding several books recorded into the Codex, or named as a library or its stacks
+    const bookCount = new Map<string, number>();
+    for (const b of library.all) if (b.roomId && mapper.data.rooms[b.roomId]) bookCount.set(b.roomId, (bookCount.get(b.roomId) ?? 0) + 1);
+    const books = new Set(all.filter(r => (bookCount.get(r.id) ?? 0) >= 3 || (bookCount.has(r.id) && /\b(?:librar|stacks|archive|reading room|scriptorium)/i.test(roomTitle(r)))).map(r => r.id));
+    // ships: a berth or a gangway, where boarding or leaving one has been seen
+    const ships = new Set(all.filter(r => r.transit && Object.keys(r.transit).length).map(r => r.id));
+    // portals: a way out that isn't a walk (no direction, no ship, not a door into or out of a building) to
+    // another zone, or one the game calls a portal
+    const portals = new Set(all.filter(r => Object.entries(r.exits).some(([e, to]) => {
+      if (r.transit?.[e] || dirVector(normalizeDir(e)) || /^(?:in|out|enter|exit|leave|back|inside|outside)$/i.test(e.trim())) return false;
+      if (/\b(?:portal|teleport|vortex|rift|pentagram|magic circle|shimmering|gateway)\b/i.test(e)) return true;
+      const t = to ? mapper.data.rooms[to] : undefined;
+      if (!t || t.zone === r.zone) return false;
+      const a = mapper.zone(r.zone), b = mapper.zone(t.zone);
+      return !(b?.kind === 'interior' && b.parent === r.zone) && !(a?.kind === 'interior' && a.parent === t.zone) && a?.kind !== 'ship' && b?.kind !== 'ship';
+    })).map(r => r.id));
+    // (portals the map knows as such, "move me" to Cadu's castle: both ends)
+    for (const r of all) for (const e of r.portals ?? []) { const to = r.exits[e]; portals.add(r.id); if (to) portals.add(to); }
+    const smiths = smithPlaces(all, id => byRoom.get(id) ?? []);
+    const special = specialPlaces(all, id => byRoom.get(id) ?? []);
+    const sets: [keyof typeof mapView, Set<string>][] = [['weaponSmithRooms', smiths.weapons], ['armourSmithRooms', smiths.armour], ['gemRooms', special.gems], ['healerRooms', special.healers], ['herbRooms', special.herbs], ['postRooms', special.post], ['magicRooms', special.magic], ['weaponRooms', gear.weapons], ['armourRooms', gear.armour], ['lampRooms', light.lamps], ['torchRooms', light.torches], ['trainRooms', train], ['libraryRooms', books], ['shipRooms', ships], ['portalRooms', portals]];
+    let more = false;
+    for (const [k, v] of sets) { if ((mapView[k] as Set<string>).size !== v.size) more = true; (mapView as unknown as Record<string, Set<string>>)[k as string] = v; }
+    if (more) mapView.draw();
+    if (changed) mapView.draw(); };
+  window.setTimeout(refreshDrinks, 2000);
+  window.setInterval(refreshDrinks, 60_000);
+  mapView.marker = r => {
+    if (!quests) return null;
+    const orb = quests.zoneAtOrb(r.id);
+    const rel = quests.forRoom(r.id);
+    const why: string[] = [];
+    if (r.interest) why.push(`Of interest: ${r.interest}`);
+    if (orb) why.push(`${orb.name} quest orb`);
+    if (rel.length) why.push(`Quest tie-in: ${rel.map(x => quests.label(x.quest)).slice(0, 3).join('; ')}${rel.length > 3 ? ` (+${rel.length - 3})` : ''}`);
+    return why.length ? why.join('\n◆ ') : null;
+  };
+  mapView.onTravel = r => { travelMode = null; travelTo(r); };
+  mapView.scarMarker = scarMarker;
+  encounterView = new EncounterView($('map-wrap'), encounter, {
+    picture: f => foePics.get(foeKey(f)) ?? null,
+    label: f => foeNpc(f)?.name ?? f.desc,
+    painting: f => foePainting.has(foeKey(f)),
+    repaint: f => { void repaintFoe(f.desc); },
+    error: f => foeErrors.get(foeKey(f)),
+    kills: f => { const n = foeNpc(f); return n ? n.fights.filter(x => x.outcome === 'won').length : null; },
+    killTime: f => { const n = foeNpc(f); const t = n && npcs ? npcs.killTime(n) : null; return t ? t.ms : null; },
+    worth: f => {
+      const n = foeNpc(f);
+      const per = n && npcs ? npcs.lootPerCorpse(n, i => equipment?.sellValue(i) ?? null, i => equipment?.estimatedSellValue(i) ?? null) : null;
+      return per ? { cc: per.cc, partial: per.unvalued > 0, estimated: per.estimated > 0 } : null;
+    },
+    backdrop: () => { const img = document.getElementById('room-picture-img') as HTMLImageElement | null; return img && !img.hidden && img.src ? img.src : null; },
+    scar: () => {
+      // Scar's health word (from the game's vitals; failing that, what the Health bar above the input says)
+      const w = vitalWord('health') ?? /^Health: (.+)$/.exec(document.querySelector<HTMLElement>('#scar-vitals .vital')?.title ?? '')?.[1];
+      if (!w || /not heard/.test(w)) return null;
+      return scarHealth.word ? { fill: scarHealth.shown, est: scarHealth.est, word: w } : { fill: vitalFill('health', w) ?? 0.5, word: w };
+    },
+    mana: () => { const w = vitalWord('mana'); return w ? { fill: vitalFill('mana', w) ?? 0.5, word: w } : null; },
+    fatigue: () => { const w = vitalWord('fatigue'); return w ? { fill: vitalFill('fatigue', w) ?? 0.5, word: w, tip: ['Fatigue: ' + w, vitalTip('fatigue', w)].filter(Boolean).join('\n') } : null; },
+    exits: () => {
+      const r = mapper.current;
+      if (!r) return null;
+      const order = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'up', 'down'];
+      return Object.entries(r.exits)
+        .filter(([d]) => !(r.removed ?? []).includes(d))
+        .map(([d, to]) => ({ dir: r.implied?.[d] ?? d, cmd: d, to: to ? (mapper.data.rooms[to] ? roomTitle(mapper.data.rooms[to]) : null) : null, barred: r.blocked?.[d] }))
+        .sort((a, b) => (order.indexOf(a.dir) + 1 || 99) - (order.indexOf(b.dir) + 1 || 99))
+            },
+    go: dir => { sendCommand(dir); },
+    // (the map's toolbar stays, at its size, with nothing in it yet: the map's tools don't apply to the fight)
+    shown: visible => { const t = document.getElementById('map-tools'); if (t) t.classList.toggle('in-encounter', visible); },
+  });
+  // the marker follows what Claude is doing: redraw when it changes
+  let lastMarker = '';
+  window.setInterval(() => {
+    const k = JSON.stringify([scarMarker(), claudeControl()]); if (k !== lastMarker) { lastMarker = k; mapView?.draw(); claudePanel?.refreshButton(); }
+  }, 400);
+  mapView.onNotice = t => output.system(t);
+  mapper.ev = {
+    responded: (id, cmd, outcome, message) => {
+      const from = playerSent.get(id);
+      playerSent.delete(id);
+      if (playerSent.size > 200) playerSent.clear();
+      // a move of yours (or the walker's) refused where the map knows another way through ("knock" at
+      // Bree's gate by night): do that instead, and carry on as if the move had worked
+      const fb = outcome === 'refused' && from !== undefined && mapper.current?.id === from ? mapper.fallbackFor(mapper.current, cmd) : [];
+      if (fb.length) {
+        output.system(`("${cmd}" was refused here: trying "${fb.join('", "')}", which gets you through)`);
+        let last = -1;
+        for (const c of fb) last = sendCommand(c);
+        if (last >= 0) { fallbackSent.add(last); if (walk.waiting === id) walk.waiting = last; }
+        const done = responders.get(id);
+        if (done) { responders.delete(id); if (last >= 0) responders.set(last, done); else done(message); }
+        return;
+      }
+      if (fallbackSent.delete(id) && outcome === 'not-a-move') outcome = 'refused'; // the fallback didn't get you through either
+      const done = responders.get(id);
+      if (done) { responders.delete(id); done(message); }
+      if (outcome === 'refused' && !walk.active && walk.stoppedOn < 0 && id !== walk.stoppedOn) {
+        // Manual move refused: say so quietly so the user knows the map didn't change.
+        output.system(`(map: "${cmd}" didn't move you — marked as refused)`);
+      }
+      walk.onResponse(id, cmd, outcome, message);
+    },
+    closed: id => { agent.onClosed(id); transcriber.closed(id); },
+    recovered: id => { if (id !== walk.stoppedOn) output.system('(map: that move worked after all — map corrected)'); walk.onRecovered(id); },
+    notice: text => output.system(text),
+  };
+
+  $('map-up').onclick = () => mapView.changeLevel(1);
+  $('map-down').onclick = () => mapView.changeLevel(-1);
+  // Right-click a room (or one of a picked group): Raise, Lower, Delete.
+  const menu = $('map-menu');
+  const closeMenu = () => { menu.hidden = true; if (mapView.hotLink) { mapView.hotLink = null; mapView.draw(); } };
+  window.addEventListener('mousedown', e => { if (!menu.hidden && !menu.contains(e.target as Node)) closeMenu(); });
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+  window.addEventListener('blur', closeMenu);
+  // up or down a level: rooms (with the sub-maps picked with them), or a sub-map's tile alone
+  const shiftLevel = (rooms: Room[], dz: number, tiles: string[] = rooms.length > 1 || mapView.multi.has(rooms[0]?.id) ? [...mapView.multiTiles] : []) => {
+    const ids = [...new Set(rooms.flatMap(r => mapper.lockMates(r.id)))]; // a locked block moves whole
+    const what = ids.length > 1 || tiles.length > 1 || (ids.length && tiles.length) ? 'those' : ids.length ? 'that room' : 'that sub-map';
+    if (!mapper.moveRooms(ids, 0, 0, dz, tiles)) { output.system(`Can't move ${what} ${dz > 0 ? 'up' : 'down'}: something is already in the way on that level. Move it aside first.`); return; }
+    mapView.showLevel(ids.length ? mapper.data.rooms[ids[0]].z : mapper.subTile(tiles[0])!.z);
+  };
+  const deleteRooms = (rooms: Room[]) => {
+    const what = rooms.length > 1 ? `these ${rooms.length} rooms` : `room "${roomTitle(rooms[0])}"`;
+    if (!confirm(`Delete ${what} from the map? (Undo brings ${rooms.length > 1 ? 'them' : 'it'} back.)`)) return;
+    for (const r of rooms) { quests.remapRoom(r.id, null); library.remapRoom(r.id, null); links.remapRoom(r.id, null); players.remapRoom(r.id, null); }
+    mapView.selected = null;
+    mapView.multi.clear(); mapView.multiTiles.clear();
+    mapper.deleteRooms(rooms.map(r => r.id));
+  };
+  mapView.onContextMenu = (rooms, x, y) => {
+    const n = rooms.length;
+    const item = (label: string, act: () => void, cls?: string) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      if (cls) b.className = cls;
+      b.onclick = () => { closeMenu(); act(); };
+      return b;
+    };
+    const title = document.createElement('div');
+    title.className = 'ctx-title';
+    title.textContent = n > 1 ? `${n} rooms` : roomTitle(rooms[0]);
+    // a berth or a ship's gangway: where it has taken you (each one's map)
+    const transits = n === 1 ? Object.entries(rooms[0].transit ?? {}).flatMap(([ex, tr]) => tr.dests.filter(d => mapper.data.rooms[d]).map(d => {
+      const z = mapper.zoneOf(d);
+      return item(`⚓ "${ex}" → ${roomTitle(mapper.data.rooms[d])}${z ? ` (${z.name})` : ''}`, () => { mapView.reveal(d); renderRoom(); });
+    })) : [];
+    // a door into (or out of) a building's sub-map: show that map
+    const doors = n === 1 ? Object.entries(rooms[0].exits).flatMap(([ex, to]) => {
+      const t = to ? mapper.data.rooms[to] : undefined;
+      if (!t || rooms[0].transit?.[ex] || t.zone === rooms[0].zone) return [];
+      const z = mapper.zone(t.zone);
+      if (z?.kind !== 'interior' && mapper.zone(rooms[0].zone)?.kind !== 'interior') return [];
+      return [item(`${z?.kind === 'interior' ? '▦' : '↩'} "${ex}" → ${z?.name ?? roomTitle(t)}`, () => { mapView.reveal(t.id); renderRoom(); })];
+    }) : [];
+    const here = mapper.zone(rooms[0].zone);
+    const interior = here?.kind !== 'ship' ? item(n > 1 ? `Fold these ${n} rooms into a sub-map` : 'Fold into a sub-map (with the floors above and below)', () => {
+      const r = mapper.makeInterior(rooms.map(x => x.id), undefined, [...mapView.multiTiles]);
+      if ('problem' in r) { output.system(`Couldn't make a sub-map: ${r.problem}`); return; }
+      mapView.multi.clear(); mapView.multiTiles.clear();
+      output.system(`"${r.zone.name}" is now a sub-map of ${here?.name ?? 'this zone'} (${r.rooms} room${r.rooms === 1 ? '' : 's'}, floors above and below included${r.subMaps ? `, with ${r.subMaps} sub-map${r.subMaps === 1 ? '' : 's'} inside it` : ''}), shown there as one tile. Double-click the tile to open it; right-click it to rename it or unfold it; Undo puts it back.`);
+      mapView.draw(); renderRoom(); return;
+    }) : null;
+    const allDangerous = rooms.every(r => r.dangerous);
+    const danger = item(allDangerous ? (n > 1 ? `Not dangerous (${n} rooms)` : 'Not dangerous') : (n > 1 ? `Mark these ${n} rooms dangerous (Claude never goes in)` : 'Mark dangerous (Claude never goes in)'), () => {
+      mapper.setDangerous(rooms.map(r => r.id), !allDangerous);
+      output.system(allDangerous ? `${n > 1 ? `${n} rooms are` : `"${roomTitle(rooms[0])}" is`} no longer marked dangerous.` : `${n > 1 ? `${n} rooms are` : `"${roomTitle(rooms[0])}" is`} marked dangerous: Claude will never go in (its routes go around), and if it ever stumbles in by an unknown way it's paused at once.`);
+      mapView.draw(); renderRoom();
+    }, allDangerous ? undefined : 'danger');
+    // rooms on a sub-map that are really outdoors: back onto the map it's part of
+    const sub = mapper.zone(rooms[0].zone);
+    const outer = sub?.kind === 'interior' && rooms.every(r => r.zone === sub.id) ? item(`Move ${n > 1 ? `these ${n} rooms` : 'this room'} to the outer map (${(mapper.zoneTitle(sub.parent) || 'outside')})`, () => {
+      const r = mapper.moveToOuterMap(rooms.map(x => x.id));
+      if ('problem' in r) { output.system(`Couldn't move ${n > 1 ? 'them' : 'it'}: ${r.problem}`); return; }
+      mapView.multi.clear(); mapView.multiTiles.clear();
+      output.system(`${r.moved} room${r.moved === 1 ? '' : 's'} moved from "${sub!.name}" to ${r.to.name}. Undo puts ${r.moved === 1 ? 'it' : 'them'} back.`);
+      mapView.reveal(rooms[0].id); renderRoom();
+    }) : null;
+    // rooms beside a building's sub-map (a way into or out of its rooms) that are really part of it
+    const intoSub = mapper.bordersSubMaps(rooms.map(x => x.id)).map(z => item(`Add ${n > 1 ? `these ${n} rooms` : 'this room'} to the sub-map "${z.name}"`, () => {
+      const r = mapper.moveIntoSubMap(rooms.map(x => x.id), z.id);
+      if ('problem' in r) { output.system(`Couldn't add ${n > 1 ? 'them' : 'it'}: ${r.problem}`); return; }
+      mapView.multi.clear(); mapView.multiTiles.clear();
+      output.system(`${r.moved} room${r.moved === 1 ? '' : 's'} added to "${z.name}". Undo puts ${r.moved === 1 ? 'it' : 'them'} back.`);
+      mapView.draw(); renderRoom();
+    }));
+    // areas: a room in none next to one (or more) can join it; a room of an area on its edge can leave it
+    const areaItems: HTMLElement[] = [];
+    {
+      const sel = new Set(rooms.map(r => r.id));
+      const touching = (r: Room) => {
+        const ids = new Set<string>(Object.values(r.exits).filter((x): x is string => !!x));
+        for (const o of Object.values(mapper.data.rooms)) if (Object.values(o.exits).includes(r.id)) ids.add(o.id);
+        return [...ids].map(id => mapper.data.rooms[id]).filter((o): o is Room => !!o && !sel.has(o.id) && o.zone === r.zone);
+      };
+      if (rooms.every(r => !r.areaId)) {
+        const near = new Map<string, number>();
+        for (const r of rooms) for (const o of touching(r)) if (o.areaId) near.set(o.areaId, (near.get(o.areaId) ?? 0) + 1);
+        for (const id of [...near.keys()].sort((a, b) => near.get(b)! - near.get(a)!)) {
+          const a = mapper.area(id);
+          if (!a || rooms.some(r => r.zone !== a.zone)) continue;
+          areaItems.push(item(`Add ${n > 1 ? `these ${n} rooms` : 'to'} ${n > 1 ? 'to ' : ''}${a.name}`, () => {
+            const k = mapper.assignArea(rooms.map(r => r.id), a.id);
+            output.system(`${k} room${k === 1 ? '' : 's'} added to ${a.name}.`);
+            mapView.draw(); renderRoom();
+          }));
+        }
+      }
+      // a stretch (rooms between areas): split it at a room with exactly two exits, or join it again
+      const r0 = rooms[0];
+      if (n === 1 && !r0.areaId && mapper.stretchOf(r0.id)) {
+        if (r0.stretchCut) areaItems.push(item(`Join the stretch here again (${r0.stretchCut})`, () => { mapper.setStretchCut(r0.id, null); output.system(`The stretch is joined again at "${roomTitle(r0)}".`); mapView.draw(); renderRoom(); }));
+        else if (Object.keys(r0.exits).length === 2) for (const [ex, to] of Object.entries(r0.exits)) {
+          const t = to ? mapper.data.rooms[to] : undefined;
+          if (!t || t.areaId) continue;
+          areaItems.push(item(`Split the stretch here, cutting ${ex}${t ? ` (toward ${roomTitle(t)})` : ''}`, () => {
+            mapper.setStretchCut(r0.id, ex);
+            const a = mapper.stretchOf(r0.id), b = mapper.stretchOf(t.id);
+            output.system(`Stretch split at "${roomTitle(r0)}": ${a ? `${mapper.stretchName(a)} (${a.rooms.length} rooms)` : '?'} and ${b && b !== a ? `${mapper.stretchName(b)} (${b.rooms.length} rooms)` : 'the rest (still joined another way round)'}. ⌘Z undoes it.`);
+            mapView.draw(); renderRoom();
+          }));
+        }
+      }
+      const inArea = rooms[0].areaId ? mapper.area(rooms[0].areaId) : undefined;
+      // an area of just this one room: the choice is to remove the area itself
+      if (inArea && n === 1 && mapper.areaRooms(inArea.id).length === 1) {
+        areaItems.push(item(`Remove area ${inArea.name}`, () => {
+          const name = inArea.name;
+          mapper.deleteArea(inArea.id);
+          mapper.leaveOutOfAreas([rooms[0].id]); // (your call: /maintain won't make an area of it again)
+          output.system(`Area ${name} removed; its room is in no area now (and stays out: /maintain won't regroup it).`);
+          mapView.draw(); renderRoom();
+        }, 'danger'));
+      } else if (inArea && rooms.every(r => r.areaId === inArea.id) && rooms.some(r => touching(r).some(o => o.areaId !== inArea.id))) {
+        areaItems.push(item(`Remove ${n > 1 ? `these ${n} rooms ` : ''}from ${inArea.name}`, () => {
+          const k = mapper.leaveOutOfAreas(rooms.map(r => r.id));
+          output.system(`${k} room${k === 1 ? '' : 's'} taken out of ${inArea.name} (left out of areas: /maintain won't put ${k === 1 ? 'it' : 'them'} back).`);
+          mapView.draw(); renderRoom();
+        }));
+      }
+    }
+    menu.replaceChildren(title,
+      ...(n === 1 ? [item('Room details…', () => roomDetails?.open(rooms[0].id)), document.createElement('hr')] : []),
+      ...(areaItems.length ? [...areaItems, document.createElement('hr')] : []),
+      danger, document.createElement('hr'),
+      ...(outer ? [outer] : []), ...intoSub,
+      ...(transits.length || doors.length ? [...transits, ...doors, document.createElement('hr')] : []),
+      ...(interior ? [interior] : []),
+      ...(n > 1 ? [item(`Lock these ${n} rooms together (Arrange keeps their layout)`, () => { if (mapper.lockRooms(rooms.map(r => r.id))) output.system(`Locked ${n} rooms together: Arrange keeps how they're laid out (it moves them only as one block), and dragging one moves them all. Right-click one to unlock.`); mapView.draw(); })] : []),
+      ...(rooms.some(r => r.lock) ? [item('Unlock', () => { const k = mapper.unlockRooms(rooms.map(r => r.id)); output.system(`Unlocked ${k} rooms: Arrange lays them out freely again.`); mapView.draw(); })] : []),
+      item(n > 1 ? 'Raise these rooms one level' : 'Raise one level', () => shiftLevel(rooms, 1)),
+      item(n > 1 ? 'Lower these rooms one level' : 'Lower one level', () => shiftLevel(rooms, -1)),
+      document.createElement('hr'),
+      item(n > 1 ? `Delete ${n} rooms…` : 'Delete room…', () => deleteRooms(rooms), 'danger'));
+    menu.hidden = false;
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = `${Math.min(x, window.innerWidth - w - 4)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - h - 4)}px`;
+  };
+  // Name a sub-map: a small box (prompt() doesn't exist in Electron)
+  const renameSubMap = (zoneId: string, x: number, y: number) => {
+    const z = mapper.zone(zoneId);
+    if (!z) return;
+    const box = document.createElement('input'); box.type = 'text'; box.value = z.name; box.className = 'ctx-input';
+    const t2 = document.createElement('div'); t2.className = 'ctx-title'; t2.textContent = 'Name this sub-map (Enter saves, Esc cancels)';
+    menu.replaceChildren(t2, box); menu.hidden = false;
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = `${Math.max(4, Math.min(x - w / 2, window.innerWidth - w - 4))}px`;
+    menu.style.top = `${Math.min(y + 12, window.innerHeight - h - 4)}px`;
+    box.focus(); box.select();
+    box.onkeydown = e => { if (e.key === 'Enter') { if (mapper.renameZone(z.id, box.value)) output.system(`Sub-map renamed: ${box.value.trim()}.`); closeMenu(); mapView.draw(); } else if (e.key === 'Escape') closeMenu(); e.stopPropagation(); };
+  };
+  // A sub-map's tile: open it, rename it, unfold it
+  mapView.onSubMapMenu = (zoneId, x, y) => {
+    const z = mapper.zone(zoneId);
+    if (!z) return;
+    const parent = mapper.zone(z.parent);
+    const btn = (label: string, act: () => void, cls?: string) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = () => { closeMenu(); act(); }; return b; };
+    const title = document.createElement('div'); title.className = 'ctx-title'; title.textContent = `▦ ${z.name}`;
+    const ways = mapper.doorsOf(z.id).filter(d => d.inward).map(d => btn(`Go in: "${d.exit}" from ${roomTitle(mapper.data.rooms[d.outside])}`, () => { travelMode = null; travelTo(mapper.data.rooms[d.inside]); }));
+    const rename = btn('Rename…', () => renameSubMap(z.id, x, y));
+    const group = mapView.multiTiles.has(z.id) && (mapView.multi.size > 0 || mapView.multiTiles.size > 1);
+    const sel = group ? [...mapView.multi].map(id => mapper.data.rooms[id]).filter(Boolean) : [];
+    const tiles = group ? [...mapView.multiTiles] : [z.id];
+    const lvl = (dz: number) => btn(`${dz > 0 ? 'Raise' : 'Lower'} ${group ? 'the selection' : 'it'} one level`, () => shiftLevel(sel, dz, tiles));
+    menu.replaceChildren(title, btn('Open its map', () => { mapView.openSubMap(z.id); renderRoom(); }), ...ways, document.createElement('hr'), rename, lvl(1), lvl(-1),
+      btn(`Unfold it back into ${parent?.name ?? 'this map'}`, () => { if (mapper.dissolveInterior(z.id)) output.system(`"${z.name}" is part of ${parent?.name ?? 'the map'} again. Undo folds it up again.`); mapView.draw(); }, 'danger'));
+    menu.hidden = false;
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = `${Math.min(x, window.innerWidth - w - 4)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - h - 4)}px`;
+  };
+  // A link or exit stub: delete a false exit (and the way back from the room it led to).
+  mapView.onLinkMenu = (room, dir, x, y) => {
+    const to = room.exits[dir];
+    const t = to ? mapper.data.rooms[to] : undefined;
+    const title = document.createElement('div');
+    title.className = 'ctx-title';
+    title.textContent = `${dir}: ${roomTitle(room)}${t ? ` → ${roomTitle(t)}` : ' (unexplored)'}`;
+    const del = document.createElement('button');
+    del.className = 'danger';
+    del.textContent = t ? 'Delete this link (both ways)' : `Delete the "${dir}" exit`;
+    del.onclick = () => {
+      closeMenu();
+      const r = mapper.removeExit(room.id, dir);
+      if (!r) return;
+      const back = r.back ? ` and "${r.back.dir}" from ${roomTitle(mapper.data.rooms[r.back.roomId])}` : '';
+      output.system(`Deleted the "${dir}" exit from ${roomTitle(room)}${back}. Undo brings it back.`);
+      renderRoom();
+    };
+    // an exit that opens only after an action: shown, and can be cleared
+    const pre = room.prereq?.[dir];
+    const preItems: HTMLElement[] = [];
+    const fb = room.fallback?.[dir];
+    if (fb?.length) {
+      const note = document.createElement('div'); note.className = 'ctx-title'; note.textContent = `If refused: ${fb.join(', ')}`;
+      const clear = document.createElement('button'); clear.textContent = 'Forget what to do when refused';
+      clear.onclick = () => { closeMenu(); mapper.setFallback(room.id, dir, []); output.system(`A refused "${dir}" from ${roomTitle(room)} is just refused now (Undo brings back "${fb.join(', ')}").`); };
+      preItems.push(note, clear, document.createElement('hr'));
+    }
+    if (pre?.length) {
+      const note = document.createElement('div'); note.className = 'ctx-title'; note.textContent = `Opens after: ${pre.join(', ')}`;
+      const clear = document.createElement('button'); clear.textContent = 'Forget that it needs this first';
+      clear.onclick = () => { closeMenu(); mapper.setPrereq(room.id, dir, []); output.system(`"${dir}" from ${roomTitle(room)} is used as it is now (Undo brings back "${pre.join(', ')}").`); };
+      preItems.push(note, clear, document.createElement('hr'));
+    }
+    menu.replaceChildren(title, ...preItems, del);
+    menu.hidden = false;
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = `${Math.min(x, window.innerWidth - w - 4)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - h - 4)}px`;
+  };
+  $('map-locate').onclick = () => locateMe();
+  // back to where you are: in the toolbar, only while the map shows somewhere else (panned, another level or map)
+  $('map-recenter').onclick = () => mapView.center();
+  mapView.onOffCenter = off => { $('map-recenter').hidden = !off; };
+  localStorage.removeItem('mapFade'); // (the distance fade is gone)
+  $('map-merge').onclick = () => {
+    const pair = mergePair();
+    if (!pair) { output.system('To merge: click the duplicate room, then Shift+click the room to keep, then click Merge.'); return; }
+    const [from, into] = pair;
+    if (!confirm(`Merge "${roomTitle(from)}" into "${roomTitle(into)}"?\n\nThe first room's exits, findings and links move to the second, which keeps its place on the map.`)) return;
+    quests.remapRoom(from.id, into.id, into.name);
+    players.remapRoom(from.id, into.id);
+    links.remapRoom(from.id, into.id);
+    library.remapRoom(from.id, into.id, into.name);
+    mapper.merge(from.id, into.id);
+    mapView.multi.clear(); mapView.multiTiles.clear();
+    mapView.selected = into.id;
+    mapView.draw();
+    renderRoom();
+  };
+  $('map-arrange').onclick = () => arrangeMap();
+  $('map-describe').onclick = () => {
+    if (claudePanel.running && claudePanel.job === 'describe') { askResolve?.('skip'); claudePanel.stop(); return; }
+    const r = mapper.current;
+    if (r && ['described', 'nothing'].includes(exploreStatus(r)) && !confirm(`"${roomTitle(r)}" is already described. Describe it again?`)) return;
+    claudePanel.ask(BUILTIN_PROMPTS.describe, 'describe', { focus: false });
+  };
+  mud.onClaudeEvent(() => setTimeout(renderRoom, 0)); // keep the Describe button in step with Claude
+  $('map-undo').onclick = () => output.system(mapper.undo() ? 'Undid the last map change.' : 'Nothing to undo.');
+
+  agent = new Agent({
+    conversations: () => conversations!,
+    lore: () => lore!,
+    gameVerbs: () => gameVerbs!,
+    codexCompare: (cmd, reply) => codexCompare(cmd, reply),
+    forgetItems: names => { const set = new Set(names.map(n => n.toLowerCase())); const k = equipment?.removeWhere(it => set.has(it.name.toLowerCase())) ?? 0; renderHere(); renderInventory(); return k; },
+    paintNpcs: async descs => {
+      const out: Record<string, string> = {};
+      for (const desc of descs) {
+        if (await mud.imageLoad(`mob:${desc}`).catch(() => null)) { out[desc] = 'has a picture already: left alone'; continue; }
+        await foePicture({ desc, since: Date.now() } as Foe);
+        out[desc] = foePics.get(`mob:${desc}`) ? 'painted' : `not painted: ${foeErrors.get(`mob:${desc}`) ?? 'unknown'}`;
+        if (foePics.get(`mob:${desc}`)) herePics.delete(`mob:${desc}`);
+      }
+      renderHere();
+      return out;
+    },
+    config: () => settings.agent,
+    promptRegex: () => settings.mapper.promptRegex,
+    connected: () => connected,
+    passwordMode: () => serverEchoes || PASSWORD_RE.test(lastLine),
+    mapper: () => mapper,
+    search: (q, limit) => search.search(q, limit),
+    keyTerms: (t, limit, except) => search.keyTerms(t, limit, except),
+    transcript: roomId => transcriber.forRoom(roomId),
+    quests: () => quests,
+    blockerBaseline: (kind, what) => growth?.baseline(kind, what),
+    library: () => library,
+    players: () => players,
+    endRun: () => claudePanel?.stop(),
+    takeMeTo,
+    links: () => links,
+    correlator: () => correlator,
+    send: cmd => {
+      if (!connected) return -1;
+      minimizeBeforeDeposit(cmd);
+      if (buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer))) onPrompt();
+      const id = mapper.noteCommand(cmd);
+      transcriber.sent(id, cmd, 'claude', mapper.current, Object.keys(mapper.current?.exits ?? {}));
+      output.echo(cmd ? `[Claude] ${cmd}` : '[Claude] (next page)');
+      notePlay({ cmd });
+      mud.send(cmd, false);
+      return id;
+    },
+    ask: askPlayer,
+    catchUpPictures,
+    artAreas, artArea, setArtStyle,
+    repaintObjects: async names => { const out: Record<string, boolean> = {}; for (const n of names) out[n] = await repaintObject(n); return out; },
+    stale: r => roomStale(r),
+    peopleHere: id => roomPeople.get(id) ?? [],
+    // not to be questioned: mobs, creatures that said nothing to help, quest and task, and a beast or monster
+    // with no name, nothing for sale and no part to play (examined, never asked)
+    mobsAmong: (id, people) => people.filter(d => {
+      const n = npcs ? npcs.find(d) ?? npcHere(d, id) : undefined;
+      if (!n) return false;
+      if (n.mute || n.owner) return true;
+      const c = npcs!.classify(n);
+      return c.cls === 'mob' || (c.cls !== 'npc' && c.why.includes('a beast or a monster'));
+    }),
+    gatesRechecked: id => { const r = mapper.data.rooms[id]; if (r?.skillGates) { for (const g of r.skillGates) g.rev = growth?.trained(g.skill) ?? g.rev; mapView?.draw(); } },
+    soldAt: () => [...new Set(transcriber.evidence.filter(e => e.roomId && /^sell\b/i.test(e.cmd.trim()) && /\bYou (?:sold|got) /.test(e.reply)).map(e => e.roomId!))],
+    handOver: () => window.setTimeout(focusGame, 300),
+    onWalking: () => mapView?.draw(),
+    pace: paceStep,
+    shipIn: () => shipWatch.shipIn,
+    announceDisembark: (port?: string) => announceDisembark(port),
+    supplies: () => supplies!,
+    npcs: () => npcs!,
+    carry: () => vitalTip('encumbrance', vitalWord('encumbrance') ?? ''),
+    specials: id => combatLog?.specialsOf(id) ?? [],
+    scarStats: () => Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }])),
+    killXp: n => killXpText(n),
+    sellValue: (item: string) => equipment?.sellValue(item) ?? null,
+    grind: () => ({ active: grind.active, home: grind.home, returnTo: grind.returnTo, awaitingReturn: grind.awaitingReturn, load: vitalWord('encumbrance'), fatigue: vitalWord('fatigue') }),
+    grindStart,
+    checkInventory,
+    sellHere,
+    herbs: () => herbStatus(),
+    takeHerb: (name: string, count?: number) => takeHerb(name, count),
+    afterSearch: (since: number) => afterSearch(since),
+    stashHerbs: () => stashHerbs(true),
+    roomDescribed: id => { const r = mapper.data.rooms[id]; if (r && pictures) void pictures.afterDescribe(r); },
+    sayToPlayer: text => claudePanel.say(text),
+    spokeSinceWatch: () => claudePanel.spokeSinceMark,
+    startedWatching: () => { claudePanel.spokeSinceMark = false; },
+    offerQuests: list => claudePanel.choices('The quests we\'re best placed to solve. Pick one for a hint where to start:',
+      list.map(q => ({ id: q.quest_id, title: q.title })), // just the names: Claude says why in its message
+      c => requestHint(c.id)),
+    offerChatShortcut: async (pattern, example) => {
+      const list = settings.agent.chatPassthrough ?? DEFAULT_CHAT_PASSTHROUGH;
+      if (list.some(x => x.toLowerCase() === pattern) || isChatPassthrough(example, list)) return 'already';
+      askTone();
+      const ok = await claudePanel.offer(`Add "${pattern}" to the commands sent straight to the game when typed in this chat?`, `Add "${pattern}"`, 'No thanks');
+      if (!ok) return 'declined';
+      settings.agent.chatPassthrough = [...list, pattern];
+      mud.saveSettings(settings);
+      return 'added';
+    },
+    rememberAllow: verb => {
+      const list = settings.agent.alwaysAllow ?? [];
+      if (list.includes(verb)) return;
+      settings.agent.alwaysAllow = [...list, verb];
+      mud.saveSettings(settings);
+      output.system(`"${verb}" is now always allowed for Claude (Settings → Claude to change).`);
+    },
+    onState: showAgentState,
+    notice: t => output.system(t),
+  });
+  // Presence: any keyboard or mouse activity in the window (throttled).
+  let lastPresence = 0;
+  const present = () => { const t = Date.now(); if (t - lastPresence > 2000) { lastPresence = t; agent.playerPresent(); } };
+  for (const ev of ['mousemove', 'mousedown', 'keydown', 'wheel']) window.addEventListener(ev, present, { passive: true });
+  mud.onAgentRequest(req => {
+    agent.handle(req.method, req.params).then(
+      result => mud.agentRespond({ id: req.id, result }),
+      (e: unknown) => mud.agentRespond({ id: req.id, error: e instanceof Error ? e.message : String(e) }));
+  });
+  $('agent-ask-once').onclick = () => askResolve?.('once');
+  $('agent-ask-always').onclick = () => askResolve?.('always');
+  $('agent-ask-skip').onclick = () => askResolve?.('skip');
+  claudePanel = new ClaudePanel({
+    afterSubmit: () => { if (connected) $<HTMLInputElement>('input').focus(); },
+    armedChanged: () => { ccShown = ''; renderClaudeControl(); },
+    mud,
+    control: {
+      state: () => ({ state: agent.status.state, reason: agent.status.reason ?? '' }),
+      resume: () => agent.resume(),
+      pause: () => { askResolve?.('skip'); agent.pause('you clicked Stop.'); },
+      settings: () => dlg.open(settings, 'claude'),
+      inControl: claudeControl,
+      stopControl: stopClaudeControl,
+    },
+    show: () => { /* the Claude pane is always visible */ },
+    onBusy: busy => { renderRoom(); if (!busy) { agent.setGuiding(false); agent.setHinting(false); agent.setExploring(false); } },
+    onFinished: job => { claudeRunEnded(job); window.setTimeout(codexCatchUp, 1500); },
+    // Stop ends what Claude was doing (a shop run, exploring); grind mode stays on (its banner ends it)
+    onStopped: () => { exploreGrind.explore = false; exploreGrind.resume = false; },
+    onInterrupted: () => chime(),
+    commands: [
+      { name: '/quests', desc: 'The five quests we\'re best placed to solve: pick one and Claude walks you there and guides you through it' },
+      { name: '/describe', desc: 'Claude fully describes the room you\'re in' },
+      { name: '/explore', desc: 'Claude works through the whole zone: describes every room not done yet and tests every unlinked exit (asks first for anything it should know; Enter to start)' },
+      { name: '/discover', desc: 'At a quest orb: Claude records every quest and hint there, then looks for leads' },
+      { name: '/area repaint all', desc: 'Repaint the whole area you\'re in (or the one selected), in batch mode at half price: asks first with the count and how long it may take' },
+      { name: '/area repaint missing', desc: 'Paint the views of the area you\'re in that have no picture yet, in batch mode at half price (asks first)' },
+      { name: '/area paint status', desc: 'How the batch paint under way is going (also the banner above the map); /area paint cancel stops it' },
+      { name: '/room repaint', desc: 'Paint the room you\'re in (or the one selected) now, at the normal price' },
+      { name: '/autologin', desc: 'Log in by itself at each connection: /autologin on, then log in by hand once and it\'s kept (encrypted in the macOS keychain); /autologin off forgets it; /autologin alone says what\'s set' },
+      { name: '/checks', desc: 'What ScottMud has asked the game for by itself this session (inventory, containers, qlist…), and how many questions it answered from what it already knew' },
+      { name: '/catchup', desc: 'Bring the Codex up to Scar\'s skills now: everything he carries, wields or wears is appraised again (if it hasn\'t been at his skill now), and his weapons and armour are compared with others of their kind. A couple of minutes, anywhere' },
+      { name: '/sell', desc: 'Sell what Scar carries, grind mode or not: what isn\'t valued gets a shop quote, and everything is appraised and compared with his own gear before it goes; Scar stays in the shop' },
+      { name: '/grind', desc: 'Grind mode, right here: you fight, Claude attacks the next mob after each kill and, with Loot on, offers a shop run (sell, wait in the shop, back) when he\'s over taxed (looting is the Loot toggle\'s). /grind again ends it; /grind <place> goes there first' },
+      { name: '/assess_supplies', desc: 'Check Scar now: lamp and oil, food on hand that he can eat, hunger and fatigue; says what is short' },
+      { name: '/maintain', desc: 'Upkeep, offline only (it also starts by itself when you disconnect or Scar quits): Claude settles every suggested connection, answers open questions, rechecks blocked quests, adds new leads, groups rooms into areas and writes their art style guides (nothing is painted: /area repaint missing does that)' },
+    ],
+    command: name => {
+      if (name === '/quests') claudePanel.ask(BUILTIN_PROMPTS.pickquests, 'pickquests');
+      else if (name === '/describe') claudePanel.ask(BUILTIN_PROMPTS.describe, 'describe', { focus: false });
+      else if (name === '/maintain') void maintain();
+      else if (name === '/assess_supplies') startAssessment();
+      else if (name === '/grind') grindAsk();
+      else if (name === '/sell') void sellRun();
+      else if (name === '/catchup') void catchUp();
+      else if (name === '/checks') output.system(`Checks this session: ${[...infoAsked].map(([k, n]) => `${k.replace(/^in:/, 'look in ')} ×${n}`).join(', ') || 'none asked'}; ${infoSaved} more answered from what was already known.`);
+      else if (name === '/autologin') clientCommand('autologin');
+      else if (/^\/(?:area|room) /.test(name)) clientCommand(name.slice(1));
+      // (asks first for anything Claude should know, as the Explore toggle does: an empty Enter just starts)
+      else if (name === '/explore') { if (claudeBusy()) output.system('Claude is busy: stop it first.'); else window.setTimeout(() => claudePanel.arm('explore', BUILTIN_PROMPTS.explore, 'exploring'), 0); }
+      else if (name === '/discover') claudePanel.ask(BUILTIN_PROMPTS.quests, 'quests');
+    },
+    clientCommand: line => { const ok = clientCommand(line.slice(1)); if (ok) $<HTMLInputElement>('input').focus(); return ok; },
+    guideMessage: text => agent.playerMessage(text),
+    guideAsked: () => agent.playerAsked(),
+    currentRoomId: () => mapper.current?.id,
+    roomName: id => { const r = mapper.data.rooms[id]; return r ? (r.short || r.name).replace(/\.$/, '') : undefined; },
+    passthrough: text => {
+      if (!isChatPassthrough(text, settings.agent.chatPassthrough ?? DEFAULT_CHAT_PASSTHROUGH)) return false;
+      agent.playerCommand(text);
+      // same as typing it in the game: control comes back to you (unless it only looks: then its reply is yours, and Claude carries on)
+      if (!LOOK_ONLY.test(text.trim())) agent.playerTyped(text);
+      const sentId = sendCommand(text);
+      if (LOOK_ONLY.test(text.trim())) agent.playerTyped(text, sentId);
+      const game = $<HTMLInputElement>('input');
+      if (history[history.length - 1] !== text) history.push(text); // ↑ in the game input brings it back
+      game.value = settings.keepInput ? text : ''; // as if typed there: kept and selected, Enter repeats it
+      game.focus(); game.select();
+      return true;
+    },
+    cleared: () => agent.newConversation(),
+    stopAfterRoom: (on, ended) => agent.setStopAfterRoom(on, ended),
+    redirect: text => {
+      if (!isChatPassthroughSoFar(text, settings.agent.chatPassthrough ?? DEFAULT_CHAT_PASSTHROUGH)) return false;
+      const game = $<HTMLInputElement>('input');
+      game.value = text;
+      game.focus();
+      game.setSelectionRange(text.length, text.length); // keep typing where you were
+      return true;
+    },
+    prepare: job => {
+      const st = agent.status.state;
+      if (job === 'explore' && !connected) return 'Connect to the game first: Claude has to walk around.';
+      if (job === 'quests' || job === 'library') {
+        if (!connected) return job === 'quests' ? 'Connect to the game first: quest discovery reads the orb.' : 'Connect to the game first: Claude has to read the books.';
+        if (!mapper.current) return 'Your location is unknown. Type look first.';
+      }
+      if (st === 'off') return 'Claude control is turned off. Turn it on in Settings → Claude, then try again.';
+      if (job === 'shoprun') agent.setJobAllowed(SHOPRUN_VERBS, SHOPRUN_OVERRIDE);
+      else agent.setJobAllowed(job === 'explore' || job === 'describe' ? ['introduce', 'compare'] : []);
+      agent.setBackground(job === 'connections' || job === 'maintain');
+      agent.setHinting(job === 'hint'); // (a hint reads and answers: it doesn't play)
+      if (job === 'connections' || job === 'maintain') return null; // reads and links only: leaves pause, exploring and guiding as they are
+      if (st === 'paused') agent.resume(); // asking Claude is the player's go-ahead
+      agent.setExploring(job === 'explore'); // sub-maps are made only while exploring
+      if (job === 'explore' && grind.active) exploreGrind.explore = true; // exploring while grinding: fights pause it, it carries on after
+      if (job !== 'explore' && job !== 'shoprun') exploreGrind.resume = false; // (asked Claude something else: that comes first, no picking up later)
+      agent.setDeferLinks(job === 'explore' || job === 'describe'); // connections wait for /maintain
+      if (!connected) output.system('Note: not connected to the game, so Claude can only look things up on the map.');
+      return null;
+    },
+  });
+  $('idle-resume').onclick = () => resumeAfterIdle();
+  $('grind-banner').onclick = () => grindStop();
+  // the input row shows one input: whichever was last in use (Tab switches)
+  $('claude-input').addEventListener('focus', () => $('input-row').classList.add('claude-active'));
+  $('input').addEventListener('focus', () => $('input-row').classList.remove('claude-active'));
+  // Claude Control: kept current; Claude's command approvals (Allow / Always / Skip) live in it too
+  $('claude-control').append($('agent-ask'));
+  claudePanel.onQuestion = () => renderClaudeControl();
+  $('cc-repaint').onclick = () => void repaintArea();
+  dropTarget($('room-panel'), GROUND); // (his things dragged onto the room: dropped here)
+  $('cc-hint').onclick = () => { requestHint(); window.setTimeout(renderClaudeControl, 50); };
+  $('cc-maintain').onclick = () => { void maintain(); window.setTimeout(renderClaudeControl, 50); };
+  window.setInterval(renderClaudeControl, 500);
+  renderClaudeControl();
+  // Claude's messages in full or one line each (shown in full by default)
+  localStorage.removeItem('claudeCollapsed'); // (the collapse toggle is gone: Claude's messages always in full)
+  $('map-walk').onclick = () => setWalkMode(!walkMode.on);
+  applyHeading();
+  // the batch paint under way: a banner above the map (click: the whole story)
+  $('paint-banner').onclick = () => { if (pictures?.job) output.system(pictures.jobSummary(pictures.job)); };
+  if (pictures) {
+    const pics = pictures;
+    pics.onJob = job => { const b = $('paint-banner'); b.hidden = !job; if (job) b.textContent = pics.jobLine(job); };
+    void pics.resumeJob();
+    window.setInterval(() => { void pics.tick(); if (pics.job) pics.onJob(pics.job); }, 60_000);
+  }
+  const areasBtn = $('map-areas');
+  const areasState = () => areasBtn.classList.toggle('active', !!mapView?.showAreas);
+  areasBtn.onclick = () => { if (!mapView) return; mapView.showAreas = !mapView.showAreas; localStorage.setItem('mapAreas', mapView.showAreas ? 'on' : 'off'); areasState(); mapView.draw(); };
+  areasState();
+  $('idle-stay').onclick = () => $<HTMLDialogElement>('idle-dlg').close();
+
+  const dlg = new SettingsDialog(s => { applySettings(s); mud.saveSettings(s); output.system('Settings saved.'); });
+  $('btn-settings').onclick = () => dlg.open(settings);
+  $('btn-connect').onclick = () => { if (connected) { quitting(); mud.disconnect(); } else connect(); };
+
+  setupLayout();
+  setupInput();
+  setupSearch();
+  mud.onEvent(onEvent);
+  mud.replaySession(); // after ⌘R the game connection is still up: pick it back up
+  window.addEventListener('beforeunload', e => {
+    // a wave of pictures going to Gemini this very moment: closing or reloading now could send it twice (and pay twice)
+    if (pictures?.sending) { e.preventDefault(); e.returnValue = false; output.system('Hold on a few seconds: a wave of pictures is being sent to Gemini right now. Close or reload again once it\'s sent.'); return; }
+    mud.saveMap(mapper.data); mud.saveStore('quests', quests.data);
+  });
+  questView.render();
+  mapView.draw();
+  renderRoom();
+  sendSize();
+  output.system(`ScottMud ready. Click Connect to reach ${settings.host}:${settings.port}, or type /help.`);
+  $('input').focus();
+}
+
+main();
+// (for timing things from the control script)
+(window as unknown as { __scott: unknown }).__scott = { quietly: (cmd: string) => new Promise<string>(res => quietly(cmd, res)), mapper: () => mapper, npcCard: () => npcCard, showNpc: (id: string) => showNpc(id), npcs: () => npcs, mobFacts: (id: string) => { const n = npcs?.get(id); return n ? mobFacts(n) : null; }, xpFits: () => xpFits(), mobFactsDirty: () => mobFactsDirty(), bumpXp: () => { xpChanges++; } };

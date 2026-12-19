@@ -1,0 +1,72 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { weaponWorth, armourWorth, hitPenFor, acFor, conditionFactor, capacityKg, encBand, expOnKill, maxHp, maxMana, fleeAt, statToExp, expToStat, skillCost, skillFactor, restMinutes, fatiguePerMinute, penLoss } from '../src/renderer/mechanics';
+
+test('mechanics: the mudlib formulas', () => {
+  assert.equal(weaponWorth(20, 15), 320);
+  assert.equal(hitPenFor(320), 300);
+  assert.equal(armourWorth(10), 20 + 10 * 31 / 3);
+  assert.ok(Math.abs(acFor(armourWorth(10)) - 10) < 1e-9);
+  assert.equal(conditionFactor('It looks like it is in prime condition.', 'weapon'), 1);
+  assert.equal(conditionFactor('You find some rust marks on it!\nIt looks like it is scarred by battle.', 'weapon'), (100 - 9 - 6) / 100);
+  assert.equal(conditionFactor('It looks like it is a little worn down.', 'armour'), (100 - 7.5) / 100);
+  assert.equal(conditionFactor('It is a fine sword.', 'weapon'), null);
+  assert.equal(capacityKg(30), 40);
+  assert.deepEqual(encBand('over taxed'), [0.75, 0.875]);
+  // a victim smaller than him: 800 va³ / (va + ka) / (ka + 50)
+  assert.equal(expOnKill(40, 20), Math.floor(800 * 8000 / 60 / 90));
+  // bigger: 4800 va³ / (va + 11 ka) / (va + 50)
+  assert.equal(expOnKill(20, 40), Math.floor(4800 * 64000 / 260 / 90));
+  assert.equal(maxHp(30), 625);
+  assert.equal(maxHp(8), 96);
+  assert.equal(maxMana(30), 190);
+  assert.equal(fleeAt(20), 70);
+  assert.equal(expToStat(statToExp(50)), 50);
+  const f = skillFactor(skillCost(29, 30, 85), 29, 30)!;
+  assert.ok(Math.abs(f - 85) < 0.5);
+  assert.equal(fatiguePerMinute(1), 50);
+  assert.equal(restMinutes(10, 30, 0), Math.ceil(0.5 * 80 / 5));
+});
+
+test('mechanics: what a wielder gets out of a weapon\'s penetration (F_PENMOD, F_STR_FACTOR)', async () => {
+  const { penMod, strFactor, effectivePen } = await import('../src/renderer/mechanics');
+  assert.ok(Math.abs(penMod(30, 30) - (((30 + 50) * (30 + 50) / 30 - 80) * 60 / 100)) < 1e-9);
+  assert.equal(strFactor(100), 100);
+  // full skill, STR 100: the weapon's own
+  assert.ok(Math.abs(effectivePen(30, 30, 100) - 30) < 1e-9);
+  // less skill, less strength: less
+  assert.ok(effectivePen(30, 15, 35) < effectivePen(30, 30, 35));
+  assert.ok(effectivePen(30, 30, 35) < 30);
+});
+
+test('mechanics: brutality words to the brute factor (GET_NUM_DESC_SUB, the lower two read upwards)', async () => {
+  const { bruteBand } = await import('../src/renderer/mechanics');
+  assert.deepEqual(bruteBand('slightly touchy'), [0.4, 0.44]);
+  assert.deepEqual(bruteBand('touchy'), [0.48, 0.52]);
+  assert.deepEqual(bruteBand('slightly meek'), [0.36, 0.4]);
+  assert.deepEqual(bruteBand('meek'), [0.28, 0.32]);
+  assert.equal(bruteBand('angry'), null);
+});
+
+test('armour harm in a fight: the game\'s lines (std/armour.c got_hit, remove_broken) and the chance it breaks next (F_ARMOUR_BREAK, likely_break 2)', async () => {
+  const { ARMOUR_DAMAGED, GEAR_BROKE, armourBreakChance } = await import('../src/renderer/mechanics');
+  for (const w of ['brunt', 'force', 'impact']) assert.equal(ARMOUR_DAMAGED.exec(`The heavy steel chainmail took the full ${w} of that last hit and looks a bit more damaged than before.`)?.[1], 'heavy steel chainmail');
+  assert.equal(GEAR_BROKE.exec('The basket-hilt falchion breaks!!!')?.[1], 'basket-hilt falchion');
+  assert.equal(GEAR_BROKE.exec('The Gondorian steel helmet breaks!!!')?.[1], 'Gondorian steel helmet');
+  assert.equal(armourBreakChance(0), 0, 'first steps: (c - 3) > random(38) can\'t happen');
+  assert.equal(armourBreakChance(3), 1 / 38);
+  assert.equal(Math.round(armourBreakChance(9) * 100), 18);
+  assert.equal(armourBreakChance(19), 1, 'past 19: it breaks for sure');
+});
+
+test('penLoss: the game\'s many words for a blow map to its kind (impale 2/3, slash all, bludgeon 1/3)', () => {
+  assert.equal(penLoss(3, 0, ['slash']), 3);
+  assert.equal(penLoss(3, 0, ['hack']), 3);
+  assert.equal(penLoss(3, 0, ['cut']), 3);
+  assert.equal(penLoss(3, 0, ['stab']), 2);
+  assert.equal(penLoss(3, 0, ['pierce']), 2);
+  assert.equal(penLoss(3, 0, ['batter']), 1);
+  assert.equal(penLoss(3, 0, ['beat']), 1);
+  assert.equal(penLoss(2, 1, ['impale', 'slash']), 2.5, 'two kinds: the average');
+  assert.equal(penLoss(2, 0, undefined), 2, 'unknown kind: all of it');
+});

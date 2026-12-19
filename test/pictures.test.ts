@@ -1,0 +1,89 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { picturePrompt, stockPictureFor, sceneLikeness, STOCK_LIKENESS } from '../src/renderer/pictures';
+import type { Room } from '../src/renderer/mapper';
+
+const base: Room = { id: 'g1', name: 'Berth 4 - Kalaman', desc: 'This is the west pier of Sparkle harbour.', exits: {}, x: 0, y: 0, z: 0, sig: '', visits: 1 };
+
+test('picture prompt: style, title and the room\'s own text only', () => {
+  const r: Room = { ...base, short: 'Berth 4', notes: 'MY PRIVATE NOTE', summary: 'Quests: SECRET',
+    findings: [{ item: 'sign', description: 'A sign marks this berth.', kind: 'feature', at: '' }, { item: 'clerk', description: 'npc stuff', kind: 'npc', at: '' }] };
+  const p = picturePrompt(r, 'Watercolour.');
+  assert.match(p, /^Watercolour\./);
+  assert.match(p, /Place: Berth 4\./);
+  assert.match(p, /west pier of Sparkle harbour/);
+  assert.match(p, /sign: A sign marks this berth\./);
+  for (const leak of ['MY PRIVATE NOTE', 'SECRET', 'npc stuff']) assert.ok(!p.includes(leak), leak);
+});
+
+test('picture prompt: a long room "name" (no short name) is used as the description', () => {
+  const long = 'on Old Sparkle Road in the city of Sparkle. North is a large church. A cobbled road runs east and west through the town.';
+  const p = picturePrompt({ ...base, name: long, desc: '' }, '');
+  assert.ok(p.includes(long));
+  assert.match(p, /painterly fantasy/, 'empty style falls back to the default');
+});
+
+test('stock pictures: a near-identical room of the same name reuses a picture; a different scene does not', () => {
+  const room = (id: string, name: string, desc: string) => ({ id, name, desc, exits: {}, x: 0, y: 0, z: 0, visits: 1 }) as unknown as Room;
+  const plains = (time: string, extra: string) => `On the plains of Solamnia. It is ${time}. The pale light from the two moons, Solinari and Lunitari, is shining softly onto the plains, allowing you to see your surroundings. The grassland stretches out in all directions, broken here and there by low hills and the occasional stream. ${extra}`;
+  const a = room('a', 'On the plains of Solamnia', plains('evening', 'Bushes and the occasional tree grow here.'));
+  const b = room('b', 'On the plains of Solamnia', plains('night', 'A few trees and plenty of grass grow here.'));
+  const c = room('c', 'On the plains of Solamnia', 'A ruined watchtower of black stone rises above you, its broken battlements home to crows. A narrow stair winds up inside.');
+  const d = room('d', 'A road across the plains', plains('night', 'Bushes and the occasional tree grow here.'));
+  const has = new Set(['a', 'c', 'd']);
+  assert.equal(stockPictureFor(b, [a, b, c, d], id => has.has(id))?.id, 'a', 'same scene at another time of day, with a bush instead of a tree');
+  assert.ok(sceneLikeness(a, b) >= STOCK_LIKENESS);
+  assert.equal(stockPictureFor(room('e', 'On the plains of Solamnia', c.desc + ' Something glints.'), [a], id => has.has(id)), null, 'a different scene is painted anew');
+  assert.equal(stockPictureFor(b, [a, b], () => false), null, 'nothing pictured yet');
+});
+
+test('stock pictures: not shared when a sentence that differs mentions a door, stairs, a sign…', () => {
+  const room = (id: string, desc: string, findings: Room['findings'] = []) => ({ id, name: 'A dark hallway', desc, exits: {}, x: 0, y: 0, z: 0, visits: 1, findings }) as unknown as Room;
+  const hall = 'You are in a long dark hallway of cold grey stone. Dust lies thick on the floor and cobwebs hang from the low ceiling above you.';
+  const a = room('a', hall + ' The air smells stale.');
+  assert.equal(stockPictureFor(room('b', hall + ' The air smells musty.'), [a], () => true)?.id, 'a');
+  assert.equal(stockPictureFor(room('c', hall + ' A heavy oak door stands to the north.'), [a], () => true), null);
+  assert.equal(stockPictureFor(room('d', hall + ' The air smells stale.', [{ item: 'lever', description: 'A rusty lever.', kind: 'feature', at: '' }]), [a], () => true), null);
+});
+
+test('pictures: an area is painted from its anchor outward, and the prompt carries its look and neighbours', async () => {
+  const { RoomPictures, picturePrompt } = await import('../src/renderer/pictures');
+  const room = (id: string, exits: Record<string, string | null>) => ({ id, name: id, desc: `The ${id}.`, exits, zone: 'z' }) as any;
+  const rooms = [room('a', { east: 'b' }), room('b', { west: 'a', east: 'c' }), room('c', { west: 'b', north: 'd' }), room('d', { south: 'c' }), room('x', {})];
+  assert.deepEqual(RoomPictures.order(rooms, 'c').map(r => r.id), ['c', 'b', 'd', 'a', 'x']);
+  const p = picturePrompt(rooms[1], 'Painterly.', { guide: 'Grey stone huts under a low overcast noon sky.', around: 'west: a; east: c', refs: ['a'] });
+  assert.match(p, /Grey stone huts/);
+  assert.match(p, /attached picture is of neighbouring places/);
+  assert.match(p, /Around it .*west: a; east: c/);
+});
+
+test('pictures: first person, one step after another', async () => {
+  const { picturePrompt } = await import('../src/renderer/pictures');
+  const r = { id: 'b', name: 'Market square', desc: 'A busy square.', exits: {}, zone: 'z' } as any;
+  const p = picturePrompt(r, 'Painterly.', { guide: 'Grey stone.', refs: ['a', 'x'], view: { from: 'Old Sparkle Road', way: 'northward', ref: true } });
+  assert.match(p, /just walked northward from Old Sparkle Road/);
+  assert.match(p, /first attached picture is the view from Old Sparkle Road, one step back/);
+  assert.match(p, /other attached pictures/);
+});
+
+test('pictures: a view per way in (up to four), else one wide view', async () => {
+  const { viewsOf, entrancesIndex, viewKey } = await import('../src/renderer/pictures');
+  const room = (id: string, exits: Record<string, string>) => ({ id, name: id, desc: 'x', exits }) as any;
+  const rooms = [room('hub', {}), room('a', { n: 'hub' }), room('b', { south: 'hub' }), room('c', { e: 'hub', w: 'end' }), room('d', { west: 'hub' }), room('e', { 'enter gate': 'hub' }), room('end', {})];
+  const ent = entrancesIndex(rooms);
+  assert.deepEqual(viewsOf(rooms[0], ent), [undefined], 'five ways in: one wide view');
+  assert.deepEqual(viewsOf(rooms[6], ent), ['west']);
+  assert.deepEqual(viewsOf(rooms[1], ent), [undefined], 'no known way in: a wide view');
+  assert.equal(viewKey('end', 'west'), 'end|west');
+});
+
+test('pictures: batch waves go outward from the anchor, folded into at most six', async () => {
+  const { waveOf, MAX_WAVES } = await import('../src/renderer/pictures');
+  const chain = Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, name: '', desc: 'x', exits: { e: i < 11 ? `r${i + 1}` : null, w: i > 0 ? `r${i - 1}` : null } })) as any[];
+  const w = waveOf(chain, 'r0');
+  assert.equal(w.get('r0'), 0);
+  assert.ok(w.get('r11')! <= MAX_WAVES - 1);
+  assert.ok([...w.values()].every((x, i, a) => i === 0 || x >= a[i - 1]), 'never earlier than the room before it');
+  const short = waveOf(chain.slice(0, 3), 'r1');
+  assert.equal(short.get('r1'), 0); assert.equal(short.get('r0'), 1); assert.equal(short.get('r2'), 1);
+});

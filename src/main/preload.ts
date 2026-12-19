@@ -1,0 +1,40 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { ClaudeEvent, ClientApi, Settings, TelnetEvent } from '../shared/types';
+
+const api: ClientApi = {
+  connect: (host, port) => ipcRenderer.send('connect', host, port),
+  disconnect: () => ipcRenderer.send('disconnect'),
+  send: (line, secret) => ipcRenderer.send('send', line, !!secret),
+  sendGmcp: (pkg, data) => ipcRenderer.send('sendGmcp', pkg, data),
+  resize: (cols, rows) => ipcRenderer.send('resize', cols, rows),
+  onEvent: cb => { ipcRenderer.on('telnet', (_e, ev: TelnetEvent) => cb(ev)); },
+  loadSettings: () => ipcRenderer.invoke('loadSettings') as Promise<Settings>,
+  saveSettings: s => ipcRenderer.invoke('saveSettings', s),
+  loadMap: () => ipcRenderer.invoke('loadMap'),
+  saveMap: d => ipcRenderer.invoke('saveMap', d),
+  loadTranscripts: () => ipcRenderer.invoke('loadTranscripts'),
+  loadStore: name => ipcRenderer.invoke('loadStore', name),
+  saveStore: (name, d) => ipcRenderer.invoke('saveStore', name, d),
+  appendTranscript: e => ipcRenderer.send('appendTranscript', e),
+  openLogs: () => ipcRenderer.send('openLogs'),
+  logNote: t => ipcRenderer.send('logNote', t),
+  onAgentRequest: cb => { ipcRenderer.on('agent-request', (_e, req) => cb(req)); },
+  agentRespond: res => ipcRenderer.send('agent-response', res),
+  claudeRun: (prompt, sessionId) => ipcRenderer.send('claude-run', prompt, sessionId),
+  claudeStop: () => ipcRenderer.send('claude-stop'),
+  replaySession: () => ipcRenderer.send('replay-session'),
+  geminiHasKey: () => ipcRenderer.invoke('gemini-has-key'),
+  autologinStatus: () => ipcRenderer.invoke('autologin-status'),
+  autologinSet: on => ipcRenderer.invoke('autologin-set', on),
+  geminiSetKey: key => ipcRenderer.invoke('gemini-set-key', key),
+  imageLoad: roomId => ipcRenderer.invoke('image-load', roomId),
+  imageDelete: roomId => ipcRenderer.invoke('image-delete', roomId),
+  imageList: () => ipcRenderer.invoke('image-list'),
+  imageShare: (roomId, fromRoomId) => ipcRenderer.invoke('image-share', roomId, fromRoomId),
+  imageGenerate: (roomId, prompt, model, aspect, refs, imageSize) => ipcRenderer.invoke('image-generate', roomId, prompt, model, aspect, refs, imageSize),
+  imageBatchCreate: (items, label, model) => ipcRenderer.invoke('image-batch-create', items, label, model),
+  imageBatchGet: (name, keys) => ipcRenderer.invoke('image-batch-get', name, keys),
+  onClaudeEvent: cb => { ipcRenderer.on('claude', (_e, ev: ClaudeEvent) => cb(ev)); },
+};
+
+contextBridge.exposeInMainWorld('mud', api);

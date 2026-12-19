@@ -1,0 +1,220 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CombatLog, isMissLine, hitPhrase } from '../src/renderer/combatlog';
+
+const ctx = { foeKey: (d: string) => d, armourAt: (loc: string) => (loc === 'body' ? ['crude leather vest'] : []) };
+
+test('combat log: his blows and the blows at him, by weapon and armour, from the fight text', () => {
+  const c = new CombatLog(null, () => {}, () => new Date().toISOString());
+  let t = 1_000_000;
+  for (const l of [
+    'You seriously beat the orcish runt\'s body with your wicked steel morningstar.', // 20-39%
+    'You hammer the orcish runt\'s legs with your wicked steel morningstar.', // 60-90%
+    'You swing at the orcish runt\'s body with your wicked steel morningstar, but his crude leather vest protects him.',
+    'The orcish runt lightly bruises your body with his right fist.', // 0-2%, on the vest
+    'The raving female gibberer swings at your body with her long sharp dagger, but your crude leather vest protects you.',
+    'The orcish runt lightly bruises your legs with his left foot.', // (nothing worn there)
+    'You brutally pummel the orcish runt\'s head with your wicked steel morningstar.', // over 90%
+  ]) assert.ok(c.line(l, ctx, (t += 2000)), l);
+  assert.ok(!c.line('You take your scrub-brush and give the sign a very thorough cleaning.', ctx, t));
+  c.flush();
+  const out = c.record('wicked steel morningstar', 'out', 14, Date.now());
+  assert.equal(out.length, 1);
+  assert.equal(out[0].foe, 'orcish runt');
+  assert.equal(out[0].blows, 4);
+  assert.equal(out[0].absorbed, 0.25);
+  assert.ok(Math.abs(out[0].perHit - (29.5 + 75 + 0 + 95) / 4) < 1e-9);
+  assert.equal(out[0].hitRate, undefined); // (misses gagged: no hit rate)
+  assert.ok(out[0].perMinute! > 0);
+  const vest = c.record('crude leather vest', 'in', 14, Date.now());
+  assert.deepEqual(vest.map(v => [v.foe, v.blows, v.absorbed]), [['orcish runt', 1, 0], ['raving female gibberer', 1, 1]]);
+});
+
+test('combat log: a weapon\'s own hit message is learnt, its damage from the foe\'s health; a foe\'s special move is counted', () => {
+  const c = new CombatLog(null, () => {}, () => new Date().toISOString());
+  const wctx = { ...ctx, wielded: () => ['glowing runed blade'] };
+  let t = 5_000_000;
+  const say = (l: string) => c.line(l, wctx, (t += 2000));
+  for (let i = 0; i < 3; i++) {
+    say('The orcish runt is feeling very well.'); // 14.5/15 of its health
+    say('You beat the orcish runt\'s body with your glowing runed blade.'); // a standard 10-19%
+    assert.ok(say('Your glowing runed blade flares as it bites into the orcish runt!'), 'its own message');
+    say('The orcish runt is in a bad shape.'); // 5.5/15: lost 60% in all, 14.5 of it the standard blow
+    say('The orcish runt died.');
+  }
+  // the special: something the foe does to him
+  say('The orcish runt is feeling very well.');
+  say('You beat the orcish runt\'s body with your glowing runed blade.');
+  assert.ok(say('The orcish runt kicks sand into your eyes!'));
+  c.flush();
+  assert.deepEqual(c.ownBlows('glowing runed blade').map(b => b.phrase), ['flares as it bites into']);
+  const learnt = c.learntDamage('glowing runed blade: flares as it bites into')!;
+  assert.ok(Math.abs(learnt - ((14.5 - 5.5) / 15 * 100 - 14.5)) < 1e-6, String(learnt));
+  assert.deepEqual(c.specialsOf('orcish runt'), [['The {foe} kicks sand into your eyes!', 1]]);
+  const r = c.record('glowing runed blade', 'out', 14, Date.now())[0];
+  assert.equal(r.blows, 7);
+  assert.equal(r.unlearnt, 0);
+});
+
+test('combat log: misses are recognised (to hide them), blows and armour stops are not', () => {
+  assert.ok(isMissLine('You swing at the orcish runt\'s body with your wicked steel morningstar, but he dodges your attack.'));
+  assert.ok(isMissLine('You thrust at the orcish runt\'s legs with your exotic carved wooden spear, but he easily parries your attack.'));
+  assert.ok(isMissLine('The orcish runt swings at your body with his club, but you dodge his attack.'));
+  assert.ok(isMissLine('You swing at the gibberer\'s head with your morningstar, but she backflips away from your attack.'));
+  assert.ok(isMissLine('Bob swings at the orc\'s body with his axe, but the orc dodges the attack.'));
+  assert.ok(!isMissLine('You seriously beat the orcish runt\'s body with your wicked steel morningstar.'));
+  assert.ok(!isMissLine('You swing at the orcish runt\'s body with your wicked steel morningstar, but his crude leather vest protects him.'));
+});
+
+test('combat log: the foe\'s armour and weapon, and a weapon\'s own damage with the foe and Scar taken out', async () => {
+  const { penMod, strFactor } = await import('../src/renderer/mechanics');
+  const c = new CombatLog(null, () => {}, () => new Date().toISOString());
+  const sctx = { ...ctx, scar: () => ({ str: 50, skill: () => 30 }) };
+  let t = 9_000_000;
+  const say = (l: string) => c.line(l, sctx, (t += 2000));
+  say('You seriously beat the orcish runt\'s body with your wicked steel morningstar.'); // 29.5% of its max
+  say('You swing at the orcish runt\'s head with your wicked steel morningstar, but his small helmet protects him.');
+  say('The orcish runt lightly bruises your body with his long sharp dagger.');
+  c.flush();
+  assert.deepEqual(c.armourOf('orcish runt'), { head: 'small helmet' });
+  assert.deepEqual(c.weaponsOf('orcish runt'), ['long sharp dagger']);
+  const r = c.data.fights.find(f => f.dir === 'out')!;
+  assert.equal(r.str, 50); assert.equal(r.skill, 30);
+  // its max hit points 100, no armour on the body; pen 30 at skill 30, STR 50: Scar delivers (90/100) of the weapon's own
+  const w = c.weaponDamage('wicked steel morningstar', { foeMaxHp: () => 100, acAt: () => null, pen: 30, scar: { str: 100, skill: 30 }, penMod, strFactor }, 14, Date.now())!;
+  // two landed (one stopped: 0), so 29.5 hp over 2 blows, over his share then (STR 50: 0.8)
+  assert.ok(Math.abs(w.own - (29.5 / 2) / (strFactor(50) / 100)) < 1e-6, String(w.own));
+  assert.ok(Math.abs(w.now! - w.own) < 1e-6); // (today: STR 100, full skill)
+});
+
+test('combat log: a foe\'s maximum hit points from what Scar\'s blows did, and its armour class from how often it stopped them', async () => {
+  const { attackPen, meanBlow, conForHp, maxHp, acFromStops } = await import('../src/renderer/mechanics');
+  assert.equal(acFromStops(1, 10), 20);
+  assert.equal(conForHp(maxHp(30)), 30);
+  const { unarmedAttack } = await import('../src/renderer/mechanics');
+  assert.deepEqual(unarmedAttack('right fist', 14, 40), { pen: 13, skill: 20 });
+  assert.deepEqual(unarmedAttack('left foot', 14, 40), { pen: 13, skill: 14 });
+  assert.equal(unarmedAttack('left elbow', 14, 40), null);
+  const c = new CombatLog(null, () => {}, () => new Date().toISOString());
+  const sctx = { ...ctx, scar: () => ({ str: 50, skill: () => 30 }) };
+  let t = 20_000_000;
+  // eight blows that got through, "beat" (14.5%) each; two its vest stopped
+  for (let i = 0; i < 8; i++) c.line('You beat the orcish runt\'s body with your wicked steel morningstar.', sctx, (t += 2000));
+  for (let i = 0; i < 2; i++) c.line('You swing at the orcish runt\'s body with your wicked steel morningstar, but his crude leather vest protects him.', sctx, (t += 2000));
+  c.flush();
+  assert.deepEqual(c.foeAcAt('orcish runt'), { body: { ac: 40, blows: 10 } });
+  const k = { pen: (g: string) => (g === 'wicked steel morningstar' ? { pen: 30, sd: 6 } : null), acAt: () => 40, attackPen, meanBlow, scar: null };
+  const h = c.foeHp('orcish runt', k)!;
+  // a blow: about half the attack's pen, less the vest's cut; that is 14.5% of its maximum
+  assert.ok(Math.abs(h.hp - 100 * meanBlow(attackPen(30, 30, 50), 40) / 14.5) < 1e-6, String(h.hp));
+  assert.equal(h.blows, 8);
+  // the weapon being judged doesn't measure its own yardstick
+  assert.equal(c.foeHp('orcish runt', { ...k, except: 'wicked steel morningstar' }), null);
+});
+
+test('combat log: a worn weapon\'s blows are judged at the penetration it had then (std/weapon.c query_modified_pen)', async () => {
+  const { attackPen, meanBlow, penLoss, breakChance, weaponWear } = await import('../src/renderer/mechanics');
+  assert.deepEqual(weaponWear('It looks like it is very scarred by battle.'), { dull: 4.5, corr: 0 });
+  assert.deepEqual(weaponWear('You can spot some rust on it!\nIt looks like it is in a fine condition.'), { dull: 1, corr: 2 });
+  assert.equal(weaponWear('A sword.'), null);
+  assert.ok(Math.abs(penLoss(4.5, 0, ['impale', 'slash']) - 4.5 * 5 / 6) < 1e-9, 'impale loses 2/3, slash all: the average');
+  assert.equal(penLoss(3, 0, ['bludgeon']), 1);
+  assert.ok(Math.abs(breakChance(4.5, 0) - 3 / 30) < 1e-9, 'the next dulling, to 6: (6 - 3) > random(30)');
+  assert.equal(breakChance(1, 0), 0);
+  const c = new CombatLog(null, () => {}, () => new Date().toISOString());
+  const sctx = { ...ctx, scar: () => ({ str: 50, skill: () => 30 }) };
+  let t = 20_000_000;
+  for (let i = 0; i < 8; i++) c.line('You beat the orcish runt\'s body with your wicked steel morningstar.', sctx, (t += 2000));
+  c.flush();
+  const k = { pen: (g: string) => (g === 'wicked steel morningstar' ? { pen: 30, sd: 6 } : null), acAt: () => 0, attackPen, meanBlow, scar: null };
+  const sharp = c.foeHp('orcish runt', k)!;
+  const dull = c.foeHp('orcish runt', { ...k, wear: () => 5 })!;
+  assert.ok(Math.abs(dull.hp - 100 * meanBlow(attackPen(25, 30, 50)) / 14.5) < 1e-6, 'judged at pen 25');
+  assert.ok(dull.hp < sharp.hp, 'a dull blade\'s blows did less: the same shares mean fewer hit points');
+});
+
+test('combat log: a weapon\'s own blows are learnt by name, each with its own damage', () => {
+  const lines: [string, string][] = [
+    ['You jab the left arm of the dark guard with your basket-hilt falchion.', 'jab'],
+    ["You pierce the dark guard's stomach with your basket-hilt falchion.", 'pierce'],
+    ['You pierce the dark guard with your basket-hilt falchion.', 'pierce'],
+    ['You slice open the left thigh of the dark guard with your basket-hilt falchion.', 'slice open'],
+    ['You stab your basket-hilt falchion into the left arm of the dark guard.', 'stab into'],
+    ['You drive your basket-hilt falchion into the body of the dark guard, opening a large wound.', 'drive into, opening a large wound'],
+    ['You bury your basket-hilt falchion into the stomach of the dark guard.', 'bury into'],
+    ['You almost sever the left thigh of the dark guard with your basket-hilt falchion.', 'almost sever'],
+  ];
+  for (const [l, want] of lines) assert.equal(hitPhrase(l, 'dark guard', 'basket-hilt falchion'), want, l);
+  const c = new CombatLog(null);
+  const seen: string[] = [];
+  c.onNewHit = (_g, p) => seen.push(p);
+  const ctx = { foeKey: (d: string) => d, armourAt: () => [], wielded: () => ['basket-hilt falchion'] };
+  let t = 1_000_000;
+  c.line('You attack the dark guard.', ctx, t);
+  // (the jab isn't read as a standard "jab" on a foe called "the left arm of the dark")
+  assert.equal(c.line(lines[0][0], ctx, t += 1000), true);
+  c.line('The dark guard is feeling very well.', ctx, t += 1000);
+  // small blows twice, then a big one: their damage comes apart
+  for (let i = 0; i < 4; i++) {
+    c.line(lines[0][0], ctx, t += 1000);
+    c.line('The dark guard is ' + ['feeling well', 'slightly hurt', 'somewhat hurt', 'aching'][i] + '.', ctx, t += 1000);
+  }
+  c.line(lines[7][0], ctx, t += 1000);
+  c.line('The dark guard is in a very bad shape.', ctx, t += 1000);
+  assert.deepEqual(seen, ['jab', 'almost sever']);
+  const b = c.ownBlows('basket-hilt falchion');
+  const jab = b.find(x => x.phrase === 'jab')!, sever = b.find(x => x.phrase === 'almost sever')!;
+  assert.ok(jab.dmg !== null && sever.dmg !== null && sever.dmg > jab.dmg * 2, JSON.stringify(b));
+});
+
+test('his own armour class, measured: blows landing on him and how many his armour stopped, by where and what he wore', () => {
+  const c = new CombatLog(null, () => {}, () => new Date().toISOString());
+  const t = Date.now();
+  for (let i = 0; i < 30; i++) c.line('The big orc swings at your body with its scimitar, but your crude leather vest protects you.', ctx, t + i);
+  for (let i = 0; i < 70; i++) c.line('The big orc lightly bruises your body with its scimitar.', ctx, t + 100 + i);
+  const m = c.myAcAt('body', ['crude leather vest'])!;
+  assert.equal(m.blows, 100);
+  assert.equal(m.stops, 30);
+  assert.equal(Math.round(m.ac), 60, 'ac = 200 × 30 / 100');
+  assert.ok(m.margin > 5 && m.margin < 12);
+  assert.equal(c.myAcAt('body', ['heavy steel chainmail']), null, 'other armour there: measured afresh');
+  c.line('The big orc lightly bruises your head with its scimitar.', ctx, t + 300);
+  assert.deepEqual(c.myAcAt('head', []), { ac: 0, blows: 1, stops: 0, margin: 100 });
+});
+
+test('combatlog: what a foe\'s special move did to Scar, from the line after it', () => {
+  const L = new CombatLog(null);
+  const ctx = { foeKey: (d: string) => d, armourAt: () => [] };
+  let t = 1_000_000;
+  L.line('You cut the testy squat orc\'s body with your basket-hilt falchion.', ctx, t);
+  for (const w of ['lightly', 'lightly', 'barely']) {
+    L.line('> The testy squat orc slashes you with its claws!', ctx, t += 1000);
+    L.line(`You are ${w} hurt.`, ctx, t += 200);
+  }
+  L.line('You are not fighting anyone.', ctx, t += 200);
+  assert.deepEqual(L.specialHurtOf('testy squat orc', 'The {foe} slashes you with its claws!'), [['lightly hurt', 2], ['barely hurt', 1]]);
+  assert.equal(L.specialHurtText('testy squat orc', 'The {foe} slashes you with its claws!'), 'usually lightly hurt (barely hurt to lightly hurt)');
+});
+
+test('combatlog: a special move\'s word learnt as a share of Scar\'s health, from his health readings', () => {
+  const L = new CombatLog(null);
+  const c = { foeKey: (d: string) => d, armourAt: () => [] };
+  const H = ['at death\'s door', 'barely alive', 'terribly hurt', 'in a very bad shape', 'in agony', 'in a bad shape', 'very hurt', 'suffering', 'hurt', 'aching', 'somewhat hurt', 'slightly hurt', 'sore', 'feeling well', 'feeling very well'];
+  // the truth: a claw that says "lightly hurt" takes 5% of his maximum; he starts at full and drops a step (6.67%) at a time
+  let t = 1_000_000, hp = 100, step = H.length - 1;
+  L.line('You cut the testy squat orc\'s body with your basket-hilt falchion.', c, t);
+  L.myHealth(H[step], t);
+  for (let i = 0; i < 60; i++) {
+    t += 3000;
+    L.line('You cut the testy squat orc\'s body with your basket-hilt falchion.', c, t - 500); // (he fights on)
+    L.line('The testy squat orc slashes you with its claws!', c, t);
+    hp -= 5;
+    const s = Math.min(H.length - 1, Math.floor(hp / (100 / H.length)));
+    if (s < step) { step = s; L.myHealth(H[s], t + 100); } // (the word comes before the line that caused it)
+    L.line('You are lightly hurt.', c, t + 200);
+    if (hp < 15) { hp = 100; step = H.length - 1; L.myHealth(H[step], t += 1000); }
+  }
+  const d = L.specialDamage('testy squat orc', 'The {foe} slashes you with its claws!', 'lightly hurt');
+  assert.ok(d && Math.abs(d.pct - 5) < 1, `learnt ${d?.pct}`);
+  assert.match(L.specialHurtText('testy squat orc', 'The {foe} slashes you with its claws!', 300)!, /usually lightly hurt, [45]\.\d% ±\d\.\d of his health ≈ 1[3-5] hp/);
+});

@@ -1,0 +1,25 @@
+{
+  "name": "scottmud",
+  "productName": "ScottMud",
+  "version": "0.2.0",
+  "description": "A desktop MUD client for Genesis (mud.genesismud.org) with auto-mapping, aliases, triggers and status bars.",
+  "main": "dist/main.js",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node build.mjs && node build.mjs --tests && node --test dist-test/*.test.mjs",
+    "mock": "node tools/mock-mud.mjs",
+    "mcp-config": "node build.mjs && node tools/mcp-config.mjs",
+    "backfill": "esbuild scripts/backfill-room-text.ts --bundle --platform=node --format=esm --outfile=dist-test/backfill.mjs --log-level=warning && node dist-test/backfill.mjs",
+    "links": "esbuild scripts/build-links.ts --bundle --platform=node --format=esm --outfile=dist-test/build-links.mjs --log-level=warning && node dist-test/build-links.mjs",
+    "players": "esbuild scripts/backfill-players.ts --bundle --platform=node --format=esm --outfile=dist-test/backfill-players.mjs --log-level=warning && node dist-test/backfill-players.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "electron": "38.8.6",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}
