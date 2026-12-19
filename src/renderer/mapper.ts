@@ -2304,6 +2304,13 @@ export class Mapper {
     }
     const lockOf = (id: string) => this.data.rooms[id]?.lock;
     settle(pos, adj, blocked, anchorId, lockOf);
+    // close the gaps nothing needs: a road stretched over rows other rooms use elsewhere on the map
+    {
+      const others: P3[] = [];
+      for (const r of Object.values(this.data.rooms)) if (r.zone === anchor.zone && !inComp.has(r.id)) others.push([r.x, r.y, r.z]);
+      for (const z of this.subMapsOf(anchor.zone)) { if (inComp.has(tileNode(z.id))) continue; const at = this.subTile(z.id); if (at) others.push([at.x, at.y, at.z]); }
+      for (let round = 0; round < 2; round++) for (const axis of [1, 0] as const) compact(pos, adj, axis, anchorId, others, lockOf);
+    }
     // a last tidy now that the rest of the map is in view (the anchor and locked rooms stay)
     improve(pos, adj, 2, new Set([anchorId, ...comp.filter(id => lockOf(id))]), blocked);
     this.snapshot();
@@ -2913,6 +2920,124 @@ function settle(pos: Map<string, P3>, adj: Adj, blocked: Set<string>, anchorId: 
     put(id, best ?? nearestFree(p, x => taken.has(pkey(x))));
   }
   for (const [id, p] of placed) pos.set(id, p);
+}
+
+/**
+ * One-dimensional compaction along `axis` (1: north-south, 0: east-west): slide rooms along their own column (or
+ * row) to close every gap nothing holds open, the way a road stretched over rows used elsewhere on the map is
+ * pulled together. Kept, so no rule of arrange is broken:
+ *  - each column's order on each level, everything else on the map included (`others`, which never move): nothing
+ *    can pass or land on anything else (rule 1);
+ *  - rooms that share a row through an east-west (or up/down) link stay level with each other, and a locked block
+ *    moves whole (rule 2); levels are untouched (rule 3);
+ *  - a link that points the right way still does, at least one square (rule 4); the anchor doesn't move (rule 7).
+ * Each stretched link in turn is shortened by sliding one of its ends toward the other, pushing along whatever has
+ * to move with it (the rooms beyond it in its column, what's linked to it that way); the move is kept only if the
+ * links it touches get shorter or straighter overall (linkCost), so a gap closes where that helps the map and
+ * stays where closing it would stretch something else.
+ */
+export function compact(pos: Map<string, P3>, adj: Adj, axis: 0 | 1, anchorId: string, others: P3[], lockOf: (id: string) => string | undefined) {
+  const other = 1 - axis;
+  type Item = { id: string; p: P3; fixed: boolean };
+  const items: Item[] = [...pos].map(([id, p]) => ({ id, p, fixed: id === anchorId }));
+  others.forEach((p, i) => items.push({ id: `\u0000o${i}`, p, fixed: true }));
+  // groups that move together: rooms level with each other through a link that doesn't go this way, locked blocks
+  const parent = new Map(items.map(it => [it.id, it.id]));
+  const find = (x: string): string => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; parent.set(x, r); return r; };
+  const union = (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+  const byLock = new Map<string, string>();
+  for (const [id, p] of pos) {
+    const l = lockOf(id); if (l) { if (byLock.has(l)) union(id, byLock.get(l)!); else byLock.set(l, id); }
+    for (const n of adj.get(id) ?? []) { const q = pos.get(n.id); if (q && n.v && n.v[axis] === 0 && q[axis] === p[axis]) union(id, n.id); }
+  }
+  const cur = new Map<string, number>(); // a group's value: its members' coordinates are cur + their offset
+  const off = new Map<string, number>();
+  const fixed = new Set<string>();
+  for (const it of items) { const g = find(it.id); if (!cur.has(g)) cur.set(g, it.p[axis]); off.set(it.id, it.p[axis] - cur.get(g)!); if (it.fixed) fixed.add(g); }
+  // constraints: coord(b) >= coord(a) + 1, as group edges  g(a) -> g(b) with weight off(a) + 1 - off(b)
+  const edges: { a: string; b: string; w: number }[] = [];
+  const need = (a: string, b: string) => { const ga = find(a), gb = find(b); if (ga !== gb) edges.push({ a: ga, b: gb, w: off.get(a)! + 1 - off.get(b)! }); };
+  const cols = new Map<string, Item[]>();
+  for (const it of items) { const k = `${it.p[other]},${it.p[2]}`; if (!cols.has(k)) cols.set(k, []); cols.get(k)!.push(it); }
+  for (const col of cols.values()) { col.sort((a, b) => a.p[axis] - b.p[axis]); for (let i = 1; i < col.length; i++) if (col[i].p[axis] > col[i - 1].p[axis]) need(col[i - 1].id, col[i].id); }
+  for (const [id, p] of pos) for (const n of adj.get(id) ?? []) {
+    const q = pos.get(n.id); if (!q || !n.v || n.v[axis] <= 0) continue;
+    if (q[axis] > p[axis]) need(id, n.id); // (a link already pointing the wrong way is left as it is)
+  }
+  const incoming = new Map<string, { a: string; w: number }[]>(), outgoing = new Map<string, { b: string; w: number }[]>();
+  for (const e of edges) {
+    if (!incoming.has(e.b)) incoming.set(e.b, []); incoming.get(e.b)!.push({ a: e.a, w: e.w });
+    if (!outgoing.has(e.a)) outgoing.set(e.a, []); outgoing.get(e.a)!.push({ b: e.b, w: e.w });
+  }
+  // the links, as pairs of items, for judging a move
+  const byId = new Map(items.map(it => [it.id, it]));
+  const links: { a: string; b: string; v: P3 | null }[] = [];
+  for (const id of pos.keys()) for (const n of adj.get(id) ?? []) if (pos.has(n.id)) links.push({ a: id, b: n.id, v: n.v });
+  const members = new Map<string, string[]>(); for (const it of items) { const g = find(it.id); if (!members.has(g)) members.set(g, []); members.get(g)!.push(it.id); }
+  const linksOf = new Map<string, number[]>();
+  links.forEach((l, k) => { for (const id of [l.a, l.b]) { const g = find(id); if (!linksOf.has(g)) linksOf.set(g, []); linksOf.get(g)!.push(k); } });
+  const at = (id: string, moved?: Map<string, number>): P3 => {
+    const it = byId.get(id)!, g = find(id), p = [...it.p] as P3;
+    p[axis] = (moved?.get(g) ?? cur.get(g)!) + off.get(id)!;
+    return p;
+  };
+  // Move group g by d along the axis, pushing whatever has to move with it so every constraint still holds. Null if
+  // that would move something fixed (the anchor, anything not being arranged).
+  const push = (start: string | Set<string>, d: number): Map<string, number> | null => {
+    const gs = typeof start === 'string' ? [start] : [...start];
+    const moved = new Map<string, number>(gs.map(g => [g, cur.get(g)! + d]));
+    const q = [...gs];
+    let steps = 0;
+    while (q.length) {
+      if (++steps > 20000) return null;
+      const x = q.shift()!, vx = moved.get(x)!;
+      if (fixed.has(x)) return null;
+      if (d < 0) for (const { a, w } of incoming.get(x) ?? []) { const va = moved.get(a) ?? cur.get(a)!; if (vx < va + w) { moved.set(a, vx - w); q.push(a); } }
+      else for (const { b, w } of outgoing.get(x) ?? []) { const vb = moved.get(b) ?? cur.get(b)!; if (vb < vx + w) { moved.set(b, vx + w); q.push(b); } }
+    }
+    return moved;
+  };
+  const change = (moved: Map<string, number>) => {
+    const ks = new Set<number>(); for (const g of moved.keys()) for (const k of linksOf.get(g) ?? []) ks.add(k);
+    let c = 0; for (const k of ks) { const l = links[k]; c += linkCost(at(l.a, moved), at(l.b, moved), l.v) - linkCost(at(l.a), at(l.b), l.v); }
+    return c;
+  };
+  for (let round = 0; round < 4; round++) {
+    let improved = false;
+    for (const l of links) {
+      if (!l.v || l.v[axis] <= 0) continue; // each link once, from its lower end
+      const ga = find(l.a), gb = find(l.b);
+      if (ga === gb) continue;
+      const gap = at(l.b)[axis] - at(l.a)[axis];
+      if (gap <= 1) continue;
+      // what lies beyond each end: everything linked to it on its side of the gap (a road's whole stretch, the area
+      // it leads into), which has to slide with it or the gap only moves along the road
+      const side = (from: string, lower: boolean, limit: number) => {
+        const seen = new Set([from]), q = [from], gs = new Set<string>();
+        while (q.length) {
+          const x = q.shift()!; gs.add(find(x));
+          for (const n of adj.get(x) ?? []) {
+            if (seen.has(n.id) || !pos.has(n.id) || (x === l.a && n.id === l.b) || (x === l.b && n.id === l.a)) continue;
+            const c = at(n.id)[axis];
+            if (lower ? c >= limit : c <= limit) continue;
+            seen.add(n.id); q.push(n.id);
+          }
+        }
+        return gs;
+      };
+      const lowSide = side(l.a, true, at(l.b)[axis]), highSide = side(l.b, false, at(l.a)[axis]);
+      let best: Map<string, number> | null = null, bestC = -0.5;
+      for (let k = gap - 1; k >= 1; k--) {
+        for (const m of [push(gb, -k), push(ga, k), lowSide.has(gb) ? null : push(lowSide, k), highSide.has(ga) ? null : push(highSide, -k)]) {
+          if (!m) continue; const c = change(m); if (c < bestC) { bestC = c; best = m; }
+        }
+      }
+      if (best) { for (const [g, v] of best) cur.set(g, v); improved = true; }
+    }
+    if (!improved) break;
+  }
+  for (const it of items) { const p = at(it.id); it.p[axis] = p[axis]; }
+  for (const it of items) if (pos.has(it.id)) pos.set(it.id, it.p);
 }
 
 /** Remove empty rows and columns (but not the gaps inside a locked block). Levels are left alone. */

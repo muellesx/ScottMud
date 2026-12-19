@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Mapper, MoveOutcome, parseExitList, describePath, specialExitFor, PASSING_REFUSAL } from '../src/renderer/mapper';
+import { Mapper, MoveOutcome, parseExitList, describePath, specialExitFor, PASSING_REFUSAL, compact } from '../src/renderer/mapper';
 import { linkMatchesExit } from "../src/renderer/mapper";
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 
@@ -1543,4 +1543,35 @@ test('arrange: never puts a room on a sub-map tile that isn\'t part of it', () =
   m.arrange(a.id);
   assert.deepEqual(m.data.zones.zt.at, { x: a.x + 1, y: a.y, z: a.z }, 'the tile stays');
   noStacking(m);
+});
+
+// ---- Arrange's compaction: long roads pulled together where nothing needs the gap
+type P = [number, number, number];
+const ladder = () => {
+  // two parallel roads going north, both stretched over six rows, joined east-west at both ends
+  const pos = new Map<string, P>([['a1', [0, 0, 0]], ['a2', [0, -6, 0]], ['b1', [1, 0, 0]], ['b2', [1, -6, 0]], ['a3', [0, -7, 0]]]);
+  const adj = new Map<string, { id: string; v: P | null }[]>();
+  const link = (a: string, b: string, v: P) => { for (const [x, y, w] of [[a, b, v], [b, a, v.map(c => -c) as P]] as const) { if (!adj.has(x)) adj.set(x, []); adj.get(x)!.push({ id: y, v: w }); } };
+  link('a1', 'a2', [0, -1, 0]); link('b1', 'b2', [0, -1, 0]); link('a1', 'b1', [1, 0, 0]); link('a2', 'b2', [1, 0, 0]); link('a2', 'a3', [0, -1, 0]);
+  return { pos, adj };
+};
+
+test('compaction: parallel roads stretched over rows used elsewhere close up together, the anchor staying', () => {
+  const { pos, adj } = ladder();
+  compact(pos, adj, 1, 'a1', [[5, -3, 0]], () => undefined); // something else on the map in those rows
+  assert.deepEqual([pos.get('a1'), pos.get('a2'), pos.get('b2'), pos.get('a3')], [[0, 0, 0], [0, -1, 0], [1, -1, 0], [0, -2, 0]]);
+});
+
+test('compaction: never slides a room past or onto anything else in its column', () => {
+  const { pos, adj } = ladder();
+  compact(pos, adj, 1, 'a1', [[1, -3, 0]], () => undefined); // a room not being arranged, in road b's column
+  assert.deepEqual([pos.get('a2'), pos.get('b2')], [[0, -4, 0], [1, -4, 0]], 'it stops just past it, both roads level');
+});
+
+test('compaction: a link already pointing the wrong way, or one that would turn round, is left alone', () => {
+  const { pos, adj } = ladder();
+  pos.set('b2', [1, 2, 0]); // b's "north" road drawn going south
+  compact(pos, adj, 1, 'a1', [], () => undefined);
+  for (const [, p] of pos) assert.ok(Number.isInteger(p[1]));
+  assert.ok(pos.get('a2')![1] < 0 && pos.get('a3')![1] < pos.get('a2')![1], 'north stays north');
 });
