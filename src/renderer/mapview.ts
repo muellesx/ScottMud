@@ -805,6 +805,11 @@ export class MapView {
   }
 
   private drawMap() {
+    // (the map can't change mid-draw: what's looked up again and again in one draw is found once: mapper.ts frame)
+    this.mapper.frame = {};
+    try { this.drawMapNow(); } finally { this.mapper.frame = null; }
+  }
+  private drawMapNow() {
     const c = this.canvas, dpr = window.devicePixelRatio || 1;
     const w = c.parentElement!.clientWidth, h = c.parentElement!.clientHeight;
     if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; c.style.width = `${w}px`; c.style.height = `${h}px`; }

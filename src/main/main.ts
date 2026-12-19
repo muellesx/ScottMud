@@ -271,6 +271,19 @@ function startControlServer() {
     if (!win) { reject(new Error('The ScottMud window is not open.')); return; }
     // (for looking at the window while working on it: a picture of it, or a question put to the page)
     if (method === '__capture') { const p = (params as { path?: string })?.path; win.webContents.capturePage().then(img => { if (p) fs.writeFileSync(p, img.toPNG()); resolve({ ok: true, size: img.getSize() }); }, reject); return; }
+    // (where the window's time goes: start a CPU profile, then stop it and write it as a Chrome .cpuprofile)
+    if (method === '__profile') {
+      const { action, path: out } = (params ?? {}) as { action?: string; path?: string };
+      const dbg = win.webContents.debugger;
+      (async () => {
+        if (action === 'start') { if (!dbg.isAttached()) dbg.attach('1.3'); await dbg.sendCommand('Profiler.enable'); await dbg.sendCommand('Profiler.setSamplingInterval', { interval: 500 }); await dbg.sendCommand('Profiler.start'); return { ok: true }; }
+        const p = await dbg.sendCommand('Profiler.stop') as { profile: unknown };
+        if (out) fs.writeFileSync(out, JSON.stringify(p.profile));
+        dbg.detach();
+        return { ok: true };
+      })().then(resolve, reject);
+      return;
+    }
     if (method === '__eval') { win.webContents.executeJavaScript(String((params as { js?: string })?.js ?? '')).then(resolve, reject); return; }
     const id = nextAgentId++;
     const timer = setTimeout(() => { agentPending.delete(id); reject(new Error('ScottMud did not answer in time.')); }, 170_000);

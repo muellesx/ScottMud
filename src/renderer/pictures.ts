@@ -11,6 +11,8 @@ import { DEFAULT_PICTURES } from '../shared/types';
 import { Room, roomTitle, normalizeDir } from './mapper';
 
 export interface PictureDeps {
+  /** A picture's link no longer kept here: its bytes can go (app.ts picUrlDone). */
+  release?: (url: string) => void;
   mud: ClientApi;
   settings(): PictureSettings | undefined;
   /** The room the panel shows now. */
@@ -272,7 +274,7 @@ export class RoomPictures {
   }
 
   /** These rooms' pictures were deleted: drop what's remembered of them. */
-  forget(ids: string[]) { for (const id of ids) for (const k of this.roomKeys(id)) { this.cache.set(k, null); this.ready.delete(k); this.pictured?.delete(k); } this.show(this.d.shown()); }
+  forget(ids: string[]) { for (const id of ids) for (const k of this.roomKeys(id)) { const was = this.cache.get(k), im = this.ready.get(k); this.cache.set(k, null); this.ready.delete(k); this.pictured?.delete(k); this.letGo(was); this.letGo(im?.getAttribute('src')); } this.show(this.d.shown()); }
   /** Delete every picture of these rooms (all their views). */
   async deleteAll(ids: string[]) { await this.keys(); for (const id of ids) for (const k of this.roomKeys(id)) await this.d.mud.imageDelete(k).catch(() => undefined); this.forget(ids); }
 
@@ -308,9 +310,9 @@ export class RoomPictures {
     if (url && key) {
       this.img.hidden = false;
       this.img.dataset.picKey = key; // (which picture: the map keeps its blurred ground by it)
-      if (this.img.src !== url) this.img.src = url; // the load event hands it to the map
+      if (this.img.getAttribute('src') !== url) { const was = this.img.getAttribute('src'); this.img.src = url; this.letGo(was); } // the load event hands it to the map
       else if (this.img.complete) this.d.background(this.img);
-    } else { this.img.hidden = true; this.img.removeAttribute('src'); this.d.background(null); }
+    } else { const was = this.img.getAttribute('src'); this.img.hidden = true; this.img.removeAttribute('src'); this.letGo(was); this.d.background(null); }
     const busy = this.busy.has(id);
     const make = this.$('room-picture-make') as HTMLButtonElement;
     const missing = this.missingViews(r).length;
@@ -330,10 +332,20 @@ export class RoomPictures {
 
   /** A picture's data kept (the latest few dozen: each is a whole picture in memory). */
   private remember(key: string, url: string) {
+    const was = this.cache.get(key);
     this.cache.delete(key); this.cache.set(key, url);
+    if (was && was !== url) this.letGo(was);
     let urls = 0;
     for (const v of this.cache.values()) if (v) urls++;
-    for (const [k, v] of this.cache) { if (urls <= 40) break; if (v && k !== key) { this.cache.delete(k); urls--; } }
+    for (const [k, v] of this.cache) { if (urls <= 40) break; if (v && k !== key) { this.cache.delete(k); urls--; this.letGo(v); } }
+  }
+  /** A picture's link dropped from the caches: its bytes are let go, unless it's still shown or got ready. */
+  private letGo(url: string | null | undefined) {
+    if (!url || !this.d.release) return;
+    if (this.img.getAttribute('src') === url) return;
+    for (const v of this.cache.values()) if (v === url) return;
+    for (const im of this.ready.values()) if (im.getAttribute('src') === url) return;
+    this.d.release(url);
   }
 
   /**
@@ -359,7 +371,7 @@ export class RoomPictures {
       if (!live()) return;
       this.d.prepare?.(img);
       this.ready.set(key, img);
-      while (this.ready.size > 12) this.ready.delete(this.ready.keys().next().value!);
+      while (this.ready.size > 12) { const k = this.ready.keys().next().value!; const old = this.ready.get(k); this.ready.delete(k); this.letGo(old?.getAttribute('src')); }
       // (a breath between pictures: never a burst while he plays)
       await new Promise(res => window.setTimeout(res, 120));
     }
@@ -411,7 +423,7 @@ export class RoomPictures {
     try {
       const ctx = await this.context(r, f);
       const res = await this.d.mud.imageGenerate(key, picturePrompt(r, s.style, ctx), s.model, undefined, ctx.refs);
-      if (res.ok) { ok = true; this.cache.set(key, res.dataUrl); this.ready.delete(key); this.pictured?.add(key); if (!quiet) this.d.notice(`Picture of "${roomTitle(r)}"${f ? ` (coming in ${f})` : ''} ready (${res.model}).`); void this.prune(undefined, [r.id]); }
+      if (res.ok) { ok = true; const was = this.ready.get(key); this.ready.delete(key); this.remember(key, res.dataUrl); this.letGo(was?.getAttribute('src')); this.pictured?.add(key); if (!quiet) this.d.notice(`Picture of "${roomTitle(r)}"${f ? ` (coming in ${f})` : ''} ready (${res.model}).`); void this.prune(undefined, [r.id]); }
       else this.errors.set(r.id, res.error);
     } catch (e) {
       this.errors.set(r.id, e instanceof Error ? e.message : String(e));

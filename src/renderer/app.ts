@@ -133,12 +133,52 @@ function packFloorLine(plain: string) {
   else if (/^you (?:get|take|pick up)\b/.test(l) && !/\bfrom the\b/.test(l)) { setPackOnFloor(null); packLeaveWarned = null; }
 }
 // (every picture asked of Gemini: refused by its safety filter, tried again with the touchy parts of its description taken out)
+/**
+ * Pictures as the window shows them: an object URL (a short "blob:" link to the bytes, held once) instead of the
+ * data URL the main process sends (the whole picture as about a megabyte of text). With the text, every thumbnail
+ * redrawn, every comparison of a picture's source and every picture set copied and parsed that megabyte again; with
+ * the link, the browser keeps one decoded copy. Nothing reads the bytes themselves, so nothing else changes.
+ *
+ * Mob, object, template, player and portrait pictures ("type:…" keys) are kept by key for the session, a missing
+ * one too, so asking again costs nothing; painting, deleting or sharing a picture drops what's kept of it. Room
+ * pictures (bare room ids) aren't kept here: pictures.ts keeps the few it needs and lets go of the rest (picUrlDone).
+ */
+const picUrls = new Map<string, string | null>();
+function picUrlOf(dataUrl: string): string {
+  const comma = dataUrl.indexOf(',');
+  const mime = /^data:([^;,]+)/.exec(dataUrl)?.[1] ?? 'image/png';
+  const bin = atob(dataUrl.slice(comma + 1));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: mime }));
+}
+const keptPic = (key: string) => /^[a-z]+:/.test(key);
+function picDropped(key: string) { const u = picUrls.get(key); if (u) URL.revokeObjectURL(u); picUrls.delete(key); }
+/** A room picture's link no longer needed (pictures.ts): its bytes are let go. */
+function picUrlDone(url: string | null | undefined) { if (url?.startsWith('blob:')) URL.revokeObjectURL(url); }
 const mud: typeof window.mud = { ...window.mud,
+  imageLoad: async (key: string) => {
+    if (keptPic(key) && picUrls.has(key)) return picUrls.get(key)!;
+    const d = await window.mud.imageLoad(key);
+    const url = d ? picUrlOf(d) : null;
+    if (keptPic(key)) { if (picUrls.has(key)) { picUrlDone(url); return picUrls.get(key)!; } picUrls.set(key, url); } // (two asked at once: the first kept)
+    return url;
+  },
+  imageDelete: async (key: string) => { picDropped(key); return window.mud.imageDelete(key); },
+  imageShare: async (key: string, from: string) => { picDropped(key); return window.mud.imageShare(key, from); },
   // (a replay saves its stores once, at the end; nothing else is kept from it: REPLAY.md)
   ...(REPLAY ? { saveStore: async () => {}, saveMap: async () => {}, saveSettings: async () => {}, appendTranscript: () => {} } : {}),
   // every command to the game, whoever sends it (the player, Claude, upkeep): its verb is learnt from the reply (not a hidden one: a password)
   send: (cmd: string, hidden?: boolean) => { if (REPLAY) return; if (!hidden && (imbuedSellGuard(cmd) || packLeaveGuard(cmd))) return; if (!hidden) gameVerbs?.sent(cmd); return window.mud.send(cmd, hidden); },
-  imageGenerate: withSofterRetry((...a) => window.mud.imageGenerate(...a), (_key, level) => output?.system(`Gemini refused that picture; trying again with ${level === 1 ? 'the touchier parts of the description' : 'the written-out description'} left out…`)) };
+  imageGenerate: withSofterRetry(async (...a) => {
+    const res = await window.mud.imageGenerate(...a);
+    if (!res.ok) return res;
+    const key = a[0];
+    picDropped(key);
+    const url = picUrlOf(res.dataUrl);
+    if (keptPic(key)) picUrls.set(key, url);
+    return { ...res, dataUrl: url };
+  }, (_key, level) => output?.system(`Gemini refused that picture; trying again with ${level === 1 ? 'the touchier parts of the description' : 'the written-out description'} left out…`)) };
 // (elements of Quests, Library, Players and Connections may be in their own windows: found there too)
 const $ = <T extends HTMLElement>(id: string) => byId<T>(id);
 
@@ -771,7 +811,7 @@ const mobFactsCache = new Map<string, import('./npcsview').MobFacts>();
 let mobFactsAt = 0, mobFactsXp = -1;
 function mobFactsDirty() { mobFactsCache.clear(); mobRankCache.clear(); }
 function mobFacts(n: import('./npcs').Npc): import('./npcsview').MobFacts {
-  if (Date.now() - mobFactsAt > 30_000 || mobFactsXp !== xpChanges) { mobFactsCache.clear(); mobFactsAt = Date.now(); mobFactsXp = xpChanges; }
+  if (Date.now() - mobFactsAt > 30_000 || mobFactsXp !== xpFitVersion) { mobFactsCache.clear(); mobFactsAt = Date.now(); mobFactsXp = xpFitVersion; }
   const hit = mobFactsCache.get(n.id);
   if (hit) return hit;
   const f = mobFactsNow(n);
@@ -783,7 +823,7 @@ function mobFacts(n: import('./npcs').Npc): import('./npcsview').MobFacts {
 const mobRankCache = new Map<string, import('./npcsview').MobFacts>();
 let mobRankAt = 0, mobRankXp = -1;
 function mobRankFacts(n: import('./npcs').Npc): import('./npcsview').MobFacts {
-  if (Date.now() - mobRankAt > 30_000 || mobRankXp !== xpChanges) { mobRankCache.clear(); mobRankAt = Date.now(); mobRankXp = xpChanges; }
+  if (Date.now() - mobRankAt > 30_000 || mobRankXp !== xpFitVersion) { mobRankCache.clear(); mobRankAt = Date.now(); mobRankXp = xpFitVersion; }
   const hit = mobFactsCache.get(n.id) ?? mobRankCache.get(n.id);
   if (hit) return hit;
   const f = mobFactsNow(n, true);
@@ -838,19 +878,50 @@ function mobFactsNow(n: import('./npcs').Npc, light = false): import('./npcsview
 let guildInfo: XpGuild | null = null;
 let xpFitCache: { at: number; fits: Map<string, import('./xpmeter').XpFit> } | null = null, xpChanges = 0;
 /** Experience a kill of each NPC kind gives, measured from the progress words (xpmeter.ts), held loosely to what its size predicts. */
+/** How each kind of foe is filed for the experience fit. */
+const xpKind = (desc: string) => { const n = npcs?.find(desc); return n ? npcs!.kindKey(n) : desc; };
+/** Bumped each time a new fit lands: what's worked out from it (mob facts, rankings) is worked out again. */
+let xpFitVersion = 0;
+let xpFitJob: { at: number; steps: Generator<void, Map<string, import('./xpmeter').XpFit>, void> } | null = null;
+let xpFitTimer: number | undefined;
+/**
+ * What each kind of foe is worth in experience (xpmeter.ts fit). The fit takes seconds, so it is never run while
+ * something waits on it: this gives the latest fit there is (empty before the first), and when the meter has
+ * changed since, a new one is worked out in slices of about 10 ms once the meter has been quiet for a second and a
+ * half. When it lands, what's shown is redrawn.
+ */
 function xpFits(): Map<string, import('./xpmeter').XpFit> {
   if (!xpMeter) return new Map();
-  if (xpFitCache && xpFitCache.at === xpChanges) return xpFitCache.fits;
-  const sc = scarStatsNow(), vals = Object.values(sc);
-  const ka = vals.length >= 6 ? { lo: vals.reduce((s, x) => s + x.lo, 0) / 6, hi: vals.reduce((s, x) => s + x.hi, 0) / 6 } : null;
-  // (on the readings alone: the progress words can't tell "the big foes are worth a lot and the runts little" from the
-  // other way about when they're killed together, so a "compare stats" prediction there decides it, and its coarse,
-  // often stale bands put a sized-up-as-stronger foe at thousands and the runts at nothing. The readings alone agree
-  // with themselves.)
-  void sc; void ka;
-  const fits = xpMeter.fit(desc => { const n = npcs?.find(desc); return n ? npcs!.kindKey(n) : desc; });
-  xpFitCache = { at: xpChanges, fits };
-  return fits;
+  if (!(xpFitCache && xpFitCache.at === xpChanges) && !xpFitJob) { window.clearTimeout(xpFitTimer); xpFitTimer = window.setTimeout(startXpFit, 1500); }
+  return xpFitCache?.fits ?? new Map();
+}
+/** The fit at once, waiting for it (for a question asked of it now: /guildtax). */
+function xpFitsNow(): Map<string, import('./xpmeter').XpFit> {
+  if (!xpMeter) return new Map();
+  if (!(xpFitCache && xpFitCache.at === xpChanges)) { xpFitJob = null; xpFitCache = { at: xpChanges, fits: xpMeter.fit(xpKind) }; xpFitVersion++; }
+  return xpFitCache.fits;
+}
+function startXpFit() {
+  if (!xpMeter || xpFitJob || (xpFitCache && xpFitCache.at === xpChanges)) return;
+  const job = { at: xpChanges, steps: xpMeter.fitSteps(xpKind) };
+  xpFitJob = job;
+  const slice = () => {
+    if (xpFitJob !== job) return; // (replaced)
+    const until = performance.now() + 10;
+    for (;;) {
+      const r = job.steps.next();
+      if (r.done) {
+        xpFitJob = null;
+        xpFitCache = { at: job.at, fits: r.value }; xpFitVersion++;
+        renderHere(); renderCharacter();
+        if (xpFitCache.at !== xpChanges) xpFits(); // (it changed meanwhile: another, once it's quiet)
+        return;
+      }
+      if (performance.now() > until) break;
+    }
+    window.setTimeout(slice, 0);
+  };
+  slice();
 }
 /** Scar now, for a fight's record: his strength (the Stats panel's middle) and his skill with a weapon's type. */
 
@@ -3324,7 +3395,7 @@ function clientCommand(text: string): boolean {
       else if (/^\d+(?:\.\d+)?$/.test(v) && Number(v) < 100) guildInfo.taxPct = Number(v);
       else if (v) { output.system('Usage: /guildtax <percent> (the rate, if you know it), or /guildtax auto (ScottMud measures it).'); return true; }
       if (v) { void mud.saveStore('guild', guildInfo); xpChanges++; }
-      xpFits(); const t = xpMeter?.tax;
+      xpFitsNow(); const t = xpMeter?.tax;
       output.system(`${guildInfo.name} (joined ${guildInfo.joined.slice(0, 10)}): tax ${t?.pct == null ? 'not measured yet (it needs readings since he joined, of foes measured before)' : `${t.pct.toFixed(1)}%${t.given ? ' (as you gave it)' : ` measured, ±${(t.sd ?? 0).toFixed(1)} from ${t.readings} reading${t.readings === 1 ? '' : 's'}`}`}.`);
       return true;
     }
@@ -4179,8 +4250,8 @@ function contentsEvent(plain: string) {
 /** Pictures for the cards, loaded once each. */
 const herePics = new Map<string, string | null>();
 async function herePic(key: string): Promise<string | null> {
-  if (!herePics.has(key)) herePics.set(key, await mud.imageLoad(key).catch(() => null));
-  return herePics.get(key) ?? null;
+  void herePics; // (kept by mud.imageLoad now: see picUrls)
+  return mud.imageLoad(key).catch(() => null);
 }
 
 /**
@@ -7072,7 +7143,7 @@ async function main() {
     showTab: () => { openPop('library', 'library-dlg'); } });
   libraryView.render();
   { const a = await mud.loadStore('artstyles').catch(() => null) as { zones?: Record<string, ArtStyle> } | null; if (a?.zones) artStyles = { zones: a.zones }; }
-  pictures = new RoomPictures({ mud, settings: () => settings.pictures, shown: shownRoom, notice: t => output.system(t), rooms: () => Object.values(mapper.data.rooms),
+  pictures = new RoomPictures({ mud, release: picUrlDone, settings: () => settings.pictures, shown: shownRoom, notice: t => output.system(t), rooms: () => Object.values(mapper.data.rooms),
     background: img => { if (!mapView) return; mapView.background = img; mapView.draw(); },
     room: id => mapper.data.rooms[id], prepare: img => mapView?.prepareBackground(img),
     facing: r => (mapper.current?.id !== r.id ? undefined : walkMode.on && walkMode.heading ? walkMode.heading : entry.roomId === r.id ? entry.facing : undefined),
@@ -7756,4 +7827,4 @@ async function main() {
 
 main();
 // (for timing things from the control script)
-(window as unknown as { __scott: unknown }).__scott = { quietly: (cmd: string) => new Promise<string>(res => quietly(cmd, res)), mapper: () => mapper, npcCard: () => npcCard, showNpc: (id: string) => showNpc(id), npcs: () => npcs, mobFacts: (id: string) => { const n = npcs?.get(id); return n ? mobFacts(n) : null; }, xpFits: () => xpFits(), mobFactsDirty: () => mobFactsDirty(), bumpXp: () => { xpChanges++; } };
+(window as unknown as { __scott: unknown }).__scott = { walk: (cmd: string) => offlineWalk(cmd), mapView: () => mapView, pictures: () => pictures, quietly: (cmd: string) => new Promise<string>(res => quietly(cmd, res)), mapper: () => mapper, npcCard: () => npcCard, showNpc: (id: string) => showNpc(id), npcs: () => npcs, mobFacts: (id: string) => { const n = npcs?.get(id); return n ? mobFacts(n) : null; }, xpFits: () => xpFits(), xpFitsNow: () => xpFitsNow(), mobFactsDirty: () => mobFactsDirty(), bumpXp: () => { xpChanges++; } };

@@ -138,7 +138,16 @@ export class XpMeter {
    * these readings allow (a seeded random walk over them, the same each time), and how far they spread (`margin`).
    * `kind` files a kill under its NPC entry.
    */
+  /** The fit, worked out at once (see fitSteps). */
   fit(kind: (desc: string) => string, prior: (key: string) => { mid: number; sd: number } | null = () => null, halfLifeDays = 10, now = Date.now()): Map<string, XpFit> {
+    const g = this.fitSteps(kind, prior, halfLifeDays, now);
+    for (;;) { const r = g.next(); if (r.done) return r.value; }
+  }
+  /**
+   * The fit, a slice at a time: it yields every few hundred proposals, so the window can run it in small pieces
+   * between other work instead of freezing for the seconds it takes. Run to the end, it gives the same answer as fit.
+   */
+  *fitSteps(kind: (desc: string) => string, prior: (key: string) => { mid: number; sd: number } | null = () => null, halfLifeDays = 10, now = Date.now()): Generator<void, Map<string, XpFit>, void> {
     // the readings: kills by kind (each times what brutality left then), and the range the experience was in
     const obs: Reading[] = [];
     const killsOf = new Map<string, number>();
@@ -172,20 +181,20 @@ export class XpMeter {
     this.tax = g ? { guild: g.name, pct: null, readings: taxed.length, given: false } : null;
     if (g && g.taxPct !== undefined) { t = g.taxPct / 100; this.tax = { guild: g.name, pct: g.taxPct, readings: taxed.length, given: true }; }
     else if (g && taxed.length) {
-      const before = this.fitReadings(obs.filter(o => !o.taxed), prior, killsOf);
+      const before = yield* this.fitReadings(obs.filter(o => !o.taxed), prior, killsOf);
       const est = estimateTax(taxed, before);
       if (est) { t = est.t; this.tax = { guild: g.name, pct: est.t * 100, sd: est.sd * 100, readings: est.n, given: false }; }
     }
     // with the rate known, the taxed readings count too (each kill times what the tax left); without it, they wait
     const use = t === null ? obs.filter(o => !o.taxed) : obs.map(o => (o.taxed ? { ...o, c: new Map([...o.c].map(([k, v]) => [k, v * (1 - t!)])) } : o));
-    const raw = this.fitReadings(use, prior, killsOf);
+    const raw = yield* this.fitReadings(use, prior, killsOf);
     // (fitted as the kill's own worth; what he gets now is that less his brutality now, and his guild's tax)
     const keepNow = (1 - (this.data.brute?.b ?? 0.4)) * (1 - (g ? (t ?? 0) : 0));
     return new Map([...raw].map(([k, f]) => [k, { raw: f.raw, xp: f.raw * keepNow, margin: f.sd * keepNow, kills: f.kills }]));
   }
 
   /** Each kind's worth before brutality (and tax), fitted to these readings. */
-  private fitReadings(obs: Reading[], prior: (key: string) => { mid: number; sd: number } | null, killsOf: Map<string, number>): Map<string, { raw: number; sd: number; kills: number }> {
+  private *fitReadings(obs: Reading[], prior: (key: string) => { mid: number; sd: number } | null, killsOf: Map<string, number>): Generator<void, Map<string, { raw: number; sd: number; kills: number }>, void> {
     const kinds = [...new Set(obs.flatMap(o => [...o.c.keys()]))];
     if (!kinds.length) return new Map();
     const n = kinds.length, idx = new Map(kinds.map((k, i) => [k, i]));
@@ -215,17 +224,22 @@ export class XpMeter {
     const step = ps.map(s => s / 3), acc = new Array(n).fill(0);
     const sum = new Array(n).fill(0), sq = new Array(n).fill(0);
     const BURN = 1500, KEEP = 2500;
+    // (each reading's likelihood at the values as they stand, kept: only a proposal's new ones are worked out)
+    const cur = mu.map((m, j) => ll(j, m)), next = new Float64Array(cv.length);
+    let work = 0;
     for (let it = 0; it < BURN + KEEP; it++) {
       for (let i = 0; i < n; i++) {
         const nx = x[i] + step[i] * gauss();
         if (nx <= 0) continue;
         let d = -((nx - pm[i]) ** 2 - (x[i] - pm[i]) ** 2) / (2 * ps[i] ** 2);
-        for (const j of of[i]) { const m2 = mu[j] + cv[j][i] * (nx - x[i]); d += ll(j, m2) - ll(j, mu[j]); }
-        if (Math.log(rnd()) < d) { for (const j of of[i]) mu[j] += cv[j][i] * (nx - x[i]); x[i] = nx; acc[i]++; }
+        for (const j of of[i]) { next[j] = ll(j, mu[j] + cv[j][i] * (nx - x[i])); d += next[j] - cur[j]; }
+        work += of[i].length;
+        if (Math.log(rnd()) < d) { for (const j of of[i]) { mu[j] += cv[j][i] * (nx - x[i]); cur[j] = next[j]; } x[i] = nx; acc[i]++; }
         // (while settling: steps sized for about a third accepted)
         if (it < BURN && it % 50 === 49) { const r = acc[i] / 50; step[i] *= r > 0.4 ? 1.3 : r < 0.2 ? 0.7 : 1; acc[i] = 0; }
       }
       if (it >= BURN) for (let i = 0; i < n; i++) { sum[i] += x[i]; sq[i] += x[i] * x[i]; }
+      if (work > 20_000) { work = 0; yield; } // (a slice's worth: about 10 ms)
     }
     return new Map(kinds.map((k, i) => { const m = sum[i] / KEEP, sd = Math.sqrt(Math.max(0, sq[i] / KEEP - m * m)); return [k, { raw: m, sd, kills: killsOf.get(k) ?? 0 }]; }));
   }

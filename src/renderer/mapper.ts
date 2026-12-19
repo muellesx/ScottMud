@@ -1232,6 +1232,22 @@ export class Mapper {
 
   /** An interior's doors: walking links between a room inside it and one outside (either way round). */
   doorsOf(zoneId: string): { inside: string; outside: string; exit: string; inward: boolean }[] {
+    // (while the map is being drawn: every zone's doors found in one pass over the rooms, not one pass a zone)
+    if (this.frame) {
+      if (!this.frame.doors) {
+        const by = new Map<string, { inside: string; outside: string; exit: string; inward: boolean }[]>();
+        const add = (z: string, d: { inside: string; outside: string; exit: string; inward: boolean }) => { let l = by.get(z); if (!l) by.set(z, (l = [])); l.push(d); };
+        for (const r of Object.values(this.data.rooms)) for (const [ex, to] of Object.entries(r.exits)) {
+          const t = to ? this.data.rooms[to] : undefined;
+          if (!t || r.transit?.[ex] || r.zone === t.zone) continue;
+          // (a room with no zone is in none: it's nobody's door)
+          if (r.zone) add(r.zone, { inside: r.id, outside: t.id, exit: ex, inward: false });
+          if (t.zone) add(t.zone, { inside: t.id, outside: r.id, exit: ex, inward: true });
+        }
+        this.frame.doors = by;
+      }
+      return [...(this.frame.doors.get(zoneId) ?? [])];
+    }
     const out: { inside: string; outside: string; exit: string; inward: boolean }[] = [];
     for (const r of Object.values(this.data.rooms)) for (const [ex, to] of Object.entries(r.exits)) {
       const t = to ? this.data.rooms[to] : undefined;
@@ -1241,6 +1257,11 @@ export class Mapper {
     return out;
   }
 
+  /**
+   * Set while the map is drawn (mapview.ts drawMap), and cleared after: nothing changes the map in the middle of a
+   * draw, so what's looked up many times in one (each sub-map's doors) is worked out once for it.
+   */
+  frame: { doors?: Map<string, { inside: string; outside: string; exit: string; inward: boolean }[]> } | null = null;
   /** The sub-maps that are part of a zone. */
   subMapsOf(zoneId: string | undefined): Zone[] { return Object.values(this.data.zones ?? {}).filter(z => z.kind === 'interior' && z.parent === zoneId); }
 
