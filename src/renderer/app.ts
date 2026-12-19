@@ -1252,6 +1252,9 @@ function quietLine(plain: string, isPrompt: boolean): boolean {
   const t = plain.replace(/^(?:>\s*)+/, '').trim();
   if (isPrompt) { if (quiet.lines.length) finishQuiet(); return !t; }
   if (!t) return true;
+  // (a table's rows and borders are the reply whatever words they hold: "| 1 | [rushwash] bunch of leaves | Herb |"
+  // isn't someone leaving)
+  if (/^[|+]/.test(t)) { quiet.lines.push(t); return true; }
   if (YOU_HIT.test(t) || /\b(?:attacks you|hits you|died|You killed|tells you|says:|shouts:)\b/.test(t)) return false;
   // (someone coming or going isn't part of the reply either: it still shows, a check being gagged)
   if (!/^You\b/.test(t) && /\b(?:arrives?|leaves?|has arrived|has left|wanders? (?:in|off|away)|enters|departs|flees|panics)\b/.test(t) && !/:\s*$/.test(t)) return false;
