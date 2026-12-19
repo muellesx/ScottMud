@@ -6079,8 +6079,41 @@ function spellHelpSoon() {
     quietly(`help ${topic}`, r => spellsFromReply(`help ${topic}`, r));
   }
 }
+/**
+ * Components he carries loose (a tooth, an eye, a herb a spell takes) go into the qarraba, which holds body parts as
+ * well as herbs, as soon as he's free: open it, put each in, close it. One that won't go in isn't tried again this session.
+ */
+let componentStashT = 0;
+const componentStashTried = new Set<string>();
+function stashComponentsSoon() {
+  window.clearTimeout(componentStashT);
+  componentStashT = window.setTimeout(async () => {
+    if (!supplies || !connected || REPLAY || !supplies.herbBox()) return;
+    const loose = (supplies.data.carried ?? []).filter(c => !/^(?:worn|wielded)$/i.test(c.category) && !HERB_BOX.test(c.name) && !componentStashTried.has(c.name) && isSpellComponent(c.name));
+    if (!loose.length) return;
+    if (herbBusy || castBusy || sellingNow || encounter.active || walk.active || sizingUp || claudePanel?.running || Date.now() < searchingUntil) { stashComponentsSoon(); return; }
+    herbBusy = true;
+    const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+    try {
+      await step('open qarraba');
+      for (const c of loose) {
+        componentStashTried.add(c.name);
+        const r = await itemCmd(step, w => `put ${c.count > 1 ? 'all ' : ''}${w} in qarraba`, oneOfItem(c.name));
+        if (!/^\s*(?:>\s*)*You put\b/im.test(r)) output.system(`Couldn't put the ${oneOfItem(c.name)} in the qarraba: ${r.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`);
+      }
+      await step('close qarraba');
+    } finally {
+      herbBusy = false;
+      await step('qlist');
+      recountSoon();
+      renderSpells();
+      for (const c of loose) flashHerb(c.name);
+    }
+  }, 3000);
+}
 /** The Spell Components panel: each spell with components, what it takes, and where he has each. */
 function renderSpells() {
+  stashComponentsSoon();
   renderSpellBar();
   const box = document.getElementById('spells-body'), card = document.getElementById('spells-card');
   if (!box || !card || !supplies) return;
@@ -6335,7 +6368,8 @@ function renderHerbs() {
   const box = document.getElementById('herbs-body'), card = document.getElementById('herbs-card');
   if (!box || !card || !supplies) return;
   // (what a known spell takes is shown under its spell in Spell Components, not here)
-  const inBox = (supplies.data.containers?.qarraba?.contents ?? []).filter(h => !isSpellComponent(h.name));
+  // (the qarraba holds body parts for spells too: only its herbs here, by its listing's Type)
+  const inBox = (supplies.data.containers?.qarraba?.contents ?? []).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && !isSpellComponent(h.name));
   const loose = supplies.looseHerbs().filter(h => !isSpellComponent(h.name));
   const jar = supplies.herbBox();
   card.hidden = !jar && !loose.length && !inBox.length;

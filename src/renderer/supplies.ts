@@ -38,7 +38,7 @@ export interface FoodKnown {
   tooBig?: { con: string; stomach: string; at: string };
   eaten?: number;
 }
-export interface FoodCarried { name: string; count: number; /** The game said "many": at least this many (followed exactly when it can be). */ atLeast?: boolean }
+export interface FoodCarried { name: string; count: number; /** The game said "many": at least this many (followed exactly when it can be). */ atLeast?: boolean; /** The qarraba's own word for it (its listing's Type: "Herb"; body parts for spells go in it too). */ type?: string }
 
 /** Where the game stops counting and says "many". Two rules (the mudlib):
  *  - separate things (nine scimitars, nine shields): sys/global/composite.c names up to eight, "many" from 9, always;
@@ -502,7 +502,7 @@ export class Supplies {
     if (/^\|\s*#+\s*\|\s*Item Name\s*\|/i.test(t)) { this.qrows = []; return true; }
     if (!this.qrows) return false;
     const m = /^\|\s*(\d+)\s*\|\s*(.+?)\s*\|\s*([\w -]+?)\s*\|$/.exec(t);
-    if (m) { this.qrows.push({ name: m[2].toLowerCase(), count: Number(m[1]) }); return true; }
+    if (m) { this.qrows.push({ name: m[2].toLowerCase(), count: Number(m[1]), type: m[3].trim() }); return true; }
     if (/^\+-+\+$/.test(t)) {
       if (this.qrows.length || this.qsawRows) { (this.data.containers ??= {}).qarraba = { contents: this.qrows, at: new Date().toISOString() }; this.qrows = null; this.qsawRows = false; this.changed(); }
       else this.qsawRows = true; // (the border under the header: rows come next)

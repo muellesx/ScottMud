@@ -16,7 +16,7 @@ test('the qarraba: worn on one shoulder (its own place, not body armour); its ql
   const sp = new Supplies(null);
   for (const l of ['+---------------------------------------------------------------------------+', '| #### |                         Item Name                         |  Type  |', '+---------------------------------------------------------------------------+',
     '|    5 | bit of strange moss                                       |  Herb  |', '|   27 | little blue berry                                         |  Herb  |', '+---------------------------------------------------------------------------+']) sp.qlistLine(l);
-  assert.deepEqual(sp.data.containers?.qarraba?.contents, [{ name: 'bit of strange moss', count: 5 }, { name: 'little blue berry', count: 27 }]);
+  assert.deepEqual(sp.data.containers?.qarraba?.contents, [{ name: 'bit of strange moss', count: 5, type: 'Herb' }, { name: 'little blue berry', count: 27, type: 'Herb' }]);
   assert.ok(!sp.toSell().some(x => /berry|moss/.test(x)));
 });
 
