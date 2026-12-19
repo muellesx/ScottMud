@@ -6546,7 +6546,7 @@ async function equipSwap(rawName: string, fromBox?: string) {
  * ("eat soup"; "eat bowl of onion soup" is "Eat what?"). So: the whole name without its state, then its last two
  * words, then its noun (for "X of Y": Y's, then X's).
  */
-const PORTION = /^(?:pairs?|sets?|bundles?|bunches?|piles?|heaps?|coils?|lengths?|bolts?|bales?|bowls?|cups?|mugs?|glass(?:es)?|goblets?|tankards?|pints?|flasks?|bottles?|jugs?|vials?|plates?|platters?|slices?|pieces?|chunks?|loa(?:f|ves)|handfuls?|bunch(?:es)?|sprigs?|bags?|sacks?|pouch(?:es)?|portions?|helpings?|skins?|kegs?|barrels?|jars?|pots?|baskets?|strips?|hunks?|wedges?|sticks?|rolls?|bars?|pinch(?:es)?|cans?)$/;
+const PORTION = /^(?:bits?|patch(?:es)?|tufts?|clumps?|clusters?|blades?|twigs?|shreds?|flakes?|scraps?|drops?|dabs?|pairs?|sets?|bundles?|bunches?|piles?|heaps?|coils?|lengths?|bolts?|bales?|bowls?|cups?|mugs?|glass(?:es)?|goblets?|tankards?|pints?|flasks?|bottles?|jugs?|vials?|plates?|platters?|slices?|pieces?|chunks?|loa(?:f|ves)|handfuls?|bunch(?:es)?|sprigs?|bags?|sacks?|pouch(?:es)?|portions?|helpings?|skins?|kegs?|barrels?|jars?|pots?|baskets?|strips?|hunks?|wedges?|sticks?|rolls?|bars?|pinch(?:es)?|cans?)$/;
 function itemWords(name: string): string[] {
   const n = oneOfItem(name.replace(/\s*\(.*?\)\s*$/, '')).toLowerCase().replace(/^(?:an?|the|some)\s+/, '')
     .replace(/\b(?:burning|lit|unlit|open|opened|closed|empty|full|lighted|extinguished)\s+/g, '').trim();
