@@ -69,7 +69,7 @@ test('combat log: misses are recognised (to hide them), blows and armour stops a
 test('combat log: the foe\'s armour and weapon, and a weapon\'s own damage with the foe and Scar taken out', async () => {
   const { penMod, strFactor } = await import('../src/renderer/mechanics');
   const c = new CombatLog(null, () => {}, () => new Date().toISOString());
-  const sctx = { ...ctx, scar: () => ({ str: 50, skill: () => 30 }) };
+  const sctx = { ...ctx, fight: () => ({ str: 50, skill: () => 30 }) };
   let t = 9_000_000;
   const say = (l: string) => c.line(l, sctx, (t += 2000));
   say('You seriously beat the orcish runt\'s body with your wicked steel morningstar.'); // 29.5% of its max
@@ -79,7 +79,7 @@ test('combat log: the foe\'s armour and weapon, and a weapon\'s own damage with 
   assert.deepEqual(c.armourOf('orcish runt'), { head: 'small helmet' });
   assert.deepEqual(c.weaponsOf('orcish runt'), ['long sharp dagger']);
   const r = c.data.fights.find(f => f.dir === 'out')!;
-  assert.equal(r.str, 50); assert.equal(r.skill, 30);
+  assert.equal(r.ctx?.str, 50); assert.equal(r.ctx?.skill, 30);
   // its max hit points 100, no armour on the body; pen 30 at skill 30, STR 50: Scar delivers (90/100) of the weapon's own
   const w = c.weaponDamage('wicked steel morningstar', { foeMaxHp: () => 100, acAt: () => null, pen: 30, scar: { str: 100, skill: 30 }, penMod, strFactor }, 14, Date.now())!;
   // two landed (one stopped: 0), so 29.5 hp over 2 blows, over his share then (STR 50: 0.8)
@@ -96,7 +96,7 @@ test('combat log: a foe\'s maximum hit points from what Scar\'s blows did, and i
   assert.deepEqual(unarmedAttack('left foot', 14, 40), { pen: 13, skill: 14 });
   assert.equal(unarmedAttack('left elbow', 14, 40), null);
   const c = new CombatLog(null, () => {}, () => new Date().toISOString());
-  const sctx = { ...ctx, scar: () => ({ str: 50, skill: () => 30 }) };
+  const sctx = { ...ctx, fight: () => ({ str: 50, skill: () => 30 }) };
   let t = 20_000_000;
   // eight blows that got through, "beat" (14.5%) each; two its vest stopped
   for (let i = 0; i < 8; i++) c.line('You beat the orcish runt\'s body with your wicked steel morningstar.', sctx, (t += 2000));
@@ -122,7 +122,7 @@ test('combat log: a worn weapon\'s blows are judged at the penetration it had th
   assert.ok(Math.abs(breakChance(4.5, 0) - 3 / 30) < 1e-9, 'the next dulling, to 6: (6 - 3) > random(30)');
   assert.equal(breakChance(1, 0), 0);
   const c = new CombatLog(null, () => {}, () => new Date().toISOString());
-  const sctx = { ...ctx, scar: () => ({ str: 50, skill: () => 30 }) };
+  const sctx = { ...ctx, fight: () => ({ str: 50, skill: () => 30 }) };
   let t = 20_000_000;
   for (let i = 0; i < 8; i++) c.line('You beat the orcish runt\'s body with your wicked steel morningstar.', sctx, (t += 2000));
   c.flush();
@@ -217,4 +217,48 @@ test('combatlog: a special move\'s word learnt as a share of Scar\'s health, fro
   const d = L.specialDamage('testy squat orc', 'The {foe} slashes you with its claws!', 'lightly hurt');
   assert.ok(d && Math.abs(d.pct - 5) < 1, `learnt ${d?.pct}`);
   assert.match(L.specialHurtText('testy squat orc', 'The {foe} slashes you with its claws!', 300)!, /usually lightly hurt, [45]\.\d% ±\d\.\d of his health ≈ 1[3-5] hp/);
+});
+
+test('combatlog: every record carries what Scar was when the fight began; old stores are not read', () => {
+  const now = { str: 44, dex: 38, defence: 22, parry: 15, load: 0.6, fatigue: 0.2, dark: false, intox: 0, recovering: true, skill: (w: string) => (w === 'basket-hilt falchion' ? 31 : undefined) };
+  const c = { foeKey: (d: string) => d, armourAt: (loc: string) => (loc === 'body' ? ['crude leather vest'] : []), fight: () => now };
+  const L = new CombatLog(null);
+  L.line('You cut the testy squat orc\'s body with your basket-hilt falchion.', c, 1000);
+  L.line('The testy squat orc cuts your body with his scimitar.', c, 2000);
+  L.flush();
+  const out = L.data.fights.find(r => r.dir === 'out')!, inn = L.data.fights.find(r => r.dir === 'in')!, foe = L.data.fights.find(r => r.dir === 'foe')!;
+  assert.deepEqual(out.ctx, { str: 44, dex: 38, defence: 22, parry: 15, load: 0.6, fatigue: 0.2, dark: false, intox: 0, recovering: true, skill: 31 });
+  assert.equal(inn.ctx?.load, 0.6); assert.equal(inn.ctx?.skill, undefined, 'his weapon skill is only on his own swings');
+  assert.equal(foe.ctx?.defence, 22);
+  assert.equal(L.data.version, 2);
+  // a store from before the context was kept: not read (the Codex is rebuilt from the session logs instead)
+  const old = new CombatLog({ version: 1, fights: [{ at: '2026-12-14T00:00:00Z', gear: 'x', foe: 'y', dir: 'out', swings: 1, hits: 1, absorbed: 0, dmg: 4, str: 40, skill: 30 }] });
+  assert.equal(old.data.fights.length, 0);
+  // and one of this version is
+  assert.equal(new CombatLog(JSON.parse(JSON.stringify(L.data))).data.fights.length, L.data.fights.length);
+});
+
+test('combatlog: a round with no fatigue left costs 1% of his health, counted as known damage', () => {
+  const L = new CombatLog(null);
+  const c = { foeKey: (d: string) => d, armourAt: () => [] };
+  const H = ['somewhat hurt', 'slightly hurt', 'sore', 'feeling well', 'feeling very well'];
+  // every round: a claw ("lightly hurt", truly 4%) and an exhausted round (1%): 5% a round between readings
+  let t = 1_000_000, hp = 100, step = 14;
+  L.line('You cut the testy squat orc\'s body with your basket-hilt falchion.', c, t);
+  L.myHealth('feeling very well', t);
+  const LADDER = ['at death\'s door', 'barely alive', 'terribly hurt', 'in a very bad shape', 'in agony', 'in a bad shape', 'very hurt', 'suffering', 'hurt', 'aching', ...H];
+  for (let i = 0; i < 60; i++) {
+    t += 3000;
+    L.line('You cut the testy squat orc\'s body with your basket-hilt falchion.', c, t - 500);
+    L.line('You are so tired that every move drains your health.', c, t - 300);
+    L.line('The testy squat orc slashes you with its claws!', c, t);
+    hp -= 5;
+    const s = Math.min(14, Math.floor(hp / (100 / 15)));
+    if (s < step) { step = s; L.myHealth(LADDER[s], t + 100); }
+    L.line('You are lightly hurt.', c, t + 200);
+    if (hp < 15) { hp = 100; step = 14; L.myHealth(LADDER[14], t += 1000); }
+  }
+  const d = L.specialDamage('testy squat orc', 'The {foe} slashes you with its claws!', 'lightly hurt')!;
+  assert.ok(Math.abs(d.pct - 4) < 1, `the claw alone, not the exhaustion with it: ${d.pct}`);
+  assert.equal(L.exhaustedRounds, 60);
 });

@@ -64,6 +64,8 @@ export class XpMeter {
     this.data = { version: 1, sessions: Array.isArray(d?.sessions) ? d!.sessions : [], ...(d?.rebuiltAt ? { rebuiltAt: d.rebuiltAt } : {}), ...(d?.brute ? { brute: d.brute } : {}) };
   }
   private get cur(): XpSession | undefined { return this.data.sessions.at(-1); }
+  /** He's getting back experience lost to a death in this count (as "stats" last showed): undefined when not known. */
+  get recovering(): boolean | undefined { const c = this.cur; return c ? (c.recovering ? true : c.clean ? false : undefined) : undefined; }
   /** A new count: he logged in, or reset the counter. */
   start() {
     const c = this.cur;

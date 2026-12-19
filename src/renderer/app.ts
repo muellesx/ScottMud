@@ -270,7 +270,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], scar: scarForFights }); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -987,6 +987,27 @@ window.setInterval(() => {
 function scarForFights() {
   const str = statBounds('strength');
   return { str: str ? Math.round((str.lo + str.hi) / 2) : undefined, skill: (weapon: string) => { const it = equipment?.find(weapon); const w = it ? equipment!.weaponSkill(it) : undefined; return w ? skillLevel(w) ?? undefined : undefined; } };
+}
+/**
+ * What Scar is as a fight begins, for its record (combatlog.ts FightContext): his stats' middles, his skill with the
+ * weapon in hand, his defence and parry, how loaded and how tired he is, whether he can see, how drunk, and whether
+ * he's recovering from a death. Whatever isn't known is left out.
+ */
+function fightNow(): import('./combatlog').FightNow {
+  const mid = (k: import('./stats').StatKey) => { const b = statBounds(k); return b ? Math.round((b.lo + b.hi) / 2) : undefined; };
+  const rank = (name: string) => { const r = equipment?.data.skills?.[name]; return r ? skillLevel(r) ?? undefined : undefined; };
+  const enc = encBand(vitalWord('encumbrance') ?? '');
+  const fat = vitalWord('fatigue') ? vitalFill('fatigue', vitalWord('fatigue')!) : undefined;
+  const ix = intoxNow();
+  return {
+    str: mid('strength'), dex: mid('dexterity'),
+    skill: scarForFights().skill, defence: rank('defence'), parry: rank('parry'),
+    load: enc ? Math.round(((enc[0] + enc[1]) / 2) * 100) / 100 : undefined,
+    fatigue: fat === undefined || fat === null ? undefined : Math.round((1 - fat) * 100) / 100, // (the bar is full when rested)
+    dark: mapper?.seenDark ? true : mapper?.current ? false : undefined,
+    intox: ix ?? undefined,
+    recovering: xpMeter?.recovering ?? undefined,
+  };
 }
 const scarStatsNow = () => Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }]));
 /** A weapon's penetration as appraisals and comparisons put it (never what fights made of it), and its doubt. */
@@ -6983,11 +7004,9 @@ async function main() {
   growth.restore(await mud.loadStore('charstatus').catch(() => null));
   finances = new Finances(await mud.loadStore('finances').catch(() => null), () => { window.clearTimeout(financesSaveTimer); financesSaveTimer = window.setTimeout(() => mud.saveStore('finances', finances!.data), 1000); renderFinances(); });
   gameVerbs = new GameVerbs(await mud.loadStore('verbs').catch(() => null), () => { window.clearTimeout(gameVerbsSaveTimer); gameVerbsSaveTimer = window.setTimeout(() => mud.saveStore('verbs', gameVerbs!.data), 3000); });
-  combatLog = new CombatLog(await mud.loadStore('combat').catch(() => null), () => { window.clearTimeout(combatSaveTimer); combatSaveTimer = window.setTimeout(() => { mud.saveStore('combat', combatLog!.data); renderSlots(); }, 2000); equipment?.recalc(); mobFactsDirty(); if (equipmentView && isOpen('equipment')) equipmentView.render(); });
+  combatLog = new CombatLog(await mud.loadStore('fights').catch(() => null), () => { window.clearTimeout(combatSaveTimer); combatSaveTimer = window.setTimeout(() => { mud.saveStore('fights', combatLog!.data); renderSlots(); }, 2000); equipment?.recalc(); mobFactsDirty(); if (equipmentView && isOpen('equipment')) equipmentView.render(); });
   // a weapon's own blow message seen for the first time: learnt by its name, its damage fitted from the foe's health
   combatLog.onNewHit = (gear, phrase) => output.system(`New blow of the ${gear}: "${phrase}". Its damage will be learnt from the foe's health readings.`);
-  // (Scar's fights before the log was kept, replayed from the session logs: merged in once)
-  combatLog.mergeSeed(await mud.loadStore('combat-seed').catch(() => null));
   { let saveT: number | undefined;
     const raw = await mud.loadStore('xp').catch(() => null) as { rebuiltAt?: string } | null;
     const seed = await mud.loadStore('xp-seed').catch(() => null) as { rebuiltAt?: string } | null;

@@ -11,6 +11,31 @@
 
 import { HEALTH_LADDER } from './vitals';
 
+/**
+ * What Scar was when a fight began: everything of his that the mudlib's combat rules turn on, so each estimate can
+ * allow for it instead of averaging over it (std/combat/cbase.c). All of it is his own state, read from the game's
+ * words; a field is left out when it isn't known (a replayed old log: its record says so in `limited`).
+ *  - str, dex: his stats' middles. STR scales his blows (F_STR_FACTOR); the DEX difference is a term of every
+ *    to-hit, his and the foe's (cb_update_tohit_val);
+ *  - skill: his skill with the weapon in hand (F_PENMOD, and its hit class); defence, parry: what a foe's to-hit is
+ *    set against (cb_tohit: parry with a weapon in hand, else unarmed combat; plus defence);
+ *  - load: how loaded he is, 0 (nothing) to 1 (all he can carry): the difference in encumbrance is a to-hit term
+ *    too, both ways, and he farms until he's over taxed;
+ *  - fatigue: 0 (rested) to 1 (exhausted). Each round costs fatigue; with none left it costs 1% of his maximum hit
+ *    points instead ("You are so tired that every move drains your health.");
+ *  - dark: he couldn't see (a dark room, no light): his hit class is scaled by blind combat, his defence too;
+ *  - intox: how drunk, by the game's steps (it heals him faster: F_HEAL_FORMULA);
+ *  - recovering: he was getting back experience lost to a death (a kill's experience isn't its usual worth).
+ */
+export interface FightContext {
+  str?: number; dex?: number;
+  skill?: number; defence?: number; parry?: number;
+  load?: number; fatigue?: number;
+  dark?: boolean; intox?: number; recovering?: boolean;
+}
+/** His state now, as the app knows it: a FightContext, with the skill looked up for the weapon in hand. */
+export type FightNow = Omit<FightContext, 'skill'> & { skill?: (weapon: string) => number | undefined };
+
 export interface FightRecord {
   at: string;
   /** Scar's weapon ("wicked steel morningstar"), or the armour piece (for blows taken). */
@@ -32,18 +57,18 @@ export interface FightRecord {
   misses?: boolean;
   /** Blows in the weapon's own words (not the standard ones), by learnt message: their damage is learnt apart. */
   custom?: Record<string, number>;
-  /** Scar's strength and his skill with this weapon's type when he fought (what he gets out of it: F_STR_FACTOR, F_PENMOD). */
-  str?: number;
-  skill?: number;
+  /** What Scar was when it began (his stats, skills, load, fatigue, light…): what the estimates allow for. */
+  ctx?: FightContext;
+  /** What isn't known of it, when something isn't (a fight replayed from an old log): "light not known". Its estimates carry the note. */
+  limited?: string;
   /** His blows by where they landed ("body", "head"): how many, their damage (% of its maximum hit points), and how many its armour stopped there. */
   locs?: Record<string, { n: number; dmg: number; stops: number }>;
 }
 /** A weapon's own hit message, learnt from fights: how often seen, and the damage it seems to do (from the foe's health). */
 export interface LearntHit { gear: string; n: number; dmg: number; samples: number; /** One of its messages, as seen ("{foe}" for the foe). */ example?: string }
 export interface CombatLogData {
-  version: 1;
-  /** The replayed old fights (combat-seed.json) are in. */
-  seeded?: boolean;
+  /** 2: every record carries its fight's context. (Older stores aren't read: they're rebuilt from the session logs.) */
+  version: 2;
   fights: FightRecord[];
   /**
    * Weapons' own hit messages: "<weapon>: <its name>" ("basket-hilt falchion: almost sever"), each learnt on its own
@@ -171,7 +196,7 @@ export interface CombatContext {
   /** What Scar wields now (a weapon's own hit message names it, or its noun). */
   wielded?(): string[];
   /** Scar's strength now, and his skill with a weapon's type (by the weapon's name), for the fight's record. */
-  scar?(): { str?: number; skill?: (weapon: string) => number | undefined };
+  fight?(): FightNow;
   /** What Scar wears where a blow landed ("body", "head", "left arm"): the armour pieces covering it. */
   armourAt(hitloc: string): string[];
 }
@@ -192,42 +217,12 @@ export class CombatLog {
   private times = new Map<FightRecord, [number, number]>();
   private lastAt = 0;
   constructor(raw: unknown, private changed: () => void = () => {}, private clock: () => string = () => new Date().toISOString()) {
-    const d = raw as Partial<CombatLogData> | null;
-    this.data = { version: 1, ...(d?.specialHurt ? { specialHurt: d.specialHurt } : {}), ...(d?.mySamples ? { mySamples: d.mySamples } : {}), ...(d?.seeded ? { seeded: true } : {}), fights: Array.isArray(d?.fights) ? d!.fights : [], hits: d?.hits ?? {}, ...(d?.hitSamples ? { hitSamples: d.hitSamples } : {}), specials: d?.specials ?? {}, foeArmour: d?.foeArmour ?? {}, traits: d?.traits ?? {} };
+    // (only a store of this version is read: there is no carrying older ones over)
+    const d = (raw as Partial<CombatLogData> | null)?.version === 2 ? raw as Partial<CombatLogData> : null;
+    this.data = { version: 2, ...(d?.specialHurt ? { specialHurt: d.specialHurt } : {}), ...(d?.mySamples ? { mySamples: d.mySamples } : {}), fights: Array.isArray(d?.fights) ? d!.fights : [], hits: d?.hits ?? {}, ...(d?.hitSamples ? { hitSamples: d.hitSamples } : {}), specials: d?.specials ?? {}, foeArmour: d?.foeArmour ?? {}, traits: d?.traits ?? {} };
     // (lines that were filed as special moves but aren't: out, a failed dare kept as a trait)
     for (const [f, sp] of Object.entries(this.data.specials ?? {})) for (const [k, n] of Object.entries(sp)) if (NOT_SPECIAL.test(k)) { if (DARE.test(k)) { const t = ((this.data.traits ??= {})[f] ??= {}); t['lacks the discipline to attack'] = (t['lacks the discipline to attack'] ?? 0) + n; } delete sp[k]; }
   }
-  /** Fights replayed from old logs (combat-seed.json), merged in once. */
-  mergeSeed(seed: unknown): boolean {
-    const d = seed as Partial<CombatLogData & { seededAt?: string }> | null;
-    if (!d?.fights?.length) return false;
-    // (a bug merged it at every start before its mark was kept: the extra copies out, and what they added to the
-    // weapons' own blows and the foes' special moves taken off again)
-    const sig = (r: FightRecord) => JSON.stringify(r);
-    const seedSigs = new Map<string, number>();
-    for (const r of d.fights) seedSigs.set(sig(r), (seedSigs.get(sig(r)) ?? 0) + 1);
-    const first = sig(d.fights[0]);
-    const copies = this.data.fights.filter(r => sig(r) === first).length / (seedSigs.get(first) ?? 1);
-    if (copies > 1) {
-      const kept = new Map<string, number>();
-      this.data.fights = this.data.fights.filter(r => { const k = sig(r), want = seedSigs.get(k); if (!want) return true; const n = (kept.get(k) ?? 0) + 1; kept.set(k, n); return n <= want; });
-      const extra = Math.round(copies) - 1;
-      for (const [k, h] of Object.entries(d.hits ?? {})) { const m = this.data.hits?.[k]; if (m) { m.n = Math.max(0, m.n - extra * h.n); m.dmg = Math.max(0, m.dmg - extra * h.dmg); m.samples = Math.max(0, m.samples - extra * h.samples); } }
-      for (const [f, sp] of Object.entries(d.specials ?? {})) for (const [k, n] of Object.entries(sp)) { const t = this.data.specials?.[f]; if (t?.[k]) t[k] = Math.max(1, t[k] - extra * n); }
-      this.data.seeded = true;
-      this.changed();
-      return true;
-    }
-    if (this.data.seeded) return false;
-    this.data.fights = [...d.fights, ...this.data.fights].sort((a, b) => a.at.localeCompare(b.at));
-    for (const [k, h] of Object.entries(d.hits ?? {})) { const m = ((this.data.hits ??= {})[k] ??= { gear: h.gear, n: 0, dmg: 0, samples: 0 }); m.n += h.n; m.dmg += h.dmg; m.samples += h.samples; m.example ??= h.example; }
-    for (const [f, sp] of Object.entries(d.specials ?? {})) for (const [k, n] of Object.entries(sp)) { const t = ((this.data.specials ??= {})[f] ??= {}); t[k] = (t[k] ?? 0) + n; }
-    this.data.seeded = true;
-    this.changed();
-    return true;
-  }
-
-  /** Foes in the fight lately (by description), and what's been done to each since its health was last read. */
   private foes = new Map<string, { seen: number; frac?: number; known: number; custom: string[] }>();
   private foe(desc: string, now: number) { let f = this.foes.get(desc); if (!f) { f = { seen: now, known: 0, custom: [] }; this.foes.set(desc, f); } f.seen = now; return f; }
 
@@ -292,13 +287,22 @@ export class CombatLog {
     return Object.entries(this.data.hits ?? {}).filter(([, h]) => h.gear === g).map(([k, h]) => ({ phrase: k.slice(g.length + 2), n: h.n, dmg: this.learntDamage(k), example: h.example })).sort((a, b) => (a.dmg ?? -1) - (b.dmg ?? -1) || b.n - a.n);
   }
 
-  private scarNow?: { str?: number; skill?: (weapon: string) => number | undefined };
+  private fightNow?: FightNow;
+  /** Rounds this session that cost him hit points for want of fatigue. */
+  exhaustedRounds = 0;
   private rec(gear: string, foe: string, dir: 'out' | 'in' | 'foe', now: number): FightRecord {
     const k = `${dir}|${gear}|${foe}`;
     let r = this.open.get(k);
     if (!r) {
       r = { at: this.clock(), gear, foe, dir, swings: 0, hits: 0, absorbed: 0, dmg: 0 };
-      if (dir === 'out' && this.scarNow) { const sk = this.scarNow.skill?.(gear); if (this.scarNow.str !== undefined) r.str = this.scarNow.str; if (sk !== undefined) r.skill = sk; }
+      if (this.fightNow) {
+        // (his state as the fight begins; his skill with the weapon only for his own swings)
+        const { skill, ...rest } = this.fightNow;
+        const sk = dir === 'out' ? skill?.(gear) : undefined;
+        const c: FightContext = { ...rest, ...(sk !== undefined ? { skill: sk } : {}) };
+        for (const k of Object.keys(c) as (keyof FightContext)[]) if (c[k] === undefined) delete c[k];
+        if (Object.keys(c).length) r.ctx = c;
+      }
       this.open.set(k, r);
     }
     const t = this.times.get(r);
@@ -321,10 +325,13 @@ export class CombatLog {
       this.closeMine(now);
       return true;
     }
+    // out of fatigue: the round took 1% of his maximum hit points instead (std/combat/cbase.c heart_beat:
+    // reduce_hit_point(query_max_hp() / 100)): known damage, like a standard blow's
+    if (/^You are so tired that every move drains your health\.$/.test(l)) { this.me.known += 1; this.exhaustedRounds++; return false; }
     // a reading still waiting, with no blow line come for it: taken as it is
     if (this.me.pending && now - this.me.pending.at > 1500) this.closeMine(now);
     if (this.open.size && now - this.lastAt > 60_000) this.flush();
-    this.scarNow = ctx.scar?.();
+    this.fightNow = ctx.fight?.();
     const loc = (r: FightRecord, where: string, dmg: number, stop: boolean) => { const x = ((r.locs ??= {})[where.toLowerCase()] ??= { n: 0, dmg: 0, stops: 0 }); x.n++; x.dmg += dmg; if (stop) x.stops++; };
     let m: RegExpExecArray | null;
     const out = (foe: string, gear: string) => { this.lastAt = now; this.foe(this.clean(foe), now); return this.rec(this.clean(gear), ctx.foeKey(this.clean(foe)), 'out', now); };
@@ -468,7 +475,7 @@ export class CombatLog {
       const hp = k.foeMaxHp(r.foe, g);
       if (!hp) continue;
       // his part: at the time (old fights without it: as he is now)
-      const str = r.str ?? k.scar?.str, skill = r.skill ?? k.scar?.skill;
+      const str = r.ctx?.str ?? k.scar?.str, skill = r.ctx?.skill ?? k.scar?.skill;
       const mine = k.pen && str !== undefined && skill !== undefined ? share(k.pen, skill, str) : 1;
       // the foe's armour: blow by blow where they landed (the armour it wore there); not known, as bare
       const locs = Object.entries(r.locs ?? {});
@@ -553,11 +560,11 @@ export class CombatLog {
     const weapons = new Map<string, number>();
     for (const r of this.data.fights) {
       if (r.dir !== 'out' || r.foe !== foe || !r.hits || r.gear === k.except) continue;
-      const str = r.str ?? k.scar?.str;
+      const str = r.ctx?.str ?? k.scar?.str;
       if (str === undefined) continue;
       const p = k.pen(r.gear, str);
       if (!p) continue;
-      const skill = p.skill ?? r.skill ?? k.scar?.skill(r.gear);
+      const skill = p.skill ?? r.ctx?.skill ?? k.scar?.skill(r.gear);
       if (skill === undefined) continue;
       const mp = k.attackPen(Math.max(1, p.pen - (k.wear?.(r.gear, r.at) ?? 0)), skill, str); // (as worn as it was then)
       // (his own standard blows, where they landed: those its armour stopped did nothing and are left out)
