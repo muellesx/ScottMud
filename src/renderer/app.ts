@@ -320,7 +320,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -5905,6 +5905,13 @@ function herbMenu(ev: MouseEvent, rawName: string) {
   document.getElementById('inv-menu')?.remove();
   const m = document.createElement('div'); m.id = 'inv-menu'; m.className = 'inv-menu';
   const name = herbKey(rawName), cur = herbVerb(rawName);
+  // (where someone names herbs shown to them: that first)
+  const who = mapper.current?.herbIdentifier;
+  if (who) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = `🔎 Identify (show to the ${who})`;
+    b.onclick = () => { m.remove(); void identifyHerb(rawName, !(supplies?.data.containers?.qarraba?.contents ?? []).some(h => h.name === rawName)); };
+    m.append(b);
+  }
   const ways = herbVerbsFor(rawName);
   for (const [v, icon] of Object.entries(HERB_VERBS).filter(([v]) => ways.includes(v))) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = `${v === cur ? '✓ ' : ''}${icon} ${v[0].toUpperCase()}${v.slice(1)}`;
@@ -6005,6 +6012,7 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
   const boxed = (supplies.data.containers?.qarraba?.contents ?? []).some(h => herbKey(h.name) === herbKey(name!));
   const r = readHerb(text, bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name), { listed: boxed, short: herbKey(name) });
   const key = herbKey(name), was = supplies.data.herbInfo?.[key];
+  if (was?.told && !r.identified) return; // (what someone who knows told him outranks his own "you don't know")
   (supplies.data.herbInfo ??= {})[key] = { ...r, rev: supplies.data.herbalismRev ?? 0, at: new Date().toISOString() };
   supplies.touch();
   if (r.identified && was && !was.identified) output.system(`Herbalism: the ${key} is ${r.trueName ? `${/^[aeiou]/.test(r.trueName) ? 'an' : 'a'} ${r.trueName}` : 'known now'}${r.why ? `: "${r.why}"` : ''}.`);
@@ -6346,6 +6354,69 @@ function flashHerb(name: string) {
     if (r) { r.classList.remove('herb-flash'); void r.offsetWidth; herbFlashOn(r, [key]); }
   }, hidden ? 450 : 0);
 }
+// ---- someone who names herbs shown to them (a herb store's keeper: "If you wish assistance with an herb, you can
+// show it to me." … "says: Ahhh yes, I know of this... it is known as yarrow", then its description). Not mudlib: as
+// seen in Scar's logs (2026-12-19). The room is remembered; there, a herb's menu has Identify.
+let herbShown: { who: string; key?: string; at: number; name?: string; text?: string; speaker?: string; done?: (r: { name?: string; text?: string; said: string[] }) => void; said: string[] } | null = null;
+/** "show <herb> to <who>" / "give <herb> to <who>", typed or ScottMud's: who it was, for knowing the room has them. */
+function herbShowCommand(cmd: string) {
+  const m = /^\s*(?:show|give)\s+(.+?)\s+to\s+(\w+)\s*$/i.exec(cmd);
+  if (m && (!herbShown || !herbShown.done)) herbShown = { who: m[2].toLowerCase(), at: Date.now(), said: [] };
+}
+function herbIdentifyLine(raw: string) {
+  const p = herbShown;
+  if (!p || Date.now() - p.at > 8000) { if (p?.done) { const d = p.done; herbShown = null; d({ name: p.name, text: p.text, said: p.said }); } else herbShown = null; return; }
+  const l = raw.replace(/^(?:>\s*)+/, '').trim();
+  const say = /^(.+?) says: (.+)$/.exec(l);
+  if (!say) return;
+  const room = mapper.current;
+  if (/If you wish assistance with an herb, you can show it to me/i.test(say[2]) || /I know of this/i.test(say[2])) {
+    if (room && room.herbIdentifier !== p.who) { room.herbIdentifier = p.who; mapChanged(); output.system(`Herbs can be identified here: show one to the ${p.who} (right-click a herb in Herbs: Identify).`); }
+  }
+  if (p.speaker && say[1] !== p.speaker) return;
+  p.said.push(say[2]);
+  const known = /I know of this\W*(?:it is|it's) known as (?:an? |the )?(.+?)\W*$/i.exec(say[2]);
+  if (known) { p.speaker = say[1]; p.name = known[1].toLowerCase(); return; }
+  if (p.name && !p.text) { p.text = say[2]; if (p.done) { const d = p.done; herbShown = null; d({ name: p.name, text: p.text, said: p.said }); } }
+}
+/**
+ * Identify: out of the qarraba (if it's in it), shown to whoever here names herbs, what they say kept as the herb's
+ * true name and description, and back into the qarraba.
+ */
+async function identifyHerb(rawName: string, loose: boolean) {
+  const sp = supplies, who = mapper.current?.herbIdentifier;
+  if (!sp || !connected || !who) { output.system(connected ? 'No one here names herbs.' : 'Not connected.'); return; }
+  if (herbBusy) return;
+  herbBusy = true; renderHerbs();
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const key = herbKey(rawName), word = herbWord(rawName);
+  try {
+    if (!loose) {
+      await step('open qarraba');
+      const g = await itemCmd(step, w => `get ${w} from qarraba`, word);
+      await step('close qarraba');
+      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${key} out of the qarraba: ${g.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`); return; }
+    }
+    // (what they say comes as lines after the show's own reply: waited for, up to a few seconds)
+    const told = new Promise<{ name?: string; text?: string; said: string[] }>(res => { herbShown = { who, at: Date.now(), said: [], done: res }; window.setTimeout(() => { if (herbShown?.done === res) { const p = herbShown; herbShown = null; res({ name: p.name, text: p.text, said: p.said }); } }, 8000); });
+    await itemCmd(step, w => `show ${w} to ${who}`, word);
+    const r = await told;
+    if (r.name) {
+      const text = r.text ?? '';
+      const read = readHerb(text || `This is ${r.name}.`, r.name);
+      const was = sp.data.herbInfo?.[key];
+      (sp.data.herbInfo ??= {})[key] = { ...read, text: text || was?.text || '', identified: true, trueName: r.name, rev: sp.data.herbalismRev ?? 0, at: new Date().toISOString(), told: who };
+      sp.touch();
+      output.system(`Identified: the ${key} is ${/^[aeiou]/.test(r.name) ? 'an' : 'a'} ${r.name}${read.why ? ` — "${read.why}"` : ''}.`);
+      herbFlashAt.set(key, Date.now());
+    } else output.system(`The ${who} didn't name the ${key}${r.said.length ? `: "${r.said.join(' ')}"` : '.'}`);
+  } finally {
+    if (!loose) { await step('open qarraba'); await itemCmd(step, w => `put ${w} in qarraba`, word); await step('close qarraba'); }
+    herbBusy = false;
+    if (sp.herbBox()) await step('qlist');
+    renderHerbs();
+  }
+}
 /** His herbalism improved: every herb not identified yet is due another look. */
 function herbalismImproved() {
   if (!supplies) return;
@@ -6362,6 +6433,7 @@ function herbsDue(): { name: string; loose: boolean }[] {
   const due = (n: string, boxed = false) => {
     const i = info[herbKey(n)], br = bracketName(n)?.toLowerCase();
     if (!i) return true;
+    if (i.told && !br) return false; // (named by someone who knows: his own look would only say he doesn't)
     if (br) return i.trueName !== br || !i.text.toLowerCase().includes(br.split(/\s+/).pop()!);
     return (!i.identified || boxed) && i.rev < rev;
   };
@@ -6432,7 +6504,7 @@ function renderHerbs() {
   // and outranks a reading of its description that took "This is a very large berry" for a name)
   const stored = supplies.data.herbInfo ?? {};
   const boxedUnid = new Set(inBox.filter(h => !bracketName(h.name)).map(h => herbKey(h.name)));
-  const info: typeof stored = Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, boxedUnid.has(k) && v.identified ? { ...v, identified: false, trueName: undefined, use: 'unknown' as HerbUse, why: undefined } : v]));
+  const info: typeof stored = Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, boxedUnid.has(k) && v.identified && !v.told ? { ...v, identified: false, trueName: undefined, use: 'unknown' as HerbUse, why: undefined } : v]));
   const ladders = herbLadders();
   const meas = (name: string) => measured(supplies!.data.herbUses?.[herbKey(name)] ?? [], ladders);
   // (what using it showed outranks what its description's words suggest)
@@ -6453,7 +6525,7 @@ function renderHerbs() {
     const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', hi = info[key];
     const trueName = hi?.trueName ?? bracketName(name);
     const flag = supplies!.data.herbNoEffect?.includes(key) ? ' (last time it did nothing eaten)' : '';
-    r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}\n\n${hi ? hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '') : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
+    r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}${hi?.told ? `: named by the ${hi.told}` : ''}\n\n${hi ? hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '') : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
     r.onclick = () => void useHerb(name, loose);
     r.oncontextmenu = ev => herbMenu(ev, name);
     const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = HERB_VERBS[verb] ?? '🌿';
@@ -7850,6 +7922,9 @@ async function main() {
   renderFinances();
   supplies = new Supplies(await mud.loadStore('supplies').catch(() => null), () => { window.clearTimeout(suppliesSaveTimer); suppliesSaveTimer = window.setTimeout(() => mud.saveStore('supplies', supplies!.data), 1000); window.clearTimeout(inventoryTimer); inventoryTimer = window.setTimeout(renderInventory, 300); },
     () => ({ stomach: vitalWord('food'), con: growth?.status.constitution, fatigue: vitalWord('fatigue') }));
+  // (the herb store where a human names herbs shown to her, as Scar's log of 2026-12-19 has it ("Herb store", GMCP id
+  // aJuZ1.): known before ScottMud learnt to notice it)
+  { const hs = mapper.data.rooms['gaJuZ1.']; if (hs && !hs.herbIdentifier && /^Herb store$/i.test(hs.name)) { hs.herbIdentifier = 'human'; mapChanged(); } }
   // herb spots found in the old session logs (scripts/backfill-herb-spots.ts): merged into the map once, then marked applied
   { const hb = await mud.loadStore('herb-backfill').catch(() => null) as { applied?: boolean; aliases?: string[]; rooms?: Record<string, { spot: 'spot' | 'none'; found: Record<string, { n: number; last: string }> }> } | null;
     if (hb?.rooms && !hb.applied && !REPLAY) {

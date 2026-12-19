@@ -49,6 +49,8 @@ export interface Room {
   stretchCut?: string;
   /** Marked dangerous by the player: Claude never goes in (red outline on the map). */
   dangerous?: boolean;
+  /** Someone here names herbs shown to them ("show <herb> to human"): the word to address them by. */
+  herbIdentifier?: string;
   /**
    * What searching it for herbs has shown (std/room/description.c search_for_herbs): 'spot' when the room grows herbs
    * ("You search everywhere, but find no herbs." or a find), 'none' when it has no herb search at all ("Your search

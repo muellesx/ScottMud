@@ -38,6 +38,8 @@ export interface HerbInfo {
   why?: string;
   /** His herbalism's revision when examined (Supplies herbalismRev): unidentified, it's due again when this moves on. */
   rev: number;
+  /** Told by someone who knows herbs (shown to them), not his own knowing: who ("the mysterious dark-eyed female human"). */
+  told?: string;
   at: string;
 }
 
