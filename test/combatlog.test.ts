@@ -262,3 +262,27 @@ test('combatlog: a round with no fatigue left costs 1% of his health, counted as
   assert.ok(Math.abs(d.pct - 4) < 1, `the claw alone, not the exhaustion with it: ${d.pct}`);
   assert.equal(L.exhaustedRounds, 60);
 });
+
+test('fight history is kept for good: old fights roll together by day, nothing an estimate reads is lost', async () => {
+  const { CombatLog, ROLL_DAYS } = await import('../src/renderer/combatlog');
+  const now = Date.UTC(2027, 5, 1);
+  const iso = (daysAgo: number, min = 0) => new Date(now - daysAgo * 86400000 + min * 60000).toISOString();
+  const f = (at: string, extra: object = {}) => ({ at, gear: 'falchion', foe: 'npc1', dir: 'out' as const, swings: 10, hits: 6, absorbed: 1, dmg: 30, secs: 40, misses: true, ctx: { str: 40, dex: 40, skill: 30, load: 0.5 }, locs: { body: { n: 6, dmg: 30, stops: 1 } }, ...extra });
+  const fights = [
+    f(iso(90)), f(iso(90, 5), { custom: { 'almost sever': 2 } }), f(iso(90, 9)),   // one day, fought alike: one record
+    f(iso(90, 12), { ctx: { str: 40, dex: 40, skill: 30, load: 1 } }),            // loaded down: kept apart
+    f(iso(90, 15), { foe: 'npc2' }),                                              // another foe
+    f(iso(89)),                                                                   // another day
+    f(iso(3)), f(iso(3, 5)),                                                      // recent: untouched
+  ];
+  for (let i = 0; i < 5000; i++) fights.push(f(iso(ROLL_DAYS - 1, i % 600), { foe: `x${i}` })); // far more than the old cap of 3000
+  const log = new CombatLog({ version: 2, fights }, () => {}, () => new Date(now).toISOString());
+  assert.equal(log.rolled, 2);
+  assert.equal(log.data.fights.length, 5006, 'nothing dropped');
+  const a = log.data.fights[0];
+  assert.deepEqual([a.n, a.swings, a.hits, a.absorbed, a.dmg, a.secs], [3, 30, 18, 3, 90, 120]);
+  assert.deepEqual(a.locs, { body: { n: 18, dmg: 90, stops: 3 } });
+  assert.deepEqual(a.custom, { 'almost sever': 2 });
+  assert.equal(log.data.fights.filter(r => r.foe === 'npc1').reduce((s, r) => s + r.swings, 0), 70, 'every swing still counted');
+  assert.equal(new CombatLog(JSON.parse(JSON.stringify(log.data)), () => {}, () => new Date(now).toISOString()).rolled, 0, 'rolled once');
+});

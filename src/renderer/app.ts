@@ -6820,6 +6820,7 @@ async function main() {
   finances = new Finances(await mud.loadStore('finances').catch(() => null), () => { window.clearTimeout(financesSaveTimer); financesSaveTimer = window.setTimeout(() => mud.saveStore('finances', finances!.data), 1000); renderFinances(); });
   gameVerbs = new GameVerbs(await mud.loadStore('verbs').catch(() => null), () => { window.clearTimeout(gameVerbsSaveTimer); gameVerbsSaveTimer = window.setTimeout(() => mud.saveStore('verbs', gameVerbs!.data), 3000); });
   combatLog = new CombatLog(await mud.loadStore('fights').catch(() => null), () => { window.clearTimeout(combatSaveTimer); combatSaveTimer = window.setTimeout(() => { mud.saveStore('fights', combatLog!.data); renderSlots(); }, 2000); equipment?.recalc(); mobFactsDirty(); if (equipmentView && isOpen('equipment')) equipmentView.render(); });
+  if (combatLog.rolled) void mud.saveStore('fights', combatLog.data); // (older fights rolled together by day: combatlog.ts rollUp)
   // a weapon's own blow message seen for the first time: learnt by its name, its damage fitted from the foe's health
   combatLog.onNewHit = (gear, phrase) => output.system(`New blow of the ${gear}: "${phrase}". Its damage will be learnt from the foe's health readings.`);
   { let saveT: number | undefined;

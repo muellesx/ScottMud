@@ -36,6 +36,9 @@ export interface FightContext {
 /** His state now, as the app knows it: a FightContext, with the skill looked up for the weapon in hand. */
 export type FightNow = Omit<FightContext, 'skill'> & { skill?: (weapon: string) => number | undefined };
 
+/** Fights older than this many days are rolled together by day (CombatLog.rollUp). */
+export const ROLL_DAYS = 30;
+
 export interface FightRecord {
   at: string;
   /** Scar's weapon ("wicked steel morningstar"), or the armour piece (for blows taken). */
@@ -59,6 +62,8 @@ export interface FightRecord {
   custom?: Record<string, number>;
   /** What Scar was when it began (his stats, skills, load, fatigue, light…): what the estimates allow for. */
   ctx?: FightContext;
+  /** How many fights it stands for, when more than one (older fights are rolled together: rollUp). */
+  n?: number;
   /** What isn't known of it, when something isn't (a fight replayed from an old log): "light not known". Its estimates carry the note. */
   limited?: string;
   /** His blows by where they landed ("body", "head"): how many, their damage (% of its maximum hit points), and how many its armour stopped there. */
@@ -220,9 +225,12 @@ export class CombatLog {
     // (only a store of this version is read: there is no carrying older ones over)
     const d = (raw as Partial<CombatLogData> | null)?.version === 2 ? raw as Partial<CombatLogData> : null;
     this.data = { version: 2, ...(d?.specialHurt ? { specialHurt: d.specialHurt } : {}), ...(d?.mySamples ? { mySamples: d.mySamples } : {}), fights: Array.isArray(d?.fights) ? d!.fights : [], hits: d?.hits ?? {}, ...(d?.hitSamples ? { hitSamples: d.hitSamples } : {}), specials: d?.specials ?? {}, foeArmour: d?.foeArmour ?? {}, traits: d?.traits ?? {} };
+    this.rolled = this.rollUp(Date.parse(this.clock()) || Date.now());
     // (lines that were filed as special moves but aren't: out, a failed dare kept as a trait)
     for (const [f, sp] of Object.entries(this.data.specials ?? {})) for (const [k, n] of Object.entries(sp)) if (NOT_SPECIAL.test(k)) { if (DARE.test(k)) { const t = ((this.data.traits ??= {})[f] ??= {}); t['lacks the discipline to attack'] = (t['lacks the discipline to attack'] ?? 0) + n; } delete sp[k]; }
   }
+  /** How many older records were rolled into others as the store was read (the app saves it then). */
+  rolled = 0;
   private foes = new Map<string, { seen: number; frac?: number; known: number; custom: string[] }>();
   private foe(desc: string, now: number) { let f = this.foes.get(desc); if (!f) { f = { seen: now, known: 0, custom: [] }; this.foes.set(desc, f); } f.seen = now; return f; }
 
@@ -310,6 +318,36 @@ export class CombatLog {
     return r;
   }
   private clean = (s: string) => s.replace(/^(?:the|an?)\s+/i, '').trim().toLowerCase();
+
+  /**
+   * Older fights rolled together, so the history can be kept for good without growing a record a fight: those more
+   * than ROLL_DAYS old that share a day, a weapon (or armour piece), a foe and a direction, and that Scar fought
+   * the same way (the same strength, DEX and skills, load to the nearest quarter, light, recovery; misses shown or
+   * not; the same limits), become one record. Every count in a record is a sum, so nothing an estimate reads is
+   * lost: only which blow fell in which fight of that day. Nothing is ever dropped. Done once, as the store is read.
+   */
+  rollUp(now = Date.now()): number {
+    const cut = now - ROLL_DAYS * 86400000;
+    const sig = (r: FightRecord) => { const c = r.ctx ?? {}; return [r.at.slice(0, 10), r.dir, r.gear, r.foe, c.str, c.dex, c.skill, c.defence, c.parry, c.load === undefined ? '' : Math.round(c.load * 4), c.fatigue === undefined ? '' : Math.round(c.fatigue * 4), c.dark ? 1 : 0, c.recovering ? 1 : 0, c.intox === undefined ? '' : Math.round(c.intox * 4), r.misses ? 1 : 0, r.limited ?? ''].join('|'); };
+    const kept: FightRecord[] = [], by = new Map<string, FightRecord>();
+    let merged = 0;
+    for (const r of this.data.fights) {
+      if (!(Date.parse(r.at) < cut)) { kept.push(r); continue; }
+      const k = sig(r), a = by.get(k);
+      if (!a) { by.set(k, r); kept.push(r); continue; }
+      merged++;
+      // (what varies within a quarter is averaged, by swings)
+      const wa = Math.max(1, a.swings), wr = Math.max(1, r.swings);
+      if (a.ctx && r.ctx) for (const f of ['load', 'fatigue', 'intox'] as const) { const x = a.ctx[f], y = r.ctx[f]; if (x !== undefined && y !== undefined) a.ctx[f] = (x * wa + y * wr) / (wa + wr); }
+      a.n = (a.n ?? 1) + (r.n ?? 1);
+      a.swings += r.swings; a.hits += r.hits; a.absorbed += r.absorbed; a.dmg += r.dmg;
+      if (a.secs !== undefined || r.secs !== undefined) a.secs = (a.secs ?? 0) + (r.secs ?? 0);
+      if (r.custom) { a.custom ??= {}; for (const [m, c] of Object.entries(r.custom)) a.custom[m] = (a.custom[m] ?? 0) + c; }
+      if (r.locs) { a.locs ??= {}; for (const [w, l] of Object.entries(r.locs)) { const t = (a.locs[w] ??= { n: 0, dmg: 0, stops: 0 }); t.n += l.n; t.dmg += l.dmg; t.stops += l.stops; } }
+    }
+    if (merged) this.data.fights = kept;
+    return merged;
+  }
 
   /** A line of game text. True when it was a blow in a fight. */
   line(raw: string, ctx: CombatContext, now = Date.now()): boolean {
@@ -412,7 +450,6 @@ export class CombatLog {
       this.data.fights.push(r); any = true;
     }
     this.open.clear(); this.times.clear();
-    if (this.data.fights.length > 3000) this.data.fights.splice(0, this.data.fights.length - 3000);
     if (any) this.changed();
   }
 
