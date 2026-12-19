@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Stats, rangeOf, LADDERS, LEVELS } from '../src/renderer/stats';
+import { Stats, rangeOf, LADDERS, LEVELS, readMeditation, statChange, isMeditationLine } from '../src/renderer/stats';
 
 test('stats: ladders match the mudlib (23 steps each)', () => {
   for (const l of Object.values(LADDERS)) assert.equal(l.length, LEVELS.length);
@@ -55,4 +55,14 @@ test('vitals: the progress words are the mudlib\'s, and the stats command\'s lin
   const { vitalFill } = await import('../src/renderer/vitals');
   assert.ok(vitalFill('progress', 'modest')! > vitalFill('progress', 'some')!);
   assert.ok(vitalFill('progress_quest', 'tremendous')! > vitalFill('progress_quest', 'great')!);
+});
+
+test('stats: a meditation read whole, and how far a stat moved between two', () => {
+  const r = readMeditation('You are a long distance from advancing to adventurer.\nYou are very far from progressing to muscular.\n> You are far from rising to nimble.\nYour focus is towards the mental stats.');
+  assert.deepEqual(Object.keys(r).sort(), ['dexterity', 'strength']);
+  assert.equal(r.strength!.fifth, 0);
+  assert.ok(isMeditationLine('You are halfway to developing well built.'));
+  // strength 22–29 step (spread 8): fifth 0 is 22–23, fifth 1 is 24–25: moved +1 to +3
+  const lvl = r.strength!.level;
+  assert.deepEqual(statChange('strength', { level: lvl, fifth: 0 }, { level: lvl, fifth: 1 }), { lo: 24 - 23, hi: 25 - 22 });
 });

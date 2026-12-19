@@ -49,6 +49,8 @@ export interface Room {
   stretchCut?: string;
   /** Marked dangerous by the player: Claude never goes in (red outline on the map). */
   dangerous?: boolean;
+  /** Meditating works here (an adventurers' guild's room): learnt from "meditate"'s reply. */
+  meditate?: boolean;
   /** Someone here names herbs shown to them ("show <herb> to human"): the word to address them by. */
   herbIdentifier?: string;
   /**

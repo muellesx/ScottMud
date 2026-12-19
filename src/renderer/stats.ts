@@ -47,6 +47,32 @@ export function levelOf(stat: StatKey, word: string): number { return LADDERS[st
 const MEDITATE = new RegExp(`^You are (${ADVANCE.join('|')}) (?:advancing to|developing|improving to|progressing to|rising to) (.+?)\\.$`, 'i');
 const REACHED = /^You have reached impossible (strength|dexterity|constitution|intelligence|wisdom|discipline)\.$/i;
 
+/** A meditation's readings: each stat's step and fifth, from its progress lines ("You are far from rising to nimble."). */
+export function readMeditation(text: string): Partial<Record<StatKey, StatReading>> {
+  const out: Partial<Record<StatKey, StatReading>> = {};
+  for (const raw of text.split('\n')) {
+    const l = raw.replace(/^(?:>\s*)+/, '').trim();
+    const m = MEDITATE.exec(l);
+    if (m) {
+      const target = norm(m[2]);
+      const stat = STAT_KEYS.find(s => LADDERS[s].indexOf(target) > 0);
+      if (stat) out[stat] = { level: LADDERS[stat].indexOf(target) - 1, fifth: ADVANCE.indexOf(m[1].toLowerCase()) };
+    } else { const r = REACHED.exec(l); if (r) out[r[1].toLowerCase() as StatKey] = { level: LEVELS.length - 1 }; }
+  }
+  return out;
+}
+/** A meditation line, for not taking one read while a herb has a stat raised for now. */
+export const isMeditationLine = (l: string) => MEDITATE.test(l.replace(/^(?:>\s*)+/, '').trim());
+/**
+ * How much a stat moved between two meditations: the lowest and highest the change could be, from the ranges each
+ * reading allows. A herb's raise is 1–3 (lib/herb_support.c do_tmp_stat), well under most steps' fifths, so a test
+ * often shows no move at all: that says it was too small to show, not that it did nothing.
+ */
+export function statChange(stat: StatKey, before: StatReading, after: StatReading): { lo: number; hi: number } {
+  const a = rangeOf(stat, before), b = rangeOf(stat, after);
+  return { lo: b.lo - a.hi, hi: b.hi - a.lo };
+}
+
 /** The range a stat lies in: the step's words, and the lowest and highest value it could be. */
 export interface StatRange { stat: StatKey; level: number; word: string; next?: string; lo: number; hi: number; fifth?: number; at?: string }
 

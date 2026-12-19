@@ -2,14 +2,14 @@
 
 import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
-import { readHerb, bracketName, HERB_GROUPS, type HerbUse } from './herbs';
+import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, type Spell } from './spells';
 import { effectOf, measured, type EffectKind } from './herbeffects';
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, worth, worthWords, type Denom } from './finances';
 import { Character } from './character';
 import { GameVerbs } from './gamecmds';
-import { Stats, STAT_KEYS, STAT_SHORT, BAR_TOP, LEVELS, rangeOf, type StatScale } from './stats';
+import { Stats, STAT_KEYS, STAT_SHORT, BAR_TOP, LEVELS, rangeOf, readMeditation, isMeditationLine, statChange, LADDERS, ADVANCE, type StatScale, type StatKey } from './stats';
 import { loginInventory, permanentWhy, questWhy, markQuest, mark as markPermanent, emptyPermanent } from './permanent';
 import { SLOT_LABEL, slotsFromText, slotsFromName, type Slot } from './equipslots';
 import type { ClientApi, Settings, TelnetEvent, PromptJob, TranscriptEntry } from '../shared/types';
@@ -320,7 +320,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -464,7 +464,7 @@ function processLine(raw: string, isPrompt: boolean) {
   if (/\blinkdead\b|\binstantly connecting\b|\byou (?:reconnect|take over your|regain control of your)\b/i.test(plain)) linkdeadAt = Date.now();
   if (isPrompt && compareAsk?.lines.length) compareAsk.closed = true; // the compare reply is over (an examine may follow)
   const lampEv = supplies?.onLine(plain);
-  if (!isPrompt) { finances?.line(plain, mapper.current ? roomTitle(mapper.current) : undefined); stats?.line(plain); character?.line(plain); } else finances?.prompt();
+  if (!isPrompt) { finances?.line(plain, mapper.current ? roomTitle(mapper.current) : undefined); if (!(Date.now() < statRaisedUntil && isMeditationLine(plain))) stats?.line(plain); character?.line(plain); } else finances?.prompt();
   // Scar died: his stats shrank, mostly inside their steps (std/player/death_sec.c): meditation's readings of them no longer hold
   if (!isPrompt && /^You (?:die|are dead)\b/.test(plain.replace(/^(?:>\s*)+/, '').trim()) && Date.now() > replayingUntil) stats?.died();
   if (lampEv) onLampEvent(lampEv);
@@ -5912,6 +5912,11 @@ function herbMenu(ev: MouseEvent, rawName: string) {
     b.onclick = () => { m.remove(); void identifyHerb(rawName, !(supplies?.data.containers?.qarraba?.contents ?? []).some(h => h.name === rawName)); };
     m.append(b);
   }
+  if (canMeditate(mapper.current) && statHerb(rawName)) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = `🧪 Test effect (meditate, ${herbVerb(rawName)} it, meditate)`;
+    b.onclick = () => { m.remove(); void testHerbStat(rawName, !(supplies?.data.containers?.qarraba?.contents ?? []).some(h => h.name === rawName)); };
+    m.append(b);
+  }
   const ways = herbVerbsFor(rawName);
   for (const [v, icon] of Object.entries(HERB_VERBS).filter(([v]) => ways.includes(v))) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = `${v === cur ? '✓ ' : ''}${icon} ${v[0].toUpperCase()}${v.slice(1)}`;
@@ -5957,6 +5962,9 @@ function herbEffectLine(raw: string) {
     if (open) { open.resistEnded = new Date().toISOString(); supplies.touch(); renderHerbs(); }
     return;
   }
+  // (a stat raised for now, up to 10 min (do_tmp_stat; F_TMP_STAT_MAX_TIME 30 × 20 s): meditation's readings meanwhile
+  // aren't his stats)
+  if (e.kind === 'stat' || e.kind === 'stat-loss') { statRaisedUntil = Date.now() + 10 * 60_000; statTestSaid?.push(line); }
   // (each effect line once a use: lib/herb_support.c add_effect_message never repeats one)
   if (herbUsePending && Date.now() - herbUsePending.at < 4000 && !herbUsePending.lines.includes(line)) { herbUsePending.effects.push(e); herbUsePending.lines.push(line); }
 }
@@ -6417,6 +6425,68 @@ async function identifyHerb(rawName: string, loose: boolean) {
     renderHerbs();
   }
 }
+// ---- testing a stat herb: meditate (lib/guild_support.c prints each stat's step and fifth from query_stat, which
+// counts a herb's raise: std/living/stats.c), use the herb, meditate again, compare.
+let statRaisedUntil = 0;
+let statTestSaid: string[] | null = null;
+/** Meditating works here: "meditate"'s reply (lib/guild_support.c gs_meditate) seen in this room. */
+function meditateLine(raw: string) {
+  const r = mapper.current;
+  if (r && !r.meditate && /You find yourself able to <set> your different preferences/.test(raw)) { r.meditate = true; mapChanged(); }
+}
+/** Learnt, else guessed from the room's name (an adventurers' guild): a guess that's wrong is unlearnt by the test. */
+const canMeditate = (r: Room | null | undefined) => !!r && (r.meditate ?? /\badventurers?'?s? guild\b/i.test(r.name));
+/** The stat a herb raises: as seen when he used it, else as its description says. */
+function statHerb(rawName: string): string | null {
+  const key = herbKey(rawName);
+  const seen = (supplies?.data.herbUses?.[key] ?? []).flatMap(u => u.effects).find(e => e.kind === 'stat' || e.kind === 'stat-loss');
+  if (seen) return seen.detail ?? 'a stat';
+  const i = supplies?.data.herbInfo?.[key];
+  return i?.identified ? herbStat(i.text) : null;
+}
+const readingWords = (s: StatKey, r: { level: number; fifth?: number }) => r.fifth === undefined ? LADDERS[s][r.level] : `${ADVANCE[r.fifth]} ${LADDERS[s][r.level + 1]}`;
+/** A herb's stat tests, in a line: what showed. */
+function statTestsText(key: string): string | null {
+  const ts = supplies?.data.herbStatTests?.[key];
+  if (!ts?.length) return null;
+  return ts.slice(-4).map(t => `${t.at.slice(0, 10)}: ${t.moved.length ? t.moved.map(m => `${m.stat} ${m.lo === m.hi ? `+${m.lo}` : `+${Math.max(m.lo, 0)} to +${m.hi}`} (${m.from} → ${m.to})`).join(', ') : `nothing moved a fifth${t.said.length ? ` (it said "${t.said.join(' ')}")` : ''}`}`).join('\n');
+}
+async function testHerbStat(rawName: string, loose: boolean) {
+  const sp = supplies, room = mapper.current;
+  if (!sp || !connected) { output.system('Not connected.'); return; }
+  if (herbBusy) return;
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const key = herbKey(rawName);
+  const meditate = async () => { const r = await step('meditate'); const read = readMeditation(r); if (Object.keys(read).length) await step('rise'); return read; };
+  herbBusy = true; renderHerbs();
+  const before = await meditate();
+  herbBusy = false;
+  if (!Object.keys(before).length) {
+    if (room) { room.meditate = false; mapChanged(); }
+    output.system("Couldn't meditate here, so no test: it needs an adventurers' guild's meditation room.");
+    renderHerbs();
+    return;
+  }
+  if (Date.now() < statRaisedUntil) output.system('(A stat was raised by a herb in the last 10 minutes: the first reading may already include it.)');
+  statTestSaid = [];
+  await useHerb(rawName, loose);
+  const said = statTestSaid; statTestSaid = null;
+  herbBusy = true; renderHerbs();
+  try {
+    const after = await meditate();
+    const moved: { stat: string; from: string; to: string; lo: number; hi: number }[] = [];
+    for (const s of STAT_KEYS) {
+      const a = before[s], b = after[s];
+      if (!a || !b || (a.level === b.level && a.fifth === b.fifth)) continue;
+      const c = statChange(s, a, b);
+      // (a herb raises 1–3: lib/herb_support.c; the readings' ranges narrow it to that where they can)
+      moved.push({ stat: s, from: readingWords(s, a), to: readingWords(s, b), lo: Math.max(c.lo, said.length ? 1 : c.lo), hi: said.length ? Math.min(c.hi, 3) : c.hi });
+    }
+    ((sp.data.herbStatTests ??= {})[key] ??= []).push({ at: new Date().toISOString(), said, moved });
+    sp.touch();
+    output.system(`Test of the ${key}: ${moved.length ? moved.map(m => `${m.stat} ${m.from} → ${m.to} (+${Math.max(m.lo, 0)}${m.hi > m.lo ? ` to +${m.hi}` : ''})`).join('; ') : 'no stat moved a fifth'}.${said.length ? ` It said: "${said.join(' ')}"` : ''}${!moved.length && said.length ? ' The game raises a stat 1 to 3 points, often less than a fifth of its step, so this shows it was raised but not by how much.' : ''}`);
+  } finally { herbBusy = false; renderHerbs(); }
+}
 /** His herbalism improved: every herb not identified yet is due another look. */
 function herbalismImproved() {
   if (!supplies) return;
@@ -6535,6 +6605,8 @@ function renderHerbs() {
     mid.append(n);
     if (hi?.why) { const w = document.createElement('span'); w.className = 'herb-why'; w.textContent = hi.why; mid.append(w); }
     const ms = meas(name);
+    const st = statTestsText(key);
+    if (st) r.title += `\n\nStat tests (meditating before and after):\n${st}`;
     if (ms) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = `Measured: ${ms.short}`; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
     const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
     const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;

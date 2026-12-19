@@ -52,7 +52,7 @@ const RULES: [Exclude<HerbUse, 'unknown' | 'other'>, RegExp][] = [
   ['fatigue', /\b(?:vigou?r|refresh(?:es|ing)?|fatigue|tired(?:ness)?|weary|weariness|stamina|energy|exhaust(?:ed|ion)?|endurance)\b/i],
   ['mana', /\b(?:mana|spell ?power|magical (?:strength|power|energy)|mind|mental(?:ly)?)\b/i],
   ['healing', /\b(?:heal(?:s|ing)?|wounds?|cuts?|bleeding|restor(?:e|es|ing)|mend(?:s|ing)?|recover|regain|health)\b/i],
-  ['enhancing', /\b(?:strength|stronger|courage|brave(?:ry)?|wisdom|wiser|intelligen(?:t|ce)|alert(?:ness)?|keen(?:er)?|sharpen|senses?|eyesight|vision|see in the dark|quick(?:er|ness)|speed|agil(?:e|ity)|dexterity|endurance|resist(?:ance)?|protect(?:s|ion)?|invisib)\b/i],
+  ['enhancing', /\b(?:strength|strengthen(?:ing|s|ed)?|stronger|dexterous|nimble|clever(?:er)?|courage|brave(?:ry)?|wisdom|wiser|intelligen(?:t|ce)|alert(?:ness)?|keen(?:er)?|sharpen|senses?|eyesight|vision|see in the dark|quick(?:er|ness)|speed|agil(?:e|ity)|dexterity|endurance|resist(?:ance)?|protect(?:s|ion)?|invisib)\b/i],
 ];
 const PLAIN = /^(?:an?|some|kind|sort|of|bit|piece|very|rather|quite|looking|uncommon|rare|curious|elongated|ordinary|plain|small|little|tiny|large|big|long|short|slender|thin|thick|strange|odd|common|dried|fresh|green|red|blue|brown|black|white|yellow|orange|purple|grey|gray|pale|dark|bright|spotted|striped)$/;
 /** A sentence that talks of what it does, not of how it looks or where it grows. */
@@ -86,3 +86,18 @@ export function readHerb(text: string, bracketName?: string, opts: { listed?: bo
 
 /** "[horsetail] gritty slender stalk" → "horsetail" (the qarraba's listing names what he can identify). */
 export function bracketName(listed: string): string | undefined { return /^\[([^\]]+)\]/.exec(listed.trim())?.[1]?.trim(); }
+
+/**
+ * The stat a herb's description says it raises, if it names one ("It is said to be strengthening when eaten"): its
+ * test, where meditating reads the stats, is offered on these and on herbs seen to raise one.
+ */
+export function herbStat(text: string): 'strength' | 'dexterity' | 'constitution' | 'intelligence' | 'wisdom' | 'discipline' | null {
+  const t = text.toLowerCase();
+  if (/\b(?:strength|strengthen(?:ing|s|ed)?|stronger)\b/.test(t)) return 'strength';
+  if (/\b(?:dexterity|dexterous|nimble|agil(?:e|ity))\b/.test(t)) return 'dexterity';
+  if (/\b(?:constitution|hardier|toughness)\b/.test(t)) return 'constitution';
+  if (/\b(?:intelligen(?:t|ce)|clever(?:er)?|brighter|smarter)\b/.test(t)) return 'intelligence';
+  if (/\b(?:wisdom|wiser)\b/.test(t)) return 'wisdom';
+  if (/\b(?:courage|courageous|brave(?:ry)?|discipline)\b/.test(t)) return 'discipline';
+  return null;
+}

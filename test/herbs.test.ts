@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readHerb, bracketName } from '../src/renderer/herbs';
+import { readHerb, bracketName, herbStat } from '../src/renderer/herbs';
 
 test('herbs: an identified herb, its name and what it is for (live text, Gelan, expert layman herbalism)', () => {
   const cran = 'This is a cranberry, a berry from an herb found in temperate bogs and fens.\nCranberry (Oxycoccus palustris) is a small bog plant with shiny green\nleaves. It is said to be useful in cleansing the urinary tract. Juices are\nmade from it, as is jelly. These have a tart taste.';
@@ -47,4 +47,11 @@ test('readHerb: "not poisonous" is no warning', () => {
   const r = readHerb('This is drudgeworth, a slimy black mushroom. It is not poisonous, but is said to slow down reaction time when eaten.', 'drudgeworth');
   assert.notEqual(r.use, 'poison');
   assert.equal(readHerb('This is a myrtleberry. Without refinement the berry is mildly toxic.', 'myrtleberry').use, 'poison');
+});
+
+test('herbs: the stat a description names (tuo: strengthening, enhancing)', () => {
+  const tuo = 'This is a piece of Tuo, a pale green lichen from the forests of Gondor. It is said to be strengthening when eaten, for a short time. That is also the reason for the name.';
+  assert.equal(herbStat(tuo), 'strength');
+  assert.equal(readHerb(tuo, 'tuo').use, 'enhancing');
+  assert.equal(herbStat('A red berry, sweet and juicy.'), null);
 });
