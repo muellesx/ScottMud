@@ -49,6 +49,12 @@ export interface Room {
   stretchCut?: string;
   /** Marked dangerous by the player: Claude never goes in (red outline on the map). */
   dangerous?: boolean;
+  /**
+   * What searching it for herbs has shown (std/room/description.c search_for_herbs): 'spot' when the room grows herbs
+   * ("You search everywhere, but find no herbs." or a find), 'none' when it has no herb search at all ("Your search
+   * reveals nothing special.", std/object.c: no search function), and each herb found here, how often and when last.
+   */
+  herbs?: { spot: 'spot' | 'none'; found?: Record<string, { n: number; last: string }> };
   /** Locked together with the other rooms that have the same lock: Arrange keeps their layout, and moving one moves them all. */
   lock?: string;
   x: number; y: number; z: number;
@@ -2061,6 +2067,17 @@ export class Mapper {
   lockMates(id: string): string[] {
     const l = this.data.rooms[id]?.lock;
     return l ? Object.values(this.data.rooms).filter(r => r.lock === l).map(r => r.id) : [id];
+  }
+
+  /** A search for herbs here and what it showed: a herb spot (with the herb found, if one was), or none. */
+  herbSearched(id: string, spot: boolean, found?: string) {
+    const r = this.data.rooms[id];
+    if (!r) return;
+    // (one find outranks a later "nothing special": the room grows herbs whatever that search was for)
+    const h = (r.herbs ??= { spot: spot ? 'spot' : 'none' });
+    if (spot) h.spot = 'spot'; else if (!h.found) h.spot = 'none';
+    if (found) { const f = ((h.found ??= {})[found] ??= { n: 0, last: '' }); f.n++; f.last = new Date().toISOString(); }
+    this.onChange();
   }
 
   setDangerous(ids: string[], on: boolean): number {

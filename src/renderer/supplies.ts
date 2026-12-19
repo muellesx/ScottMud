@@ -121,6 +121,8 @@ export interface SupplyData {
   herbalismRev?: number;
   /** His herbalism rank as last seen in his skills (a change there also moves herbalismRev on). */
   herbalismRank?: string;
+  /** The game's own aliases (alias sh = "search here for herbs") that search for herbs: learnt from the alias line or the reply. */
+  herbSearchAliases?: string[];
   /** The backpack Scar carries (null: none; undefined: not known yet), and what examining it said about using it. */
   pack?: { name: string; help?: string } | null;
 }

@@ -19,6 +19,15 @@ export interface ScarMarker {
   swords?: boolean;
 }
 
+/** A room's herb record for its tooltip: a herb spot and every herb found there, or that it has none. */
+function herbTip(r: Room): string {
+  const h = r.herbs;
+  if (!h) return '';
+  if (h.spot === 'none') return '\n✕ No herbs to search for here';
+  const f = Object.entries(h.found ?? {}).sort((a, b) => b[1].n - a[1].n);
+  return `\n● Herb spot${f.length ? `: ${f.map(([n, x]) => `${n}${x.n > 1 ? ` ×${x.n}` : ''}`).join(', ')}` : ' (nothing found here yet)'}`;
+}
+
 export class MapView {
   private ctx: CanvasRenderingContext2D;
   private scale = 1.3;
@@ -195,7 +204,7 @@ export class MapView {
       if (r) {
         this.tooltip.hidden = false;
         const refused = Object.entries(r.blocked ?? {}).map(([e, m]) => `\n✕ ${e}: ${m}`).join('');
-        this.tooltip.textContent = `[${r.id}] ${roomTitle(r)}${r.area ? ` — ${r.area}` : ''}\nExits: ${Object.keys(r.exits).join(', ') || 'none'}${refused}\n${statusLine(r)}${(w => w.length ? `\n◌ Due another look: ${w.join('; ')}` : '')(this.staleWhy(r))}${(m => m ? `\n◆ ${m}` : '')(this.marker(r))}${this.secretRooms.has(r.id) ? '\n▨ Only reached by ways the game doesn\'t list' : ''}${r.dangerous ? '\n⚠ Dangerous: Claude never goes in' : ''}${r.lock ? `\n▪ Locked with ${this.mapper.lockMates(r.id).length - 1} other room${this.mapper.lockMates(r.id).length === 2 ? '' : 's'}: Arrange keeps their layout` : ''}`;
+        this.tooltip.textContent = `[${r.id}] ${roomTitle(r)}${r.area ? ` — ${r.area}` : ''}\nExits: ${Object.keys(r.exits).join(', ') || 'none'}${refused}\n${statusLine(r)}${(w => w.length ? `\n◌ Due another look: ${w.join('; ')}` : '')(this.staleWhy(r))}${(m => m ? `\n◆ ${m}` : '')(this.marker(r))}${this.secretRooms.has(r.id) ? '\n▨ Only reached by ways the game doesn\'t list' : ''}${herbTip(r)}${r.dangerous ? '\n⚠ Dangerous: Claude never goes in' : ''}${r.lock ? `\n▪ Locked with ${this.mapper.lockMates(r.id).length - 1} other room${this.mapper.lockMates(r.id).length === 2 ? '' : 's'}: Arrange keeps their layout` : ''}`;
         this.tooltip.style.left = `${e.offsetX + 14}px`;
         this.tooltip.style.top = `${e.offsetY + 14}px`;
       } else if (this.backBtn && Math.hypot(e.offsetX - this.backBtn.x, e.offsetY - this.backBtn.y) <= this.backBtn.r + 2) {
@@ -1138,6 +1147,8 @@ export class MapView {
       if (has('up')) { ctx.beginPath(); ctx.moveTo(p.x, p.y - s * 0.35); ctx.lineTo(p.x - s * 0.22, p.y - s * 0.05); ctx.lineTo(p.x + s * 0.22, p.y - s * 0.05); ctx.fill(); }
       if (has('down')) { ctx.beginPath(); ctx.moveTo(p.x, p.y + s * 0.35); ctx.lineTo(p.x - s * 0.22, p.y + s * 0.05); ctx.lineTo(p.x + s * 0.22, p.y + s * 0.05); ctx.fill(); }
       if (Object.keys(r.exits).some(e => !dirVector(e) && !r.transit?.[e] && !r.implied?.[e])) { ctx.beginPath(); ctx.arc(p.x + s * 0.32, p.y - s * 0.32, Math.max(2, s * 0.12), 0, Math.PI * 2); ctx.fill(); }
+      // a herb spot (searching it for herbs works here): a green dot in the bottom-left corner
+      if (r.herbs?.spot === 'spot') { ctx.save(); ctx.fillStyle = '#3fbf4f'; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(2.2, s * 0.13), 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore(); }
       // (a way to another zone, a ship's berth or gangway: the anchor among the room's icons)
       if (isCur) this.markerAt = { x: p.x, y: p.y, rad: Math.max(5, s * 0.34), alpha: ctx.globalAlpha }; // drawn on its own layer, on top
     }

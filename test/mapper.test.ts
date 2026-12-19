@@ -1575,3 +1575,15 @@ test('compaction: a link already pointing the wrong way, or one that would turn 
   for (const [, p] of pos) assert.ok(Number.isInteger(p[1]));
   assert.ok(pos.get('a2')![1] < 0 && pos.get('a3')![1] < pos.get('a2')![1], 'north stays north');
 });
+
+test('herb searches: a spot, its finds counted, and "nothing special" never undoes a find', () => {
+  const m = new Mapper(null, DEFAULT_SETTINGS.mapper);
+  m.data.rooms.r1 = { id: 'r1', name: 'Meadow', desc: '', exits: {}, x: 0, y: 0, z: 0 } as any;
+  m.herbSearched('r1', false);
+  assert.equal(m.data.rooms.r1.herbs?.spot, 'none');
+  m.herbSearched('r1', true, 'frosty red berry');
+  m.herbSearched('r1', true, 'frosty red berry');
+  m.herbSearched('r1', false);
+  assert.equal(m.data.rooms.r1.herbs?.spot, 'spot');
+  assert.equal(m.data.rooms.r1.herbs?.found?.['frosty red berry'].n, 2);
+});

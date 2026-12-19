@@ -319,7 +319,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbSearchLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -5927,6 +5927,74 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
   supplies.touch();
   if (r.identified && was && !was.identified) output.system(`Herbalism: the ${key} is ${r.trueName ? `${/^[aeiou]/.test(r.trueName) ? 'an' : 'a'} ${r.trueName}` : 'known now'}${r.why ? `: "${r.why}"` : ''}.`);
   renderHerbs();
+}
+// ---- searching for herbs (std/room/description.c search_for_herbs; std/object.c search): three replies.
+// "You search everywhere, but find no herbs." the room grows herbs, none found this time (each failed search there makes
+// the next harder until the room resets: searched² × 5 against him); "Your search reveals nothing special." the room has
+// no herb search at all; "You find a frosty red berry!" (or "…, but are unable to carry it with you!", left on the
+// ground). Confirmed in Scar's logs. The room is marked on the map, the herb examined and put in the qarraba.
+let herbSearch: { cmd: string; roomId?: string; at: number; herb: boolean } | null = null;
+const HERBY = /\b(?:berry|berries|leaf|leaves|mushroom|moss|bark|stalk|root|flower|seeds?|bean|weed|rose|onion|herb|petal|clove|bulb|lichen|fern|grass|nut|fruit|blossom|sprig|needles?|cone|stem|tuber|fungus|thistle|bud)\b/i;
+function herbSearchCommand(cmd: string) {
+  const c = cmd.trim().toLowerCase();
+  const alias = (supplies?.data.herbSearchAliases ?? []).includes(c);
+  if (alias || /^search\b/.test(c)) herbSearch = { cmd: c, roomId: mapper.current?.id, at: Date.now(), herb: alias || /\bherbs?\b/.test(c) };
+}
+function herbSearchLine(raw: string) {
+  const l = raw.replace(/^(?:>\s*)+/, '').trim();
+  const al = /^Alias "([^"]+)" added to "([^"]+)"/.exec(l);
+  if (al && /^search\b.*\bherbs?\b/i.test(al[2])) learnHerbAlias(al[1]);
+  const p = herbSearch;
+  if (!p || Date.now() - p.at > 30_000) { herbSearch = null; return; }
+  if (!p.roomId) return;
+  if (/^You search everywhere, but find no herbs\.$/.test(l)) {
+    herbSearch = null; learnHerbAlias(p.cmd);
+    mapper.herbSearched(p.roomId, true); mapView?.draw();
+    return;
+  }
+  if (/^Your search reveals nothing special\.$/.test(l)) {
+    herbSearch = null;
+    // (only a search for herbs says the room has none: "search here" looks for hidden things)
+    if (p.herb) { mapper.herbSearched(p.roomId, false); mapView?.draw(); }
+    return;
+  }
+  const f = /^You find (?:an?|some|the) (.+?)(, but are unable to carry it with you)?!$/.exec(l);
+  if (f && !/\band pick (?:it|them) up\b|\binside\b/.test(f[1]) && (p.herb || HERBY.test(f[1]))) {
+    herbSearch = null; learnHerbAlias(p.cmd);
+    const name = f[1].toLowerCase();
+    mapper.herbSearched(p.roomId, true, name); mapView?.draw();
+    output.system(`Herb spot: ${name} found here${f[2] ? ' (too much to carry: left on the ground)' : ''}.`);
+    if (!f[2]) stashFoundHerb(name);
+  }
+}
+/** A one-word command that turned out to search for herbs (the game's alias for it): known from then on. */
+function learnHerbAlias(cmd: string) {
+  const c = cmd.trim().toLowerCase();
+  if (!supplies || /\s/.test(c) || c === 'search') return;
+  const a = (supplies.data.herbSearchAliases ??= []);
+  if (!a.includes(c)) { a.push(c); supplies.touch(); }
+}
+/** A herb just found: examined (for the Herbs panel), then into the qarraba if he has one. */
+function stashFoundHerb(name: string, tries = 0) {
+  window.setTimeout(async () => {
+    if (!supplies || !connected || REPLAY) return;
+    if (herbBusy || encounter.active || walk.active || sizingUp) { if (tries < 20) stashFoundHerb(name, tries + 1); return; }
+    herbBusy = true; renderHerbs();
+    const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+    try {
+      herbFromExamine('', await itemCmd(step, w => `exa ${w}`, name), name);
+      if (supplies.herbBox()) {
+        await step('open qarraba');
+        const put = await itemCmd(step, w => `put ${w} in qarraba`, name);
+        await step('close qarraba');
+        if (!/^\s*(?:>\s*)*You put\b/im.test(put)) output.system(`Couldn't put the ${name} in the qarraba: ${put.split('\n')[0].replace(/^(?:>\s*)+/, '')}`);
+      }
+    } finally {
+      herbBusy = false;
+      if (supplies.herbBox()) await step('qlist');
+      renderHerbs();
+    }
+  }, tries ? 5000 : 800);
 }
 /** His herbalism improved: every herb not identified yet is due another look. */
 function herbalismImproved() {
