@@ -1,0 +1,160 @@
+/**
+ * What an herb actually does, measured from each use and estimated more closely with every one.
+ *
+ * lib/herb_support.c (do_one_herb_effect) applies an herb's effects and says each in a fixed line:
+ *  - healing: heal_hp / set_mana / set_fatigue by the herb's strength. A fixed amount ("You feel healthier.",
+ *    "You feel mentally healthier.", "You feel less tired."), the same every time, so the ranges from each use are
+ *    intersected: each one can only narrow it. A negative strength takes a random part instead ("You feel less
+ *    healthy.").
+ *  - enhancing: a stat up by random(3)+1 for (strength/2 + random(strength)) intervals of 20 s, at most 30 of them
+ *    (do_tmp_stat; std/living/stats.c add_tmp_stat, sys/formulas.h F_INTERVAL_BETWEEN_HP_HEALING,
+ *    F_TMP_STAT_MAX_TIME). The game says nothing when it ends: its duration can't be measured, only bounded.
+ *    Or a resistance (add_resistance), which ends with "You feel less resistant." (std/resistance.c): that is timed.
+ *  - curing: cures poisons of its type; "You don't feel any effect." when there's nothing to cure.
+ *  - poisoning: a poison starts in him (std/poison_effect.c).
+ * Health, mana and fatigue reach ScottMud only as words (Char.Vitals), each word a band of the maximum
+ * (sys/global/language.c get_num_desc: value * words / maximum), so one use gives a range, not a number.
+ */
+
+export type EffectKind = 'heal' | 'harm' | 'mana' | 'mana-loss' | 'rest' | 'tire' | 'stat' | 'stat-loss' | 'resist' | 'resist-end' | 'none' | 'poisoned' | 'other';
+
+/** The lines lib/herb_support.c prints, verbatim. */
+const LINES: [RegExp, EffectKind, string?][] = [
+  [/^You feel healthier\.$/, 'heal'], // (also a constitution boost's line: told apart by the health word moving)
+  [/^You feel less healthy\.$/, 'harm'],
+  [/^You feel mentally healthier\.$/, 'mana'],
+  [/^You feel mentally weaker\.$/, 'mana-loss'],
+  [/^You feel less tired\.$/, 'rest'],
+  [/^You feel more tired\.$/, 'tire'],
+  [/^You feel strengthened\.$/, 'stat', 'strength'],
+  [/^You feel more dexterous\.$/, 'stat', 'dexterity'],
+  [/^You feel brighter\.$/, 'stat', 'intelligence'],
+  [/^You feel wiser\.$/, 'stat', 'wisdom'],
+  [/^You feel more secure\.$/, 'stat', 'discipline'],
+  [/^You feel more clever\.$/, 'stat', 'a stat'],
+  [/^You feel weakened\.$/, 'stat-loss', 'strength'],
+  [/^You feel slower\.$/, 'stat-loss', 'dexterity'],
+  [/^You feel stupider\.$/, 'stat-loss', 'intelligence'],
+  [/^You feel less wise\.$/, 'stat-loss', 'wisdom'],
+  [/^You feel more insecure\.$/, 'stat-loss', 'discipline'],
+  [/^You feel less clever\.$/, 'stat-loss', 'a stat'],
+  [/protecting you from acid\.$/, 'resist', 'acid'],
+  [/protecting you from the air\.$/, 'resist', 'air'],
+  [/helping to protect you from cold\.$/, 'resist', 'cold'],
+  [/protecting you from the elements of death\.$/, 'resist', 'death'],
+  [/to ward off the elements of earth\.$/, 'resist', 'earth'],
+  [/enhanced protection from electricity\.$/, 'resist', 'electricity'],
+  [/as you gain protection from fire\.$/, 'resist', 'fire'],
+  [/protection to the powers of illusion\.$/, 'resist', 'illusion'],
+  [/protecting you from the powers of life\.$/, 'resist', 'life'],
+  [/protecting you from all forms of magic\.$/, 'resist', 'magic'],
+  [/protecting you from poison\.$/, 'resist', 'poison'],
+  [/protecting you from its effects\.$/, 'resist', 'water'],
+  [/^You feel more resistant\.$/, 'resist', 'something'],
+  [/^You feel less resistant\.$/, 'resist-end'],
+  [/^You don't feel any effect\.$/, 'none'],
+  [/^You (?:have been poisoned|feel (?:very )?(?:ill|sick|poisoned))\b/i, 'poisoned'],
+];
+
+/** A game line read as an herb's effect, or null. */
+export function effectOf(line: string): { kind: EffectKind; detail?: string } | null {
+  const l = line.trim();
+  for (const [re, kind, detail] of LINES) if (re.test(l)) return { kind, ...(detail ? { detail } : {}) };
+  return null;
+}
+
+/** One use of an herb: what it said, the vital words just before and just after, and the maxima then. */
+export interface HerbUse {
+  at: string;
+  verb: string;
+  effects: { kind: EffectKind; detail?: string }[];
+  lines: string[];
+  before: Record<string, string>;
+  after: Record<string, string>;
+  /** Scar's maximum hit points and mana then (estimates from his stats), to put a band in points. */
+  maxHp?: number;
+  maxMana?: number;
+  /** A resistance it gave ended ("You feel less resistant."): when. */
+  resistEnded?: string;
+}
+
+/** A word's band of the maximum, as a fraction [lo, hi). */
+function band(word: string | undefined, ladder: string[]): [number, number] | null {
+  const i = word ? ladder.indexOf(word) : -1;
+  return i < 0 ? null : [i / ladder.length, (i + 1) / ladder.length];
+}
+
+/**
+ * How much it restores of one vital (a fraction of the maximum, or points when `maxOf` gives one): the ranges from
+ * each use intersected (a healing herb's amount is fixed). A use that ended in the top word only bounds it from
+ * below (it may have healed past the maximum). Null: no use with readable words.
+ */
+export function restoreRange(uses: HerbUse[], vital: string, ladder: string[], maxOf?: (u: HerbUse) => number | undefined): { lo: number; hi: number; uses: number; points: boolean; clash: boolean } | null {
+  let lo = 0, hi = Infinity, n = 0, clash = false;
+  const points = !!maxOf && uses.every(u => !!maxOf(u));
+  const mids: number[] = [];
+  for (const u of uses) {
+    const b = band(u.before[vital], ladder), a = band(u.after[vital], ladder);
+    if (!b || !a) continue;
+    const m = points ? maxOf!(u)! : 1;
+    const top = u.after[vital] === ladder[ladder.length - 1];
+    const ulo = Math.max(0, (a[0] - b[1]) * m), uhi = top ? Infinity : (a[1] - b[0]) * m;
+    n++;
+    mids.push((ulo + Math.min(uhi, ulo + m / ladder.length)) / 2);
+    const nlo = Math.max(lo, ulo), nhi = Math.min(hi, uhi);
+    if (nlo > nhi) clash = true; // (maxima estimated from his stats can be a little off: fall back on the spread)
+    else { lo = nlo; hi = nhi; }
+  }
+  if (!n) return null;
+  if (clash) { const mean = mids.reduce((x, y) => x + y, 0) / mids.length; return { lo: Math.min(...mids), hi: Math.max(...mids, mean), uses: n, points, clash }; }
+  return { lo, hi, uses: n, points, clash };
+}
+
+const VITAL_OF: Partial<Record<EffectKind, string>> = { heal: 'health', mana: 'mana', rest: 'fatigue' };
+const KIND_WORDS: Partial<Record<EffectKind, string>> = { heal: 'heals', mana: 'restores mana', rest: 'eases fatigue', harm: 'hurts', 'mana-loss': 'drains mana', tire: 'tires', none: 'no effect felt', poisoned: 'poisons' };
+
+/** "2 min 5 s" */
+export function span(ms: number): string { const s = Math.round(ms / 1000); return s < 90 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; }
+
+/**
+ * What the uses so far show, in a few words each: what kind of effect, how much (the narrowing range), how long.
+ * `ladders` gives each vital's words; maxima turn a fraction into points.
+ */
+export function measured(uses: HerbUse[], ladders: Record<string, string[]>): { kinds: EffectKind[]; short: string; long: string[] } | null {
+  if (!uses.length) return null;
+  const seen = new Map<string, { kind: EffectKind; detail?: string; n: number }>();
+  for (const u of uses) for (const e of u.effects) { if (e.kind === 'resist-end') continue; const k = `${e.kind}|${e.detail ?? ''}`; const s = seen.get(k) ?? { ...e, n: 0 }; s.n++; seen.set(k, s); }
+  const parts: string[] = [], long: string[] = [];
+  // ("You feel healthier." is also a constitution boost's line: a heal only when the health word moved up at least once)
+  for (const s of seen.values()) {
+    const vital = VITAL_OF[s.kind];
+    if (vital) {
+      const of = uses.filter(u => u.effects.some(e => e.kind === s.kind));
+      const r = restoreRange(of, vital, ladders[vital] ?? [], vital === 'health' ? u => u.maxHp : vital === 'mana' ? u => u.maxMana : undefined);
+      const moved = of.some(u => (ladders[vital] ?? []).indexOf(u.after[vital]) > (ladders[vital] ?? []).indexOf(u.before[vital]));
+      if (s.kind === 'heal' && r && !moved && of.every(u => u.before.health !== (ladders.health ?? [])[ladders.health.length - 1])) { parts.push('constitution up (or a heal too small to show)'); long.push(`"You feel healthier." ${s.n}× without the health word moving: a constitution boost (+1 to +3 for a while), or a heal smaller than one health word.`); continue; }
+      const unit = r?.points ? ' hp' : '%';
+      const fmt = (x: number) => (r?.points ? `${Math.round(x)}` : `${Math.round(x * 100)}`);
+      const amount = !r ? 'by how much: not yet known (the words before or after weren\'t seen, or he was at full)' : r.hi === Infinity ? `at least ${fmt(r.lo)}${unit}` : `${fmt(r.lo)}–${fmt(r.hi)}${unit}`;
+      const what = `${KIND_WORDS[s.kind]} ${amount}`.replace(' hp', vital === 'mana' ? ' mana' : ' hp');
+      parts.push(what);
+      long.push(`${what}: from ${r?.uses ?? 0} use${r?.uses === 1 ? '' : 's'} with ${vital} words before and after${r?.clash ? " (they don't quite agree: his maximum is estimated from his stats; the spread is shown)" : '; each use narrows it (the amount is fixed: lib/herb_support.c)'}.`);
+      continue;
+    }
+    if (s.kind === 'stat' || s.kind === 'stat-loss') {
+      parts.push(`${s.detail} ${s.kind === 'stat' ? 'up' : 'down'} for a while`);
+      long.push(`${s.detail} ${s.kind === 'stat' ? 'up' : 'down'} 1 to 3 points (random), for (strength/2 + random strength) × 20 s, at most 10 min (lib/herb_support.c do_tmp_stat; sys/formulas.h). The game doesn't say when it ends, so how long can't be measured. Seen ${s.n}×.`);
+      continue;
+    }
+    if (s.kind === 'resist') {
+      const timed = uses.filter(u => u.resistEnded && u.effects.some(e => e.kind === 'resist' && e.detail === s.detail)).map(u => Date.parse(u.resistEnded!) - Date.parse(u.at));
+      const how = timed.length ? `lasting ${timed.length === 1 ? span(timed[0]) : `${span(Math.min(...timed))}–${span(Math.max(...timed))}`}` : 'how long: not timed yet';
+      parts.push(`resists ${s.detail}, ${how}`);
+      long.push(`Resistance to ${s.detail}, ${how}${timed.length ? ` (${timed.length} timed, from the herb to "You feel less resistant.")` : ''}. Its strength is capped at 40; it lasts 5 × (40 − strength/2) + 5 × random(strength) s (lib/herb_support.c add_resistance). Seen ${s.n}×.`);
+      continue;
+    }
+    parts.push(KIND_WORDS[s.kind] ?? s.kind);
+    long.push(`${KIND_WORDS[s.kind] ?? s.kind}: ${s.n}×${s.kind === 'none' ? ' (taken the wrong way, or a cure with nothing to cure)' : ''}.`);
+  }
+  return { kinds: [...seen.values()].map(s => s.kind), short: `${parts.join('; ')} · ${uses.length} use${uses.length === 1 ? '' : 's'}`, long };
+}

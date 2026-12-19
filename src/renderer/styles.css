@@ -1086,6 +1086,7 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 #herbs-body .herb-name { color: var(--fg); }
 #herbs-body .herb-short { color: #8f8a80; font-size: 11px; }
 #herbs-body .herb-why { color: #a59f94; font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#herbs-body .herb-meas { color: #9fc98a; font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #herbs-body .herb-group { margin: 8px 2px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8f8a80; cursor: help; }
 #herbs-body .herb-group:first-child { margin-top: 2px; }
 #herbs-body .herb-group-healing { color: #7fbf6a; } #herbs-body .herb-group-curing { color: #6ab0bf; } #herbs-body .herb-group-enhancing { color: #c9a227; }

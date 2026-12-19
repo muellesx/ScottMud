@@ -3,6 +3,7 @@
 import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
 import { readHerb, bracketName, HERB_GROUPS, type HerbUse } from './herbs';
+import { effectOf, measured, type EffectKind } from './herbeffects';
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, worth, worthWords } from './finances';
 import { Character } from './character';
@@ -318,7 +319,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -5788,6 +5789,7 @@ let herbBusy = false;
  * verb chosen for that herb). Refused (too soon after the last, or not understood): it goes back in.
  */
 async function useHerb(rawName: string, loose: boolean) {
+  // (measured: herbUseStart, just before it's taken)
   const sp = supplies;
   if (!sp || !connected) { output.system('Not connected.'); return; }
   if (herbBusy) return;
@@ -5802,7 +5804,9 @@ async function useHerb(rawName: string, loose: boolean) {
       await step('close qarraba');
       if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${name} out of the qarraba: ${first(g) || 'no reply'}`); return; }
     }
+    herbUseStart(rawName, verb);
     const r = await itemCmd(step, w => `${verb} ${w}`, name);
+    for (const l of r.split('\n')) herbEffectLine(l); // (a quiet command's reply may not pass the line reader)
     const refused = !r.trim() || NOT_UNDERSTOOD.test(r) || /\b(?:You can(?:no|')t|You are unable|unable to|You don't have|You have no|too soon|can't stomach|is too much for you)\b/i.test(r);
     output.system(`${verb[0].toUpperCase()}${verb.slice(1)} ${name}: ${first(r) || 'no reply'}`);
     if (refused) {
@@ -5848,6 +5852,57 @@ function herbMenu(ev: MouseEvent, rawName: string) {
  * The Herbs panel, under the inventory: what's in the qarraba (from its "qlist") and any herbs carried loose, a line
  * each with its count. Each line is a button: a click takes one and eats it (or its chosen verb); right-click chooses the verb.
  */
+/**
+ * Each use of an herb, measured (herbeffects.ts): opened as it's taken, from the panel or typed; the effect lines
+ * lib/herb_support.c prints in the next few seconds are collected, and the vital words then are set against those
+ * just before. A use with no effect line (refused, too soon) is dropped. A resistance's end ("You feel less
+ * resistant.") goes on the oldest use whose resistance hasn't ended, for how long it lasted.
+ */
+let herbUsePending: { name: string; key: string; verb: string; at: number; before: Record<string, string>; lines: string[]; effects: { kind: EffectKind; detail?: string }[]; timer: number } | null = null;
+function herbUseStart(name: string, verb: string) {
+  if (REPLAY || !supplies) return;
+  const key = herbKey(name);
+  if (herbUsePending?.key === key && Date.now() - herbUsePending.at < 1500) return; // (the panel's, seen again as a command)
+  if (herbUsePending) { window.clearTimeout(herbUsePending.timer); herbUseEnd(); }
+  herbUsePending = { name, key, verb, at: Date.now(), before: vitals.words(), lines: [], effects: [], timer: window.setTimeout(herbUseEnd, 3000) };
+}
+function herbEffectLine(raw: string) {
+  if (REPLAY || !supplies) return;
+  const line = raw.replace(/^(?:>\s*)+/, '').trim();
+  const e = effectOf(line);
+  if (!e) return;
+  if (e.kind === 'resist-end') {
+    const open = Object.values(supplies.data.herbUses ?? {}).flat().filter(u => !u.resistEnded && u.effects.some(x => x.kind === 'resist') && Date.now() - Date.parse(u.at) < 30 * 60_000).sort((a, b) => a.at.localeCompare(b.at))[0];
+    if (open) { open.resistEnded = new Date().toISOString(); supplies.touch(); renderHerbs(); }
+    return;
+  }
+  // (each effect line once a use: lib/herb_support.c add_effect_message never repeats one)
+  if (herbUsePending && Date.now() - herbUsePending.at < 4000 && !herbUsePending.lines.includes(line)) { herbUsePending.effects.push(e); herbUsePending.lines.push(line); }
+}
+function herbUseEnd() {
+  const p = herbUsePending;
+  herbUsePending = null;
+  if (!p || !supplies || !p.effects.length) return;
+  const int = statBounds('intelligence');
+  const use = { at: new Date(p.at).toISOString(), verb: p.verb, effects: p.effects, lines: p.lines, before: p.before, after: vitals.words(), maxHp: scarMaxHp() ?? undefined, maxMana: int ? (maxMana(int.lo) + maxMana(int.hi)) / 2 : undefined };
+  const list = ((supplies.data.herbUses ??= {})[p.key] ??= []);
+  list.push(use);
+  if (list.length > 40) list.shift();
+  supplies.touch();
+  const m = measured(list, herbLadders());
+  if (m) output.system(`Herb ${p.key}: ${m.short}.`);
+  renderHerbs();
+}
+const herbLadders = () => ({ health: vitalLadder('health'), mana: vitalLadder('mana'), fatigue: vitalLadder('fatigue') });
+/** An herb taken by a typed command ("eat leaf"): measured too, when the word fits one herb in his hands. */
+function herbTyped(cmd: string) {
+  const m = /^\s*(eat|apply|chew|smoke|inhale|drink|rub|swallow)\s+(.+?)\s*$/i.exec(cmd);
+  if (!m || !supplies) return;
+  const words = m[2].toLowerCase().split(/\s+/).filter(w => !/^(?:the|a|an|my|\d+)$/.test(w));
+  const fits = supplies.looseHerbs().map(h => h.name).filter(h => { const k = herbKey(h).split(/[\s-]+/), b = (bracketName(h) ?? '').toLowerCase().split(/\s+/); return words.every(w => k.includes(w) || b.includes(w) || k.some(x => x === `${w}s` || `${x}s` === w)); });
+  if (fits.length === 1) herbUseStart(fits[0], m[1].toLowerCase());
+}
+
 /** An examine of an herb he holds (his own or the re-check's): what it said, read for what it's for (herbs.ts). */
 function herbFromExamine(cmd: string, reply: string, known?: string) {
   if (!supplies || !reply.trim() || NOT_UNDERSTOOD.test(reply) || /^You find no\b/i.test(reply.trim())) return;
@@ -5943,7 +5998,16 @@ function renderHerbs() {
   card.hidden = !jar && !loose.length && !inBox.length;
   if (herbsDue().some(h => herbTried.get(herbKey(h.name)) !== (supplies!.data.herbalismRev ?? 0))) herbCheckSoon();
   const info = supplies.data.herbInfo ?? {};
-  const useOf = (name: string): HerbUse => { const i = info[herbKey(name)]; return i ? i.use : bracketName(name) ? 'other' : 'unknown'; };
+  const ladders = herbLadders();
+  const meas = (name: string) => measured(supplies!.data.herbUses?.[herbKey(name)] ?? [], ladders);
+  // (what using it showed outranks what its description's words suggest)
+  const useOf = (name: string): HerbUse => {
+    const k = meas(name)?.kinds ?? [];
+    if (k.some(x => x === 'poisoned' || x === 'harm' || x === 'mana-loss' || x === 'tire' || x === 'stat-loss')) return 'poison';
+    if (k.some(x => x === 'heal' || x === 'mana' || x === 'rest')) return 'healing';
+    if (k.some(x => x === 'stat' || x === 'resist')) return 'enhancing';
+    const i = info[herbKey(name)]; return i ? i.use : bracketName(name) ? 'other' : 'unknown';
+  };
   const row = (name: string, count: number, note?: string) => {
     const r = document.createElement('button'); r.type = 'button'; r.className = 'herb-row'; r.disabled = herbBusy || !connected;
     const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', hi = info[key];
@@ -5958,6 +6022,8 @@ function renderHerbs() {
     if (trueName) { const sh = document.createElement('span'); sh.className = 'herb-short'; sh.textContent = ` ${key}`; n.append(sh); }
     mid.append(n);
     if (hi?.why) { const w = document.createElement('span'); w.className = 'herb-why'; w.textContent = hi.why; mid.append(w); }
+    const ms = meas(name);
+    if (ms) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = `Measured: ${ms.short}`; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
     const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
     const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
     r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), v, c);

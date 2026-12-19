@@ -115,6 +115,8 @@ export interface SupplyData {
   herbNoEffect?: string[];
   /** What examining each herb said (herbs.ts), by its short name: identified or not, and what it's for. */
   herbInfo?: Record<string, import('./herbs').HerbInfo>;
+  /** Each use of each herb (herbeffects.ts): what it said and the vital words before and after, the last 40. */
+  herbUses?: Record<string, import('./herbeffects').HerbUse[]>;
   /** Goes up each time his herbalism improves: an herb not identified at an older one is examined again. */
   herbalismRev?: number;
   /** His herbalism rank as last seen in his skills (a change there also moves herbalismRev on). */
