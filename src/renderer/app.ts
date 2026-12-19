@@ -7495,6 +7495,23 @@ async function main() {
   renderFinances();
   supplies = new Supplies(await mud.loadStore('supplies').catch(() => null), () => { window.clearTimeout(suppliesSaveTimer); suppliesSaveTimer = window.setTimeout(() => mud.saveStore('supplies', supplies!.data), 1000); window.clearTimeout(inventoryTimer); inventoryTimer = window.setTimeout(renderInventory, 300); },
     () => ({ stomach: vitalWord('food'), con: growth?.status.constitution, fatigue: vitalWord('fatigue') }));
+  // herb spots found in the old session logs (scripts/backfill-herb-spots.ts): merged into the map once, then marked applied
+  { const hb = await mud.loadStore('herb-backfill').catch(() => null) as { applied?: boolean; aliases?: string[]; rooms?: Record<string, { spot: 'spot' | 'none'; found: Record<string, { n: number; last: string }> }> } | null;
+    if (hb?.rooms && !hb.applied && !REPLAY) {
+      let n = 0;
+      for (const [id, b] of Object.entries(hb.rooms)) {
+        const r = mapper.data.rooms[id];
+        if (!r) continue;
+        const h = (r.herbs ??= { spot: b.spot });
+        if (b.spot === 'spot') h.spot = 'spot';
+        for (const [name, f] of Object.entries(b.found)) { const x = ((h.found ??= {})[name] ??= { n: 0, last: '' }); x.n = Math.max(x.n, f.n); if (f.last > x.last) x.last = f.last; }
+        n++;
+      }
+      for (const a of hb.aliases ?? []) if (!(supplies.data.herbSearchAliases ??= []).includes(a)) supplies.data.herbSearchAliases.push(a);
+      supplies.touch(); mapChanged();
+      await mud.saveStore('herb-backfill', { ...hb, applied: true });
+      output.system(`Herb spots from the old session logs: ${n} rooms put on the map.`);
+    } }
   // where a thing is worn, when the game didn't say as he put it on: its Codex text ("made to be worn on the chest…")
   supplies.slotGuess = name => {
     const it = equipment?.find(name);
