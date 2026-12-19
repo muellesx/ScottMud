@@ -2461,7 +2461,10 @@ export class Mapper {
 
   // ---------------------------------------------------------------- editing & undo
 
+  /** Set in a replay (REPLAY.md): the map isn't kept from one, so nothing is held for undoing. */
+  noUndo = false;
   private snapshot() {
+    if (this.noUndo) return;
     this.undoStack.push(JSON.stringify(this.data));
     if (this.undoStack.length > 50) this.undoStack.shift();
   }

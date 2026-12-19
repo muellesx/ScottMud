@@ -286,3 +286,23 @@ test('fight history is kept for good: old fights roll together by day, nothing a
   assert.equal(log.data.fights.filter(r => r.foe === 'npc1').reduce((s, r) => s + r.swings, 0), 70, 'every swing still counted');
   assert.equal(new CombatLog(JSON.parse(JSON.stringify(log.data)), () => {}, () => new Date(now).toISOString()).rolled, 0, 'rolled once');
 });
+
+test('a weapon\'s own words for a blow the armour stopped: an absorbed blow on the right foe, no damage', async () => {
+  const { CombatLog } = await import('../src/renderer/combatlog');
+  const log = new CombatLog(null);
+  const ctx = { foeKey: (d: string) => d, armourAt: () => [], wielded: () => ['basket-hilt falchion'] };
+  let t = Date.UTC(2026, 11, 18, 23, 12);
+  for (const l of [
+    'You slash at the orcish warrior\'s stomach with your basket-hilt falchion, but it bounces off his thick iron breastplate.',
+    'You slash at the body of the orcish warrior with your basket-hilt falchion, but it glances off his thick iron breastplate.',
+    'You stab at the orcish warrior with your basket-hilt falchion, but it is deflected by his thick iron breastplate.',
+    'You swing at the orcish warrior\'s body with your basket-hilt falchion, but he dodges your attack.',
+  ]) assert.equal(log.line(l, ctx as never, (t += 5000)), true, l);
+  log.flush();
+  const rs = log.data.fights.filter(r => r.dir === 'out');
+  assert.deepEqual([...new Set(rs.map(r => r.foe))], ['orcish warrior']);
+  assert.deepEqual([...new Set(rs.map(r => r.gear))], ['basket-hilt falchion']);
+  const sum = (k: 'swings' | 'hits' | 'absorbed' | 'dmg') => rs.reduce((s, r) => s + r[k], 0);
+  assert.deepEqual([sum('swings'), sum('hits'), sum('absorbed'), sum('dmg')], [4, 3, 3, 0]);
+  assert.deepEqual(log.data.foeArmour?.['orcish warrior']?.body, { 'thick iron breastplate': 3 });
+});

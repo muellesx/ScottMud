@@ -345,6 +345,10 @@ export type TelnetEvent =
   | { type: 'note'; message: string };
 
 export interface ClientApi {
+  /** A replay only (REPLAY.md): the next session's events as the game sent them, with their times; null when done. */
+  replayNext(): Promise<{ stamp: string; start: number; index: number; total: number; events: { t: number; ev: TelnetEvent | { type: 'sent'; line: string } }[] } | null>;
+  /** A replay only: it's over; the main process writes its report and quits. */
+  replayFinish(summary: unknown): Promise<void>;
   connect(host: string, port: number): void;
   disconnect(): void;
   send(line: string, secret?: boolean): void;

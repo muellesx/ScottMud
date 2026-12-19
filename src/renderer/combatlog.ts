@@ -131,6 +131,9 @@ const pct = (w: string) => WORDS.find(([x]) => x === w.toLowerCase().replace(/\s
 // his swings
 const OUT_HIT = new RegExp(`^You (${ALT}) (.+?)'s? ([\\w ]+?)(?: very seriously)? with your (.+?)\\.$`, 'i');
 const OUT_MISS = /^You (?:swing at|thrust at|strike at|[a-z ]+?) (.+?)'s? ([\w ]+?) with your (.+?), but (?:he|she|it) (?:easily |deftly )?(dodges|parries|[a-z]+s away from) your attack\.$/i;
+const OUT_OWN_STOP = /^You [a-z]+ at (?:the ([\w ]+?) of )?(.+?)(?:'s? ([\w ]+?))? with your (.+?), but it (?:bounces off|glances off|is deflected by) (?:his|her|its) (.+?)\.$/i;
+/** The places a weapon's own words name that aren't the game's hit locations: where they are. */
+const OWN_PLACE: Record<string, string> = { chest: 'body', stomach: 'body', torso: 'body' };
 const OUT_ABSORB = /^You (?:swing at|thrust at|strike at|[a-z ]+?) (.+?)'s? ([\w ]+?) with your (.+?), but (?:his|her|its) (.+?) protects (?:him|her|it)\.$/i;
 // blows at him
 const IN_HIT = new RegExp(`^(.+?) (${ALT}) your ([\\w ]+?)(?: very seriously)? with (?:his|her|its) (.+?)\\.$`, 'i');
@@ -229,6 +232,8 @@ export class CombatLog {
     // (lines that were filed as special moves but aren't: out, a failed dare kept as a trait)
     for (const [f, sp] of Object.entries(this.data.specials ?? {})) for (const [k, n] of Object.entries(sp)) if (NOT_SPECIAL.test(k)) { if (DARE.test(k)) { const t = ((this.data.traits ??= {})[f] ??= {}); t['lacks the discipline to attack'] = (t['lacks the discipline to attack'] ?? 0) + n; } delete sp[k]; }
   }
+  /** Set while fights are being rebuilt from session logs: what such a record can't know, kept on it (FightRecord.limited). */
+  limitedNote?: string;
   /** How many older records were rolled into others as the store was read (the app saves it then). */
   rolled = 0;
   private foes = new Map<string, { seen: number; frac?: number; known: number; custom: string[] }>();
@@ -303,6 +308,7 @@ export class CombatLog {
     let r = this.open.get(k);
     if (!r) {
       r = { at: this.clock(), gear, foe, dir, swings: 0, hits: 0, absorbed: 0, dmg: 0 };
+      if (this.limitedNote) r.limited = this.limitedNote;
       if (this.fightNow) {
         // (his state as the fight begins; his skill with the weapon only for his own swings)
         const { skill, ...rest } = this.fightNow;
@@ -382,6 +388,16 @@ export class CombatLog {
       return true;
     }
     if ((m = OUT_MISS.exec(l))) { const r = out(m[1], m[3]); r.swings++; r.misses = true; return true; }
+    // a weapon's own words for a blow its foe's armour stopped ("You slash at the orcish warrior's stomach with your
+    // basket-hilt falchion, but it glances off his thick iron breastplate."; also "at the body of the …", and with no
+    // place named). Not in the mudlib (the weapon's own code): the three endings are as seen in Scar's logs.
+    if ((m = OUT_OWN_STOP.exec(l))) {
+      const where = OWN_PLACE[(m[1] ?? m[3] ?? 'body').toLowerCase()] ?? (m[1] ?? m[3] ?? 'body').toLowerCase();
+      const r = out(m[2], m[4]); r.swings++; r.hits++; r.absorbed++; loc(r, where, 0, true);
+      const fk = ctx.foeKey(this.clean(m[2])), piece = m[5].toLowerCase();
+      const fa = (((this.data.foeArmour ??= {})[fk] ??= {})[where] ??= {}); fa[piece] = (fa[piece] ?? 0) + 1;
+      return true;
+    }
     // (the standard blows never say "the left arm of the dark guard": that's a weapon's own message, below)
     if ((m = OUT_HIT.exec(l)) && !/^the (?:[\w-]+ ){0,2}?[\w-]+ of /i.test(m[2])) { const p = pct(m[1]); if (p !== null) { const r = out(m[2], m[4]); r.swings++; r.hits++; r.dmg += p; loc(r, m[3], p, false); this.foe(this.clean(m[2]), now).known += p; return true; } }
     // the one he attacks is a foe from then on (so a weapon's own blow that comes first is known as his)

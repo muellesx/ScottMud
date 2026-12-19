@@ -1,11 +1,12 @@
 // Renderer entry: wires the telnet stream to output, triggers, mapper, vitals and UI.
 
+import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, worth, worthWords } from './finances';
 import { Character } from './character';
 import { GameVerbs } from './gamecmds';
 import { Stats, STAT_KEYS, STAT_SHORT, BAR_TOP, LEVELS, rangeOf, type StatScale } from './stats';
-import { loginInventory, permanentWhy, questWhy, markQuest, mark as markPermanent, emptyPermanent, seed as seedPermanent, type PermanentData } from './permanent';
+import { loginInventory, permanentWhy, questWhy, markQuest, mark as markPermanent, emptyPermanent, seed as seedPermanent } from './permanent';
 import { SLOT_LABEL, slotsFromText, slotsFromName, type Slot } from './equipslots';
 import type { ClientApi, Settings, TelnetEvent, PromptJob, TranscriptEntry } from '../shared/types';
 import { DEFAULT_SETTINGS, migrateAgent, meantForClaude, isChatPassthrough, isChatPassthroughSoFar, DEFAULT_CHAT_PASSTHROUGH, BUILTIN_PROMPTS, DEFAULT_PICTURES } from '../shared/types';
@@ -133,8 +134,10 @@ function packFloorLine(plain: string) {
 }
 // (every picture asked of Gemini: refused by its safety filter, tried again with the touchy parts of its description taken out)
 const mud: typeof window.mud = { ...window.mud,
+  // (a replay saves its stores once, at the end; nothing else is kept from it: REPLAY.md)
+  ...(REPLAY ? { saveStore: async () => {}, saveMap: async () => {}, saveSettings: async () => {}, appendTranscript: () => {} } : {}),
   // every command to the game, whoever sends it (the player, Claude, upkeep): its verb is learnt from the reply (not a hidden one: a password)
-  send: (cmd: string, hidden?: boolean) => { if (!hidden && (imbuedSellGuard(cmd) || packLeaveGuard(cmd))) return; if (!hidden) gameVerbs?.sent(cmd); return window.mud.send(cmd, hidden); },
+  send: (cmd: string, hidden?: boolean) => { if (REPLAY) return; if (!hidden && (imbuedSellGuard(cmd) || packLeaveGuard(cmd))) return; if (!hidden) gameVerbs?.sent(cmd); return window.mud.send(cmd, hidden); },
   imageGenerate: withSofterRetry((...a) => window.mud.imageGenerate(...a), (_key, level) => output?.system(`Gemini refused that picture; trying again with ${level === 1 ? 'the touchier parts of the description' : 'the written-out description'} left out…`)) };
 // (elements of Quests, Library, Players and Connections may be in their own windows: found there too)
 const $ = <T extends HTMLElement>(id: string) => byId<T>(id);
@@ -159,7 +162,7 @@ const HEALTH_SELF = /^You are physically (.+?) and mentally (.+?)\.?$/;
 let selfHealthAt = 0;
 let selfHealthT = 0;
 function askScarHealth() {
-  if (!connected) return;
+  if (!connected || REPLAY) return;
   // (asked a moment ago: this one goes when it can)
   const wait = 1500 - (Date.now() - selfHealthAt);
   if (wait > 0) { window.clearTimeout(selfHealthT); selfHealthT = window.setTimeout(askScarHealth, wait); return; }
@@ -464,7 +467,7 @@ let recountTimer: number | undefined;
 
 /** Send a command of ScottMud's own upkeep (the lamp, eating, checks): shown as Claude's, since it acts for Scar; the map doesn't treat it as a move. */
 function claudeSend(cmd: string) {
-  if (!connected) return;
+  if (!connected || REPLAY) return; // (a replay: the commands are the session's own, never new ones)
   if (lampLast.cmd === cmd && Date.now() - lampLast.at < 2500) return; // once is enough
   lampLast = { cmd, at: Date.now() };
   output.echo(`[Claude] ${cmd}`);
@@ -643,7 +646,7 @@ function npcWord(desc: string): string {
 let healthBurst: { desc: string; n: number; at: number } | null = null;
 let foeHealthT = 0;
 function askFoeHealth(f: Foe) {
-  if (!connected || !encounter.list.includes(f)) return;
+  if (!connected || REPLAY || !encounter.list.includes(f)) return;
   // (asked a moment ago: this one goes when it can)
   const wait = 1500 - (Date.now() - healthAskedAt);
   if (wait > 0) { window.clearTimeout(foeHealthT); foeHealthT = window.setTimeout(() => askFoeHealth(f), wait); return; }
@@ -1075,6 +1078,7 @@ const quietQueue: { cmd: string; done: (reply: string) => void; mine?: boolean }
 let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; mine?: boolean } | null = null;
 /** mine: a step Claude is seen taking (the sell routine): echoed as Claude's, not ScottMud's. */
 function quietly(cmd: string, done: (reply: string) => void, mine = false) {
+  if (REPLAY) return; // (a replay asks the game nothing: what was asked then is in the session, and read as typed)
   // a question whose answer is already known (asked since anything of his changed, in the last minute), or already
   // waiting to be asked: answered from that, not asked of the game again
   const k = infoKey(cmd);
@@ -2699,6 +2703,7 @@ function minimizeBeforeDeposit(cmd: string) {
 }
 
 function sendCommand(cmd: string, echo = true): number {
+  if (REPLAY) return -1;
   if (!connected) { if (!offlineWalk(cmd)) output.system('Not connected. Click Connect or type /connect. (Offline, directions and room exits walk the map, and "look" shows the room.)'); return -1; }
   if (/^\s*quit\s*$/i.test(cmd)) quitting();
   minimizeBeforeDeposit(cmd);
@@ -3425,6 +3430,78 @@ function onEvent(ev: TelnetEvent) {
     case 'gmcpEnabled': mapper.gmcpAvailable = true; break;
     case 'gmcp': onGmcp(ev.pkg, ev.data); break;
   }
+}
+
+/**
+ * A command the session being replayed sent (REPLAY.md): noted exactly as one typed is (the tail of sendCommand),
+ * so its reply is read the way a typed command's is, and nothing goes to the game.
+ */
+function replaySent(cmd: string) {
+  if (serverEchoes || cmd === '********') return; // (a password: never logged, nothing to note)
+  if (/^\s*quit\s*$/i.test(cmd)) quitting();
+  if (buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer))) onPrompt();
+  const id = mapper.noteCommand(cmd);
+  if (id >= 0) { playerSent.set(id, mapper.current?.id ?? ''); transcriber.sent(id, cmd, 'player', mapper.current, Object.keys(mapper.current?.exits ?? {})); }
+  notePlay({ cmd });
+}
+/**
+ * The replay (REPLAY.md): each session's events, as the main process read them back from its logs, through the
+ * same handlers as the game's output, with the clock at each one's time. Then the measured stores are saved, once.
+ */
+async function runReplay() {
+  const failed: string[] = [];
+  let sessions = 0, events = 0;
+  /** Where the time went (ms): the timers falling due, and each kind of event. In the report. */
+  const spent: Record<string, number> = { timers: 0 };
+  if (combatLog) combatLog.limitedNote = 'replayed from a session log: times between health readings are estimated';
+  output.silent = true; if (mapView) mapView.silent = true; // (nothing is shown or drawn: only the stores matter)
+  for (;;) {
+    const s = await window.mud.replayNext();
+    if (!s) break;
+    sessions++;
+    $('status').textContent = `Replay ${s.index}/${s.total}: ${s.stamp}`;
+    jumpTo(s.start);
+    try {
+      onEvent({ type: 'status', connected: true, message: `Replay: session ${s.stamp}` });
+      let n = 0;
+      for (const e of s.events) {
+        const t0 = performance.now();
+        advanceTo(e.t);
+        const t1 = performance.now();
+        if (e.ev.type === 'sent') replaySent(e.ev.line); else onEvent(e.ev);
+        const t2 = performance.now();
+        spent.timers += t1 - t0; spent[e.ev.type] = (spent[e.ev.type] ?? 0) + (t2 - t1);
+        events++;
+        if (++n % 200 === 0) await Promise.resolve(); // (what the handlers left to finish gets its turn)
+      }
+      advanceTo((s.events.at(-1)?.t ?? s.start) + 120_000); // (what was waiting on a timer: settled before the next)
+      onEvent({ type: 'status', connected: false, message: 'Replay: session over' });
+      // (what each start of ScottMud does: fights filed under a bare description go to the entry it has since got)
+      combatLog?.flush();
+      combatLog?.resolveFoes(desc => { const n = npcs!.find(desc); return n ? npcs!.kindKey(n) : undefined; });
+      advanceTo((s.events.at(-1)?.t ?? s.start) + 180_000);
+    } catch (err) {
+      failed.push(`${s.stamp}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+    }
+    await new Promise<void>(r => queueMicrotask(r));
+  }
+  combatLog?.flush(); // (a fight still open at the end: filed)
+  const save = window.mud.saveStore;
+  if (combatLog) await save('fights', combatLog.data);
+  if (npcs) await save('npc-codex', npcs.data);
+  if (equipment) await save('equipment', equipment.data);
+  if (xpMeter) await save('xp', xpMeter.data);
+  await save('players', players.data);
+  await window.mud.replayFinish({
+    sessions, events, failed, spentMs: Object.fromEntries(Object.entries(spent).map(([k, v]) => [k, Math.round(v)])),
+    fights: combatLog?.data.fights.length ?? 0,
+    foes: new Set((combatLog?.data.fights ?? []).map(r => r.foe)).size,
+    foesUnfiled: new Set((combatLog?.data.fights ?? []).map(r => r.foe).filter(f => !npcs?.get(f) && !npcs?.templates[f])).size,
+    npcs: npcs?.all.length ?? 0, templates: Object.keys(npcs?.templates ?? {}).length,
+    objects: equipment?.data.items?.length ?? 0,
+    players: players.data.people.length,
+    xpSessions: xpMeter?.data.sessions.length ?? 0,
+  });
 }
 
 function onGmcp(pkg: string, data: unknown) {
@@ -4171,6 +4248,7 @@ function splitKind(desc: string): { kind: string; rest: string } {
   return { kind, rest: core.join(' ') };
 }
 function renderHere() {
+  if (REPLAY) return;
   const box = document.getElementById('room-here');
   if (!box) return;
   const r = shownRoom();
@@ -6218,6 +6296,7 @@ function renderInventory() {
 const JOB_NAMES: Record<string, string> = { explore: 'exploring', describe: 'describing the room', maintain: 'doing maintenance', shoprun: 'on a shop run', grind: 'grinding', guide: 'guiding you through a quest', hint: 'working out a hint', quests: 'reading the quest orb', library: 'reading books', connections: 'settling connections', plain: 'answering', pickquests: 'choosing quests' };
 let ccShown = '';
 function renderClaudeControl() {
+  if (REPLAY) return; // (a replay draws nothing: REPLAY.md)
   const status = document.getElementById('cc-status'), modes = document.getElementById('cc-modes'), q = document.getElementById('cc-question');
   if (!status || !modes || !q || !claudePanel) return;
   const job = claudePanel.running ? claudePanel.job : null;
@@ -6558,6 +6637,7 @@ function renderPad() {
   }));
 }
 function renderRoom() {
+  if (REPLAY) return;
   renderPad();
   updateMapButtons();
   renderShipBar();
@@ -6801,6 +6881,7 @@ async function main() {
   applySettings(await mud.loadSettings());
   const saved = (await mud.loadMap()) as MapData | null;
   mapper = new Mapper(saved && saved.version === 1 ? saved : emptyMap(), settings.mapper, mapChanged);
+  if (REPLAY) mapper.noUndo = true;
   transcriber = new Transcriber(() => settings.mapper.promptRegex, e => mud.appendTranscript(e), e => { search.invalidate(); renderRoom(); dossierFromReply(e); });
   transcriber.load(await mud.loadTranscripts().catch(() => []));
   { const f = await mud.loadStore('roomfixed').catch(() => null) as typeof roomFixed | null; if (f && typeof f === 'object') roomFixed = f; else backfillSightings(transcriber.entries); }
@@ -6825,11 +6906,9 @@ async function main() {
   combatLog.onNewHit = (gear, phrase) => output.system(`New blow of the ${gear}: "${phrase}". Its damage will be learnt from the foe's health readings.`);
   { let saveT: number | undefined;
     const raw = await mud.loadStore('xp').catch(() => null) as { rebuiltAt?: string } | null;
-    const seed = await mud.loadStore('xp-seed').catch(() => null) as { rebuiltAt?: string } | null;
-    // (a newer rebuild from the logs replaces what was counted live)
     // his guild (guild.json): when he joined, and its tax if he gave it ("/guildtax"); the meter measures it otherwise
     guildInfo = await mud.loadStore('guild').catch(() => null) as XpGuild | null;
-    xpMeter = new XpMeter(!raw || (seed?.rebuiltAt && seed.rebuiltAt !== raw.rebuiltAt) ? seed : raw, () => { xpChanges++; window.clearTimeout(saveT); saveT = window.setTimeout(() => mud.saveStore('xp', xpMeter!.data), 3000); },
+    xpMeter = new XpMeter(raw, () => { xpChanges++; window.clearTimeout(saveT); saveT = window.setTimeout(() => mud.saveStore('xp', xpMeter!.data), 3000); },
       undefined, () => guildInfo, name => { guildInfo = { name, joined: new Date().toISOString() }; void mud.saveStore('guild', guildInfo); xpChanges++; renderCharacter(); output.system(`Joined ${name}: from now on his guild takes its tax off every kill's experience. ScottMud measures the rate from his next kills (or "/guildtax <percent>" if you know it).`); }); }
   character = new Character(await mud.loadStore('character').catch(() => null), () => { window.clearTimeout(characterSaveTimer); characterSaveTimer = window.setTimeout(() => mud.saveStore('character', character!.data), 1000); renderCharacter(); });
   if (growth) character.status(growth.status);
@@ -6841,8 +6920,6 @@ async function main() {
   renderFinances();
   supplies = new Supplies(await mud.loadStore('supplies').catch(() => null), () => { window.clearTimeout(suppliesSaveTimer); suppliesSaveTimer = window.setTimeout(() => mud.saveStore('supplies', supplies!.data), 1000); window.clearTimeout(inventoryTimer); inventoryTimer = window.setTimeout(renderInventory, 300); },
     () => ({ stomach: vitalWord('food'), con: growth?.status.constitution, fatigue: vitalWord('fatigue') }));
-  // (once: what came back at each login in the old session logs, worked out from them: permanent-seed.json)
-  if (!supplies.data.permanent?.logins) { const sd = await mud.loadStore('permanent-seed').catch(() => null) as Partial<PermanentData> | null; if (sd) { seedPermanent(supplies.data.permanent!, sd); supplies.touch(); } }
   // where a thing is worn, when the game didn't say as he put it on: its Codex text ("made to be worn on the chest…")
   supplies.slotGuess = name => {
     const it = equipment?.find(name);
@@ -7022,7 +7099,7 @@ async function main() {
   mapView.onSelect = () => renderRoom();
   mapView.staleWhy = r => roomStale(r);
   // rooms where drinks can be bought (refreshed now and then: menus and write-ups come in as you explore)
-  const refreshDrinks = () => { if (!mapView) return; const before = mapView.drinkRooms.size; const byRoom = transcriber.byRoom(true); mapView.drinkRooms = drinkPlaces(Object.values(mapper.data.rooms), id => byRoom.get(id) ?? []);
+  const refreshDrinks = () => { if (!mapView || REPLAY) return; const before = mapView.drinkRooms.size; const byRoom = transcriber.byRoom(true); mapView.drinkRooms = drinkPlaces(Object.values(mapper.data.rooms), id => byRoom.get(id) ?? []);
     // banks: a room titled as one or with a deposit in it, or anywhere Scar has deposited coins
     const banks = new Set(bankPlaces(Object.values(mapper.data.rooms)).map(b => b.roomId));
     for (const [id, es] of byRoom) if (es.some(e => /\bYou deposited\b/i.test(e.reply))) banks.add(id);
@@ -7436,7 +7513,7 @@ async function main() {
     links: () => links,
     correlator: () => correlator,
     send: cmd => {
-      if (!connected) return -1;
+      if (!connected || REPLAY) return -1;
       minimizeBeforeDeposit(cmd);
       if (buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer))) onPrompt();
       const id = mapper.noteCommand(cmd);
@@ -7662,7 +7739,8 @@ async function main() {
   setupInput();
   setupSearch();
   mud.onEvent(onEvent);
-  mud.replaySession(); // after ⌘R the game connection is still up: pick it back up
+  if (REPLAY) void runReplay();
+  else mud.replaySession(); // after ⌘R the game connection is still up: pick it back up
   window.addEventListener('beforeunload', e => {
     // a wave of pictures going to Gemini this very moment: closing or reloading now could send it twice (and pay twice)
     if (pictures?.sending) { e.preventDefault(); e.returnValue = false; output.system('Hold on a few seconds: a wave of pictures is being sent to Gemini right now. Close or reload again once it\'s sent.'); return; }

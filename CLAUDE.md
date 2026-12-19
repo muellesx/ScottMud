@@ -40,3 +40,10 @@ file; `equipment.ts` has the appraisal and sale noise models (std/object.c, lib/
   marks it known; a bare "What?" means nothing understood it. These are stored in `verbs.json`.
 - The game-vs-Claude input check (`meantForClaude` in `src/shared/types.ts`) and the in-app Claude's
   `game_command` tool are both built on these two.
+
+## Rebuilding the Codex from the session logs
+`REPLAY.md` has the two commands (`npm run replay`, then `npm run cutover` with ScottMud quit) and what they do. The
+measured stores are `fights.json`, `npc-codex.json`, `equipment.json`, `xp.json` and `players.json`. There is no code
+that carries an older store over and none should be added: `fights.json` and `npc-codex.json` refuse any version but
+their own. When a change makes old measurements wrong, bump the store's version and replay, rather than writing a
+migration.

@@ -109,7 +109,10 @@ export class Output {
   /** When the reader last scrolled by hand. */
   private userAt = 0;
 
+  /** Set in a replay (REPLAY.md): nothing is shown. */
+  silent = false;
   append(segs: Segment[], highlight: string | null = null, cls?: string) {
+    if (this.silent) return;
     this.clearPartial();
     this.el.append(lineEl(segs, highlight, cls, cls === 'system' || cls === 'echo' ? undefined : this.linker));
     this.trim();
@@ -118,6 +121,7 @@ export class Output {
 
   /** Show (or replace) the unfinished last line, e.g. a prompt without newline. */
   setPartial(segs: Segment[]) {
+    if (this.silent) return;
     const div = lineEl(segs, null, 'partial');
     if (this.partial) this.partial.replaceWith(div); else this.el.append(div);
     this.partial = div;
@@ -129,6 +133,7 @@ export class Output {
   system(text: string) { this.append([{ text, style: { fg: '#7fb3d5', italic: true } }], null, 'system'); }
   /** Echo a sent command; joins the preceding prompt line when there is one ("> north"). */
   echo(text: string) {
+    if (this.silent) return;
     const last = this.el.lastElementChild;
     if (!this.partial && last?.classList.contains('prompt') && !last.classList.contains('has-echo')) {
       const span = document.createElement('span');

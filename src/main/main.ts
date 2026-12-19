@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, Menu, screen, shell } from 'electron';
+import { Replay } from './replay';
 import { AutoLogin } from './autologin';
 import * as net from 'node:net';
 import * as fs from 'node:fs';
@@ -14,7 +15,13 @@ const VERSION = '0.1.0';
 
 let win: BrowserWindow | null = null;
 
-const dataDir = () => app.getPath('userData');
+// A replay (`electron . --replay`, see REPLAY.md and replay.ts): no game, nothing written to the data folder.
+const REPLAY = process.argv.includes('--replay');
+const argOf = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+let replay: Replay | null = null;
+/** The data folder (in a replay: fixed before Electron's own files are pointed elsewhere, so a running ScottMud isn't disturbed). */
+let realDataDir: string | null = null;
+const dataDir = () => realDataDir ?? app.getPath('userData');
 const logsDir = () => path.join(dataDir(), 'logs');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
 const mapFile = () => path.join(dataDir(), 'map.json');
@@ -147,12 +154,13 @@ function createWindow() {
     width: was?.width ?? 1400, height: was?.height ?? 900, ...(was ? { x: was.x, y: was.y } : {}), minWidth: 800, minHeight: 500,
     title: `${APP_NAME} — Genesis`,
     backgroundColor: '#101317',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    ...(REPLAY ? { show: false } : {}),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, ...(REPLAY ? { backgroundThrottling: false } : {}) },
   });
   if (was?.maximized) win.maximize();
   if (was?.fullScreen) win.setFullScreen(true);
-  win.loadFile(path.join(__dirname, 'index.html'));
-  {
+  if (REPLAY) win.loadFile(path.join(__dirname, 'index.html'), { search: 'replay' }); else win.loadFile(path.join(__dirname, 'index.html'));
+  if (!REPLAY) {
     const w = win;
     // (its normal bounds, so un-maximizing after the next start goes back to them; whether it was maximized or full screen besides)
     const keep = () => {
@@ -281,7 +289,15 @@ function startControlServer() {
 }
 
 app.setName(APP_NAME);
+if (REPLAY) {
+  realDataDir = app.getPath('userData');
+  const out = path.resolve(argOf('replay-out') ?? path.join(realDataDir, '..', '..', '..', 'ScottMud', 'replay', new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)));
+  replay = new Replay(realDataDir, out, argOf('replay-only'));
+  app.setPath('userData', path.join(out, 'electron')); // (Electron's own files: away from a ScottMud that may be running)
+  process.stdout.write(`replay: ${replay.total} sessions from ${path.join(realDataDir, 'logs')}\nreplay: writing to ${out}\n`);
+}
 app.whenReady().then(() => {
+  if (replay) { replayIpc(replay); createWindow(); return; }
   ipcMain.on('connect', (_e, host: string, port: number) => conn.connect(host, port));
   ipcMain.on('disconnect', () => conn.disconnect());
   ipcMain.on('send', (_e, line: string, secret: boolean) => conn.send(line, !!secret));
@@ -331,6 +347,46 @@ app.whenReady().then(() => {
   startControlServer();
   app.on('activate', () => { if (!win) createWindow(); });
 });
+
+/**
+ * The window's calls during a replay. Reading is from the data folder; the measured stores are written to the
+ * replay's own folder; everything that would reach outside (the game, Gemini, Claude) or change the data folder
+ * answers as if it had been done and does nothing.
+ */
+function replayIpc(r: Replay) {
+  for (const ch of ['connect', 'disconnect', 'send', 'sendGmcp', 'resize', 'openLogs', 'logNote', 'claude-run', 'claude-stop', 'replay-session', 'appendTranscript', 'agent-response']) ipcMain.on(ch, () => {});
+  ipcMain.handle('autologin-status', () => ({ on: false }));
+  ipcMain.handle('autologin-set', () => ({ on: false }));
+  ipcMain.handle('gemini-has-key', () => false);
+  ipcMain.handle('gemini-set-key', () => false);
+  ipcMain.handle('image-load', () => null);
+  ipcMain.handle('image-delete', () => false);
+  ipcMain.handle('image-list', () => []);
+  ipcMain.handle('image-share', () => false);
+  const refused = { ok: false, error: 'No pictures are made during a replay.' };
+  ipcMain.handle('image-generate', () => refused);
+  ipcMain.handle('image-batch-create', () => refused);
+  ipcMain.handle('image-batch-get', () => refused);
+  ipcMain.handle('loadSettings', () => loadSettings());
+  ipcMain.handle('saveSettings', () => {});
+  ipcMain.handle('loadMap', () => readJson(mapFile()));
+  ipcMain.handle('saveMap', () => {});
+  ipcMain.handle('loadTranscripts', () => []);
+  ipcMain.handle('loadStore', (_e, name: string) => r.load(String(name)));
+  ipcMain.handle('saveStore', (_e, name: string, d: unknown) => r.save(String(name), d));
+  // (--replay-profile: where the window's time goes, as a Chrome CPU profile beside the report)
+  const profiling = process.argv.includes('--replay-profile');
+  let profileStarted = false;
+  const startProfile = async () => { if (!profiling || profileStarted || !win) return; profileStarted = true; win.webContents.debugger.attach('1.3'); await win.webContents.debugger.sendCommand('Profiler.enable'); await win.webContents.debugger.sendCommand('Profiler.start'); };
+  ipcMain.handle('replay-next', async () => { await startProfile(); return r.nextSession(); });
+  ipcMain.handle('replay-finish', async (_e, summary: unknown) => {
+    if (profileStarted && win) { const p = await win.webContents.debugger.sendCommand('Profiler.stop') as { profile: unknown }; fs.writeFileSync(path.join(r.outDir, 'replay.cpuprofile'), JSON.stringify(p.profile)); }
+    const file = r.finish(summary);
+    process.stdout.write(`replay: done. ${r.report.sessions} sessions, ${r.report.events} events, ${r.report.commands} commands${r.report.failed.length ? `, ${r.report.failed.length} FAILED` : ''}\nreplay: report ${file}\n`);
+    setTimeout(() => app.exit(r.report.failed.length ? 1 : 0), 200);
+  });
+  win?.webContents.on('console-message', () => {});
+}
 
 app.on('window-all-closed', () => { claude.stop(); conn.disconnect(); app.quit(); });
 app.on('will-quit', () => {

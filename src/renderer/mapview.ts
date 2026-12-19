@@ -748,7 +748,10 @@ export class MapView {
   }
   private drawQueued = false;
 
+  /** Set in a replay (REPLAY.md): nothing is drawn. */
+  silent = false;
   drawNow() {
+    if (this.silent) return;
     this.markerAt = null;
     this.drawMap();
     this.drawOverlay();

@@ -34,6 +34,8 @@ const api: ClientApi = {
   imageGenerate: (roomId, prompt, model, aspect, refs, imageSize) => ipcRenderer.invoke('image-generate', roomId, prompt, model, aspect, refs, imageSize),
   imageBatchCreate: (items, label, model) => ipcRenderer.invoke('image-batch-create', items, label, model),
   imageBatchGet: (name, keys) => ipcRenderer.invoke('image-batch-get', name, keys),
+  replayNext: () => ipcRenderer.invoke('replay-next'),
+  replayFinish: summary => ipcRenderer.invoke('replay-finish', summary),
   onClaudeEvent: cb => { ipcRenderer.on('claude', (_e, ev: ClaudeEvent) => cb(ev)); },
 };
 
