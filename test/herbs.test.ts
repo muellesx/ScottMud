@@ -28,3 +28,11 @@ test('herbs: unidentified, and the qarraba\'s brackets', () => {
 test('herbs: a description that names only how it looks is not an identification', () => {
   assert.equal(readHerb('This is a small red berry. It grows on low bushes.').identified, false);
 });
+
+test('readHerb: a herb the qarraba lists without a bracket is not identified; looks-words are no name', () => {
+  assert.equal(readHerb('This is a very large berry, about 3 centimeters in diameter.', undefined, { listed: true }).identified, false);
+  assert.equal(readHerb('This is a small looking mushroom. It has a short, stubby stem.').identified, false);
+  assert.equal(readHerb('This is an elongated slender leaf. It was probably picked from a grass-like herb.', undefined, { short: 'elongated slender leaf' }).identified, false);
+  assert.equal(readHerb('This is some kind of uncommon green rose.', undefined, { short: 'green rose' }).identified, false);
+  assert.equal(readHerb('This is a cranberry, a red berry. It is said to be useful in cleansing the urinary tract.', 'cranberry', { listed: true }).trueName, 'cranberry');
+});

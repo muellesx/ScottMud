@@ -5920,7 +5920,8 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
   }
   const text = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '')).filter(l => l.trim() && !/^You (?:study|appraise|consider)\b/.test(l.trim())).join('\n').trim();
   if (!text) return;
-  const r = readHerb(text, bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name));
+  const boxed = (supplies.data.containers?.qarraba?.contents ?? []).some(h => herbKey(h.name) === herbKey(name!));
+  const r = readHerb(text, bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name), { listed: boxed, short: herbKey(name) });
   const key = herbKey(name), was = supplies.data.herbInfo?.[key];
   (supplies.data.herbInfo ??= {})[key] = { ...r, rev: supplies.data.herbalismRev ?? 0, at: new Date().toISOString() };
   supplies.touch();
@@ -5938,8 +5939,15 @@ function herbalismImproved() {
 function herbsDue(): { name: string; loose: boolean }[] {
   if (!supplies) return [];
   const rev = supplies.data.herbalismRev ?? 0, info = supplies.data.herbInfo ?? {};
-  const due = (n: string) => { const i = info[herbKey(n)]; return !i || (!i.identified && (i.rev < rev || !!bracketName(n))); };
-  return [...(supplies.data.containers?.qarraba?.contents ?? []).filter(h => due(h.name)).map(h => ({ name: h.name, loose: false })), ...supplies.looseHerbs().filter(h => due(h.name)).map(h => ({ name: h.name, loose: true }))];
+  // (in the qarraba, its listing says whether it's identified: a bracket with a name the examine hasn't given yet is due,
+  // and one without a bracket counts as unidentified whatever an older reading of its description took it for)
+  const due = (n: string, boxed = false) => {
+    const i = info[herbKey(n)], br = bracketName(n)?.toLowerCase();
+    if (!i) return true;
+    if (br) return i.trueName !== br;
+    return (!i.identified || boxed) && i.rev < rev;
+  };
+  return [...(supplies.data.containers?.qarraba?.contents ?? []).filter(h => due(h.name, true)).map(h => ({ name: h.name, loose: false })), ...supplies.looseHerbs().filter(h => due(h.name)).map(h => ({ name: h.name, loose: true }))];
 }
 let herbCheckT = 0;
 const herbTried = new Map<string, number>(); // herb → the herbalism revision it was last tried at (once each)
@@ -5997,7 +6005,11 @@ function renderHerbs() {
   const jar = supplies.herbBox();
   card.hidden = !jar && !loose.length && !inBox.length;
   if (herbsDue().some(h => herbTried.get(herbKey(h.name)) !== (supplies!.data.herbalismRev ?? 0))) herbCheckSoon();
-  const info = supplies.data.herbInfo ?? {};
+  // (one in the qarraba listed without a bracketed true name isn't identified: the listing is the game's own word on it,
+  // and outranks a reading of its description that took "This is a very large berry" for a name)
+  const stored = supplies.data.herbInfo ?? {};
+  const boxedUnid = new Set(inBox.filter(h => !bracketName(h.name)).map(h => herbKey(h.name)));
+  const info: typeof stored = Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, boxedUnid.has(k) && v.identified ? { ...v, identified: false, trueName: undefined, use: 'unknown' as HerbUse, why: undefined } : v]));
   const ladders = herbLadders();
   const meas = (name: string) => measured(supplies!.data.herbUses?.[herbKey(name)] ?? [], ladders);
   // (what using it showed outranks what its description's words suggest)

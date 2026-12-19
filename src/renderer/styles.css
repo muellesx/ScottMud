@@ -1078,7 +1078,7 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 #herbs-cool.ready { color: #9fd38a; background: #24381f; }
 #herbs-card[hidden] { display: none; }
 #herbs-body { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 8px; max-height: 180px; overflow-y: auto; font: 12px -apple-system, sans-serif; }
-#herbs-body .herb-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 6px; border: 1px solid transparent; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#herbs-body .herb-row { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 6px; border: 1px solid transparent; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 #herbs-body .herb-row:hover:not(:disabled) { background: var(--panel-2); border-color: #5a5348; }
 #herbs-body .herb-row:active:not(:disabled) { background: #3a352d; }
 #herbs-body .herb-row:disabled { opacity: 0.55; cursor: progress; }
@@ -1088,9 +1088,9 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 #herbs-body .herb-mid { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; text-align: left; }
 #herbs-body .herb-name { color: var(--fg); }
 #herbs-body .herb-short { color: #8f8a80; font-size: 11px; }
-#herbs-body .herb-why { color: #a59f94; font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#herbs-body .herb-why { color: #a59f94; font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
 #herbs-body .herb-meas { color: #9fc98a; font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#herbs-body .herb-group { margin: 8px 2px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8f8a80; cursor: help; }
+#herbs-body .herb-group { flex: 0 0 auto; margin: 8px 2px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8f8a80; cursor: help; }
 #herbs-body .herb-group:first-child { margin-top: 2px; }
 #herbs-body .herb-group-healing { color: #7fbf6a; } #herbs-body .herb-group-curing { color: #6ab0bf; } #herbs-body .herb-group-enhancing { color: #c9a227; }
 #herbs-body .herb-group-poison { color: #e5483d; } #herbs-body .herb-group-unknown { color: #77726a; }

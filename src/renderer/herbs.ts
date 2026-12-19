@@ -46,16 +46,23 @@ const RULES: [Exclude<HerbUse, 'unknown' | 'other'>, RegExp][] = [
   ['healing', /\b(?:heal(?:s|ing)?|wounds?|cuts?|bleeding|restor(?:e|es|ing)|mend(?:s|ing)?|recover|regain|health|vigou?r|refresh(?:es|ing)?|fatigue|tired(?:ness)?|weary|weariness|stamina|energy|mana|spell ?power)\b/i],
   ['enhancing', /\b(?:strength|stronger|courage|brave(?:ry)?|wisdom|wiser|intelligen(?:t|ce)|alert(?:ness)?|keen(?:er)?|sharpen|senses?|eyesight|vision|see in the dark|quick(?:er|ness)|speed|agil(?:e|ity)|dexterity|endurance|resist(?:ance)?|protect(?:s|ion)?|invisib)\b/i],
 ];
-const PLAIN = /^(?:an?|ordinary|plain|small|little|tiny|large|big|long|short|slender|thin|thick|strange|odd|common|dried|fresh|green|red|blue|brown|black|white|yellow|orange|purple|grey|gray|pale|dark|bright|spotted|striped)$/;
+const PLAIN = /^(?:an?|some|kind|sort|of|bit|piece|very|rather|quite|looking|uncommon|rare|curious|elongated|ordinary|plain|small|little|tiny|large|big|long|short|slender|thin|thick|strange|odd|common|dried|fresh|green|red|blue|brown|black|white|yellow|orange|purple|grey|gray|pale|dark|bright|spotted|striped)$/;
 /** A sentence that talks of what it does, not of how it looks or where it grows. */
 const ABOUT_USE = /\b(?:said|used|useful|uses?|believed|known|thought|helps?|good for|effect|propert(?:y|ies)|medicin|cure|heal|remedy|eaten|chew|brew|tea|potion|poison|toxic|deadly|gives?|grants?|makes? (?:you|one|the)|will\b)/i;
 
-/** Reads an herb's examine: identified or not, its true name, and what it's for. */
-export function readHerb(text: string, bracketName?: string): Omit<HerbInfo, 'rev' | 'at'> {
+/**
+ * Reads an herb's examine: identified or not, its true name, and what it's for. `listed`: the herb is in the qarraba's
+ * listing, which brackets the true name of every herb he can identify, so one listed without a bracket isn't
+ * identified, whatever its description's first words look like ("This is a very large berry"). `short`: the herb's
+ * own short name, whose words are how it looks, not what it is.
+ */
+export function readHerb(text: string, bracketName?: string, opts: { listed?: boolean; short?: string } = {}): Omit<HerbInfo, 'rev' | 'at'> {
   const t = text.replace(/\s+/g, ' ').trim();
+  if (opts.listed && !bracketName) return { text, identified: false, use: 'unknown' };
+  const own = new Set((opts.short ?? '').toLowerCase().split(/[\s-]+/).filter(Boolean));
   const named = /^This is (?:an? |the )?([a-z' -]{3,40}?)(?:,| leaf| berry| root| flower| plant| herb| mushroom| moss| bark| stalk| seed)?[,.]/i.exec(t)?.[1]?.trim().toLowerCase();
   // ("This is a small red berry." names nothing: only words for how it looks)
-  const plain = !!named && named.split(/\s+/).every(w => PLAIN.test(w));
+  const plain = !!named && named.split(/\s+/).every(w => PLAIN.test(w) || own.has(w) || w.split('-').every(x => own.has(x)));
   const identified = !!bracketName || (!UNIDENTIFIED.test(t) && !!named && !plain);
   const trueName = bracketName?.toLowerCase() ?? (identified ? named : undefined);
   if (!identified) return { text, identified, trueName, use: 'unknown' };
