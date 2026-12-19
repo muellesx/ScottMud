@@ -5195,15 +5195,30 @@ function gemBankCommand(cmd: string) {
   if (!m || /^(?:coins|all coins|money|\d+\s+(?:platinum|gold|silver|copper)(?:\s+coins?)?|(?:platinum|gold|silver|copper)(?:\s+coins?)?)$/.test(m[2])) return;
   window.setTimeout(() => quietly('account', () => {}), 1500);
 }
-/** Gems carried with no worth known: appraised once each, quietly (at most one a minute). */
-let gemAppraisedAt = 0;
+/**
+ * Gems picked up are appraised at once, each in turn, quietly: what it's worth (Finances) and its Codex entry
+ * (Objects) both come from the reply, as for anything appraised. A gem is due when its worth isn't known or the
+ * Codex has no reading of it. Each is tried once a session (a gem the game won't appraise isn't asked again and
+ * again); a fight puts it off until it's over.
+ */
 const gemAppraised = new Set<string>();
+let gemAppraising = false, gemRetry = 0;
 function appraiseGemsSoon() {
-  if (!finances || Date.now() - gemAppraisedAt < 60_000) return;
-  const g = finances.unvaluedGems().find(n => !gemAppraised.has(n));
-  if (!g) return;
-  gemAppraised.add(g); gemAppraisedAt = Date.now();
-  window.setTimeout(() => quietly(`appraise ${g}`, () => {}), 2000);
+  if (!finances || gemAppraising || REPLAY) return;
+  const due = Object.keys(finances.data.gems ?? {}).filter(n => !gemAppraised.has(n) && (!finances!.gemWorth(n) || !equipment?.find(n)?.readings.length));
+  if (!due.length) return;
+  if (!connected || encounter.active) { window.clearTimeout(gemRetry); gemRetry = window.setTimeout(appraiseGemsSoon, 5000); return; }
+  gemAppraising = true;
+  const next = (k: number) => {
+    if (k >= due.length || !connected) { gemAppraising = false; renderFinances(); return; }
+    if (encounter.active) { gemAppraising = false; window.clearTimeout(gemRetry); gemRetry = window.setTimeout(appraiseGemsSoon, 5000); return; }
+    const g = due[k];
+    gemAppraised.add(g);
+    // (a quiet command isn't transcribed: its reply goes into the Codex here; Finances reads the worth off the line itself)
+    appraiseObject(g, undefined, reply => { equipment?.appraised(g, reply); window.setTimeout(() => next(k + 1), 400); });
+  };
+  if (due.length > 1) output.system(`Appraising ${due.length} gems for the Codex: ${due.join(', ')}.`);
+  window.setTimeout(() => next(0), 800);
 }
 
 /**
