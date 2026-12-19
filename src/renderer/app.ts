@@ -6276,10 +6276,40 @@ function stashFoundHerb(name: string, tries = 0) {
  * tooltip waiting to open never would (the Herbs panel was drawn again every few seconds in play).
  */
 function replaceIfChanged(box: HTMLElement, rows: HTMLElement[]) {
+  tipsFrom(rows);
   const now = [...box.children] as HTMLElement[];
   if (now.length === rows.length && now.every((e, i) => e.outerHTML === rows[i].outerHTML)) return;
   box.replaceChildren(...rows);
+  if (!panelTip.hidden) tipShow(); // (the row under the pointer was drawn again: its tooltip stays, from the new one)
 }
+// ---- the Herbs and Spell Components panels' own tooltip. The browser's (a title) belongs to the element under the
+// pointer and closes when that element is drawn again, which these panels are as his things change, and doesn't open
+// on a row disabled while a herb is being used; this one follows whatever row is under the pointer.
+const TIP_AREA = '#herbs-body [data-tip], #spells-body [data-tip]';
+const panelTip = (() => { const d = document.createElement('div'); d.id = 'panel-tip'; d.hidden = true; document.body.append(d); return d; })();
+let tipAt = { x: 0, y: 0 }, tipT = 0;
+/** A row's title (and its parts') moved into data-tip, for the panels' own tooltip. */
+function tipsFrom(rows: HTMLElement[]) {
+  for (const r of rows) for (const e of [r, ...r.querySelectorAll<HTMLElement>('[title]')]) if (e.title) { e.dataset.tip = e.title; e.removeAttribute('title'); }
+}
+function tipShow() {
+  const e = document.elementFromPoint(tipAt.x, tipAt.y)?.closest<HTMLElement>(TIP_AREA);
+  if (!e?.dataset.tip) { panelTip.hidden = true; return; }
+  if (panelTip.textContent !== e.dataset.tip) panelTip.textContent = e.dataset.tip;
+  panelTip.hidden = false;
+  const w = panelTip.offsetWidth, h = panelTip.offsetHeight;
+  panelTip.style.left = `${Math.max(8, Math.min(tipAt.x + 14, window.innerWidth - w - 8))}px`;
+  panelTip.style.top = `${tipAt.y + 18 + h > window.innerHeight - 8 ? Math.max(8, tipAt.y - h - 10) : tipAt.y + 18}px`;
+}
+document.addEventListener('mousemove', ev => {
+  tipAt = { x: ev.clientX, y: ev.clientY };
+  const e = (ev.target as Element | null)?.closest?.(TIP_AREA);
+  window.clearTimeout(tipT);
+  if (!e) { panelTip.hidden = true; return; }
+  if (!panelTip.hidden) tipShow(); else tipT = window.setTimeout(tipShow, 450);
+});
+document.addEventListener('wheel', () => { panelTip.hidden = true; }, { passive: true, capture: true });
+document.addEventListener('mousedown', () => { window.clearTimeout(tipT); panelTip.hidden = true; }, true);
 /**
  * A herb just put away: its row (in Herbs, or under its spell in Spell Components) scrolled into view if it's out
  * of sight, and lit yellow, fading over a second.

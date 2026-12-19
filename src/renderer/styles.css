@@ -1080,6 +1080,9 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 
 /* the Herbs panel, under the inventory: a line for each herb (in the qarraba, or loose), its count on the right */
 #herbs-card { flex: 0 0 auto; }
+/* the Herbs and Spell Components panels' own tooltip (it lasts through the rows being drawn again) */
+#panel-tip { position: fixed; z-index: 2000; pointer-events: none; max-width: 380px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); color: var(--fg); font: 12px/1.4 -apple-system, sans-serif; white-space: pre-wrap; box-shadow: 0 4px 14px rgba(0,0,0,0.45); }
+#panel-tip[hidden] { display: none; }
 /* a herb just put away: yellow, fading over a second */
 @keyframes herb-flash { from { background-color: rgba(240, 200, 60, 0.6); } to { background-color: transparent; } }
 .herb-flash { animation: herb-flash 1s ease-out; }
