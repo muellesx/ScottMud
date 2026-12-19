@@ -6,7 +6,7 @@ import { Finances, coinsShort, worth, worthWords } from './finances';
 import { Character } from './character';
 import { GameVerbs } from './gamecmds';
 import { Stats, STAT_KEYS, STAT_SHORT, BAR_TOP, LEVELS, rangeOf, type StatScale } from './stats';
-import { loginInventory, permanentWhy, questWhy, markQuest, mark as markPermanent, emptyPermanent, seed as seedPermanent } from './permanent';
+import { loginInventory, permanentWhy, questWhy, markQuest, mark as markPermanent, emptyPermanent } from './permanent';
 import { SLOT_LABEL, slotsFromText, slotsFromName, type Slot } from './equipslots';
 import type { ClientApi, Settings, TelnetEvent, PromptJob, TranscriptEntry } from '../shared/types';
 import { DEFAULT_SETTINGS, migrateAgent, meantForClaude, isChatPassthrough, isChatPassthroughSoFar, DEFAULT_CHAT_PASSTHROUGH, BUILTIN_PROMPTS, DEFAULT_PICTURES } from '../shared/types';
