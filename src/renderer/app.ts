@@ -7951,6 +7951,8 @@ async function main() {
     const k = JSON.stringify([scarMarker(), claudeControl()]); if (k !== lastMarker) { lastMarker = k; mapView?.draw(); claudePanel?.refreshButton(); }
   }, 400);
   mapView.onNotice = t => output.system(t);
+  // (a searched-out herb spot turns green again when its wait is over: the map looks again each minute)
+  window.setInterval(() => { if (Object.values(mapper.data.rooms).some(r => r.herbs?.lastAt && Date.now() - Date.parse(r.herbs.lastAt) < mapper.herbWait() + 120_000)) mapView?.draw(); }, 60_000);
   mapper.ev = {
     responded: (id, cmd, outcome, message) => {
       const from = playerSent.get(id);

@@ -1587,3 +1587,19 @@ test('herb searches: a spot, its finds counted, and "nothing special" never undo
   assert.equal(m.data.rooms.r1.herbs?.spot, 'spot');
   assert.equal(m.data.rooms.r1.herbs?.found?.['frosty red berry'].n, 2);
 });
+
+test('herb spots: amber after a find, red once searched out, green again after the wait; a quick reset shortens it', () => {
+  const m = new Mapper(null, DEFAULT_SETTINGS.mapper);
+  m.data.rooms.r1 = { id: 'r1', name: 'Moor', desc: '', exits: {}, x: 0, y: 0, z: 0 } as any;
+  const t = Date.parse('2026-12-19T10:00:00Z'), r = () => m.data.rooms.r1;
+  m.herbSearched('r1', true, 'frosty red berry', t);
+  assert.equal(m.herbState(r(), t + 1000).state, 'picked');
+  m.herbSearched('r1', true, undefined, t + 2000);
+  assert.equal(m.herbState(r(), t + 3000).state, 'spent');
+  assert.equal(m.herbState(r(), t + 3 * 3600_000 + 3000).state, 'fresh');
+  // two finds and a miss (count 5), then a find 40 minutes on: it reset by then
+  m.herbSearched('r1', true, 'orange berry', t + 10_000);
+  m.herbSearched('r1', true, undefined, t + 11_000);
+  m.herbSearched('r1', true, 'orange berry', t + 11_000 + 40 * 60_000);
+  assert.equal(m.herbWait(), 40 * 60_000);
+});

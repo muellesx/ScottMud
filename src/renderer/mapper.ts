@@ -54,7 +54,11 @@ export interface Room {
    * ("You search everywhere, but find no herbs." or a find), 'none' when it has no herb search at all ("Your search
    * reveals nothing special.", std/object.c: no search function), and each herb found here, how often and when last.
    */
-  herbs?: { spot: 'spot' | 'none'; found?: Record<string, { n: number; last: string }> };
+  herbs?: {
+    spot: 'spot' | 'none'; found?: Record<string, { n: number; last: string }>;
+    /** The room's own count of searches, as the game keeps it (searched: +2 a find, +1 a miss), and the last search. */
+    count?: number; lastAt?: string;
+  };
   /** Locked together with the other rooms that have the same lock: Arrange keeps their layout, and moving one moves them all. */
   lock?: string;
   x: number; y: number; z: number;
@@ -173,6 +177,8 @@ export function berthDestination(r: { name: string; short?: string; desc: string
 
 export interface MapData {
   version: 1;
+  /** How soon a searched-out room has been seen to grow herbs again (ms): the wait shortens to it. */
+  herbResetSeen?: number;
   rooms: Record<string, Room>;
   currentId: string | null;
   nextId: number;
@@ -2070,14 +2076,42 @@ export class Mapper {
   }
 
   /** A search for herbs here and what it showed: a herb spot (with the herb found, if one was), or none. */
-  herbSearched(id: string, spot: boolean, found?: string) {
+  herbSearched(id: string, spot: boolean, found?: string, now = Date.now()) {
     const r = this.data.rooms[id];
     if (!r) return;
     // (one find outranks a later "nothing special": the room grows herbs whatever that search was for)
     const h = (r.herbs ??= { spot: spot ? 'spot' : 'none' });
     if (spot) h.spot = 'spot'; else if (!h.found) h.spot = 'none';
-    if (found) { const f = ((h.found ??= {})[found] ??= { n: 0, last: '' }); f.n++; f.last = new Date().toISOString(); }
+    if (found) { const f = ((h.found ??= {})[found] ??= { n: 0, last: '' }); f.n++; f.last = new Date(now).toISOString(); }
+    if (spot) {
+      const gap = h.lastAt ? now - Date.parse(h.lastAt) : Infinity;
+      // a find in a room searched past any chance (count 4 or more: a penalty of 80, more than his skill beats) means it
+      // reset in between: the wait is no longer than that
+      if (found && (h.count ?? 0) >= 4 && gap < this.herbWait()) this.data.herbResetSeen = gap;
+      if (gap >= this.herbWait()) h.count = 0;
+      h.count = (h.count ?? 0) + (found ? 2 : 1);
+      h.lastAt = new Date(now).toISOString();
+    }
     this.onChange();
+  }
+  /**
+   * How long a searched-out room takes to grow herbs again. The room's count clears only when it resets or unloads;
+   * a room resets at random between 45 min and 3 h (std/object.c random_reset, at the default rate), so 3 h, unless
+   * a room has been seen to come back sooner.
+   */
+  herbWait(): number { return Math.min(3 * 3600_000, this.data.herbResetSeen ?? Infinity); }
+  /**
+   * Whether a herb spot is worth searching now (std/room/description.c: each search adds searched² × 5 against him):
+   * 'fresh'; 'picked', one find made (a penalty of 20: a second can still come); 'spent', searched out (two finds,
+   * or a find and a miss: 45 and up), until the wait is over. With when it's fresh again.
+   */
+  herbState(r: Room, now = Date.now()): { state: 'fresh' | 'picked' | 'spent'; until?: number } {
+    const h = r.herbs;
+    if (!h || h.spot !== 'spot' || !h.lastAt) return { state: 'fresh' };
+    const until = Date.parse(h.lastAt) + this.herbWait();
+    if (now >= until) return { state: 'fresh' };
+    const c = h.count ?? 0;
+    return c >= 3 ? { state: 'spent', until } : c === 2 ? { state: 'picked', until } : { state: 'fresh' };
   }
 
   setDangerous(ids: string[], on: boolean): number {
