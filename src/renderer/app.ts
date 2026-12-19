@@ -320,7 +320,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -5803,7 +5803,49 @@ function renderHerbCooldown() {
 const HERB_VERBS: Record<string, string> = { eat: '🌿', apply: '🩹', chew: '🦷', smoke: '💨', inhale: '👃', drink: '💧' };
 /** A herb's name as the game takes it: "[green onion] little green onion" is the little green onion. */
 const herbKey = (name: string) => name.replace(/^\[[^\]]*\]\s*/, '').trim().toLowerCase();
-const herbVerb = (name: string) => supplies?.data.herbVerbs?.[herbKey(name)] ?? 'eat';
+const herbVerb = (name: string) => supplies?.data.herbVerbProven?.[herbKey(name)] ?? supplies?.data.herbVerbs?.[herbKey(name)] ?? 'eat';
+/**
+ * The ways a herb can be taken, as far as the game has shown (std/herb.c): "eat" always goes down, and the herb's own
+ * ingest verb if it has one; any other verb isn't the herb's at all ("What?"). So a verb the game took other than eat
+ * is its own, and the only one that works (eaten, such a herb does nothing: ate_non_eat_herb); one it refused is out.
+ */
+function herbVerbsFor(name: string): string[] {
+  const k = herbKey(name), proven = supplies?.data.herbVerbProven?.[k];
+  if (proven) return [proven];
+  const not = supplies?.data.herbVerbNot?.[k] ?? [];
+  return Object.keys(HERB_VERBS).filter(v => !not.includes(v));
+}
+/** What the game made of taking a herb one way: taken ("You chew a grey bark."), or not a way it can be taken ("What?"). */
+function herbVerbResult(name: string, verb: string, reply: string) {
+  if (!supplies) return;
+  const k = herbKey(name), d = supplies.data;
+  const v = verb.toLowerCase();
+  if (new RegExp(`^\\s*(?:>\\s*)*You ${v}\\b`, 'im').test(reply)) {
+    if (v !== 'eat' && d.herbVerbProven?.[k] !== v) {
+      (d.herbVerbProven ??= {})[k] = v; (d.herbVerbs ??= {})[k] = v;
+      output.system(`The ${k} is taken by ${v}ing (the game took "${v}"): the only way that works for it, so its menu is just that now.`);
+      supplies.touch(); renderHerbs();
+    }
+    return;
+  }
+  if (NOT_UNDERSTOOD.test(reply) && v !== 'eat') {
+    const not = ((d.herbVerbNot ??= {})[k] ??= []);
+    if (!not.includes(v)) not.push(v);
+    if (d.herbVerbs?.[k] === v) delete d.herbVerbs[k];
+    output.system(`The ${k} can't be taken by ${v}ing (the game didn't know "${v}" for it): taken off its menu.`);
+    supplies.touch(); renderHerbs();
+  }
+}
+/** A herb verb he typed, waiting on what the game makes of it. */
+let herbTypedVerb: { name: string; verb: string; at: number; lines: string[] } | null = null;
+function herbVerbLine(raw: string) {
+  const p = herbTypedVerb;
+  if (!p) return;
+  if (Date.now() - p.at > 5000) { herbTypedVerb = null; return; }
+  const l = raw.replace(/^(?:>\s*)+/, '').trim();
+  if (!l) return;
+  if (new RegExp(`^You ${p.verb}\\b`, 'i').test(l) || NOT_UNDERSTOOD.test(l)) { herbTypedVerb = null; herbVerbResult(p.name, p.verb, l); }
+}
 let herbBusy = false;
 /**
  * A click on a herb in the Herbs panel: open the qarraba, take one out, close it, and eat it (or apply, smoke…: the
@@ -5828,6 +5870,7 @@ async function useHerb(rawName: string, loose: boolean) {
     herbUseStart(rawName, verb);
     const r = await itemCmd(step, w => `${verb} ${w}`, name);
     for (const l of r.split('\n')) herbEffectLine(l); // (a quiet command's reply may not pass the line reader)
+    herbVerbResult(name, verb, r);
     const refused = !r.trim() || NOT_UNDERSTOOD.test(r) || /\b(?:You can(?:no|')t|You are unable|unable to|You don't have|You have no|too soon|can't stomach|is too much for you)\b/i.test(r);
     output.system(`${verb[0].toUpperCase()}${verb.slice(1)} ${name}: ${first(r) || 'no reply'}`);
     if (refused) {
@@ -5853,7 +5896,8 @@ function herbMenu(ev: MouseEvent, rawName: string) {
   document.getElementById('inv-menu')?.remove();
   const m = document.createElement('div'); m.id = 'inv-menu'; m.className = 'inv-menu';
   const name = herbKey(rawName), cur = herbVerb(rawName);
-  for (const [v, icon] of Object.entries(HERB_VERBS)) {
+  const ways = herbVerbsFor(rawName);
+  for (const [v, icon] of Object.entries(HERB_VERBS).filter(([v]) => ways.includes(v))) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = `${v === cur ? '✓ ' : ''}${icon} ${v[0].toUpperCase()}${v.slice(1)}`;
     b.onclick = () => {
       m.remove();
@@ -5921,7 +5965,7 @@ function herbTyped(cmd: string) {
   if (!m || !supplies) return;
   const words = m[2].toLowerCase().split(/\s+/).filter(w => !/^(?:the|a|an|my|\d+)$/.test(w));
   const fits = supplies.looseHerbs().map(h => h.name).filter(h => { const k = herbKey(h).split(/[\s-]+/), b = (bracketName(h) ?? '').toLowerCase().split(/\s+/); return words.every(w => k.includes(w) || b.includes(w) || k.some(x => x === `${w}s` || `${x}s` === w)); });
-  if (fits.length === 1) herbUseStart(fits[0], m[1].toLowerCase());
+  if (fits.length === 1) { herbUseStart(fits[0], m[1].toLowerCase()); herbTypedVerb = { name: fits[0], verb: m[1].toLowerCase(), at: Date.now(), lines: [] }; }
 }
 
 /** An examine of an herb he holds (his own or the re-check's): what it said, read for what it's for (herbs.ts). */

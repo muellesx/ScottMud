@@ -111,6 +111,10 @@ export interface SupplyData {
   packFill?: Record<string, { band: number; kg: number; at: string }>;
   /** How each herb is taken, where it isn't "eat" (std/herb.c: eating one meant for another verb wastes it): chosen in the Herbs panel. */
   herbVerbs?: Record<string, string>;
+  /** Each herb's own verb, where the game took one other than eat ("chew": std/herb.c's ingest verb): the only one that works. */
+  herbVerbProven?: Record<string, string>;
+  /** Verbs the game didn't take for a herb ("What?": no such ingest verb on it): left out of its menu. */
+  herbVerbNot?: Record<string, string[]>;
   /** Herbs that, eaten, gave "You don't feel any effect." (they want another verb, or nothing to heal). */
   herbNoEffect?: string[];
   /** What examining each herb said (herbs.ts), by its short name: identified or not, and what it's for. */
