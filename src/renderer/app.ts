@@ -6038,6 +6038,7 @@ function renderSpells() {
       if (kind) { const k = document.createElement('span'); k.className = 'spell-comp-kind'; k.textContent = kind; nm.append(' ', k); }
       const stock = spellStock(c);
       const have = document.createElement('span'); have.className = `spell-comp-have${stock.length ? '' : ' none'}`;
+      r.dataset.herbs = stock.map(x => herbKey(x.name)).join('|');
       have.textContent = stock.length ? stock.map(x => `${x.count} × ${x.name.replace(/^\[[^\]]*\]\s*/, '')}${x.where === 'carried' ? '' : ` (${x.where})`}`).join(', ') : 'none';
       r.title = stock.length ? stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'carried' : x.where === 'gems' ? 'with his gems' : x.where === 'purse' ? 'in his purse' : `in the ${x.where}`}`).join('\n') : `He has no ${c}.`;
       r.append(nm, have);
@@ -6156,8 +6157,32 @@ function stashFoundHerb(name: string, tries = 0) {
       herbBusy = false;
       if (supplies.herbBox()) await step('qlist');
       renderHerbs();
+      flashHerb(name);
     }
   }, tries ? 5000 : 800);
+}
+/**
+ * A herb just put away: its row (in Herbs, or under its spell in Spell Components) scrolled into view if it's out
+ * of sight, and lit yellow, fading over a second.
+ */
+function flashHerb(name: string) {
+  const key = herbKey(name);
+  const row = [...document.querySelectorAll<HTMLElement>('#herbs-body .herb-row')].find(e => e.dataset.herb === key)
+    ?? [...document.querySelectorAll<HTMLElement>('#spells-body .spell-comp')].find(e => (e.dataset.herbs ?? '').split('|').includes(key));
+  if (!row) return;
+  // (out of sight in its panel, or the panel out of sight in the column: scrolled to first, the flash once it's there)
+  const r = row.getBoundingClientRect();
+  let hidden = false;
+  for (let p = row.parentElement; p; p = p.parentElement) {
+    if (p.scrollHeight <= p.clientHeight + 1) continue;
+    const b = p.getBoundingClientRect();
+    if (r.top < b.top || r.bottom > b.bottom) hidden = true;
+  }
+  if (hidden) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  window.setTimeout(() => {
+    row.classList.remove('herb-flash'); void row.offsetWidth; row.classList.add('herb-flash');
+    row.addEventListener('animationend', () => row.classList.remove('herb-flash'), { once: true });
+  }, hidden ? 450 : 0);
 }
 /** His herbalism improved: every herb not identified yet is due another look. */
 function herbalismImproved() {
@@ -6259,7 +6284,7 @@ function renderHerbs() {
     return i ? i.use : bracketName(name) ? 'other' : 'unknown';
   };
   const row = (name: string, count: number, note?: string) => {
-    const r = document.createElement('button'); r.type = 'button'; r.className = 'herb-row'; r.disabled = herbBusy || !connected;
+    const r = document.createElement('button'); r.type = 'button'; r.className = 'herb-row'; r.disabled = herbBusy || !connected; r.dataset.herb = herbKey(name);
     const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', hi = info[key];
     const trueName = hi?.trueName ?? bracketName(name);
     const flag = supplies!.data.herbNoEffect?.includes(key) ? ' (last time it did nothing eaten)' : '';
