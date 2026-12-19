@@ -5711,7 +5711,8 @@ function renderStats() {
       const ups = statRaises.filter(x => x.stat === s && x.sign > 0), downs = statRaises.filter(x => x.stat === s && x.sign < 0);
       let raiseText = '';
       if (ups.length) {
-        const cap = 10 + Math.floor(r.lo / 10), lo = Math.min(ups.length, cap), hi = Math.min(3 * ups.length, cap);
+        const sum = (f: (x: typeof ups[number]) => number) => ups.reduce((t, x) => t + f(x), 0);
+        const cap = 10 + Math.floor(r.lo / 10), lo = Math.min(sum(x => x.lo ?? 1), cap), hi = Math.min(sum(x => x.hi ?? 3), cap);
         const sure = document.createElement('div'); sure.className = 'stat-raise'; sure.style.left = pct(r.hi + 1); sure.style.width = `calc(${pct(r.hi + 1 + lo)} - ${pct(r.hi + 1)})`;
         const may = document.createElement('div'); may.className = 'stat-raise stat-raise-may'; may.style.left = pct(r.hi + 1 + lo); may.style.width = `calc(${pct(r.hi + 1 + hi)} - ${pct(r.hi + 1 + lo)})`;
         bar.append(sure, may);
@@ -5723,7 +5724,7 @@ function renderStats() {
         bar.append(cut);
         raiseText += `\nLowered for now: −${lo} to −${hi}`;
       }
-      for (const x of [...ups, ...downs]) raiseText += `\n  ${x.herb ? `the ${x.herb}` : 'something'}, ${Math.round((Date.now() - x.at) / 60_000)} min ago: ${x.sign > 0 ? '+' : '−'}1 to 3, over by ${new Date(x.at + 10 * 60_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} at the latest`;
+      for (const x of [...ups, ...downs]) raiseText += `\n  ${x.herb ? `the ${x.herb}` : 'something'}, ${Math.round((Date.now() - x.at) / 60_000)} min ago: ${x.sign > 0 ? '+' : '−'}${x.lo !== undefined ? `${x.lo}${x.hi! > x.lo ? ` to ${x.hi}` : ''} (measured by meditating)` : '1 to 3'}, over by ${new Date(x.at + 10 * 60_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} at the latest`;
       if (raiseText) raiseText += '\n(each herb\'s raise is a fresh 1–3, the same for every stat herb and at any stat: a test of one use doesn\'t change what the next gives)';
       const step = r.next ? `${r.word} (${LEVELS[r.level]}–${LEVELS[r.level + 1] - 1}), then ${r.next} at ${LEVELS[r.level + 1]}` : r.word;
       row.title = `${s[0].toUpperCase()}${s.slice(1)}: ${r.lo === r.hi ? r.lo : `${r.lo} to ${r.hi}`}\n${step}\n` + (r.fifth !== undefined
@@ -5984,8 +5985,10 @@ function herbEffectLine(raw: string) {
   }
   // (a stat raised for now, up to 10 min (do_tmp_stat; F_TMP_STAT_MAX_TIME 30 × 20 s): meditation's readings meanwhile
   // aren't his stats)
-  if (e.kind === 'stat' || e.kind === 'stat-loss') {
-    statRaisedUntil = Date.now() + 10 * 60_000; statTestSaid?.push(line);
+  // (the same line can come twice: a herb's use reads its own reply, and the line passes the reader too)
+  if ((e.kind === 'stat' || e.kind === 'stat-loss') && !(statLineSeen && statLineSeen.line === line && Date.now() - statLineSeen.at < 3000)) {
+    statLineSeen = { line, at: Date.now() };
+    statRaisedUntil = Date.now() + 10 * 60_000; localStorage.setItem('statRaisedUntil', String(statRaisedUntil)); statTestSaid?.push(line);
     if (STAT_KEYS.includes(e.detail as StatKey)) { statRaises.push({ stat: e.detail as StatKey, at: Date.now(), sign: e.kind === 'stat' ? 1 : -1, ...(herbUsePending ? { herb: herbUsePending.key } : {}) }); keepStatRaises(); }
   }
   // (each effect line once a use: lib/herb_support.c add_effect_message never repeats one)
@@ -6450,16 +6453,18 @@ async function identifyHerb(rawName: string, loose: boolean) {
 }
 // ---- testing a stat herb: meditate (lib/guild_support.c prints each stat's step and fifth from query_stat, which
 // counts a herb's raise: std/living/stats.c), use the herb, meditate again, compare.
-let statRaisedUntil = 0;
+// (kept over a reload: a meditation just after one mustn't be taken for his stats either)
+let statRaisedUntil = Number(localStorage.getItem('statRaisedUntil') ?? 0);
 /**
  * Stats raised (or lowered) for now by a herb: each 1–3 points, its own (lib/herb_support.c do_tmp_stat: random(3)+1,
  * whatever the herb or his stat), ending at most 10 minutes on (F_TMP_STAT_MAX_TIME 30 × 20 s), maybe sooner: the game
  * doesn't say when. Drawn on the Stats panel's bars past what he has. Kept over a reload.
  */
-let statRaises: { stat: StatKey; at: number; sign: 1 | -1; herb?: string }[] = (() => { try { return (JSON.parse(localStorage.getItem('statRaises') ?? '[]') as typeof statRaises).filter(x => Date.now() - x.at < 10 * 60_000); } catch { return []; } })();
+let statRaises: { stat: StatKey; at: number; sign: 1 | -1; herb?: string; lo?: number; hi?: number }[] = (() => { try { return (JSON.parse(localStorage.getItem('statRaises') ?? '[]') as typeof statRaises).filter(x => Date.now() - x.at < 10 * 60_000); } catch { return []; } })();
 function keepStatRaises() { statRaises = statRaises.filter(x => Date.now() - x.at < 10 * 60_000); localStorage.setItem('statRaises', JSON.stringify(statRaises)); renderStats(); }
 window.setInterval(() => { if (statRaises.length) keepStatRaises(); }, 20_000);
 let statTestSaid: string[] | null = null;
+let statLineSeen: { line: string; at: number } | null = null;
 /** Meditating works here: "meditate"'s reply (lib/guild_support.c gs_meditate) seen in this room. */
 function meditateLine(raw: string) {
   const r = mapper.current;
@@ -6488,7 +6493,8 @@ async function testHerbStat(rawName: string, loose: boolean) {
   if (herbBusy) return;
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   const key = herbKey(rawName);
-  const meditate = async () => { const r = await step('meditate'); const read = readMeditation(r); if (Object.keys(read).length) await step('rise'); return read; };
+  let beforeText = '';
+  const meditate = async () => { const r = await step('meditate'); beforeText ||= r; const read = readMeditation(r); if (Object.keys(read).length) await step('rise'); return read; };
   herbBusy = true; renderHerbs();
   const before = await meditate();
   herbBusy = false;
@@ -6514,6 +6520,13 @@ async function testHerbStat(rawName: string, loose: boolean) {
       moved.push({ stat: s, from: readingWords(s, a), to: readingWords(s, b), lo: Math.max(c.lo, said.length ? 1 : c.lo), hi: said.length ? Math.min(c.hi, 3) : c.hi });
     }
     ((sp.data.herbStatTests ??= {})[key] ??= []).push({ at: new Date().toISOString(), said, moved });
+    // (his own stats are the first reading's; the second's raise is drawn as such, measured where it showed)
+    for (const l of beforeText.split('\n')) if (isMeditationLine(l)) stats?.line(l);
+    for (const m of moved) {
+      const x = [...statRaises].reverse().find(y => y.stat === m.stat && y.sign > 0 && Date.now() - y.at < 120_000);
+      if (x) { x.lo = Math.max(1, Math.min(3, m.lo)); x.hi = Math.max(x.lo, Math.min(3, m.hi)); }
+    }
+    keepStatRaises();
     sp.touch();
     output.system(`Test of the ${key}: ${moved.length ? moved.map(m => `${m.stat} ${m.from} → ${m.to} (+${Math.max(m.lo, 0)}${m.hi > m.lo ? ` to +${m.hi}` : ''})`).join('; ') : 'no stat moved a fifth'}.${said.length ? ` It said: "${said.join(' ')}"` : ''}${!moved.length && said.length ? ' The game raises a stat 1 to 3 points, often less than a fifth of its step, so this shows it was raised but not by how much.' : ''}`);
   } finally { herbBusy = false; renderHerbs(); }
@@ -8025,6 +8038,14 @@ async function main() {
   renderFinances();
   supplies = new Supplies(await mud.loadStore('supplies').catch(() => null), () => { window.clearTimeout(suppliesSaveTimer); suppliesSaveTimer = window.setTimeout(() => mud.saveStore('supplies', supplies!.data), 1000); window.clearTimeout(inventoryTimer); inventoryTimer = window.setTimeout(renderInventory, 300); },
     () => ({ stomach: vitalWord('food'), con: growth?.status.constitution, fatigue: vitalWord('fatigue') }));
+  // (a reading taken while a tested herb's raise was on, before ScottMud knew not to keep one: the test's first reading
+  // is his own stat)
+  for (const t of Object.values(supplies?.data.herbStatTests ?? {}).flat()) for (const m of t.moved) {
+    const r = stats!.data.stats[m.stat as StatKey], at = Date.parse(t.at);
+    if (!r?.at || Date.parse(r.at) < at - 120_000 || Date.parse(r.at) > at + 10 * 60_000 || readingWords(m.stat as StatKey, r) !== m.to) continue;
+    const adv = ADVANCE.find(a => m.from.startsWith(`${a} `));
+    if (adv) stats!.line(`You are ${adv} rising to ${m.from.slice(adv.length + 1)}.`);
+  }
   // (the herb store where a human names herbs shown to her, as Scar's log of 2026-12-19 has it ("Herb store", GMCP id
   // aJuZ1.): known before ScottMud learnt to notice it)
   { const hs = mapper.data.rooms['gaJuZ1.']; if (hs && !hs.herbIdentifier && /^Herb store$/i.test(hs.name)) { hs.herbIdentifier = 'human'; mapChanged(); } }
