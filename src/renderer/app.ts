@@ -5706,11 +5706,31 @@ function renderStats() {
       const fill = document.createElement('div'); fill.className = 'stat-fill'; fill.style.width = pct(r.lo);
       const band = document.createElement('div'); band.className = `stat-band${r.fifth === undefined ? ' stat-band-wide' : ''}`; band.style.left = pct(r.lo); band.style.width = `calc(${pct(r.hi + 1)} - ${pct(r.lo)})`;
       bar.append(fill, band);
+      // a herb's raise for now: past what he has, sure part (1 a herb) solid, what it may be (up to 3) striped; no more
+      // than the game allows in all (10 + a tenth of the stat: std/living/stats.c add_tmp_stat)
+      const ups = statRaises.filter(x => x.stat === s && x.sign > 0), downs = statRaises.filter(x => x.stat === s && x.sign < 0);
+      let raiseText = '';
+      if (ups.length) {
+        const cap = 10 + Math.floor(r.lo / 10), lo = Math.min(ups.length, cap), hi = Math.min(3 * ups.length, cap);
+        const sure = document.createElement('div'); sure.className = 'stat-raise'; sure.style.left = pct(r.hi + 1); sure.style.width = `calc(${pct(r.hi + 1 + lo)} - ${pct(r.hi + 1)})`;
+        const may = document.createElement('div'); may.className = 'stat-raise stat-raise-may'; may.style.left = pct(r.hi + 1 + lo); may.style.width = `calc(${pct(r.hi + 1 + hi)} - ${pct(r.hi + 1 + lo)})`;
+        bar.append(sure, may);
+        raiseText += `\nRaised for now: +${lo}${hi > lo ? ` to +${hi}` : ''}, so ${r.lo + lo} to ${r.hi + hi}`;
+      }
+      if (downs.length) {
+        const lo = downs.length, hi = 3 * downs.length;
+        const cut = document.createElement('div'); cut.className = 'stat-lower'; cut.style.left = pct(r.lo - hi); cut.style.width = `calc(${pct(r.lo)} - ${pct(r.lo - hi)})`;
+        bar.append(cut);
+        raiseText += `\nLowered for now: −${lo} to −${hi}`;
+      }
+      for (const x of [...ups, ...downs]) raiseText += `\n  ${x.herb ? `the ${x.herb}` : 'something'}, ${Math.round((Date.now() - x.at) / 60_000)} min ago: ${x.sign > 0 ? '+' : '−'}1 to 3, over by ${new Date(x.at + 10 * 60_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} at the latest`;
+      if (raiseText) raiseText += '\n(each herb\'s raise is a fresh 1–3, the same for every stat herb and at any stat: a test of one use doesn\'t change what the next gives)';
       const step = r.next ? `${r.word} (${LEVELS[r.level]}–${LEVELS[r.level + 1] - 1}), then ${r.next} at ${LEVELS[r.level + 1]}` : r.word;
       row.title = `${s[0].toUpperCase()}${s.slice(1)}: ${r.lo === r.hi ? r.lo : `${r.lo} to ${r.hi}`}\n${step}\n` + (r.fifth !== undefined
         ? `Meditating said ${['very far from', 'far from', 'halfway to', 'close to', 'very close to'][r.fifth]} ${r.next}, ${ago(r.at)} (it may have grown since).`
         : 'Only the word is known: meditate to narrow it to a fifth of the step.')
         // what the next word costs: a stat is its experience to the power 0.278 (sys/formulas.h F_EXP_TO_STAT)
+        + raiseText
         + (r.next ? `\n${r.next} needs about ${span(statToExp(LEVELS[r.level + 1]) - statToExp(r.hi), statToExp(LEVELS[r.level + 1]) - statToExp(r.lo))} more experience in it (the step after costs more: experience grows as the stat to the power 3.6).` : '');
     } else row.title = `${s}: not known yet (it comes with login, "stats" or meditating)`;
     for (const el of [name, word, bar]) el.title = row.title;
@@ -5964,7 +5984,10 @@ function herbEffectLine(raw: string) {
   }
   // (a stat raised for now, up to 10 min (do_tmp_stat; F_TMP_STAT_MAX_TIME 30 × 20 s): meditation's readings meanwhile
   // aren't his stats)
-  if (e.kind === 'stat' || e.kind === 'stat-loss') { statRaisedUntil = Date.now() + 10 * 60_000; statTestSaid?.push(line); }
+  if (e.kind === 'stat' || e.kind === 'stat-loss') {
+    statRaisedUntil = Date.now() + 10 * 60_000; statTestSaid?.push(line);
+    if (STAT_KEYS.includes(e.detail as StatKey)) { statRaises.push({ stat: e.detail as StatKey, at: Date.now(), sign: e.kind === 'stat' ? 1 : -1, ...(herbUsePending ? { herb: herbUsePending.key } : {}) }); keepStatRaises(); }
+  }
   // (each effect line once a use: lib/herb_support.c add_effect_message never repeats one)
   if (herbUsePending && Date.now() - herbUsePending.at < 4000 && !herbUsePending.lines.includes(line)) { herbUsePending.effects.push(e); herbUsePending.lines.push(line); }
 }
@@ -6428,6 +6451,14 @@ async function identifyHerb(rawName: string, loose: boolean) {
 // ---- testing a stat herb: meditate (lib/guild_support.c prints each stat's step and fifth from query_stat, which
 // counts a herb's raise: std/living/stats.c), use the herb, meditate again, compare.
 let statRaisedUntil = 0;
+/**
+ * Stats raised (or lowered) for now by a herb: each 1–3 points, its own (lib/herb_support.c do_tmp_stat: random(3)+1,
+ * whatever the herb or his stat), ending at most 10 minutes on (F_TMP_STAT_MAX_TIME 30 × 20 s), maybe sooner: the game
+ * doesn't say when. Drawn on the Stats panel's bars past what he has. Kept over a reload.
+ */
+let statRaises: { stat: StatKey; at: number; sign: 1 | -1; herb?: string }[] = (() => { try { return (JSON.parse(localStorage.getItem('statRaises') ?? '[]') as typeof statRaises).filter(x => Date.now() - x.at < 10 * 60_000); } catch { return []; } })();
+function keepStatRaises() { statRaises = statRaises.filter(x => Date.now() - x.at < 10 * 60_000); localStorage.setItem('statRaises', JSON.stringify(statRaises)); renderStats(); }
+window.setInterval(() => { if (statRaises.length) keepStatRaises(); }, 20_000);
 let statTestSaid: string[] | null = null;
 /** Meditating works here: "meditate"'s reply (lib/guild_support.c gs_meditate) seen in this room. */
 function meditateLine(raw: string) {
