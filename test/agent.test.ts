@@ -90,7 +90,7 @@ test('MCP server: handshake, tool list, and calls forwarded to the client', asyn
     assert.match(init.result.instructions, /describe this room/);
     c.notify('notifications/initialized');
     const list = await c.call('tools/list');
-    assert.deepEqual(list.result.tools.map((t: any) => t.name), ['status', 'send_command', 'get_room', 'search_map', 'get_transcript', 'nearest_unexplored', 'test_exits', 'get_output', 'record_finding', 'save_book', 'list_books', 'get_book', 'find_connections', 'link', 'update_link', 'add_question', 'answer_question', 'list_questions', 'offer_quests', 'locate_clue', 'list_suggestions', 'find_name', 'walk_to', 'take_me_to', 'board_ship', 'wait_for_game', 'list_zones', 'name_zone', 'exit_needs', 'move_to_outer_map', 'make_submap', 'list_players', 'get_player', 'note_player', 'update_player', 'list_conversations', 'get_conversation', 'file_conversation', 'save_lore', 'game_command', 'list_lore', 'npc_is_player', 'set_player_affiliations', 'offer_chat_shortcut', 'list_areas', 'define_area', 'leave_out_of_areas', 'remove_area', 'list_art_areas', 'get_art_area', 'set_art_style', 'supply_status', 'note_supplier', 'grind_status', 'inventory_check', 'herbs', 'take_herb', 'stash_herbs', 'sell_here', 'grind_start', 'find_npc', 'get_npc', 'note_npc', 'rename_template', 'place_submap_tile', 'place_room', 'delete_room', 'add_portal', 'flag_room', 'probe_exits', 'set_room_short', 'set_room_summary', 'list_quests', 'get_quest', 'save_quest', 'add_quest_lead', 'list_quest_completions', 'attach_quest_completion', 'block_quest', 'unblock_quest', 'remove_quest_lead', 'save_quest_source']);
+    assert.deepEqual(list.result.tools.map((t: any) => t.name), ['status', 'send_command', 'get_room', 'search_map', 'get_transcript', 'nearest_unexplored', 'test_exits', 'get_output', 'record_finding', 'save_book', 'list_books', 'get_book', 'find_connections', 'link', 'update_link', 'add_question', 'answer_question', 'list_questions', 'offer_quests', 'locate_clue', 'list_suggestions', 'find_name', 'walk_to', 'take_me_to', 'board_ship', 'wait_for_game', 'list_zones', 'name_zone', 'exit_needs', 'move_to_outer_map', 'make_submap', 'list_players', 'get_player', 'note_player', 'update_player', 'list_conversations', 'get_conversation', 'file_conversation', 'save_lore', 'game_command', 'list_lore', 'npc_is_player', 'set_player_affiliations', 'offer_chat_shortcut', 'list_areas', 'define_area', 'leave_out_of_areas', 'remove_area', 'list_art_areas', 'get_art_area', 'set_art_style', 'supply_status', 'note_supplier', 'grind_status', 'inventory_check', 'herbs', 'take_herb', 'stash_herbs', 'sell_here', 'grind_start', 'find_npc', 'get_npc', 'note_npc', 'rename_template', 'place_submap_tile', 'place_room', 'delete_room', 'flag_room', 'probe_exits', 'set_room_short', 'set_room_summary', 'list_quests', 'get_quest', 'save_quest', 'add_quest_lead', 'list_quest_completions', 'attach_quest_completion', 'block_quest', 'unblock_quest', 'remove_quest_lead', 'save_quest_source']);
     const sent = await c.call('tools/call', { name: 'send_command', arguments: { command: 'exa altar' } });
     assert.equal(sent.result.isError, undefined);
     assert.match(sent.result.content[0].text, /^> exa altar\nA block of grey stone\./);
@@ -1226,4 +1226,42 @@ test('a hint only reads: game commands and walking are refused; the hint sees hi
   agent.onLine('The boy says: Find my lost puppy!', false);
   assert.deepEqual(agent.recentLines(2), ['> ask boy quest', 'The boy says: Find my lost puppy!']);
   agent.setHinting(false);
+});
+
+test('map placement: a tent put straight under its track room, and "d"/"u" then send its exits; no portals', async () => {
+  const { Mapper, specialExitFor } = await import('../src/renderer/mapper');
+  const mapper = new Mapper(null, DEFAULT_SETTINGS.mapper);
+  const say = (...ls: string[]) => { for (const l of ls) mapper.feedLine(l); mapper.feedLine('> ', true); };
+  say('A track near the Sarn Ford.', 'A track runs through the camp. Scattered about are large tents.', 'There are two obvious exits: north and east.');
+  const track = mapper.current!;
+  mapper.noteCommand('enter tent'); say('Inside an orc tent.', 'This tent is dirty.', 'There is one obvious exit: out.');
+  const tent = mapper.current!;
+  mapper.noteCommand('out'); say('A track near the Sarn Ford.', 'A track runs through the camp. Scattered about are large tents.', 'There are two obvious exits: north and east.');
+  assert.equal(mapper.current?.id, track.id);
+  assert.equal(track.exits['enter tent'], tent.id);
+  assert.equal(tent.exits.out, track.id);
+  const agent: Agent = new Agent({
+    config: () => cfg, promptRegex: () => DEFAULT_SETTINGS.mapper.promptRegex, connected: () => true, passwordMode: () => false,
+    mapper: () => mapper, search: () => [], transcript: () => [], quests: () => new QuestBook(null, () => {}),
+    send: () => -1, ask: async () => 'once', onState: () => {}, notice: () => {},
+  });
+  // what Claude sees: where the rooms are
+  const info = await agent.handle('get_room', { room_id: track.id }) as { at: { x: number; y: number; level: number }; exit_rooms: Record<string, { room_id: string; lies: string }> };
+  assert.deepEqual(info.at, { x: track.x, y: track.y, level: track.z });
+  assert.equal(info.exit_rooms['enter tent'].room_id, tent.id);
+  assert.notEqual(info.exit_rooms['enter tent'].lies, 'directly below');
+  // put it straight under the track
+  const r = await agent.handle('place_room', { room_id: tent.id, beside: track.id, direction: 'down' }) as { at: { x: number; y: number; level: number }; typed: string };
+  assert.deepEqual(r.at, { x: track.x, y: track.y, level: track.z - 1 });
+  assert.match(r.typed, /typing "down" .* sends "enter tent"/);
+  assert.equal((await agent.handle('get_room', { room_id: track.id }) as { exit_rooms: Record<string, { lies: string }> }).exit_rooms['enter tent'].lies, 'directly below');
+  // typing the direction sends the exit
+  assert.equal(specialExitFor(mapper.data.rooms[track.id], 'd', mapper.data.rooms), 'enter tent');
+  assert.equal(specialExitFor(mapper.data.rooms[tent.id], 'u', mapper.data.rooms), 'out');
+  assert.deepEqual((await agent.handle('get_room', { room_id: track.id }) as { typed_directions: Record<string, string> }).typed_directions, { down: 'enter tent' });
+  assert.deepEqual((await agent.handle('get_room', { room_id: tent.id }) as { typed_directions: Record<string, string> }).typed_directions, { up: 'out' });
+  // a square that's taken is refused; portals can't be made
+  await assert.rejects(agent.handle('place_room', { room_id: tent.id, beside: tent.id, direction: 'down' }), /beside itself/);
+  await assert.rejects(agent.handle('add_portal', { from_room: track.id, command: 'enter tent', to_room: tent.id }));
+  assert.equal(mapper.data.rooms[track.id].portals, undefined);
 });

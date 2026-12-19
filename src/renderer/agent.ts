@@ -17,6 +17,7 @@ import type { Supplies } from './supplies';
 import type { Npcs, Npc } from './npcs';
 import { expOnKill } from './mechanics';
 import { shopKnowledge, foodPlaces, packPlaces, sellPlaces } from './supplies';
+import { specialExitFor, dirVector } from './mapper';
 import { SEA_CROSSING, exploreStatus, describePath, opposite, abbreviate, isStdDir, normalizeDir, STD_DIRS, transitKind, roomTitle, isEnterCmd, TRY_MOVE_VERBS, looksOutdoors, isTimedAction } from './mapper';
 import { travel, boardNow, SHIP_IN, VoyageIO, VoyageResult } from './voyage';
 import { QuestBook, Quest, LEAD_KINDS, LeadKind, BlockKind, shownStatus } from './quests';
@@ -1434,6 +1435,19 @@ export class Agent {
       case 'place_room': {
         const r = this.target(p.room_id);
         const m = this.d.mapper();
+        // beside another room: one step that way from it ("down": the square straight under it)
+        if (p.beside !== undefined) {
+          const b = this.target(p.beside);
+          const v = dirVector(normalizeDir(String(p.direction ?? '')));
+          if (!v) throw new Error('Give direction as a compass direction, up or down ("down" is the square straight under it).');
+          if (b.id === r.id) throw new Error('A room can\'t be put beside itself.');
+          if (b.zone !== r.zone) throw new Error(`The two rooms are on different maps (${m.zoneTitle(r.zone)}, ${m.zoneTitle(b.zone)}): a room can only be put beside one on its own map.`);
+          const x = b.x + v[0], y = b.y + v[1], z = b.z + v[2];
+          if (!m.moveRoom(r.id, x, y, z)) throw new Error(`Another room is on that square (${x},${y}, level ${z}).`);
+          const back = Object.entries(b.exits).filter(([, to]) => to === r.id).map(([e]) => e);
+          return { ok: true, room: r.id, name: r.name, at: { x, y, level: z }, typed: back.length ? `typing "${normalizeDir(String(p.direction))}" in ${roomTitle(b)} now sends "${specialExitFor(b, normalizeDir(String(p.direction)), m.data.rooms) ?? back[0]}"` : undefined };
+        }
+        if (p.x === undefined || p.y === undefined) throw new Error('Give x and y, or beside and direction.');
         const x = Math.round(Number(p.x)), y = Math.round(Number(p.y)), z = p.z === undefined ? r.z : Math.round(Number(p.z));
         if (![x, y, z].every(Number.isFinite)) throw new Error('Give x and y (and z for another level) as whole numbers.');
         if (!m.moveRoom(r.id, x, y, z)) throw new Error(`Another room is on ${x},${y} (level ${z}) of that map: choose a free square.`);
@@ -1445,13 +1459,6 @@ export class Agent {
         if (m.data.currentId === r.id) throw new Error('Scar is in that room: it can only be removed once he has left it.');
         m.deleteRoom(r.id);
         return { ok: true, removed: { id: r.id, name: r.name } };
-      }
-      case 'add_portal': {
-        const from = this.target(p.from_room), to = this.target(p.to_room);
-        const cmd = String(p.command ?? '').trim().toLowerCase();
-        if (!cmd) throw new Error('Give the command that takes Scar there.');
-        if (!this.d.mapper().addPortal(from.id, cmd, to.id)) throw new Error('Couldn\'t add it.');
-        return { ok: true, from: { id: from.id, name: from.name }, command: cmd, to: { id: to.id, name: to.name } };
       }
       case 'flag_room': {
         const r = this.target(p.room_id);
@@ -2152,6 +2159,14 @@ export class Agent {
   }
 
   private roomInfo(roomId?: string) {
+    const lies = (dx: number, dy: number, dz: number) => {
+      if (!dx && !dy && !dz) return 'on the same square';
+      const flat = `${dy < 0 ? 'north' : dy > 0 ? 'south' : ''}${dx > 0 ? 'east' : dx < 0 ? 'west' : ''}`;
+      const steps = Math.max(Math.abs(dx), Math.abs(dy));
+      const lvl = dz < 0 ? `${-dz} level${dz < -1 ? 's' : ''} down` : dz > 0 ? `${dz} level${dz > 1 ? 's' : ''} up` : '';
+      if (!flat) return dz < 0 ? `directly below${dz < -1 ? ` (${lvl})` : ''}` : `directly above${dz > 1 ? ` (${lvl})` : ''}`;
+      return `${steps > 1 ? `${steps} squares ` : ''}${flat}${lvl ? `, ${lvl}` : ''}`;
+    };
     const r = this.target(roomId);
     const rooms = this.d.mapper().data.rooms;
     return {
@@ -2162,6 +2177,22 @@ export class Agent {
         last_refused: tr.refused?.message,
       })) : undefined,
       exits: Object.fromEntries(Object.entries(r.exits).map(([e, to]) => [e, to ? (rooms[to]?.name ?? to) : 'unexplored'])),
+      // where it is, and where each exit's room lies from it: what place_room works with
+      at: { x: r.x, y: r.y, level: r.z },
+      exit_rooms: (xs => xs.length ? Object.fromEntries(xs) : undefined)(Object.entries(r.exits).filter(([, to]) => to && rooms[to]).map(([e, to]) => {
+        const t = rooms[to!];
+        return [e, { room_id: t.id, at: { x: t.x, y: t.y, level: t.z }, ...(t.zone !== r.zone ? { other_map: this.d.mapper().zoneTitle(t.zone) } : { lies: lies(t.x - r.x, t.y - r.y, t.z - r.z) }) }];
+      })),
+      typed_directions: (() => {
+        // a plain direction this room has no exit for, that ScottMud sends as one of its other exits ("d" → "enter tent")
+        const m = this.d.mapper(), out: Record<string, string> = {};
+        for (const d of STD_DIRS) {
+          if (d in r.exits) continue;
+          const e = m.exitTowardTile(r, d) ?? m.exitOutToward(r, d) ?? specialExitFor(r, d, rooms);
+          if (e) out[d] = e;
+        }
+        return Object.keys(out).length ? out : undefined;
+      })(),
       refused_exits: r.blocked ?? {},
       exits_that_open_after: r.prereq && Object.keys(r.prereq).length ? r.prereq : undefined,
       if_exit_refused: r.fallback && Object.keys(r.fallback).length ? r.fallback : undefined,
