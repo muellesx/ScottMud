@@ -42,3 +42,9 @@ test('readHerb: health, fatigue and mana healing are told apart', () => {
   assert.equal(readHerb('This is a mint leaf. It is said to clear the mind and restore mana.').use, 'mana');
   assert.equal(readHerb('This is an athelas leaf. It is said to heal wounds.').use, 'healing');
 });
+
+test('readHerb: "not poisonous" is no warning', () => {
+  const r = readHerb('This is drudgeworth, a slimy black mushroom. It is not poisonous, but is said to slow down reaction time when eaten.', 'drudgeworth');
+  assert.notEqual(r.use, 'poison');
+  assert.equal(readHerb('This is a myrtleberry. Without refinement the berry is mildly toxic.', 'myrtleberry').use, 'poison');
+});

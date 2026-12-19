@@ -73,8 +73,10 @@ export function readHerb(text: string, bracketName?: string, opts: { listed?: bo
   const trueName = bracketName?.toLowerCase() ?? (identified ? named : undefined);
   if (!identified) return { text, identified, trueName, use: 'unknown' };
   const sentences = t.split(/(?<=[.!?])\s+/);
+  // ("It is not poisonous, but…", "non-toxic": a denial isn't a warning)
+  const NOT_POISON = /\b(?:not|isn't|is not|never|nor|hardly|non-?)\s*(?:at all\s+|very\s+|really\s+)?(?:poison(?:ous)?|toxic|deadly|lethal|fatal|harmful|dangerous)\b/gi;
   for (const [use, re] of RULES) {
-    const s = sentences.find(x => re.test(x) && ABOUT_USE.test(x));
+    const s = sentences.find(x => re.test(use === 'poison' ? x.replace(NOT_POISON, '') : x) && ABOUT_USE.test(x));
     if (s) return { text, identified, trueName, use, why: s };
   }
   return { text, identified, trueName, use: 'other' };
