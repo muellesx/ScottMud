@@ -18,6 +18,7 @@ import type { Npcs, Npc } from './npcs';
 import { expOnKill } from './mechanics';
 import { shopKnowledge, foodPlaces, packPlaces, sellPlaces } from './supplies';
 import { specialExitFor, dirVector } from './mapper';
+import { Daytime, regionOf, closesAtNight, isNight, shopBuys } from './daytime';
 import { SEA_CROSSING, exploreStatus, describePath, opposite, abbreviate, isStdDir, normalizeDir, STD_DIRS, transitKind, roomTitle, isEnterCmd, TRY_MOVE_VERBS, looksOutdoors, isTimedAction } from './mapper';
 import { travel, boardNow, SHIP_IN, VoyageIO, VoyageResult } from './voyage';
 import { QuestBook, Quest, LEAD_KINDS, LeadKind, BlockKind, shownStatus } from './quests';
@@ -225,6 +226,8 @@ export interface AgentDeps {
   transcript(roomId: string): TranscriptEntry[];
   /** Rooms where Scar has sold something (whatever they're called). */
   soldAt?(): string[];
+  /** The time of day per region, from the game's descriptions (daytime.ts). */
+  daytime?(): Daytime;
   quests(): QuestBook;
   /** Scar's measure for a new blocker (his strength word, his level…), to see it change later. */
   blockerBaseline?(kind: string, what?: string): string | undefined;
@@ -1371,10 +1374,34 @@ export class Agent {
               const bought = sells.some(e => /\bYou (?:sold|got) /.test(e.reply)) || t.some(e => /^value\b/i.test(e.cmd.trim()) && /\b(?:You would get|I (?:could|can|would|will) (?:offer|give|pay))\b/.test(e.reply));
               const refused = !bought && sells.length > 0 && sells.every(e => /\bNothing sold\b|not interested|(?:do not|don't|won't) (?:buy|trade|deal)|^What\?|no(?:body| one) (?:here )?to sell|There is no shopkeeper|can't sell/i.test(e.reply.trim()));
               const only = t.map(e => /only interested in ([\w ]+?)[.,!]/i.exec(e.reply)?.[1]).find(Boolean);
-              return { ...x, bought, refused, only };
+              // hours: a door that turned Scar away saying it's closed at night, or a sign by it saying so (daytime.ts)
+              const doors = Object.values(m.data.rooms).filter(r => Object.values(r.exits).includes(x.roomId));
+              const said = [
+                ...doors.flatMap(r => Object.entries(r.blocked ?? {}).filter(([e]) => r.exits[e] === x.roomId).map(([, msg]) => String(msg))),
+                ...[x.roomId, ...doors.map(r => r.id)].flatMap(id => this.d.transcript(id).filter(e => /^(?:\[claude\]\s*)?(?:read|exa|examine|look at|l at)\b/i.test(e.cmd.trim())).map(e => e.reply)),
+              ];
+              const nightly = said.some(closesAtNight);
+              const region = nightly ? regionOf(x.roomId, m.data.rooms) : null;
+              const timeNow = region ? this.d.daytime?.().now(region) ?? null : null;
+              const closedNow = nightly && isNight(timeNow);
+              const kinds = shopBuys(m.data.rooms[x.roomId]?.desc);
+              return { ...x, bought, refused, only, nightly, region, timeNow, closedNow, kinds };
             }).filter(x => !x.refused);
-            return rated.map(x => ({ x, trip: this.tripTo(x.roomId) })).sort((a, b) => Number(b.x.bought) - Number(a.x.bought) || a.trip.cost - b.trip.cost).slice(0, 6)
-              .map(({ x, trip }) => { const { cost, ...way } = trip; void cost; return { room_id: x.roomId, room: x.title, ...way, buys: x.only ? `only ${x.only}` : undefined, has_bought_from_scar: x.bought || undefined }; });
+            // open first; then shops that take weapons and armour (most of what mobs carry) before those that don't;
+            // then the shortest journey, a shop that has bought from Scar before counting as BOUGHT_HEADSTART steps nearer
+            // (it's sure to buy; one never sold at may turn out not to)
+            const BOUGHT_HEADSTART = 15;
+            const takesArms = (x: (typeof rated)[number]) => x.kinds !== 'not weapons or armour' && !(x.only && !/weapon|armou?r/i.test(x.only));
+            const near = (y: { x: (typeof rated)[number]; trip: { cost: number } }) => y.trip.cost - (y.x.bought ? BOUGHT_HEADSTART : 0);
+            return rated.map(x => ({ x, trip: this.tripTo(x.roomId) }))
+              .sort((a, b) => Number(a.x.closedNow) - Number(b.x.closedNow) || Number(takesArms(b.x)) - Number(takesArms(a.x)) || near(a) - near(b)).slice(0, 6)
+              .map(({ x, trip }) => { const { cost, ...way } = trip; void cost; return {
+                room_id: x.roomId, room: x.title, ...way,
+                buys: x.only ? `only ${x.only}` : x.kinds ?? undefined,
+                has_bought_from_scar: x.bought || undefined,
+                closed_now: x.closedNow ? `Closed: it's ${x.timeNow} in ${x.region}, and it closes at night. Don't go there now.` : undefined,
+                hours: x.nightly && !x.closedNow ? `Closes at night${x.timeNow ? ` (it's ${x.timeNow} in ${x.region} now)` : ' (the time of day there isn\'t known lately: if the door refuses, go to the next shop)'}.` : undefined,
+              }; });
           })(),
         };
       }

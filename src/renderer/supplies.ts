@@ -680,7 +680,7 @@ export class Supplies {
 export interface Errand { id: string; need: string; buy: string[]; steps: string }
 
 /** A room that looks like a shop (by its name). */
-const SHOP_NAME = /\b(?:shop|store|emporium|market|merchant|trader|trading post|outfitter|general goods|supplies|chandler|bazaar|stall)\b/i;
+const SHOP_NAME = /\b(?:shop|shoppe|store|emporium|market|merchant|trader|trading post|outfitter|general goods|supplies|chandler|bazaar|stall|armou?ry|armou?rer|weaponsmith)\b/i; // ("Alwine's Armoury", Edoras: buys weapons and armour)
 /** Words in a stock list that show a shop sells light. */
 const SELLS_LIGHT = /\boil-?lamps?\b|\blamps?\b|\bflasks? of (?:lamp-?)?oil\b|\boil-?flasks?\b|\blamp-?oil\b|\blanterns?\b/i;
 /** The same in a write-up, where a lamp may just hang from the ceiling: only goods named as such. */

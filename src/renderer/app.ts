@@ -1,6 +1,7 @@
 // Renderer entry: wires the telnet stream to output, triggers, mapper, vitals and UI.
 
 import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
+import { Daytime } from './daytime';
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, worth, worthWords } from './finances';
 import { Character } from './character';
@@ -314,7 +315,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -1600,6 +1601,8 @@ let grindTiredAt = 0, lootHeavy = false;
  */
 type SellStage = 'none' | 'due' | 'waiting' | 'selling' | 'back';
 let sellStage: SellStage = 'none';
+/** The time of day per region, from the game's descriptions: which shops are closed now (daytime.ts). */
+const daytime = new Daytime();
 let sellStoppedExplore = false;
 function setSellStage(s: SellStage) { sellStage = s; if (s !== 'waiting') sellStoppedExplore = false; renderClaudeControl(); }
 /** The Loot button pressed while it stands for the sale. */
@@ -1977,7 +1980,7 @@ function shopRun(grinding = grind.active): boolean {
 }
 
 /** What Claude is told to do for a sale away from a shop: get him there, then the routine does the rest. */
-const SELL_TO_SHOP = 'Selling: grind_status lists the shops to sell at (those that have bought from Scar before first; some only buy weapons or armour: it says), nearest first. If Scar isn\'t in one, walk_to the nearest that buys everything. In the shop, call sell_here: it does the whole sale itself (the pack on the floor, what the Codex lacks taken out and sold one at a time, then the rest, until the pack is empty) and reports the total. Don\'t sell, drop or get anything by hand. If it says some things were left (a shop that only buys one kind), and another shop nearby buys them, walk_to it and sell_here again.';
+const SELL_TO_SHOP = 'Selling: grind_status lists the shops to sell at, best first: open now, then those that take weapons and armour (what mobs mostly carry), then those that have bought from Scar, then nearest (each says what it buys, and its hours if it keeps any). If Scar isn\'t in one, walk_to the first on the list; never one marked closed_now. If a shop\'s door turns him away (closed for the night), go to the next on the list. In the shop, call sell_here: it does the whole sale itself (the pack on the floor, what the Codex lacks taken out and sold one at a time, then the rest, until the pack is empty) and reports the total. Don\'t sell, drop or get anything by hand. If it says some things were left (a shop that only buys one kind), and another shop nearby buys them, walk_to it and sell_here again.';
 
 /** /sell: the sale, the same whoever starts it. In a shop, it starts at once; elsewhere Claude takes Scar to one first. */
 async function sellRun() {
@@ -3835,9 +3838,10 @@ function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
 let npcsHereTimer: number | undefined;
 /** One NPC's Codex entry, in a card over the main window (the Mobs screen without its list), like an item's. */
 let npcCard: NpcsView | undefined;
-function showNpc(id: string) {
+/** The Codex card of an NPC; `desc`, the copy it was opened from (its own picture shown, not another copy's). */
+function showNpc(id: string, desc?: string) {
   const dlg = document.getElementById('npc-dlg') as HTMLDialogElement | null;
-  if (!dlg || !npcCard) { openPop('npcs', 'npcs-dlg'); npcsView?.reveal(id); return; }
+  if (!dlg || !npcCard) { openPop('npcs', 'npcs-dlg'); npcsView?.reveal(id, desc); return; }
   // open at once, with its name and a spinner (as the item card does); the card fills it after
   const body = document.getElementById('npc-dlg-body');
   const n = npcs?.get(id);
@@ -3849,7 +3853,7 @@ function showNpc(id: string) {
   const token = (showNpcToken = (showNpcToken + 1) % 1e9);
   requestAnimationFrame(() => window.setTimeout(() => {
     if (token !== showNpcToken) return;
-    try { npcCard!.reveal(id); } finally { wait.remove(); body?.classList.remove('item-busy'); }
+    try { npcCard!.reveal(id, desc); } finally { wait.remove(); body?.classList.remove('item-busy'); }
   }, 0));
 }
 let showNpcToken = 0;
@@ -4426,7 +4430,7 @@ function renderHere() {
       thumb.textContent = (dead[0] ?? '?').toUpperCase();
       label.textContent = `corpse${c.n > 1 ? `s ×${c.n}` : ''} of ${was?.name ?? dead}`;
       card.title = `${part}${was ? ' (click: the creature it was)' : ''}`;
-      if (was) { card.classList.add('clickable'); card.onclick = () => showNpc(was.id); }
+      if (was) { card.classList.add('clickable'); card.onclick = () => showNpc(was.id, dead); }
       card.append(thumb, label);
       row.append(card);
       void (async () => {
@@ -4442,7 +4446,7 @@ function renderHere() {
     const npc = !person && npcs ? npcs.find(c.desc) ?? npcHere(c.desc, r.id) : undefined;
     const obj = !person && !npc && equipment ? equipment.find(oneOfItem(c.desc)) : undefined;
     if (person) { kind = 'player'; name = person.name ?? c.desc; key = playerPicKey(person); open = () => { openPop('players', 'players-dlg'); playersView?.reveal(person.id); }; }
-    else if (npc) { kind = 'npc'; name = npc.name ?? c.desc; key = `mob:${c.desc}`; open = () => showNpc(npc.id); }
+    else if (npc) { kind = 'npc'; name = npc.name ?? c.desc; key = `mob:${c.desc}`; open = () => showNpc(npc.id, c.desc); }
     else if (obj) { kind = 'object'; name = obj.name; key = `obj:${obj.name}`; open = () => { showItem(obj.id); }; }
     card.className = `here-card here-${kind}`;
     thumb.textContent = kind === 'unknown' ? '?' : (name[0] ?? '?').toUpperCase();
@@ -7651,6 +7655,7 @@ async function main() {
       return c.cls === 'mob' || (c.cls !== 'npc' && c.why.includes('a beast or a monster'));
     }),
     gatesRechecked: id => { const r = mapper.data.rooms[id]; if (r?.skillGates) { for (const g of r.skillGates) g.rev = growth?.trained(g.skill) ?? g.rev; mapView?.draw(); } },
+    daytime: () => daytime,
     soldAt: () => [...new Set(transcriber.evidence.filter(e => e.roomId && /^sell\b/i.test(e.cmd.trim()) && /\bYou (?:sold|got) /.test(e.reply)).map(e => e.roomId!))],
     handOver: () => window.setTimeout(focusGame, 300),
     onWalking: () => mapView?.draw(),

@@ -118,7 +118,9 @@ export class NpcsView {
     box.append(tools, split);
   }
 
-  reveal(id: string) { this.selected = id; this.render(); }
+  /** The description it was opened from (the copy clicked in the room or a fight): its own picture is shown first. */
+  private shownAs: { id: string; desc: string } | null = null;
+  reveal(id: string, desc?: string) { this.selected = id; this.shownAs = desc ? { id, desc } : null; this.render(); }
 
   /** The domain an NPC belongs to: where it was last seen. */
   private domain(n: Npc): string { const p = n.places[n.places.length - 1]; return (p && this.d.domainOf(p.roomId)) || 'Nowhere on the map'; }
@@ -245,10 +247,13 @@ export class NpcsView {
     const head = el('div', 'eq-picture-wrap');
     const pic = el('div', 'eq-picture-side');
     head.append(pic);
-    // one picture: the first of its descriptions that has one (looked for in turn); ↻ paints that one again
-    if (n.descs.length) void (async () => {
-      let dsc = n.descs[0], url: string | null = null;
-      for (const d of n.descs) { url = (await this.d.picture?.(d).catch(() => null)) ?? null; if (this.selected !== n.id) return; if (url) { dsc = d; break; } }
+    // one picture: the copy it was opened from (the one clicked), else the first of its descriptions that has one
+    // (looked for in turn); ↻ paints that one again
+    const asDesc = this.shownAs?.id === n.id ? this.shownAs.desc : undefined;
+    const order = asDesc ? [asDesc, ...n.descs.filter(d => d !== asDesc)] : n.descs;
+    if (order.length) void (async () => {
+      let dsc = order[0], url: string | null = null;
+      for (const d of order) { url = (await this.d.picture?.(d).catch(() => null)) ?? null; if (this.selected !== n.id) return; if (url) { dsc = d; break; } }
       let img: HTMLElement | null = null;
       const show = (u: string | null) => { if (!u) return; const i = el('img', 'eq-picture'); i.src = u; i.alt = ''; if (img) img.replaceWith(i); else pic.prepend(i); img = i; };
       show(url);
