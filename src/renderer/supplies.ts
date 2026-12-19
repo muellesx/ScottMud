@@ -113,6 +113,12 @@ export interface SupplyData {
   herbVerbs?: Record<string, string>;
   /** Herbs that, eaten, gave "You don't feel any effect." (they want another verb, or nothing to heal). */
   herbNoEffect?: string[];
+  /** What examining each herb said (herbs.ts), by its short name: identified or not, and what it's for. */
+  herbInfo?: Record<string, import('./herbs').HerbInfo>;
+  /** Goes up each time his herbalism improves: an herb not identified at an older one is examined again. */
+  herbalismRev?: number;
+  /** His herbalism rank as last seen in his skills (a change there also moves herbalismRev on). */
+  herbalismRank?: string;
   /** The backpack Scar carries (null: none; undefined: not known yet), and what examining it said about using it. */
   pack?: { name: string; help?: string } | null;
 }

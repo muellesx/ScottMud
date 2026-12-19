@@ -2,6 +2,7 @@
 
 import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
+import { readHerb, bracketName, HERB_GROUPS, type HerbUse } from './herbs';
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, worth, worthWords } from './finances';
 import { Character } from './character';
@@ -337,6 +338,7 @@ function skillsLine(line: string) {
     E.setSkillRank(n, rank); // (every skill: weapon skills set how sharp a weapon compare is)
     if (n === 'appraise object' && E.skill !== rank) { E.setSkill(rank); output.system(`Codex: Scar's appraise object is ${rank} (level ${skillLevel(rank)}).`); }
     else if (n === 'appraise value' && E.data.valueSkill !== rank) { E.setValueSkill(rank); output.system(`Codex: Scar's appraise value is ${rank} (level ${skillLevel(rank)}): what appraisals say things are worth is judged by it.`); }
+    else if (n === 'herbalism' && supplies && supplies.data.herbalismRank !== rank) { const had = supplies.data.herbalismRank; supplies.data.herbalismRank = rank; if (had) herbalismImproved(); else supplies.touch(); }
     else if (n === 'trading' && E.trading !== rank) { E.setTrading(rank); output.system(`Codex: Scar's trading is ${rank} (level ${skillLevel(rank)}).`); }
   }
 }
@@ -5846,6 +5848,91 @@ function herbMenu(ev: MouseEvent, rawName: string) {
  * The Herbs panel, under the inventory: what's in the qarraba (from its "qlist") and any herbs carried loose, a line
  * each with its count. Each line is a button: a click takes one and eats it (or its chosen verb); right-click chooses the verb.
  */
+/** An examine of an herb he holds (his own or the re-check's): what it said, read for what it's for (herbs.ts). */
+function herbFromExamine(cmd: string, reply: string, known?: string) {
+  if (!supplies || !reply.trim() || NOT_UNDERSTOOD.test(reply) || /^You find no\b/i.test(reply.trim())) return;
+  const m = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(cmd.trim());
+  if (!m && !known) return;
+  const held = [...(supplies.data.containers?.qarraba?.contents ?? []), ...supplies.looseHerbs()].map(h => h.name);
+  let name = known;
+  if (!name) {
+    const words = m![1].toLowerCase().replace(/\s+(?:in|from)\s+.*$/, '').split(/\s+/).filter(w => !/^(?:the|a|an|my|first|second|third)$/.test(w));
+    const fit = (h: string) => { const k = herbKey(h).split(/[\s-]+/), b = (bracketName(h) ?? '').toLowerCase().split(/\s+/); return words.every(w => k.includes(w) || b.includes(w) || k.some(x => x === `${w}s` || `${x}s` === w)); };
+    // (what's in his hands answers first: the game doesn't reach into the closed qarraba)
+    const inHand = supplies.looseHerbs().map(h => h.name).filter(fit), fits = inHand.length ? inHand : held.filter(fit);
+    if (fits.length !== 1) return; // (two herbs the word fits: which one answered isn't known)
+    name = fits[0];
+  }
+  const text = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '')).filter(l => l.trim() && !/^You (?:study|appraise|consider)\b/.test(l.trim())).join('\n').trim();
+  if (!text) return;
+  const r = readHerb(text, bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name));
+  const key = herbKey(name), was = supplies.data.herbInfo?.[key];
+  (supplies.data.herbInfo ??= {})[key] = { ...r, rev: supplies.data.herbalismRev ?? 0, at: new Date().toISOString() };
+  supplies.touch();
+  if (r.identified && was && !was.identified) output.system(`Herbalism: the ${key} is ${r.trueName ? `${/^[aeiou]/.test(r.trueName) ? 'an' : 'a'} ${r.trueName}` : 'known now'}${r.why ? `: "${r.why}"` : ''}.`);
+  renderHerbs();
+}
+/** His herbalism improved: every herb not identified yet is due another look. */
+function herbalismImproved() {
+  if (!supplies) return;
+  supplies.data.herbalismRev = (supplies.data.herbalismRev ?? 0) + 1;
+  supplies.touch();
+  herbCheckSoon();
+}
+/** Herbs held with nothing known, or not identified at an older herbalism, or that the qarraba now names. */
+function herbsDue(): { name: string; loose: boolean }[] {
+  if (!supplies) return [];
+  const rev = supplies.data.herbalismRev ?? 0, info = supplies.data.herbInfo ?? {};
+  const due = (n: string) => { const i = info[herbKey(n)]; return !i || (!i.identified && (i.rev < rev || !!bracketName(n))); };
+  return [...(supplies.data.containers?.qarraba?.contents ?? []).filter(h => due(h.name)).map(h => ({ name: h.name, loose: false })), ...supplies.looseHerbs().filter(h => due(h.name)).map(h => ({ name: h.name, loose: true }))];
+}
+let herbCheckT = 0;
+const herbTried = new Map<string, number>(); // herb → the herbalism revision it was last tried at (once each)
+function herbCheckSoon() {
+  if (REPLAY || !connected) return;
+  window.clearTimeout(herbCheckT);
+  herbCheckT = window.setTimeout(() => void herbCheck(), 4000);
+}
+/**
+ * Examines the herbs that are due (herbsDue), quietly: loose ones where they are; those in the qarraba taken out one
+ * at a time and put back, the jar opened once and closed after (as eating one does). Never in a fight, on the move,
+ * while Claude works or while another herb errand is under way; tried again a little later then.
+ */
+async function herbCheck() {
+  if (!supplies || !connected || REPLAY) return;
+  const rev = supplies.data.herbalismRev ?? 0;
+  const due = herbsDue().filter(h => herbTried.get(herbKey(h.name)) !== rev).slice(0, 15);
+  if (!due.length) return;
+  if (herbBusy || encounter.active || walk.active || claudePanel?.running || sizingUp) { herbCheckT = window.setTimeout(() => void herbCheck(), 15_000); return; }
+  herbBusy = true; renderHerbs();
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  output.system(`Herbalism: examining ${due.length} herb${due.length === 1 ? '' : 's'} not identified yet.`);
+  try {
+    for (const h of due.filter(x => x.loose)) { herbTried.set(herbKey(h.name), rev); herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbKey(h.name)), h.name); }
+    const boxed = due.filter(x => !x.loose);
+    if (boxed.length) {
+      await step('open qarraba');
+      for (const h of boxed) {
+        if (encounter.active) break;
+        herbTried.set(herbKey(h.name), rev);
+        const g = await itemCmd(step, w => `get ${w} from qarraba`, herbKey(h.name));
+        if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) continue;
+        herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbKey(h.name)), h.name);
+        await itemCmd(step, w => `put ${w} in qarraba`, herbKey(h.name));
+      }
+      await step('close qarraba');
+    }
+  } finally {
+    herbBusy = false;
+    if (supplies.herbBox()) await step('qlist');
+    renderHerbs();
+  }
+}
+
+/**
+ * The Herbs panel: grouped by what each is for (herbs.ts: healing, curing, enhancing, other, poisonous, not
+ * identified), each with its true name once known and the sentence its use was read from.
+ */
 function renderHerbs() {
   renderHerbCooldown();
   const box = document.getElementById('herbs-body'), card = document.getElementById('herbs-card');
@@ -5854,24 +5941,40 @@ function renderHerbs() {
   const loose = supplies.looseHerbs();
   const jar = supplies.herbBox();
   card.hidden = !jar && !loose.length && !inBox.length;
+  if (herbsDue().some(h => herbTried.get(herbKey(h.name)) !== (supplies!.data.herbalismRev ?? 0))) herbCheckSoon();
+  const info = supplies.data.herbInfo ?? {};
+  const useOf = (name: string): HerbUse => { const i = info[herbKey(name)]; return i ? i.use : bracketName(name) ? 'other' : 'unknown'; };
   const row = (name: string, count: number, note?: string) => {
     const r = document.createElement('button'); r.type = 'button'; r.className = 'herb-row'; r.disabled = herbBusy || !connected;
-    const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose';
+    const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', hi = info[key];
+    const trueName = hi?.trueName ?? bracketName(name);
     const flag = supplies!.data.herbNoEffect?.includes(key) ? ' (last time it did nothing eaten)' : '';
-    r.title = `Click: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
+    r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}\n\n${hi ? hi.text : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
     r.onclick = () => void useHerb(name, loose);
     r.oncontextmenu = ev => herbMenu(ev, name);
     const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = HERB_VERBS[verb] ?? '🌿';
-    const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = key;
+    const mid = document.createElement('span'); mid.className = 'herb-mid';
+    const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = trueName ?? key;
+    if (trueName) { const sh = document.createElement('span'); sh.className = 'herb-short'; sh.textContent = ` ${key}`; n.append(sh); }
+    mid.append(n);
+    if (hi?.why) { const w = document.createElement('span'); w.className = 'herb-why'; w.textContent = hi.why; mid.append(w); }
     const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
-    r.append(i);
     const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
-    r.append(n, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), v, c);
-    return r;
+    r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), v, c);
+    return { el: r, use: useOf(name), sort: (trueName ?? key) };
   };
-  const rows = [...inBox.map(h => row(h.name, h.count)), ...loose.map(h => row(h.name, h.count, 'loose'))].sort((a, b) => (a.textContent ?? '').localeCompare(b.textContent ?? ''));
+  const rows = [...inBox.map(h => row(h.name, h.count)), ...loose.map(h => row(h.name, h.count, 'loose'))];
   if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? 'The qarraba is empty.' : 'No herbs.'; box.replaceChildren(e); return; }
-  box.replaceChildren(...rows);
+  const out: HTMLElement[] = [];
+  for (const g of HERB_GROUPS) {
+    const of = rows.filter(x => x.use === g.use).sort((a, b) => a.sort.localeCompare(b.sort));
+    if (!of.length) continue;
+    const h = document.createElement('div'); h.className = `herb-group herb-group-${g.use}`;
+    h.textContent = `${g.label} · ${of.length}`;
+    h.title = `${g.about}\n\nRead from the words of each herb's identified description (the game doesn't state an herb's effect): hover an herb for its whole description.`;
+    out.push(h, ...of.map(x => x.el));
+  }
+  box.replaceChildren(...out);
 }
 /** Something Scar could put on: a weapon or armour in the Codex, or a name that says where it's worn (boots, a cloak…). */
 function canEquip(name: string): boolean {
@@ -6718,6 +6821,7 @@ function examinedObject(target: string, reply: string, roomId: string, heldOnly 
   return found.find(n => first.includes(n.split(' ').pop()!)) ?? found[0];
 }
 function objectFromExamine(e: { cmd: string; reply: string; roomId: string; by?: string }) {
+  herbFromExamine(e.cmd, e.reply);
   if (!equipment || !connected) return;
   const m = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(e.cmd.trim());
   if (!m || !e.reply.trim() || looksLiving(e.reply) || USELESS.test(e.reply.trim())) return;
@@ -7324,7 +7428,8 @@ async function main() {
   };
   window.setTimeout(() => { const gone = equipment?.removeWhere(it => junk(it.name)) ?? 0; if (gone) output.system(`Codex · Objects: ${gone} entr${gone === 1 ? 'y' : 'ies'} of odds and ends (bones, rocks, broken leavings) taken out.`); }, 2500);
   players.npcIntroduced = (desc, title, roomId) => !playerDesc(descKey(desc)) && !!npcs?.introduced(desc, title, roomId);
-  growth!.onTrained = what => { if (/^trad(?:e|ing)$/i.test(what.trim()) && equipment) { equipment.setTrading(tradingNext ?? 'improved'); tradingNext = null; output.system(`Scar's trading improved (${equipment.trading}): shop quotes from before are due again.`); return; } if (/appraise\s+object/i.test(what) && equipment) { equipment.setSkill(objectNext ?? `improved`); objectNext = null; output.system(`Scar's appraise object improved (${equipment.skill}): readings from now on count for more.`); return; } if (/appraise\s+enemy|^appraise$/i.test(what) && npcs) { npcs.appraiseImproved(appraiseNext ?? undefined); appraiseNext = null; output.system(`Scar's appraise enemy improved${npcs.appraise.level ? ` (${npcs.appraise.level})` : ''}: NPCs sized up before are due another "compare stats".`); } };
+  growth!.onTrained = what => { if (/^herbalism$/i.test(what.trim())) herbalismImproved();
+    if (/^trad(?:e|ing)$/i.test(what.trim()) && equipment) { equipment.setTrading(tradingNext ?? 'improved'); tradingNext = null; output.system(`Scar's trading improved (${equipment.trading}): shop quotes from before are due again.`); return; } if (/appraise\s+object/i.test(what) && equipment) { equipment.setSkill(objectNext ?? `improved`); objectNext = null; output.system(`Scar's appraise object improved (${equipment.skill}): readings from now on count for more.`); return; } if (/appraise\s+enemy|^appraise$/i.test(what) && npcs) { npcs.appraiseImproved(appraiseNext ?? undefined); appraiseNext = null; output.system(`Scar's appraise enemy improved${npcs.appraise.level ? ` (${npcs.appraise.level})` : ''}: NPCs sized up before are due another "compare stats".`); } };
   players.isKnownNpc = desc => !!npcs?.find(desc) || Object.values(mapper.data.rooms).some(r => (r.findings ?? []).some(f => f.kind === 'npc' && descKey(`${f.item} ${f.description}`).includes(desc)));
   players.self = () => { const l = gmcpLatest.get('char.login') as { name?: string } | undefined; return l?.name; };
   players.onSeen = (p, how) => maybeExamine(p, how);

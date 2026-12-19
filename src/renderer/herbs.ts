@@ -1,0 +1,71 @@
+/**
+ * What an herb is good for, read from examining it.
+ *
+ * An herb shows one of two descriptions (std/herb.c long_description): its identified one once Scar's herbalism is at
+ * least the herb's identification difficulty (sys/formulas.h F_CAN_ID_HERB: id_diff <= herbalism), else its
+ * unidentified one ("You do not know what it is for."). Identified, its true name also works as a word for it, and
+ * the qarraba's listing puts that name in brackets ("[horsetail] gritty slender stalk"). So an herb that wasn't
+ * identified is worth examining again whenever his herbalism improves.
+ *
+ * The game never states an herb's effect: sys/herb.h has five types (healing, enhancing, poisoning, curing, special),
+ * set in the herb's code (domains, not in the mudlib), and only the identified description's words hint at which.
+ * This reads those words; it is a reading of prose, not the game's own figure, and says which sentence it went by.
+ */
+
+export type HerbUse = 'healing' | 'curing' | 'enhancing' | 'poison' | 'other' | 'unknown';
+
+/** The panel's groups, in order, with what each means (the type names are sys/herb.h's). */
+export const HERB_GROUPS: { use: HerbUse; label: string; about: string }[] = [
+  { use: 'healing', label: 'Healing', about: 'Restores health, mana or vigour (HERB_HEALING).' },
+  { use: 'curing', label: 'Curing', about: 'Cures poison or an ailment (HERB_CURING).' },
+  { use: 'enhancing', label: 'Enhancing', about: 'Raises a stat, skill or sense for a while (HERB_ENHANCING).' },
+  { use: 'other', label: 'Other uses', about: 'Identified, but its description names no healing, curing or enhancing use (HERB_SPECIAL, or a herb for cooking or trade).' },
+  { use: 'poison', label: 'Poisonous', about: 'Its description warns it is poisonous (HERB_POISONING): not to be eaten.' },
+  { use: 'unknown', label: 'Not identified', about: "Scar's herbalism is below what it takes to know it. Each is examined again when his herbalism improves." },
+];
+
+/** What examining an herb said, kept with how good his herbalism was then. */
+export interface HerbInfo {
+  text: string;
+  identified: boolean;
+  /** Its true name ("cranberry"), when the description or the qarraba's brackets give it. */
+  trueName?: string;
+  use: HerbUse;
+  /** The sentence the use was read from. */
+  why?: string;
+  /** His herbalism's revision when examined (Supplies herbalismRev): unidentified, it's due again when this moves on. */
+  rev: number;
+  at: string;
+}
+
+const UNIDENTIFIED = /\b(?:do not|don't|cannot|can't) (?:know|tell|say|recogni[sz]e) (?:what|if|whether)\b|\bunknown\b|\bnot sure what\b|\bno idea what\b|\b(?:looks|seems) like an? ordinary\b/i;
+// (a cure first: "cures poison" is a cure, not a poison)
+const RULES: [Exclude<HerbUse, 'unknown' | 'other'>, RegExp][] = [
+  ['curing', /\b(?:cur(?:e|es|ing)|antidote|against (?:poison|venom|disease)|counter(?:s|act)|neutrali[sz]|cleans(?:e|es|ing)|purif|remed(?:y|ies)|reliev|relief|sooth|eases?\b|fevers?|disease|infection|illness|sickness|ailment|nausea|cough|colds?\b|urinary|digest|stomach|toothache|headache)/i],
+  ['poison', /\b(?:poison(?:ous)?|toxic|venomous|deadly|lethal|fatal|harmful|do not eat|never be eaten|dangerous (?:to eat|if eaten))\b/i],
+  ['healing', /\b(?:heal(?:s|ing)?|wounds?|cuts?|bleeding|restor(?:e|es|ing)|mend(?:s|ing)?|recover|regain|health|vigou?r|refresh(?:es|ing)?|fatigue|tired(?:ness)?|weary|weariness|stamina|energy|mana|spell ?power)\b/i],
+  ['enhancing', /\b(?:strength|stronger|courage|brave(?:ry)?|wisdom|wiser|intelligen(?:t|ce)|alert(?:ness)?|keen(?:er)?|sharpen|senses?|eyesight|vision|see in the dark|quick(?:er|ness)|speed|agil(?:e|ity)|dexterity|endurance|resist(?:ance)?|protect(?:s|ion)?|invisib)\b/i],
+];
+const PLAIN = /^(?:an?|ordinary|plain|small|little|tiny|large|big|long|short|slender|thin|thick|strange|odd|common|dried|fresh|green|red|blue|brown|black|white|yellow|orange|purple|grey|gray|pale|dark|bright|spotted|striped)$/;
+/** A sentence that talks of what it does, not of how it looks or where it grows. */
+const ABOUT_USE = /\b(?:said|used|useful|uses?|believed|known|thought|helps?|good for|effect|propert(?:y|ies)|medicin|cure|heal|remedy|eaten|chew|brew|tea|potion|poison|toxic|deadly|gives?|grants?|makes? (?:you|one|the)|will\b)/i;
+
+/** Reads an herb's examine: identified or not, its true name, and what it's for. */
+export function readHerb(text: string, bracketName?: string): Omit<HerbInfo, 'rev' | 'at'> {
+  const t = text.replace(/\s+/g, ' ').trim();
+  const named = /^This is (?:an? |the )?([a-z' -]{3,40}?)(?:,| leaf| berry| root| flower| plant| herb| mushroom| moss| bark| stalk| seed)?[,.]/i.exec(t)?.[1]?.trim().toLowerCase();
+  // ("This is a small red berry." names nothing: only words for how it looks)
+  const plain = !!named && named.split(/\s+/).every(w => PLAIN.test(w));
+  const identified = !!bracketName || (!UNIDENTIFIED.test(t) && !!named && !plain);
+  const trueName = bracketName?.toLowerCase() ?? (identified ? named : undefined);
+  if (!identified) return { text, identified, trueName, use: 'unknown' };
+  const sentences = t.split(/(?<=[.!?])\s+/);
+  for (const [use, re] of RULES) {
+    const s = sentences.find(x => re.test(x) && ABOUT_USE.test(x));
+    if (s) return { text, identified, trueName, use, why: s };
+  }
+  return { text, identified, trueName, use: 'other' };
+}
+
+/** "[horsetail] gritty slender stalk" → "horsetail" (the qarraba's listing names what he can identify). */
+export function bracketName(listed: string): string | undefined { return /^\[([^\]]+)\]/.exec(listed.trim())?.[1]?.trim(); }
