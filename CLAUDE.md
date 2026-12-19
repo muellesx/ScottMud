@@ -47,3 +47,35 @@ measured stores are `fights.json`, `npc-codex.json`, `equipment.json`, `xp.json`
 that carries an older store over and none should be added: `fights.json` and `npc-codex.json` refuse any version but
 their own. When a change makes old measurements wrong, bump the store's version and replay, rather than writing a
 migration.
+
+## When to offer a Codex rebuild
+A change to how game text is read or measured only affects what is recorded from then on. What is already in the
+measured stores stays as the old code recorded it until the Codex is rebuilt. A rebuild has a real cost to the user:
+ScottMud must be quit, it takes over ten minutes and grows with every session played, entry ids are given out afresh,
+and anything not in the session logs (notes typed by hand) is not brought back. So do not offer one for small gains.
+
+After making a change, ask whether replaying the old sessions through the new code would give different stored data.
+If not (screen layout, wording, new features that record nothing about the past), say nothing about rebuilding.
+
+If it would, judge the size of the correction:
+
+- **Offer a rebuild now** when the old data is wrong in a way the user would act on: a systematic miscount or
+  misfiling (a kind of line read as the wrong thing, blows counted twice, foes filed under the wrong entry), a formula
+  that shifts estimates the rankings or Danger are built on, or a new measurement the user asked for that the logs
+  already hold the answers to. As a rough guide: it changes more than about one record in twenty of some kind the
+  user relies on, or moves a headline figure (a weapon's penetration, a foe's hit points, kills per tick) by more
+  than its stated doubt.
+- **Otherwise, do not ask.** Add a line to `REBUILD-PENDING.md` with the date, the commit, what changed and roughly
+  how much a rebuild would correct. Mention in your reply, in one sentence, that it was noted there.
+- **Offer a rebuild for the backlog** when `REBUILD-PENDING.md` has built up: five or more entries, or entries that
+  together touch the same figures enough to meet the guide above. Read the file before deciding, so one more small
+  item can tip it.
+
+When you offer, do it once, at the end of your reply, as a question the user can answer yes or no. Say what would be
+corrected, how much, and that it means quitting ScottMud for the time a replay takes. Do not run a rebuild without a
+yes. If the answer is no, add the change to `REBUILD-PENDING.md` and do not raise it again until something new is
+added to the list. After a rebuild, clear the list and update its "Last rebuild" line.
+
+To size a correction without guessing, run `npm run replay` (safe while ScottMud is open; it writes only to
+`~/ScottMud/replay/`) and compare its stores with the live ones. Do this only when the answer would change whether
+you offer; it costs the same ten minutes.
