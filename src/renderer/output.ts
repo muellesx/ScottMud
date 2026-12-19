@@ -210,5 +210,13 @@ export class Output {
     return hits.length;
   }
 
+  /** Give a class to a recent line with this text (the newest of the last few): for marks decided after it was shown, like whose blow it was. */
+  markRecent(text: string, cls: string) {
+    const want = text.replace(/^(?:>\s*)+/, '').trim();
+    if (!want) return;
+    let n = this.el.lastElementChild, i = 0;
+    for (; n && i < 8; n = n.previousElementSibling, i++) if ((n.textContent ?? '').replace(/^(?:>\s*)+/, '').trim() === want) { n.classList.add(cls); return; }
+  }
+
   clearSearch() { for (const h of this.searchHits) h.classList.remove('hit', 'hit-current'); this.searchHits = []; this.searchIdx = -1; }
 }

@@ -320,3 +320,14 @@ test('combatlog: speech, emotes, the room\'s "is fighting you", blocks and letti
   assert.deepEqual(c.data.specialHurt!.orc, {});
   assert.deepEqual(Object.keys(c.data.mySamples![0].c), [`orc|${right[0]}|`]);
 });
+
+test('lastKind: his landed blows are mine, a foe\'s on him theirs, misses neither', () => {
+  const log = new CombatLog({ fights: [] } as any);
+  const ctx = { foeKey: (d: string) => d, armourAt: () => [], wielded: () => ['basket-hilt falchion'] } as any;
+  log.line('You cut the orc\'s body with your basket-hilt falchion.', ctx);
+  assert.equal(log.lastKind, 'mine');
+  log.line('The orc rakes your left arm with its claws.', ctx);
+  assert.equal(log.lastKind, 'theirs');
+  log.line('The orc swings at your body with its club, but you dodge its attack.', ctx);
+  assert.equal(log.lastKind, null);
+});

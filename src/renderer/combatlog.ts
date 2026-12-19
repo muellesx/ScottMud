@@ -371,9 +371,12 @@ export class CombatLog {
     return merged;
   }
 
+  /** Whose blow the last line was, if it landed and did harm: his ('mine': a standard blow or his weapon's own words), or a foe's on him ('theirs': a standard blow, a special move, or what one did to him). For the output's colours. */
+  lastKind: 'mine' | 'theirs' | null = null;
   /** A line of game text. True when it was a blow in a fight. */
   line(raw: string, ctx: CombatContext, now = Date.now()): boolean {
     const l = raw.replace(/^(?:>\s*)+/, '').trim();
+    this.lastKind = null;
     // what the special move just seen did to him: the next line or two
     if (this.lastSpecial && now - this.lastSpecial.at < 2000 && SPECIAL_HURT.test(l)) {
       const w = l.replace(/^You (?:are |have been )?/i, '').replace(/[.!]+$/, '').toLowerCase();
@@ -383,6 +386,7 @@ export class CombatLog {
       if (this.me.c[blank]) { this.me.c[blank]--; if (!this.me.c[blank]) delete this.me.c[blank]; const wk = blank + w; this.me.c[wk] = (this.me.c[wk] ?? 0) + 1; }
       this.lastSpecial = null; this.changed();
       this.closeMine(now);
+      this.lastKind = 'theirs';
       return true;
     }
     // out of fatigue: the round took 1% of his maximum hit points instead (std/combat/cbase.c heart_beat:
@@ -415,7 +419,7 @@ export class CombatLog {
       return true;
     }
     // (the standard blows never say "the left arm of the dark guard": that's a weapon's own message, below)
-    if ((m = OUT_HIT.exec(l)) && !/^the (?:[\w-]+ ){0,2}?[\w-]+ of /i.test(m[2])) { const p = pct(m[1]); if (p !== null) { const r = out(m[2], m[4]); r.swings++; r.hits++; r.dmg += p; loc(r, m[3], p, false); this.foe(this.clean(m[2]), now).known += p; return true; } }
+    if ((m = OUT_HIT.exec(l)) && !/^the (?:[\w-]+ ){0,2}?[\w-]+ of /i.test(m[2])) { const p = pct(m[1]); if (p !== null) { const r = out(m[2], m[4]); r.swings++; r.hits++; r.dmg += p; loc(r, m[3], p, false); this.foe(this.clean(m[2]), now).known += p; this.lastKind = 'mine'; return true; } }
     // the one he attacks is a foe from then on (so a weapon's own blow that comes first is known as his)
     if ((m = /^You attack (.+?)\.$/.exec(l))) { this.foe(this.clean(m[1]), now); this.lastAt = now; return false; }
     // the foe's health, and its death
@@ -442,6 +446,7 @@ export class CombatLog {
           if (fresh) this.onNewHit?.(mine.toLowerCase(), phrase, key);
           this.lastCustom = { foe: foeDesc, key: gk };
           this.foe(foeDesc, now).custom.push(gk);
+          this.lastKind = 'mine';
           return true;
         }
       }
@@ -455,7 +460,7 @@ export class CombatLog {
     };
     if ((m = IN_ABSORB.exec(l))) { mine(m[2], true); for (const r of inn(m[1], m[2])) { r.swings++; r.hits++; r.absorbed++; } const w = foeWeapon(m[1], m[3]); w.swings++; w.hits++; w.absorbed++; return true; }
     if ((m = IN_MISS.exec(l))) { this.lastAt = now; foeWeapon(m[1], m[3]).swings++; return true; } // (a dodge or parry: his skill, not his armour)
-    if ((m = IN_HIT.exec(l))) { const p = pct(m[2]); if (p !== null) { this.me.known += p; this.closeMine(now); mine(m[3], false); for (const r of inn(m[1], m[3])) { r.swings++; r.hits++; r.dmg += p; } const w = foeWeapon(m[1], m[4]); w.swings++; w.hits++; w.dmg += p; return true; } }
+    if ((m = IN_HIT.exec(l))) { const p = pct(m[2]); if (p !== null) { this.me.known += p; this.closeMine(now); mine(m[3], false); for (const r of inn(m[1], m[3])) { r.swings++; r.hits++; r.dmg += p; } const w = foeWeapon(m[1], m[4]); w.swings++; w.hits++; w.dmg += p; this.lastKind = 'theirs'; return true; } }
     // a foe's special move: something it does to him that's no standard blow
     if (now - this.lastAt < 8000 && /\byou(?:r)?\b/i.test(l) && !/\b(?:attacks you|died|flees|panics|leaves|arrives)\b/i.test(l)) {
       const low = l.toLowerCase();
@@ -467,6 +472,7 @@ export class CombatLog {
         this.lastSpecial = { foe: ctx.foeKey(foeDesc), key, at: now };
         { const mk = `${ctx.foeKey(foeDesc)}|${key}|`; this.me.c[mk] = (this.me.c[mk] ?? 0) + 1; }
         this.lastAt = now; this.changed();
+        this.lastKind = 'theirs';
         return true;
       }
     }

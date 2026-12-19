@@ -44,6 +44,9 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
 #tail { height: 32%; overflow: hidden; padding: 6px 10px; border-top: 2px solid var(--accent); background: var(--bg); font: var(--font-size)/1.35 var(--font-mono); white-space: pre-wrap; word-break: break-word; }
 .line.system, .line.echo { font-size: 0.92em; }
 .echo-inline, .line.echo { color: #c5a3ff; }
+/* landed blows in a fight: his green, a foe's on him red (over the game's own colours) */
+.line.blow-mine, .line.blow-mine * { color: #6fd36f !important; }
+.line.blow-theirs, .line.blow-theirs * { color: #ff6b6b !important; }
 .line.hit { background: #3a3317; }
 .line.hit-current { background: #6b5a12; }
 
