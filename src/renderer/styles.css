@@ -60,7 +60,16 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
 #map-tools button:disabled { opacity: 0.35; cursor: default; }
 #map-tools button[hidden] { display: none; }
 /* during an encounter: the bar stays, empty for now */
-#map-tools.in-encounter > * { visibility: hidden; }
+#map-tools.in-encounter > *:not(#map-spells) { visibility: hidden; }
+/* in a fight, the map's bar holds his combat spells instead of the map's tools */
+#map-tools { position: relative; }
+#map-spells { display: none; }
+#map-tools.in-encounter #map-spells { display: flex; position: absolute; inset: 0; align-items: center; gap: 6px; padding: 0 8px; }
+#map-spells .spell-btn { padding: 3px 10px; font-weight: 600; border-radius: 5px; border: 1px solid #4d6a8f; background: #22324a; color: #cfe2ff; cursor: pointer; }
+#map-spells .spell-btn:hover:not(:disabled) { background: #2d4466; }
+#map-spells .spell-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+#map-spells .spell-btn .spell-n { margin-left: 6px; font-weight: 400; color: #9fb6d6; font-variant-numeric: tabular-nums; }
+#map-spells .spell-none { color: #8f8a80; font-size: 12px; }
 #room-picture-make.busy svg { animation: pic-pulse 1.2s ease-in-out infinite; }
 .check { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
 #map-wrap { flex: 1; position: relative; min-height: 0; }
@@ -1071,6 +1080,20 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 
 /* the Herbs panel, under the inventory: a line for each herb (in the qarraba, or loose), its count on the right */
 #herbs-card { flex: 0 0 auto; }
+/* Spell Components: under each spell, what it takes and where he has it */
+#spells-card { flex: 0 0 auto; }
+#spells-card[hidden] { display: none; }
+#spells-head { padding: 6px 10px; font: 600 12px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; background: var(--panel-2); }
+#spells-body { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 8px; font: 12px -apple-system, sans-serif; overflow-y: auto; }
+#spells-body .spell-group { flex: 0 0 auto; display: flex; justify-content: space-between; gap: 8px; margin: 8px 2px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #7f9fe0; cursor: help; }
+#spells-body .spell-group:first-child { margin-top: 2px; }
+#spells-body .spell-group .spell-state { letter-spacing: 0; text-transform: none; font-weight: 500; }
+#spells-body .spell-group .spell-state.ok { color: #9fd38a; } #spells-body .spell-group .spell-state.short { color: #e5483d; }
+#spells-body .spell-comp { flex: 0 0 auto; display: flex; align-items: baseline; gap: 8px; padding: 2px 6px; }
+#spells-body .spell-comp-name { flex: 0 0 auto; color: var(--fg); }
+#spells-body .spell-comp-kind { color: #8f8a80; font-size: 11px; }
+#spells-body .spell-comp-have { flex: 1 1 auto; min-width: 0; text-align: right; color: #a59f94; overflow-wrap: anywhere; }
+#spells-body .spell-comp-have.none { color: #e5483d; }
 #herbs-head { display: flex; align-items: center; justify-content: space-between; }
 #herbs-cool { font: 600 12px -apple-system, sans-serif; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 10px; }
 #herbs-cool[hidden] { display: none; }
@@ -1302,8 +1325,8 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 #character > #scar-card.scar-measuring:not(.folded) { flex: 1 1 0 !important; min-height: 0; }
 #character > #scar-card.folded { flex: 0 0 auto !important; }
 /* only the panels that hold things grow (Inventory, Food, Herbs, each container); Stats, Quests, Finances keep their size */
-#character > .side-card:is(#inventory-card, #food-card, #herbs-card, .pack-card):not(.folded) { flex: 0 1 auto; } /* (never taller than what's in it; shrinking, and scrolling, only once Character is at its smallest) */
-#character > .side-card:is(#inventory-card, #food-card, #herbs-card, .pack-card):not(.folded) > :not(:first-child) { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
+#character > .side-card:is(#inventory-card, #food-card, #herbs-card, #spells-card, .pack-card):not(.folded) { flex: 0 1 auto; } /* (never taller than what's in it; shrinking, and scrolling, only once Character is at its smallest) */
+#character > .side-card:is(#inventory-card, #food-card, #herbs-card, #spells-card, .pack-card):not(.folded) > :not(:first-child) { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
 #character > .side-card:is(#stats-card, #quests-card, #finances-card) { flex: 0 0 auto !important; }
 /* an empty panel under the last one, only while the panels leave part of the column unfilled */
 #character > #side-filler { flex: 1 1 0; min-height: 0; background: var(--panel); border-radius: 6px; }

@@ -123,6 +123,8 @@ export interface SupplyData {
   herbalismRank?: string;
   /** The game's own aliases (alias sh = "search here for herbs") that search for herbs: learnt from the alias line or the reply. */
   herbSearchAliases?: string[];
+  /** His spells, from "spells" and each one's help scroll (spells.ts). */
+  spells?: Record<string, import('./spells').Spell>;
   /** The backpack Scar carries (null: none; undefined: not known yet), and what examining it said about using it. */
   pack?: { name: string; help?: string } | null;
 }

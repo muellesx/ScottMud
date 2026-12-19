@@ -3,9 +3,10 @@
 import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
 import { readHerb, bracketName, HERB_GROUPS, type HerbUse } from './herbs';
+import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, type Spell } from './spells';
 import { effectOf, measured, type EffectKind } from './herbeffects';
 import { withSofterRetry } from './imagesafety';
-import { Finances, coinsShort, worth, worthWords } from './finances';
+import { Finances, coinsShort, worth, worthWords, type Denom } from './finances';
 import { Character } from './character';
 import { GameVerbs } from './gamecmds';
 import { Stats, STAT_KEYS, STAT_SHORT, BAR_TOP, LEVELS, rangeOf, type StatScale } from './stats';
@@ -319,7 +320,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbSearchLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -385,7 +386,7 @@ function lineLook(plain: string): string | undefined {
 }
 
 /** A command that only asks (nothing changes): ScottMud's own sends of these are its checks, gagged with their replies. */
-const CHECK_CMD = /^(?:i|inv|inventory|qlist|stats(?: reset)?|skills|score|health(?: .+)?|exa(?:mine)? .+|look(?: (?:in|at) .+)?|l(?: (?:in|at) .+)?|appraise .+|compare .+|account|v)$/i;
+const CHECK_CMD = /^(?:i|inv|inventory|qlist|spells|help .+|stats(?: reset)?|skills|score|health(?: .+)?|exa(?:mine)? .+|look(?: (?:in|at) .+)?|l(?: (?:in|at) .+)?|appraise .+|compare .+|account|v)$/i;
 const isCheckCmd = (cmd: string) => CHECK_CMD.test(cmd.trim());
 /** Replies expected to checks sent straight out (health: in a fight, not through the queue): gagged when they come. */
 const gagExpect: { re: RegExp; until: number }[] = [];
@@ -1421,7 +1422,7 @@ function questWants(name: string): boolean {
   return quests.all.some(q => wantedThings(q).some(w => n.includes(w) || w.includes(oneOfItem(n))));
 }
 /** Litter (bones, rocks, rags, broken leavings) unless something marks it out or a quest wants it. */
-const junk = (name: string) => isDetritus(name, questWants);
+const junk = (name: string) => isDetritus(name, n => questWants(n) || isSpellComponent(n));
 
 /** How to name an object in a command: the words the game took for it before (Codex · Objects), else a guess. */
 const objWord = (name: string) => equipment?.wordFor(name) ?? itemWord(name);
@@ -3792,6 +3793,7 @@ function dossierFromReply(e: TranscriptEntry) {
   const where = mapper.data.rooms[e.roomId];
   dossierFromCommand(players, e.cmd, e.reply, e.roomId, e.by === 'claude' ? 'claude' : 'player', where ? where.name : e.roomName);
   npcFromReply(e.cmd, e.reply, e.roomId);
+  spellsFromReply(e.cmd, e.reply);
   objectFromExamine(e);
   describeFollow(e);
   equipFromReply(e.cmd, e.reply);
@@ -5381,6 +5383,7 @@ function appraiseGemsSoon() {
 function renderFinances() {
   const box = document.getElementById('finances-body');
   if (!box || !finances) return;
+  renderSpells();
   const f = finances.data, h = f.held;
   const ago = (iso?: string) => { if (!iso) return ''; const m = Math.round((Date.now() - Date.parse(iso)) / 60_000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
   const rows: [string, string, string, string, string?][] = [];
@@ -5395,7 +5398,9 @@ function renderFinances() {
   const gemTip = (g?: Record<string, number>) => Object.entries(g ?? {}).map(([n, k]) => { const v = f.gemValue?.[n]; return `${k} × ${n}: ${v ? `${worthWords(v.cc)} each (${v.how === 'sold' ? 'what a shop paid' : "Scar's appraisal"})` : 'worth not known yet (appraised when he next can)'}`; }).join('\n');
   const banked = Object.entries(f.bankGems ?? {}).filter(([, g]) => Object.keys(g).length);
   if (banked.length) for (const [bank, g] of banked) rows.push(['Bank gems', gemList(g), '', `In the gnomes' care at ${bank} (gems stay at the bank they were left in).\n${gemTip(g)}`]);
-  if (Object.keys(f.gems ?? {}).length) rows.push(['Gems', gemList(f.gems), '', `Carried.\n${gemTip(f.gems)}`]);
+  // (gems a spell takes are shown under the spell in Spell Components, not here)
+  const myGems = Object.fromEntries(Object.entries(f.gems ?? {}).filter(([n]) => !isSpellComponent(n)));
+  if (Object.keys(myGems).length) rows.push(['Gems', gemList(myGems), '', `Carried.\n${gemTip(myGems)}`]);
   // coins that aren't money: a sybarun coin (Sybarus's token of a deed done; opens its gates), arena coins
   for (const [n, k] of Object.entries(f.tokens ?? {})) rows.push([titleCase(n.replace(/ coin$/, '')), `${k} ${k === 1 ? 'coin' : 'coins'}`, '', n === 'sybarun coin' ? 'A token granted by Sybarus for a deed well done: it opens the restricted parts of Sybarus. Not money.' : 'A token, not money.']);
   const gemsCc = gt.carried + gt.banked;
@@ -5928,6 +5933,164 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
   if (r.identified && was && !was.identified) output.system(`Herbalism: the ${key} is ${r.trueName ? `${/^[aeiou]/.test(r.trueName) ? 'an' : 'a'} ${r.trueName}` : 'known now'}${r.why ? `: "${r.why}"` : ''}.`);
   renderHerbs();
 }
+// ---- spells and their components (spells.ts). "spells" lists each with its components; its help scroll says whether
+// it's cast at an enemy. What a known spell takes is kept out of the Herbs and Finances panels and shown under its
+// spell in Spell Components; in a fight, the map's bar has a button for each combat spell, greyed out while a
+// component is missing.
+type SpellStock = { name: string; where: string; count: number; box?: string };
+const COIN_COMP = /^(platinum|gold|silver|copper) coins?$/;
+/** Where he has a component: carried loose, in a container (the qarraba, his pack), among his gems, or his coins. */
+function spellStock(comp: string): SpellStock[] {
+  if (!supplies) return [];
+  const info = supplies.data.herbInfo ?? {};
+  const tn = (n: string) => info[herbKey(n)]?.trueName;
+  const out: SpellStock[] = [];
+  for (const c of supplies.data.carried ?? []) if (!/^(?:worn|wielded)$/i.test(c.category) && isComponent(comp, c.name, tn(c.name))) out.push({ name: c.name, where: 'carried', count: c.count });
+  for (const [box, b] of Object.entries(supplies.data.containers ?? {})) for (const c of b.contents) if (isComponent(comp, c.name, tn(c.name))) out.push({ name: c.name, where: box, count: c.count, box });
+  for (const [g, k] of Object.entries(finances?.data.gems ?? {})) if (isComponent(comp, g)) out.push({ name: g, where: 'gems', count: k });
+  for (const [t, k] of Object.entries(finances?.data.tokens ?? {})) if (isComponent(comp, t)) out.push({ name: t, where: 'coins', count: k });
+  const coin = COIN_COMP.exec(comp);
+  if (coin) { const k = finances?.data.held.coins[coin[1] as Denom] ?? 0; if (k) out.push({ name: `${coin[1]} coin`, where: 'purse', count: k }); }
+  return out;
+}
+/** How many times he could cast it with what he has (Infinity when it takes nothing). */
+const spellCasts = (s: Spell) => Math.min(Infinity, ...s.components.map(c => spellStock(c).reduce((t, x) => t + x.count, 0)));
+/** Whether a thing is a component of one of his spells (then it's shown under the spell, not with herbs or gems). Coins stay money. */
+function isSpellComponent(name: string): boolean {
+  const sp = supplies?.data.spells;
+  if (!sp) return false;
+  const tn = supplies!.data.herbInfo?.[herbKey(name)]?.trueName;
+  return Object.values(sp).some(s => s.components.some(c => !COIN_COMP.test(c) && isComponent(c, name, tn)));
+}
+/** What the game said to "spells" or to a spell's help, typed or ScottMud's own. */
+function spellsFromReply(cmd: string, reply: string) {
+  if (!supplies) return;
+  const c = cmd.trim().toLowerCase();
+  if (c === 'spells') {
+    const list = parseSpellList(reply);
+    if (!list) return;
+    const was = supplies.data.spells ?? {};
+    supplies.data.spells = Object.fromEntries(list.map(s => [s.name, { ...was[s.name], ...s }]));
+    supplies.touch(); renderSpells(); spellHelpSoon();
+    return;
+  }
+  const h = /^help\s+(.+)$/.exec(c);
+  const sp = supplies.data.spells;
+  if (h && sp) {
+    const name = h[1].split(/\s+/).pop()!;
+    const info = parseSpellHelp(reply);
+    if (sp[name] && info) { sp[name] = { ...sp[name], ...info, help: h[1] }; supplies.touch(); renderSpells(); }
+  }
+}
+/** "You have learned the hydrokine spell. See <help academic hydrokine> …": the list again, and its scroll. */
+function spellLine(raw: string) {
+  const l = learnedLine(raw);
+  if (!l || !supplies) return;
+  const sp = (supplies.data.spells ??= {});
+  if (l.help && sp[l.name]) sp[l.name].help = l.help;
+  spellsAsked = false; spellsCheckSoon(l.help ? { [l.name]: l.help } : undefined);
+}
+let spellsAsked = false, spellsT = 0;
+const spellHelpTopic = new Map<string, string>();
+/** Once a session (and whenever he learns one): "spells", then the help scroll of each spell not read yet. Quiet. */
+function spellsCheckSoon(topics?: Record<string, string>) {
+  for (const [k, v] of Object.entries(topics ?? {})) spellHelpTopic.set(k, v);
+  if (spellsAsked || REPLAY) return;
+  window.clearTimeout(spellsT);
+  spellsT = window.setTimeout(() => {
+    if (!supplies || !connected) return;
+    if (encounter.active || walk.active || herbBusy || claudePanel?.running) { spellsCheckSoon(); return; }
+    spellsAsked = true;
+    quietly('spells', r => spellsFromReply('spells', r));
+  }, 4000);
+}
+function spellHelpSoon() {
+  const sp = supplies?.data.spells ?? {};
+  // (the guild's help topic, as one spell's "See <help academic hydrokine>" gave it: the same for its others)
+  const prefix = [...Object.values(sp).map(s => s.help), ...spellHelpTopic.values()].find(Boolean)?.split(/\s+/).slice(0, -1).join(' ');
+  for (const s of Object.values(sp)) {
+    if (s.target) continue;
+    const topic = spellHelpTopic.get(s.name) ?? s.help ?? (prefix ? `${prefix} ${s.name}` : s.name);
+    quietly(`help ${topic}`, r => spellsFromReply(`help ${topic}`, r));
+  }
+}
+/** The Spell Components panel: each spell with components, what it takes, and where he has each. */
+function renderSpells() {
+  renderSpellBar();
+  const box = document.getElementById('spells-body'), card = document.getElementById('spells-card');
+  if (!box || !card || !supplies) return;
+  spellsCheckSoon();
+  const spells = Object.values(supplies.data.spells ?? {}).filter(s => s.components.length).sort((a, b) => Number(isCombatSpell(b)) - Number(isCombatSpell(a)) || a.name.localeCompare(b.name));
+  card.hidden = !spells.length;
+  const out: HTMLElement[] = [];
+  for (const s of spells) {
+    const n = spellCasts(s);
+    const h = document.createElement('div'); h.className = 'spell-group';
+    const t = document.createElement('span'); t.textContent = `${s.name}${isCombatSpell(s) ? ' ⚔' : ''}`;
+    const st = document.createElement('span'); st.className = `spell-state ${n > 0 ? 'ok' : 'short'}`; st.textContent = n > 0 ? `ready · ${n === Infinity ? '∞' : `×${n}`}` : 'missing a component';
+    h.append(t, st);
+    h.title = `${s.name}: ${s.desc}${s.type ? `\nType: ${s.type}` : ''}${s.target ? ` · Target: ${s.target}` : ''}\nTakes ${s.components.join(' and ')}: one of each per cast.${n > 0 && n !== Infinity ? ` Enough for ${n}.` : ''}`;
+    out.push(h);
+    for (const c of s.components) {
+      const r = document.createElement('div'); r.className = 'spell-comp';
+      const nm = document.createElement('span'); nm.className = 'spell-comp-name'; nm.textContent = c;
+      const kind = s.kinds && Object.entries(s.kinds).find(([k]) => c === k || c.endsWith(` ${k}`))?.[1];
+      if (kind) { const k = document.createElement('span'); k.className = 'spell-comp-kind'; k.textContent = kind; nm.append(' ', k); }
+      const stock = spellStock(c);
+      const have = document.createElement('span'); have.className = `spell-comp-have${stock.length ? '' : ' none'}`;
+      have.textContent = stock.length ? stock.map(x => `${x.count} × ${x.name.replace(/^\[[^\]]*\]\s*/, '')}${x.where === 'carried' ? '' : ` (${x.where})`}`).join(', ') : 'none';
+      r.title = stock.length ? stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'carried' : x.where === 'gems' ? 'with his gems' : x.where === 'purse' ? 'in his purse' : `in the ${x.where}`}`).join('\n') : `He has no ${c}.`;
+      r.append(nm, have);
+      out.push(r);
+    }
+  }
+  box.replaceChildren(...out);
+}
+let castBusy = false;
+/** The map's bar in a fight: a button for each combat spell, greyed out while one of its components is missing. */
+function renderSpellBar() {
+  const bar = document.getElementById('map-spells');
+  if (!bar || !supplies) return;
+  const spells = Object.values(supplies.data.spells ?? {}).filter(isCombatSpell).sort((a, b) => a.name.localeCompare(b.name));
+  if (!spells.length) { const e = document.createElement('span'); e.className = 'spell-none'; e.textContent = 'No combat spells known.'; bar.replaceChildren(e); return; }
+  bar.replaceChildren(...spells.map(s => {
+    const n = spellCasts(s), missing = s.components.filter(c => !spellStock(c).length);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'spell-btn';
+    b.disabled = !!missing.length || !connected || castBusy;
+    b.append(s.name[0].toUpperCase() + s.name.slice(1));
+    if (n !== Infinity) { const k = document.createElement('span'); k.className = 'spell-n'; k.textContent = `${n}`; b.append(k); }
+    b.title = `${s.desc}${s.components.length ? `\nTakes ${s.components.join(' and ')}.` : ''}${missing.length ? `\nMissing: ${missing.join(', ')}.` : n !== Infinity ? `\nEnough for ${n} cast${n === 1 ? '' : 's'}.` : ''}`;
+    b.onclick = () => void castSpell(s);
+    return b;
+  }));
+}
+/**
+ * Casts a spell at the foe he's fighting (the spell's own command; with no target named the game takes his enemy).
+ * A component he has only in a container is taken out first, the qarraba opened and closed around it, since the
+ * spell may not reach into a closed one.
+ */
+async function castSpell(s: Spell) {
+  if (castBusy || !supplies || !connected) return;
+  castBusy = true; renderSpellBar();
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  try {
+    for (const c of s.components) {
+      const stock = spellStock(c);
+      if (!stock.length || stock.some(x => !x.box)) continue;
+      const x = stock[0], box = x.box!.split(/\s+/).pop()!;
+      const shut = HERB_BOX.test(x.box!);
+      if (shut) await step(`open ${box}`);
+      await itemCmd(step, w => `get ${w} from ${box}`, herbKey(x.name));
+      if (shut) await step(`close ${box}`);
+    }
+    sendCommand(s.name);
+  } finally {
+    castBusy = false;
+    recountSoon();
+    if (supplies.herbBox() && s.components.some(c => spellStock(c).some(x => x.box && HERB_BOX.test(x.box)))) window.setTimeout(() => quietly('qlist', () => renderSpells()), 1500);
+    renderSpells();
+  }
+}
 // ---- searching for herbs (std/room/description.c search_for_herbs; std/object.c search): three replies.
 // "You search everywhere, but find no herbs." the room grows herbs, none found this time (each failed search there makes
 // the next harder until the room resets: searched² × 5 against him); "Your search reveals nothing special." the room has
@@ -6068,10 +6231,12 @@ function renderHerbs() {
   renderHerbCooldown();
   const box = document.getElementById('herbs-body'), card = document.getElementById('herbs-card');
   if (!box || !card || !supplies) return;
-  const inBox = supplies.data.containers?.qarraba?.contents ?? [];
-  const loose = supplies.looseHerbs();
+  // (what a known spell takes is shown under its spell in Spell Components, not here)
+  const inBox = (supplies.data.containers?.qarraba?.contents ?? []).filter(h => !isSpellComponent(h.name));
+  const loose = supplies.looseHerbs().filter(h => !isSpellComponent(h.name));
   const jar = supplies.herbBox();
   card.hidden = !jar && !loose.length && !inBox.length;
+  renderSpells();
   if (herbsDue().some(h => herbTried.get(herbKey(h.name)) !== (supplies!.data.herbalismRev ?? 0))) herbCheckSoon();
   // (one in the qarraba listed without a bracketed true name isn't identified: the listing is the game's own word on it,
   // and outranks a reading of its description that took "This is a very large berry" for a name)
@@ -7778,7 +7943,7 @@ async function main() {
             },
     go: dir => { sendCommand(dir); },
     // (the map's toolbar stays, at its size, with nothing in it yet: the map's tools don't apply to the fight)
-    shown: visible => { const t = document.getElementById('map-tools'); if (t) t.classList.toggle('in-encounter', visible); },
+    shown: visible => { const t = document.getElementById('map-tools'); if (t) t.classList.toggle('in-encounter', visible); if (visible) renderSpellBar(); },
   });
   // the marker follows what Claude is doing: redraw when it changes
   let lastMarker = '';
