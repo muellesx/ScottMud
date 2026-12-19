@@ -40,3 +40,10 @@ test('every place an item covers, from its own text (lib/wearable_item.c: "is ma
   assert.deepEqual(wearEvent('You wield the falchion in your right hand.')?.slots, ['rhand']);
   assert.deepEqual(wearEvent('You wield the greatsword in both hands.')?.slots, ['rhand', 'lhand']);
 });
+
+test('the qarraba: a table in sections (blank rows between herbs and body parts) is read whole', async () => {
+  const { Supplies } = await import('../src/renderer/supplies');
+  const sp = new Supplies(null);
+  for (const l of ['+-----+', '| #### |   Item Name   |  Type  |', '+-----+', '|      |               |        |', '|    1 | [rushwash] bunch of leaves |  Herb  |', '|      |               |        |', '|    1 | orc tooth     | Corpse |', '+-----+']) sp.qlistLine(l);
+  assert.deepEqual(sp.data.containers?.qarraba?.contents, [{ name: '[rushwash] bunch of leaves', count: 1, type: 'Herb' }, { name: 'orc tooth', count: 1, type: 'Corpse' }]);
+});

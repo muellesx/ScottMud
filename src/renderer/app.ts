@@ -5983,7 +5983,7 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
     if (fits.length !== 1) return; // (two herbs the word fits: which one answered isn't known)
     name = fits[0];
   }
-  const text = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '')).filter(l => l.trim() && !/^You (?:study|appraise|consider)\b/.test(l.trim())).join('\n').trim();
+  const text = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '')).filter(l => l.trim() && !/^You (?:study|appraise|consider)\b/.test(l.trim()) && !/^You see .+ inside the (?:open |closed )?[\w -]+\.$/.test(l.trim())).join('\n').trim();
   if (!text) return;
   // (only a description of it: "This is a garlic bulb…", or one naming what it is. A reply that went astray, "You start
   // to search." or a smell in the room, isn't saved as what the herb is)

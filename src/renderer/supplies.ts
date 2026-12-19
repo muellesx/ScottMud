@@ -501,6 +501,8 @@ export class Supplies {
     const t = line.replace(/^(?:>\s*)+/, '').trim();
     if (/^\|\s*#+\s*\|\s*Item Name\s*\|/i.test(t)) { this.qrows = []; return true; }
     if (!this.qrows) return false;
+    // (a blank row: the table's sections, herbs then body parts ("orc tooth" | Corpse), are set apart by one)
+    if (/^\|\s*\|\s*\|\s*\|$/.test(t)) return true;
     const m = /^\|\s*(\d+)\s*\|\s*(.+?)\s*\|\s*([\w -]+?)\s*\|$/.exec(t);
     if (m) { this.qrows.push({ name: m[2].toLowerCase(), count: Number(m[1]), type: m[3].trim() }); return true; }
     if (/^\+-+\+$/.test(t)) {
