@@ -84,7 +84,7 @@ test('npcs: comparing stats is kept with Scar\'s appraise skill then; a lesson m
 });
 
 test('npcs: only examined NPCs are kept in the Codex', () => {
-  const N = new Npcs({ version: 1, next: 3, npcs: [
+  const N = new Npcs({ version: 2, next: 3, npcs: [
     { id: 'npc1', kind: 'crier', descs: ['town crier'], looks: [], places: [], fights: [], talk: [], firstSeen: '', lastSeen: '' },
     { id: 'npc2', kind: 'goblin', descs: ['foul goblin'], looks: [{ at: '', text: 'He is a foul goblin.', possessions: [] }], places: [], fights: [], talk: [], firstSeen: '', lastSeen: '' },
   ] });
@@ -154,4 +154,39 @@ test('npcs: a made-up mob whose examine is one of a few random texts is one kind
   assert.equal(N.find('grim female orc', 'emnet1'), a);
   assert.equal(N.find('grim female orc', 'sarn'), sarn);
   assert.equal(N.find('grim female orc'), sarn, 'nowhere to tell by: as before');
+});
+
+test('areas are by map distance: the same words far off on the same map are another kind of mob', () => {
+  const body = 'This orc is a filthy brute.';
+  const N = new Npcs({ version: 2, next: 2, npcs: [
+    { id: 'npc1', kind: 'orc', descs: ['dark-skinned male orc'], body, looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [{ roomId: 'emnet', first: '2026-12-01T00:00:00Z', last: '2026-12-01T00:00:00Z' }], firstSeen: '2026-12-01T00:00:00Z', lastSeen: '2026-12-01T00:00:00Z' },
+  ] } as never, () => {});
+  const pos: Record<string, { zone: string; x: number; y: number; z: number }> = {
+    emnet: { zone: 'z11', x: 0, y: 0, z: 0 }, near: { zone: 'z11', x: 12, y: -8, z: 0 }, ford: { zone: 'z11', x: -39, y: 4, z: 0 }, other: { zone: 'z2', x: 1, y: 1, z: 0 },
+  };
+  N.posOf = id => pos[id];
+  const orc = N.get('npc1')!;
+  assert.equal(N.inArea(orc, 'near'), true, 'a dozen tiles off: the same country');
+  assert.equal(N.inArea(orc, 'ford'), false, 'thirty-nine tiles off on the same map: not');
+  assert.equal(N.inArea(orc, 'other'), false, 'another map');
+  assert.equal(N.inArea(orc, 'unmapped'), true, 'nowhere to tell by');
+  assert.equal(N.inArea(orc, undefined), true);
+  // met again nearer the ford, it's known there too: a roamer is followed
+  orc.places.push({ roomId: 'ford', first: '2026-12-02T00:00:00Z', last: '2026-12-02T00:00:00Z' });
+  assert.equal(N.inArea(orc, 'ford'), true);
+});
+
+test('kinds: what fights are filed under is the template for one of many, else the entry', () => {
+  const N = new Npcs({ version: 2, next: 3, templates: { t1: { id: 't1', key: 'k', name: 'Fort Sybarus Dwarf Guard', kind: 'dwarf', lines: [], firstSeen: '2026-12-01T00:00:00Z' } }, npcs: [
+    { id: 'npc1', kind: 'dwarf', descs: ['calm limping male dwarf'], body: 'a', template: 't1', looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [], firstSeen: '', lastSeen: '' },
+    { id: 'npc2', kind: 'dwarf', descs: ['mean short-legged male dwarf'], body: 'b', template: 't1', looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [], firstSeen: '', lastSeen: '' },
+    { id: 'npc3', kind: 'human', descs: ['old shopkeeper'], body: 'c', looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [], firstSeen: '', lastSeen: '' },
+  ] } as never, () => {});
+  assert.equal(N.kindKey(N.get('npc1')!), 't1');
+  assert.equal(N.kindKey(N.get('npc2')!), 't1');
+  assert.equal(N.kindKey(N.get('npc3')!), 'npc3');
+  assert.deepEqual(N.ofKind('t1').map(n => n.id), ['npc1', 'npc2']);
+  assert.equal(N.kindLabel('t1'), 'Fort Sybarus Dwarf Guard');
+  // an older store isn't read
+  assert.equal(new Npcs({ version: 1, next: 9, npcs: [{ id: 'npc1' }] } as never, () => {}).all.length, 0);
 });

@@ -799,7 +799,8 @@ function mobFactsNow(n: import('./npcs').Npc, light = false): import('./npcsview
   const predicted = size && ka ? (() => { const a = expOnKill(Math.round(ka.hi), Math.round(size.lo)) * keep, b = expOnKill(Math.round(ka.lo), Math.round(size.hi)) * keep; return { lo: Math.min(a, b), hi: Math.max(a, b) }; })() : undefined;
   // measured from the progress words: the experience, and its size worked back from it (exp_on_kill rises with the
   // victim's size: bisect), where that's sharper than "compare stats"
-  const meas = xpFits().get(n.id);
+  const kind = npcs!.kindKey(n); // (what's measured in fights is filed by kind: npcs.ts kindKey)
+  const meas = xpFits().get(kind);
   const good = meas && meas.kills >= 3 && meas.margin < meas.xp * 0.6 ? meas : undefined;
   const xp = good ? { lo: Math.max(0, good.xp - good.margin), hi: good.xp + good.margin, measured: good } : predicted;
   const brute = xpMeter?.data.brute;
@@ -809,7 +810,7 @@ function mobFactsNow(n: import('./npcs').Npc, light = false): import('./npcsview
     const r = { lo: vaFor(ka.hi, Math.max(1, (good.xp - good.margin) / keep)), hi: vaFor(ka.lo, (good.xp + good.margin) / keep) };
     if (!size || r.hi - r.lo < size.hi - size.lo) { sizeOut = r; sizeFromXp = true; }
   }
-  if (light) { const hp = foeHpEstimate(n.id) ?? undefined; return { ...(hp ? { hp } : {}), ...(sizeOut ? { size: sizeOut } : {}), ...(xp ? { xp } : {}) } as import('./npcsview').MobFacts; }
+  if (light) { const hp = foeHpEstimate(kind) ?? undefined; return { ...(hp ? { hp } : {}), ...(sizeOut ? { size: sizeOut } : {}), ...(xp ? { xp } : {}) } as import('./npcsview').MobFacts; }
   // Scar's blows to kill one, weapon by weapon: what his fights with it against this kind showed, or (not enough of
   // those) what its hit points and his weapon's damage make of it; the one he wields now first
   const wieldedNow = (supplies?.data.wielded ?? []).map(w => w.toLowerCase());
@@ -819,15 +820,15 @@ function mobFactsNow(n: import('./npcs').Npc, light = false): import('./npcsview
   const toKill = main ? { ...main, others: byWeapon.filter(x => x !== main).map(x => ({ weapon: x.weapon, blows: x.blows, how: x.how })) } : undefined;
   // its blows at him
   let inn = 0, indmg = 0;
-  for (const r of combatLog?.data.fights ?? []) if (r.dir === 'foe' && r.foe === n.id) { inn += r.hits; indmg += r.dmg; }
+  for (const r of combatLog?.data.fights ?? []) if (r.dir === 'foe' && r.foe === kind) { inn += r.hits; indmg += r.dmg; }
   const look = n.looks.at(-1);
   const poss = look?.possessions ?? [];
   // ("He is wielding a long sharp dagger in his right hand.", "She is wearing a blouse, a pair of trousers and boots.")
   const listed = (verb: RegExp) => poss.flatMap(x => { const m = new RegExp(`\\bis (?:${verb.source}) (.+?)\\.?$`, 'i').exec(x.trim()); return m ? m[1].replace(/\s+in (?:his|her|its|both) [\w ]*hands?$/i, '').split(/,\s*|\s+and\s+/).map(y => oneOfItem(y)).filter(Boolean) : []; });
   const natural = (w: string) => /\b(?:fist|foot|elbow|knee|claws?|teeth|bite|tail|horns?|hooves?|jaws?|hand)\b/.test(w);
-  const wields = [...new Set([...listed(/wielding|holding/), ...(combatLog?.weaponsOf(n.id) ?? []).filter(w => !natural(w))])];
-  const wears = [...new Set([...listed(/wearing/), ...Object.values(combatLog?.armourOf(n.id) ?? {})])];
-  const hp = foeHpEstimate(n.id) ?? undefined, acAt = combatLog?.foeAcAt(n.id);
+  const wields = [...new Set([...listed(/wielding|holding/), ...(combatLog?.weaponsOf(kind) ?? []).filter(w => !natural(w))])];
+  const wears = [...new Set([...listed(/wearing/), ...Object.values(combatLog?.armourOf(kind) ?? {})])];
+  const hp = foeHpEstimate(kind) ?? undefined, acAt = combatLog?.foeAcAt(kind);
   return { ...(hp ? { hp } : {}), ...(acAt && Object.keys(acAt).length ? { acAt } : {}), ...(sizeOut ? { size: sizeOut } : {}), ...(sizeFromXp ? { sizeFromXp } : {}), ...(xp ? { xp } : {}), ...(brute ? { brute: { word: brute.word, keep: 1 - brute.b } } : {}), ...(tax ? { tax } : {}), ...(toKill ? { toKill } : {}), ...(inn ? { itsBlow: { pct: indmg / inn, landed: inn } } : {}), wields, wears, specials: (combatLog?.specialsOf(n.id) ?? []).map(([m, k]) => { const h = combatLog?.specialHurtText(n.id, m, scarMaxHp() ?? undefined); return [h ? `${m} → ${h}` : m, k] as [string, number]; }), traits: combatLog?.traitsOf(n.id) ?? [] };
 }
 
@@ -844,7 +845,7 @@ function xpFits(): Map<string, import('./xpmeter').XpFit> {
   // often stale bands put a sized-up-as-stronger foe at thousands and the runts at nothing. The readings alone agree
   // with themselves.)
   void sc; void ka;
-  const fits = xpMeter.fit(desc => npcs?.find(desc)?.id ?? desc);
+  const fits = xpMeter.fit(desc => { const n = npcs?.find(desc); return n ? npcs!.kindKey(n) : desc; });
   xpFitCache = { at: xpChanges, fits };
   return fits;
 }
@@ -981,8 +982,9 @@ const measuredPen = (name: string) => combatModel.measuredPen(name);
 const foeHpEstimate = (foe: string, except?: string) => combatModel.foeHp(foe, except);
 const blowsToKill = (foe: string, gear: string) => combatModel.blowsToKill(foe, gear);
 const weaponFights = (it: Item) => combatModel.weaponFights(it);
-function fightFoeKey(desc: string): string { return (npcs ? npcHere(desc, mapper.current?.id)?.id : undefined) ?? desc; }
-function foeLabel(key: string): string { const n = npcs?.get(key); return n ? (n.descs[0] ?? n.kind) : key; }
+/** What a foe's fights are filed under: its kind in the Codex (npcs.ts kindKey), else its description until it has an entry. */
+function fightFoeKey(desc: string): string { const n = npcs ? npcHere(desc, mapper.current?.id) : undefined; return n ? npcs!.kindKey(n) : desc; }
+function foeLabel(key: string): string { const n = npcs?.get(key); return n ? (n.descs[0] ?? n.kind) : npcs?.kindLabel(key) ?? key; }
 let equipmentView: EquipmentView | undefined;
 /** One item's entry, in a card over the main window (clicking an item anywhere): the Objects screen without its list. */
 let itemCard: EquipmentView | undefined;
@@ -3672,7 +3674,7 @@ function npcsChanged() {
   // (the room's cards follow the Codex: a dwarf just filed joins his template's stack at once)
   window.clearTimeout(npcsHereTimer); npcsHereTimer = window.setTimeout(renderHere, 250);
   window.clearTimeout(npcsSaveTimer);
-  npcsSaveTimer = window.setTimeout(() => mud.saveStore('npcs', npcs!.data), 500);
+  npcsSaveTimer = window.setTimeout(() => mud.saveStore('npc-codex', npcs!.data), 500);
 }
 
 /** The NPC in this room the words name ("impressive human", "goblin", its name). */
@@ -4331,8 +4333,8 @@ function renderHere() {
       card.title += `\n\nLooks ${diff.label === 'even match' ? 'like an even match' : diff.label} for Scar${diff.grown ? ` (adjusted for his growth since it was sized up: ${diff.grown} step${diff.grown === 1 ? '' : 's'}${diff.outgrown ? '; worth comparing stats again' : ''})` : ''}${diff.rough ? ' (rough: his appraise enemy is untrained)' : ''}${diff.stale ? ' (sized up before his appraise improved: compare stats again)' : ''}:\n${diff.lines.join('\n')}`;
       const xp = killXpText(npc!);
       if (xp) card.title += `\n\nA kill: ${xp}`;
-      const sp = combatLog?.specialsOf(npc!.id) ?? [];
-      if (sp.length) card.title += `\n\nSpecial moves seen: ${sp.slice(0, 3).map(([m, k]) => { const h = combatLog?.specialHurtText(npc!.id, m, scarMaxHp() ?? undefined); return `${m.replace('{foe}', 'it')} (×${k}${h ? `, ${h}` : ''})`; }).join('; ')}`;
+      const sp = combatLog?.specialsOf(npcs!.kindKey(npc!)) ?? [];
+      if (sp.length) card.title += `\n\nSpecial moves seen: ${sp.slice(0, 3).map(([m, k]) => { const h = combatLog?.specialHurtText(npcs!.kindKey(npc!), m, scarMaxHp() ?? undefined); return `${m.replace('{foe}', 'it')} (×${k}${h ? `, ${h}` : ''})`; }).join('; ')}`;
     }
     if (kind === 'object' || kind === 'unknown') card.className += rarityClass(c.desc);
     row.append(card);
@@ -6867,13 +6869,23 @@ async function main() {
     return playerLike(k) && !npcs?.find(k) ? { label: k } : null;
   };
   window.setInterval(() => conversations?.tick(), 30_000);
-  npcs = new Npcs(await mud.loadStore('npcs').catch(() => null), npcsChanged);
+  npcs = new Npcs(await mud.loadStore('npc-codex').catch(() => null), npcsChanged);
   // a sub-map counts as the map it's in: an NPC's area is the land (or ship) map its rooms are on
   npcs.zoneOf = id => { let z = mapper.zone(mapper.data.rooms[id]?.zone); for (let i = 0; z?.kind === 'interior' && z.parent && i < 20; i++) z = mapper.zone(z.parent); return z?.id; };
   npcs.hereNow = () => mapper.current?.id;
+  // where a room is: its land (or ship) map and its tile there; a sub-map's rooms stand at the sub-map's tile
+  npcs.posOf = id => {
+    const r = mapper.data.rooms[id];
+    if (!r) return undefined;
+    let z = mapper.zone(r.zone), at = { x: r.x, y: r.y, z: r.z };
+    for (let i = 0; z?.kind === 'interior' && z.parent && i < 20; i++) { const t = mapper.subTile(z.id); if (t) at = t; z = mapper.zone(z.parent); }
+    return z ? { zone: z.id, ...at } : undefined;
+  };
+  // an NPC put with its template: its fights go with the kind
+  npcs.onKindChanged = (from, to) => { combatLog?.rekey(from, to); mobFactsDirty(); };
   // what its special moves take off Scar a fight (learnt from his health readings, combatlog.ts), for its Danger
   npcs.specialToll = n => {
-    const t = combatLog?.specialToll(n.id);
+    const t = combatLog?.specialToll(npcs!.kindKey(n));
     if (!t) return null;
     const fights = Math.max(1, n.fights.filter(f => f.outcome !== 'started').length);
     // (only the uses whose word is learnt are in t.pct: spread over the fights in the same share)
@@ -6885,7 +6897,7 @@ async function main() {
   npcs.onMerged = (from, into) => { const k = combatLog?.rekey(from, into) ?? 0; output.system(`NPC Codex: ${npcs!.get(into) ? npcs!.label(npcs!.get(into)!) : into}: two entries were one NPC, merged${k ? ` (${k} fight${k === 1 ? '' : 's'} moved with it)` : ''}.`); };
   npcs.onSplit = (from, to) => output.system(`NPC Codex: ${npcs!.label(npcs!.get(to)!)} was filed with another NPC that only looks like it; it has an entry of its own now.`);
   npcs.reconcile();
-  combatLog?.resolveFoes(desc => npcs!.find(desc)?.id);
+  combatLog?.resolveFoes(desc => { const n = npcs!.find(desc); return n ? npcs!.kindKey(n) : undefined; });
   // every NPC examined before templates: with its template (from its latest examine), named after where it was met
   for (const n of npcs.all) if (!n.template && n.looks.length) npcs.assignTemplate(n, placeName(n.looks.at(-1)!.roomId ?? n.places.at(-1)?.roomId));
   // (a template ScottMud named after a whole zone, "Avenir Dwarf Guard", where its rooms name a place, "Fort Sybarus": renamed. Never one you named.)
@@ -6897,7 +6909,7 @@ async function main() {
   }
   { const c = await mud.loadStore('roomcontents').catch(() => null) as Record<string, { at: string; parts: string[]; living?: string[] }> | null; if (c && typeof c === 'object') lastContents = new Map(Object.entries(c)); }
   window.setTimeout(() => { backfillContents(); renderHere(); }, 1500);
-  if (npcs.dropped) { void mud.saveStore('npcs', npcs.data); output.system(`Codex · NPCs: ${npcs.dropped} NPC${npcs.dropped === 1 ? '' : 's'} never examined removed (only examined NPCs are kept; write-ups and introductions join them once examined).`); }
+  if (npcs.dropped) { void mud.saveStore('npc-codex', npcs.data); output.system(`Codex · NPCs: ${npcs.dropped} NPC${npcs.dropped === 1 ? '' : 's'} never examined removed (only examined NPCs are kept; write-ups and introductions join them once examined).`); }
   // (a player's creature examined before ScottMud knew the sign: "He is Yanvar's Minion, Moly the Skinwalker.")
   { let k = 0; for (const n of npcs.all) if (!n.owner) { const o = n.looks.length ? ownerIn(n.looks.at(-1)!.text) : null; if (o) { n.owner = o.owner; n.name ??= o.name; n.title ??= o.title; k++; } } if (k) npcsChanged(); }
   equipment = new Equipment(await mud.loadStore('equipment').catch(() => null), equipmentChanged);

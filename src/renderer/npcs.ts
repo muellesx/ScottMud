@@ -115,7 +115,8 @@ export interface NpcTemplate {
 }
 
 export interface NpcData {
-  version: 1; npcs: Npc[]; next: number;
+  /** 2: areas by map distance, kinds apart from entries. (Older stores aren't read: the Codex is rebuilt from the session logs.) */
+  version: 2; npcs: Npc[]; next: number;
   /** Scar's appraise enemy skill: its level, and a count that goes up with every lesson (older appraisals are then due again). */
   appraise?: { level: string; rev: number };
   templates?: Record<string, NpcTemplate>;
@@ -247,6 +248,9 @@ const ROLES: [string, RegExp][] = [
 ];
 export type NpcClass = { cls: 'mob' | 'npc' | 'unclear'; role?: string; why: string[] };
 
+/** How far apart (in map tiles, either way) two sightings can be and still be the same area's mobs. */
+export const AREA_TILES = 20;
+
 export class Npcs {
   data: NpcData;
   /** Which map a room is on (a sub-map counts as the map it's in): set by the app, so a made-up description is
@@ -257,19 +261,56 @@ export class Npcs {
   specialToll?: (n: Npc) => { perFight: number; sd: number; uses: number; fights: number } | null;
   /** Where Scar is now (set by the app): descriptions are looked up there. */
   hereNow?: () => string | undefined;
-  /** Met in the same area as this room: one of its places is on the same map (or nothing to tell by). */
+  /**
+   * Where a room is on the map (set by the app): the land or ship map it's on, and its tile there (a room of a
+   * sub-map stands at the sub-map's tile). What "the same area" is measured with.
+   */
+  posOf?: (roomId: string) => { zone: string; x: number; y: number; z: number } | undefined;
+  /**
+   * Met in the same area as this room: one of its places is on the same map within AREA_TILES of it (a kind of mob
+   * lives in a stretch of country, not across a continent: the orcs by the Sarn Ford aren't the Emnet's, 39 tiles
+   * off on the same map). Each new place widens where it's known, so one that roams is followed as it's met.
+   * Without positions, the same map; with nothing to tell by, yes.
+   */
   inArea(n: Npc, roomId: string | undefined): boolean {
-    const z = roomId ? this.zoneOf?.(roomId) : undefined;
-    if (!z || !n.places.length) return true;
+    if (!roomId || !n.places.length) return true;
+    const here = this.posOf?.(roomId);
+    if (here) {
+      let placed = false;
+      for (const p of n.places) {
+        const at = this.posOf!(p.roomId);
+        if (!at) continue;
+        placed = true;
+        if (at.zone === here.zone && Math.max(Math.abs(at.x - here.x), Math.abs(at.y - here.y)) <= AREA_TILES) return true;
+      }
+      return !placed; // (none of its places is on the map any more: nothing to tell by)
+    }
+    const z = this.zoneOf?.(roomId);
+    if (!z) return true;
     return n.places.some(p => this.zoneOf!(p.roomId) === z);
   }
+
+  // ---- kinds: what the fights are filed under
+  /**
+   * The kind an NPC is, for everything measured in fights (its hit points, armour, special moves, what a kill is
+   * worth): its template when it's one of many made from the same code (each guard an individual, all of them one
+   * kind of guard), else itself. An entry is a sighting of someone; a kind is what the numbers belong to.
+   */
+  kindKey(n: Npc): string { return n.template && this.templates[n.template] ? n.template : n.id; }
+  /** The entries of a kind (by its key: a template's members, or the one entry). */
+  ofKind(key: string): Npc[] { const n = this.get(key); return n ? [n] : this.all.filter(x => x.template === key); }
+  /** What to call a kind. */
+  kindLabel(key: string): string { const n = this.get(key); if (n) return this.label(n); const t = this.templates[key]; return t ? t.name : key; }
+  /** An NPC's kind changed (it was put with a template): what was filed under the old key belongs under the new. */
+  onKindChanged: (fromKey: string, toKey: string) => void = () => {};
   /** Its examine texts: the usual one and the variants. */
   private bodies(n: Npc): string[] { return [n.body, ...(n.variants ?? [])].filter(Boolean); }
   /** How many unexamined entries were dropped on load (to save once). */
   dropped = 0;
   constructor(raw: unknown, private notify: () => void = () => {}) {
-    const d = raw as Partial<NpcData> | null;
-    this.data = { version: 1, npcs: Array.isArray(d?.npcs) ? d!.npcs : [], next: Number(d?.next) || 1, appraise: d?.appraise, ...(d?.scar ? { scar: d.scar } : {}), ...(d?.templates ? { templates: d.templates, nextTemplate: d.nextTemplate } : {}), ...(d?.lootBatch ? { lootBatch: d.lootBatch } : {}), ...(d?.pendingIntros ? { pendingIntros: d.pendingIntros } : {}), ...(d?.pendingFindings ? { pendingFindings: d.pendingFindings } : {}) };
+    // (only a store of this version is read: there is no carrying older ones over)
+    const d = (raw as Partial<NpcData> | null)?.version === 2 ? raw as Partial<NpcData> : null;
+    this.data = { version: 2, npcs: Array.isArray(d?.npcs) ? d!.npcs : [], next: Number(d?.next) || 1, appraise: d?.appraise, ...(d?.scar ? { scar: d.scar } : {}), ...(d?.templates ? { templates: d.templates, nextTemplate: d.nextTemplate } : {}), ...(d?.lootBatch ? { lootBatch: d.lootBatch } : {}), ...(d?.pendingIntros ? { pendingIntros: d.pendingIntros } : {}), ...(d?.pendingFindings ? { pendingFindings: d.pendingFindings } : {}) };
     this.tidy();
     // only examined NPCs are in the Codex: an entry no examine ever filled (from a write-up or an introduction alone) goes
     const before = this.data.npcs.length;
@@ -882,7 +923,7 @@ export class Npcs {
     const look = n.looks.at(-1);
     if (!look) return undefined;
     const t = this.templateFor(look.text, place);
-    if (t && n.template !== t.id) { n.template = t.id; this.notify(); }
+    if (t && n.template !== t.id) { const was = this.kindKey(n); n.template = t.id; this.notify(); if (was !== t.id) this.onKindChanged(was, t.id); }
     return t;
   }
 
