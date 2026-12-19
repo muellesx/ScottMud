@@ -12,11 +12,14 @@
  * This reads those words; it is a reading of prose, not the game's own figure, and says which sentence it went by.
  */
 
-export type HerbUse = 'healing' | 'curing' | 'enhancing' | 'poison' | 'other' | 'unknown';
+export type HerbUse = 'healing' | 'fatigue' | 'mana' | 'curing' | 'enhancing' | 'poison' | 'other' | 'unknown';
 
 /** The panel's groups, in order, with what each means (the type names are sys/herb.h's). */
 export const HERB_GROUPS: { use: HerbUse; label: string; about: string }[] = [
-  { use: 'healing', label: 'Healing', about: 'Restores health, mana or vigour (HERB_HEALING).' },
+  // (HERB_HEALING restores one of three, each its own herb (lib/herb_support.c: heal_hp, add_mana, add_fatigue), so apart)
+  { use: 'healing', label: 'Health', about: 'Restores hit points (HERB_HEALING: heal_hp; "You feel healthier.").' },
+  { use: 'fatigue', label: 'Fatigue', about: 'Restores fatigue, letting him go on walking and fighting (HERB_HEALING: add_fatigue; "You feel less tired.").' },
+  { use: 'mana', label: 'Mana', about: 'Restores mana (HERB_HEALING: add_mana; "You feel mentally healthier.").' },
   { use: 'curing', label: 'Curing', about: 'Cures poison or an ailment (HERB_CURING).' },
   { use: 'enhancing', label: 'Enhancing', about: 'Raises a stat, skill or sense for a while (HERB_ENHANCING).' },
   { use: 'other', label: 'Other uses', about: 'Identified, but its description names no healing, curing or enhancing use (HERB_SPECIAL, or a herb for cooking or trade).' },
@@ -43,7 +46,10 @@ const UNIDENTIFIED = /\b(?:do not|don't|cannot|can't) (?:know|tell|say|recogni[s
 const RULES: [Exclude<HerbUse, 'unknown' | 'other'>, RegExp][] = [
   ['curing', /\b(?:cur(?:e|es|ing)|antidote|against (?:poison|venom|disease)|counter(?:s|act)|neutrali[sz]|cleans(?:e|es|ing)|purif|remed(?:y|ies)|reliev|relief|sooth|eases?\b|fevers?|disease|infection|illness|sickness|ailment|nausea|cough|colds?\b|urinary|digest|stomach|toothache|headache)/i],
   ['poison', /\b(?:poison(?:ous)?|toxic|venomous|deadly|lethal|fatal|harmful|do not eat|never be eaten|dangerous (?:to eat|if eaten))\b/i],
-  ['healing', /\b(?:heal(?:s|ing)?|wounds?|cuts?|bleeding|restor(?:e|es|ing)|mend(?:s|ing)?|recover|regain|health|vigou?r|refresh(?:es|ing)?|fatigue|tired(?:ness)?|weary|weariness|stamina|energy|mana|spell ?power)\b/i],
+  // (the three kinds of healing apart: fatigue and mana before health, so "restores a weary soul" isn't read as hit points)
+  ['fatigue', /\b(?:vigou?r|refresh(?:es|ing)?|fatigue|tired(?:ness)?|weary|weariness|stamina|energy|exhaust(?:ed|ion)?|endurance)\b/i],
+  ['mana', /\b(?:mana|spell ?power|magical (?:strength|power|energy)|mind|mental(?:ly)?)\b/i],
+  ['healing', /\b(?:heal(?:s|ing)?|wounds?|cuts?|bleeding|restor(?:e|es|ing)|mend(?:s|ing)?|recover|regain|health)\b/i],
   ['enhancing', /\b(?:strength|stronger|courage|brave(?:ry)?|wisdom|wiser|intelligen(?:t|ce)|alert(?:ness)?|keen(?:er)?|sharpen|senses?|eyesight|vision|see in the dark|quick(?:er|ness)|speed|agil(?:e|ity)|dexterity|endurance|resist(?:ance)?|protect(?:s|ion)?|invisib)\b/i],
 ];
 const PLAIN = /^(?:an?|some|kind|sort|of|bit|piece|very|rather|quite|looking|uncommon|rare|curious|elongated|ordinary|plain|small|little|tiny|large|big|long|short|slender|thin|thick|strange|odd|common|dried|fresh|green|red|blue|brown|black|white|yellow|orange|purple|grey|gray|pale|dark|bright|spotted|striped)$/;

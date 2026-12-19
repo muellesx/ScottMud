@@ -36,3 +36,9 @@ test('readHerb: a herb the qarraba lists without a bracket is not identified; lo
   assert.equal(readHerb('This is some kind of uncommon green rose.', undefined, { short: 'green rose' }).identified, false);
   assert.equal(readHerb('This is a cranberry, a red berry. It is said to be useful in cleansing the urinary tract.', 'cranberry', { listed: true }).trueName, 'cranberry');
 });
+
+test('readHerb: health, fatigue and mana healing are told apart', () => {
+  assert.equal(readHerb('This is a frosty raspberry, a frosty red berry found in temperate forests. This berry is said to refresh a weary soul.').use, 'fatigue');
+  assert.equal(readHerb('This is a mint leaf. It is said to clear the mind and restore mana.').use, 'mana');
+  assert.equal(readHerb('This is an athelas leaf. It is said to heal wounds.').use, 'healing');
+});

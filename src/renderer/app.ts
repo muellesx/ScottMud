@@ -6016,9 +6016,14 @@ function renderHerbs() {
   const useOf = (name: string): HerbUse => {
     const k = meas(name)?.kinds ?? [];
     if (k.some(x => x === 'poisoned' || x === 'harm' || x === 'mana-loss' || x === 'tire' || x === 'stat-loss')) return 'poison';
-    if (k.some(x => x === 'heal' || x === 'mana' || x === 'rest')) return 'healing';
+    if (k.includes('heal')) return 'healing';
+    if (k.includes('rest')) return 'fatigue';
+    if (k.includes('mana')) return 'mana';
     if (k.some(x => x === 'stat' || x === 'resist')) return 'enhancing';
-    const i = info[herbKey(name)]; return i ? i.use : bracketName(name) ? 'other' : 'unknown';
+    // (read again from its description: entries filed before healing was split say only "healing")
+    const i = info[herbKey(name)];
+    if (i?.identified) return readHerb(i.text, i.trueName).use;
+    return i ? i.use : bracketName(name) ? 'other' : 'unknown';
   };
   const row = (name: string, count: number, note?: string) => {
     const r = document.createElement('button'); r.type = 'button'; r.className = 'herb-row'; r.disabled = herbBusy || !connected;
