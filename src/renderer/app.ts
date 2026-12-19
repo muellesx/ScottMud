@@ -407,6 +407,7 @@ function checkGag(plain: string, isPrompt: boolean): boolean {
 }
 function processLine(raw: string, isPrompt: boolean) {
   const plain = stripAnsi(raw);
+  if (!isPrompt) searchBusyLine(plain);
   if (plain.trim()) lastLine = plain;
   const segs = ansi.parse(raw);
   const trig = automation.matchTriggers(plain);
@@ -1153,8 +1154,19 @@ function xpStatsCheck(afterKill: boolean) {
 }
 
 /** Commands sent quietly, one at a time: their replies are read, not shown. */
-const quietQueue: { cmd: string; done: (reply: string) => void; mine?: boolean }[] = [];
-let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; mine?: boolean } | null = null;
+const quietQueue: { cmd: string; done: (reply: string) => void; mine?: boolean; tries?: number }[] = [];
+let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; mine?: boolean; tries?: number } | null = null;
+/**
+ * Scar is in the middle of a search ("You start to search." until what it found, or didn't): the game answers
+ * anything else with "You are busy with other things right now", so ScottMud's own commands wait for it to end.
+ */
+let searchingUntil = 0;
+function searchBusyLine(raw: string) {
+  const l = raw.replace(/^(?:>\s*)+/, '').trim();
+  if (/^You start to search\b/i.test(l)) searchingUntil = Date.now() + 20_000;
+  else if (searchingUntil && SEARCH_DONE.test(l)) searchingUntil = 0;
+}
+const BUSY = /^\s*(?:>\s*)*You are busy with other things right now\b/m;
 /** mine: a step Claude is seen taking (the sell routine): echoed as Claude's, not ScottMud's. */
 function quietly(cmd: string, done: (reply: string) => void, mine = false) {
   if (REPLAY) return; // (a replay asks the game nothing: what was asked then is in the session, and read as typed)
@@ -1208,10 +1220,12 @@ function nextQuiet() {
   // disconnected: each one still waiting is answered with nothing, so whoever waits on it isn't left hanging
   if (q && !connected) { quiet = null; for (const x of [q, ...quietQueue.splice(0)]) { try { x.done(''); } catch (e) { console.warn(e); } } return; }
   if (!q) { quiet = null; return; }
+  // (searching: held until the search is over, so it isn't answered "busy")
+  if (q.cmd && Date.now() < searchingUntil) { quietQueue.unshift(q); window.setTimeout(nextQuiet, 500); return; }
   // a mark in the queue (no command): everything before it has had its reply
   if (!q.cmd) { quiet = null; try { q.done(''); } finally { nextQuiet(); } return; }
   possessionsCommand(q.cmd);
-  quiet = { cmd: q.cmd, lines: [], done: q.done, timer: window.setTimeout(finishQuiet, 4000), epoch: possessionsEpoch, mine: q.mine };
+  quiet = { cmd: q.cmd, lines: [], done: q.done, timer: window.setTimeout(finishQuiet, 4000), epoch: possessionsEpoch, mine: q.mine, tries: q.tries };
   { const k = infoKey(q.cmd); if (k) infoAsked.set(k, (infoAsked.get(k) ?? 0) + 1); }
   herbCommand(q.cmd);
   mapper.noteCommand(q.cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
@@ -1226,6 +1240,8 @@ function finishQuiet() {
   window.clearTimeout(q.timer);
   quiet = null;
   const reply = q.lines.join('\n');
+  // answered "busy" (something kept him at it that ScottMud didn't see start): asked again shortly, not answered with that
+  if (BUSY.test(reply) && (q.tries ?? 0) < 8) { quietQueue.unshift({ cmd: q.cmd, done: q.done, mine: q.mine, tries: (q.tries ?? 0) + 1 }); window.setTimeout(nextQuiet, 2000); return; }
   // (remembered only if nothing changed while it was out, and it was answered)
   { const k = infoKey(q.cmd); if (k && reply && q.epoch === possessionsEpoch) infoKnown.set(k, { reply, epoch: q.epoch, at: Date.now() }); }
   try { q.done(reply); } finally { window.setTimeout(nextQuiet, 300); }
@@ -5925,6 +5941,11 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
   }
   const text = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '')).filter(l => l.trim() && !/^You (?:study|appraise|consider)\b/.test(l.trim())).join('\n').trim();
   if (!text) return;
+  // (only a description of it: "This is a garlic bulb…", or one naming what it is. A reply that went astray, "You start
+  // to search." or a smell in the room, isn't saved as what the herb is)
+  { const head = herbKey(name).split(/\s+/).pop()!, br = bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name)?.toLowerCase();
+    const low = text.toLowerCase();
+    if (BUSY.test(text) || /^You (?:start to search|search everywhere|find)\b/.test(text) || !(/^(?:This|These|It)\b/.test(text) || low.includes(head) || (br && low.includes(br)))) return; }
   const boxed = (supplies.data.containers?.qarraba?.contents ?? []).some(h => herbKey(h.name) === herbKey(name!));
   const r = readHerb(text, bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name), { listed: boxed, short: herbKey(name) });
   const key = herbKey(name), was = supplies.data.herbInfo?.[key];
@@ -6222,7 +6243,7 @@ async function herbCheck() {
   const rev = supplies.data.herbalismRev ?? 0;
   const due = herbsDue().filter(h => herbTried.get(herbKey(h.name)) !== rev).slice(0, 15);
   if (!due.length) return;
-  if (herbBusy || encounter.active || walk.active || claudePanel?.running || sizingUp) { herbCheckT = window.setTimeout(() => void herbCheck(), 15_000); return; }
+  if (herbBusy || encounter.active || walk.active || claudePanel?.running || sizingUp || Date.now() < searchingUntil) { herbCheckT = window.setTimeout(() => void herbCheck(), 15_000); return; }
   herbBusy = true; renderHerbs();
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   output.system(`Herbalism: examining ${due.length} herb${due.length === 1 ? '' : 's'} not identified yet.`);
