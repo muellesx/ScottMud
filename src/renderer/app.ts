@@ -1599,6 +1599,8 @@ let grindTiredAt = 0, lootHeavy = false;
  * while Claude walks to the shop and sells; once the run is over it is "Resume Grind" (back), which walks him back
  * to the room he left from and turns it back into Loot.
  */
+// While it stands for the sale (any stage), nothing is picked up off the ground or from corpses: no kill's loot, no
+// ground loot, not even what's imbued. (Scar's own weapon from a draconian's stone, and the sale's own steps, still are.)
 type SellStage = 'none' | 'due' | 'waiting' | 'selling' | 'back';
 let sellStage: SellStage = 'none';
 /** The time of day per region, from the game's descriptions: which shops are closed now (daytime.ts). */
@@ -1777,6 +1779,7 @@ let groundAt = '';
  */
 async function groundLoot(roomId: string, parts: string[], living: string[]) {
   if (!lootMode || !connected || encounter.active || walk.active || voyage || agent?.walkingTo || claudePanel?.running || sellingNow) return;
+  if (sellStage !== 'none') return; // (the Loot button stands for the sale: nothing more is picked up)
   if (mapper.current?.id !== roomId) return;
   // (someone's there who may be a player, or anyone with a name: their things may be theirs)
   if (living.some(d => playerDesc(d) || (/^[A-Z][a-z'-]+$/.test(d.trim()) && !npcs?.find(d)))) return;
@@ -1807,7 +1810,7 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
 }
 /** A kill looted: everything off the corpse, what isn't worth its weight dropped (and, near full, the worst he had to make room), the rest packed. */
 async function lootKill() {
-  if (!connected) return;
+  if (!connected || sellStage !== 'none') return; // (time to sell, or selling: corpses are left alone)
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   const full = (n: string) => n.replace(/^(?:an?|the)\s+/i, '').toLowerCase();
   const line = worthLine();
@@ -1858,7 +1861,7 @@ async function lootKill() {
  * CONT_I_ATTACH). Turned to stone, there's no corpse: what it dropped lies on the floor.
  */
 async function lootImbued() {
-  if (!connected) return;
+  if (!connected || sellStage !== 'none') return;
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   const got: string[] = [];
   if (stone.drops.length && Date.now() - stone.diedAt < 15000) {
