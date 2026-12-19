@@ -1410,3 +1410,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 #npc-dlg-body .npc-numbers .eq-stat-l:empty { display: none; }
 #npc-dlg-body .npc-numbers .eq-rank { max-width: none; width: 100%; box-sizing: border-box; }
 #npc-dlg-body .npc-numbers .npc-fit .eq-stat-v { white-space: nowrap; overflow: hidden; overflow-wrap: normal; }
+
+/* the Loot button standing for the sale (grind + loot): Sell lit amber until pressed; Resume Grind unpressed, green-edged */
+.cc-mode.due { background: linear-gradient(180deg, #b8862e 0%, #946619 100%); border-color: #e0b25a; color: #fff; box-shadow: 0 0 0 1px rgba(224,178,90,0.45); }
+.cc-mode.back { border-color: #6fbf73; color: #d8f2d9; }

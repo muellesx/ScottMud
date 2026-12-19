@@ -1582,8 +1582,8 @@ function equipFromReply(cmd: string, reply: string) {
 
 // ---- grind mode: the player fights, Claude watches
 // After each kill ScottMud loots the corpse (into the backpack too, if it knows how), then looks at Scar's
-// load: loaded, it offers a shop run, which Claude does start to finish (sell all, then wait in the shop
-// until the player says to go back to where it started). Worn out, it says to let him rest before the next fight.
+// load: loaded, the Loot button turns into Sell; pressed, Claude does the shop run start to finish (sell all, then
+// wait in the shop until the player presses Resume Grind, which walks him back to where it started). Worn out, it says to let him rest before the next fight.
 const grind = { active: false, home: null as string | null, returnTo: null as string | null, awaitingReturn: false };
 /**
  * Exploring while grinding: a fight pauses Claude's exploring; once nobody is fighting (and any shop run
@@ -1591,7 +1591,43 @@ const grind = { active: false, home: null as string | null, returnTo: null as st
  * interrupted exploration to pick back up.
  */
 const exploreGrind = { explore: false, resume: false, quietSince: 0 };
-let grindTiredAt = 0, grindOfferedAt = 0, lootHeavy = false;
+let grindTiredAt = 0, lootHeavy = false;
+/**
+ * Selling while grinding with Loot on, run from the Loot button, never a question. Loaded, the button turns into
+ * "Sell" (due); pressed, it says "Waiting" until the fight (and anything Claude is doing) is over, then "Selling"
+ * while Claude walks to the shop and sells; once the run is over it is "Resume Grind" (back), which walks him back
+ * to the room he left from and turns it back into Loot.
+ */
+type SellStage = 'none' | 'due' | 'waiting' | 'selling' | 'back';
+let sellStage: SellStage = 'none';
+let sellStoppedExplore = false;
+function setSellStage(s: SellStage) { sellStage = s; if (s !== 'waiting') sellStoppedExplore = false; renderClaudeControl(); }
+/** The Loot button pressed while it stands for the sale. */
+function sellButton() {
+  if (sellStage === 'due') { setSellStage('waiting'); sellTick(); return; }
+  if (sellStage === 'waiting') { setSellStage('due'); output.system('Sale called off: press Sell when you want it.'); return; }
+  if (sellStage === 'selling') { output.system('Claude is on the shop run: Stop ends it.'); return; }
+  if (sellStage === 'back') {
+    const room = grind.returnTo ? mapper.data.rooms[grind.returnTo] : grind.home ? mapper.data.rooms[grind.home] : undefined;
+    setSellStage('none');
+    if (!room) { output.system('No room to go back to: grind on from here.'); return; }
+    if (mapper.current?.id === room.id) { output.system(`Back at ${roomTitle(room)}: grinding on.`); return; }
+    travelTo(room);
+  }
+}
+/** Waiting to sell: once nobody is fighting and Claude is free (an exploration paired with grinding is stopped; it carries on afterwards), the shop run starts. */
+function sellTick() {
+  if (sellStage === 'none') return;
+  if (!grind.active || !lootMode) { setSellStage('none'); return; }
+  if (sellStage !== 'waiting' || !connected || encounter.active || stone.recovery) return;
+  if (claudeBusy()) {
+    if (claudePanel.job === 'explore' && !sellStoppedExplore) { sellStoppedExplore = true; if (exploreGrind.explore) exploreGrind.resume = true; claudePanel.stop(); }
+    return;
+  }
+  setSellStage('selling');
+  if (!shopRun(true)) { setSellStage('due'); output.system('The shop run couldn\'t start: press Sell to try again.'); }
+}
+window.setInterval(sellTick, 1000);
 /** Loot (the mode button beside Grind, independent of it): on, every kill's corpse is emptied ("get all from corpse") and packed; off, corpses are left alone. Remembered. */
 let lootMode = localStorage.getItem('lootMode') !== 'off';
 function setLootMode(on: boolean) {
@@ -1607,7 +1643,7 @@ const SHOPRUN_OVERRIDE = ['sell', 'drop', 'put', 'get', 'take', 'wear', 'remove'
 function grindStart(roomId: string) {
   grind.active = true; grind.home = roomId; grind.returnTo = null;
   if (claudePanel?.running && claudePanel.job === 'explore') exploreGrind.explore = true; // turned on mid-exploration: pair them
-  output.system(`Grind mode on at ${roomTitle(mapper.data.rooms[roomId])}: you fight, Claude attacks the next mob after each kill${lootMode ? ' and says when it\'s time to sell (Loot is on: each kill is looted)' : ' (Loot is off: corpses are left, but for anything imbued, and no shop runs are offered)'}. The banner above the map (or /grind) ends it.`);
+  output.system(`Grind mode on at ${roomTitle(mapper.data.rooms[roomId])}: you fight, Claude attacks the next mob after each kill${lootMode ? ' and, when he\'s loaded, turns the Loot button into Sell (Loot is on: each kill is looted)' : ' (Loot is off: corpses are left, but for anything imbued, and no shop runs are offered)'}. The banner above the map (or /grind) ends it.`);
   renderGrindBanner();
   mapView?.draw();
 }
@@ -1623,6 +1659,7 @@ function grindStop() {
   if (!grind.active) return;
   grind.active = false;
   grind.awaitingReturn = false;
+  sellStage = 'none';
   exploreGrind.explore = false; exploreGrind.resume = false;
   renderGrindBanner();
   output.system('Grind mode off.');
@@ -1854,6 +1891,7 @@ async function lootImbued() {
  */
 function attackNext() {
   if (!grind.active || !connected || encounter.active || lootHeavy || claudeBusy() || claudePanel?.picking || askResolve) return;
+  if (sellStage === 'waiting' || sellStage === 'selling' || sellStage === 'back') return; // (on the way to sell: no new fight)
   const here = mapper.current?.id;
   quietly('look', reply => {
     if (!grind.active || encounter.active || mapper.current?.id !== here) return;
@@ -1900,28 +1938,26 @@ window.setInterval(() => {
 // a shop run that came due mid-fight: asked once the fight is over
 window.setInterval(() => { if (assessAfterFight && !encounter.active) { assessAfterFight = false; window.setTimeout(grindAssess, 1500); } }, 1000);
 
-/** After a kill and its loot: loaded, offer a shop run (only with Loot on: with it off he isn't collecting to sell); worn out, say to rest. */
+/** After a kill and its loot: loaded, the Loot button turns into Sell (only with Loot on: with it off he isn't collecting to sell); worn out, say to rest. */
 let assessAfterFight = false;
 function grindAssess() {
   if (!grind.active) return;
   if (encounter.active) { assessAfterFight = true; return; } // still fighting: ask once it's over
   const load = vitalWord('encumbrance') ?? '';
   const loaded = LOAD_LADDER.indexOf(load) >= LOADED_AT || lootHeavy;
-  if (lootMode && loaded && Date.now() - grindOfferedAt > 60_000 && !claudeBusy()) {
-    grindOfferedAt = Date.now();
-    claudePanel.choices(`Scar is ${lootHeavy ? 'carrying all he can' : load}. Do a shop run now?`, [
-      { id: 'go', title: 'Yes, shop run', detail: 'Claude sells everything at the nearest shop; Scar waits in the shop until you say to go back.' },
-      { id: 'later', title: 'Not yet' },
-    ], c => { if (c.id === 'go') shopRun(); });
+  if (lootMode && loaded && sellStage === 'none') {
+    setSellStage('due');
+    output.system(`Scar is ${lootHeavy ? 'carrying all he can' : load}: time to sell. The Loot button is now Sell.`);
     return;
   }
   if (tooTired() && Date.now() - grindTiredAt > 5 * 60_000) { grindTiredAt = Date.now(); output.system(`Scar is ${vitalWord('fatigue')}: let him rest before the next fight.`); }
 }
 
 /** The shop run: Claude's from start to finish. */
-function shopRun(grinding = grind.active) {
+function shopRun(grinding = grind.active): boolean {
   let back: Room | undefined;
   if (grinding) {
+    if (sellStage !== 'selling') setSellStage('selling'); // (however it was started, /sell included: Resume Grind follows it)
     grind.returnTo = mapper.current?.id ?? grind.home;
     // the run ends in the shop (he may want to look around or spend); the player says when to go back, and
     // exploring (if it was paired with grinding) picks up again once he's back there
@@ -1935,7 +1971,9 @@ function shopRun(grinding = grind.active) {
   const end = grinding
     ? `Then stay in the shop you finished at: don't go to a bank, and don't walk back. End with one line saying what the run made, that Scar is in that shop, and that you'll take him back to ${back ? roomTitle(back) : 'the farming spot'} when I say.`
     : 'Then stay in the shop and end with one line saying what the sale made.';
-  claudePanel.ask(`${head} ${SELL_TO_SHOP} ${end}`, 'shoprun');
+  const ok = claudePanel.ask(`${head} ${SELL_TO_SHOP} ${end}`, 'shoprun');
+  if (!ok && grinding) { grind.awaitingReturn = false; renderGrindBanner(); }
+  return ok;
 }
 
 /** What Claude is told to do for a sale away from a shop: get him there, then the routine does the rest. */
@@ -3009,7 +3047,7 @@ let maintaining = false;
 let selling = false;
 /** A Claude run ended. */
 function claudeRunEnded(job: string | null) {
-  if (job === 'shoprun') selling = false;
+  if (job === 'shoprun') { selling = false; if (sellStage === 'selling') { setSellStage('back'); output.system('Shop run over: Resume Grind (the Loot button) takes him back.'); } }
 }
 async function maintain() {
   if (connected) { claudePanel.note('Maintenance runs only while offline: it starts by itself when you disconnect or Scar quits.', 'error'); return; }
@@ -6376,15 +6414,18 @@ function renderClaudeControl() {
   status.hidden = !status.textContent; // (nothing said while Claude is idle)
   status.classList.toggle('cc-busy', !!job || !!claudeControl());
   // the modes: lit while on; a click turns one on or off
-  const m: { key: string; label: string; on: boolean; tip: string; toggle: () => void }[] = [
+  const m: { key: string; label: string; on: boolean; tip: string; toggle: () => void; cls?: string }[] = [
     { key: 'explore', label: claudePanel.armedJob === 'explore' ? 'Explore…' : 'Explore', on: job === 'explore' || claudePanel.armedJob === 'explore', tip: 'Claude explores this zone: describes every room and tests every exit. A click asks first for anything Claude should know (Enter to start, an empty Enter just starts; Esc cancels). Click again while it runs to stop after the room it\'s in.', toggle: () => { if (job === 'explore') $('claude-stop').click(); else if (claudePanel.armedJob === 'explore') claudePanel.disarm(); else if (!claudeBusy()) claudePanel.arm('explore', BUILTIN_PROMPTS.explore, 'exploring'); else output.system('Claude is busy: stop it first.'); } },
-    { key: 'grind', label: 'Grind', on: grind.active, tip: 'Grind mode here: after each kill, attack the next mob in the room, and, with Loot on, offer a shop run when he\'s over taxed (looting is the Loot toggle\'s)', toggle: () => (grind.active ? grindStop() : grindAsk('')) },
-    { key: 'loot', label: 'Loot', on: lootMode, tip: 'Loot: every kill\'s corpse is looted ("get all from corpse", then into his pack), whatever else is on. Off: corpses are left alone, except that anything imbued (unusual, peculiar or exotic) is still taken. Remembered.', toggle: () => setLootMode(!lootMode) },
+    { key: 'grind', label: 'Grind', on: grind.active, tip: 'Grind mode here: after each kill, attack the next mob in the room, and, with Loot on, turn the Loot button into Sell when he\'s over taxed (looting is the Loot toggle\'s)', toggle: () => (grind.active ? grindStop() : grindAsk('')) },
+    sellStage !== 'none'
+      ? { key: 'loot', label: { due: 'Sell', waiting: 'Waiting…', selling: 'Selling…', back: 'Resume Grind', none: '' }[sellStage], on: sellStage === 'waiting' || sellStage === 'selling', cls: sellStage === 'due' ? 'due' : sellStage === 'back' ? 'back' : '',
+        tip: { due: 'Scar is loaded: sell. Waits for the fight (and Claude) to finish, then Claude walks him to the shop and sells.', waiting: 'Waiting for the fight (or Claude) to finish before the shop run: click to call it off', selling: 'Claude is walking to the shop and selling (Stop ends it)', back: 'Walk him back to the room he left from, and grind on', none: '' }[sellStage], toggle: () => sellButton() }
+      : { key: 'loot', label: 'Loot', on: lootMode, tip: 'Loot: every kill\'s corpse is looted ("get all from corpse", then into his pack), whatever else is on. Off: corpses are left alone, except that anything imbued (unusual, peculiar or exotic) is still taken. Remembered.', toggle: () => setLootMode(!lootMode) },
   ];
-  const sig = m.map(x => `${x.key}:${x.on}`).join(',');
+  const sig = m.map(x => `${x.key}:${x.on}:${x.label}:${x.cls ?? ''}`).join(',');
   if (sig !== ccShown) {
     ccShown = sig;
-    modes.replaceChildren(...m.map(x => { const b = document.createElement('button'); b.type = 'button'; b.className = `cc-mode${x.on ? ' on' : ''}`; b.textContent = x.label; b.title = x.tip; b.onclick = () => { x.toggle(); window.setTimeout(renderClaudeControl, 50); }; return b; }));
+    modes.replaceChildren(...m.map(x => { const b = document.createElement('button'); b.type = 'button'; b.className = `cc-mode${x.on ? ' on' : ''}${x.cls ? ` ${x.cls}` : ''}`; b.textContent = x.label; b.title = x.tip; b.onclick = () => { x.toggle(); window.setTimeout(renderClaudeControl, 50); }; return b; }));
   }
   // Claude's question, as buttons (the keyboard still works in the window too)
   const ask = claudePanel.question;
@@ -7701,7 +7742,7 @@ async function main() {
       { name: '/checks', desc: 'What ScottMud has asked the game for by itself this session (inventory, containers, qlist…), and how many questions it answered from what it already knew' },
       { name: '/catchup', desc: 'Bring the Codex up to Scar\'s skills now: everything he carries, wields or wears is appraised again (if it hasn\'t been at his skill now), and his weapons and armour are compared with others of their kind. A couple of minutes, anywhere' },
       { name: '/sell', desc: 'Sell what Scar carries, grind mode or not: what isn\'t valued gets a shop quote, and everything is appraised and compared with his own gear before it goes; Scar stays in the shop' },
-      { name: '/grind', desc: 'Grind mode, right here: you fight, Claude attacks the next mob after each kill and, with Loot on, offers a shop run (sell, wait in the shop, back) when he\'s over taxed (looting is the Loot toggle\'s). /grind again ends it; /grind <place> goes there first' },
+      { name: '/grind', desc: 'Grind mode, right here: you fight, Claude attacks the next mob after each kill and, with Loot on, turns the Loot button into Sell when he\'s over taxed (then Waiting, Selling, and Resume Grind to walk back) (looting is the Loot toggle\'s). /grind again ends it; /grind <place> goes there first' },
       { name: '/assess_supplies', desc: 'Check Scar now: lamp and oil, food on hand that he can eat, hunger and fatigue; says what is short' },
       { name: '/maintain', desc: 'Upkeep, offline only (it also starts by itself when you disconnect or Scar quits): Claude settles every suggested connection, answers open questions, rechecks blocked quests, adds new leads, groups rooms into areas and writes their art style guides (nothing is painted: /area repaint missing does that)' },
     ],
