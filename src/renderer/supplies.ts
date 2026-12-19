@@ -121,6 +121,8 @@ export interface SupplyData {
   herbInfo?: Record<string, import('./herbs').HerbInfo>;
   /** Each use of each herb (herbeffects.ts): what it said and the vital words before and after, the last 40. */
   herbUses?: Record<string, import('./herbeffects').HerbUse[]>;
+  /** How long a herb's raise lasted, in seconds at least and at most: timed by meditating, or by the stat's word falling back. */
+  herbDurations?: Record<string, { at: string; lo: number; hi: number; how: 'meditating' | 'word' }[]>;
   /** Stat tests (meditate, use the herb, meditate): what moved, by how much at least and at most. */
   herbStatTests?: Record<string, { at: string; said: string[]; moved: { stat: string; from: string; to: string; lo: number; hi: number }[] }[]>;
   /** Goes up each time his herbalism improves: an herb not identified at an older one is examined again. */

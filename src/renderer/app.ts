@@ -6236,7 +6236,7 @@ async function castSpell(s: Spell) {
       await itemCmd(step, w => `get ${w} from ${box}`, herbWord(x.name));
       if (shut) await step(`close ${box}`);
     }
-    sendCommand(s.name);
+    sendCommand(`cast ${s.name}`); // ("hydrokine" alone is "What?": cast <spell>, as in Scar's logs)
   } finally {
     castBusy = false;
     recountSoon();
