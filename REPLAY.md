@@ -6,6 +6,14 @@ is replaced: the old stores are set aside and the same sessions are read again b
 
 There are two commands. Neither needs a decision made: each check passes or stops with a line saying why.
 
+The whole thing, in order:
+
+1. Quit ScottMud (so the last session's log is complete).
+2. `npm run replay` and wait for `replay: done.` (about 12 minutes for 99 sessions).
+3. `npm run cutover -- --dry-run` to read what it will do. Optional.
+4. `npm run cutover`
+5. `npm start`
+
 ## 1. Replay
 
 ```
@@ -17,7 +25,8 @@ npm run replay
   `~/ScottMud/replay/<date-time>/`.
 - It sends nothing to the game, asks Gemini for no pictures and does not run Claude.
 - It prints a line a session (`replay 12/99 2026-12-07-…`) and ends with `replay: done.` and the path of
-  `replay-report.json`. Expect several minutes.
+  `replay-report.json`. Expect about 12 minutes for 99 sessions; most of it is the app's own timers ticking through
+  the hours each session lasted.
 - **It worked if** the last lines say `replay: done.` with no `FAILED`, and the report's `failed` lists are empty.
 - **If a session FAILED**, do not go on to the cutover. Report the session name and the error from
   `replay-report.json`; that is a bug to fix in the code, not something to work around.
@@ -35,6 +44,8 @@ npm run cutover
 - Copies the replay's five stores into the data folder.
 - Reconnects pictures (below) and writes `cutover-report.json` into the archive folder.
 - Running it a second time changes nothing and says so.
+- `npm run cutover -- --dry-run` prints the same lines without changing anything, and may be run with ScottMud open.
+- `npm run cutover -- <folder>` uses a named replay folder instead of the newest under `~/ScottMud/replay/`.
 
 Then start ScottMud as usual (`npm start`).
 
