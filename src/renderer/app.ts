@@ -397,7 +397,7 @@ function checkGag(plain: string, isPrompt: boolean): boolean {
   const q = quiet;
   const absorbed = quietLine(plain, isPrompt);
   const t = plain.replace(/^(?:>\s*)+/, '').trim();
-  if (absorbed && q && !q.mine && isCheckCmd(q.cmd)) { gagPromptNext = !isPrompt; return true; }
+  if (absorbed && q && !q.mine && (isCheckCmd(q.cmd) || (statWatching && /^(?:meditate|rise)$/.test(q.cmd)))) { gagPromptNext = !isPrompt; return true; }
   if (isPrompt) { const g = gagPromptNext && !t; gagPromptNext = false; return g; }
   const now = Date.now();
   for (let i = gagExpect.length - 1; i >= 0; i--) if (gagExpect[i].until < now) gagExpect.splice(i, 1);
@@ -3697,6 +3697,7 @@ function onGmcp(pkg: string, data: unknown) {
     }, 5000);
   }
   else if (p === 'char.status') {
+    data = ownStatus(data);
     growth?.onStatus(data);
     stats?.status(data);
     character?.status(data);
@@ -5724,7 +5725,10 @@ function renderStats() {
         bar.append(cut);
         raiseText += `\nLowered for now: −${lo} to −${hi}`;
       }
-      for (const x of [...ups, ...downs]) raiseText += `\n  ${x.herb ? `the ${x.herb}` : 'something'}, ${Math.round((Date.now() - x.at) / 60_000)} min ago: ${x.sign > 0 ? '+' : '−'}${x.lo !== undefined ? `${x.lo}${x.hi! > x.lo ? ` to ${x.hi}` : ''} (measured by meditating)` : '1 to 3'}, over by ${new Date(x.at + 10 * 60_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} at the latest`;
+      // (past the longest this herb has been timed to last: probably over, drawn faint)
+      const over = (x: typeof ups[number]) => { const l = x.herb ? herbLasts(x.herb) : null; return !!l && Date.now() - x.at > l.most * 1000; };
+      if (ups.length && ups.every(over)) for (const el of bar.querySelectorAll<HTMLElement>('.stat-raise')) el.classList.add('stat-raise-past');
+      for (const x of [...ups, ...downs]) raiseText += `\n  ${x.herb ? `the ${x.herb}` : 'something'}, ${Math.round((Date.now() - x.at) / 60_000)} min ago: ${x.sign > 0 ? '+' : '−'}${x.lo !== undefined ? `${x.lo}${x.hi! > x.lo ? ` to ${x.hi}` : ''} (measured by meditating)` : '1 to 3'}, over by ${new Date(x.at + 10 * 60_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} at the latest${x.herb && herbLasts(x.herb) ? `; it has ${herbLasts(x.herb)!.text}${over(x) ? ', so probably over' : ''}` : ''}`;
       if (raiseText) raiseText += '\n(each herb\'s raise is a fresh 1–3, the same for every stat herb and at any stat: a test of one use doesn\'t change what the next gives)';
       const step = r.next ? `${r.word} (${LEVELS[r.level]}–${LEVELS[r.level + 1] - 1}), then ${r.next} at ${LEVELS[r.level + 1]}` : r.word;
       row.title = `${s[0].toUpperCase()}${s.slice(1)}: ${r.lo === r.hi ? r.lo : `${r.lo} to ${r.hi}`}\n${step}\n` + (r.fifth !== undefined
@@ -6460,7 +6464,40 @@ let statRaisedUntil = Number(localStorage.getItem('statRaisedUntil') ?? 0);
  * whatever the herb or his stat), ending at most 10 minutes on (F_TMP_STAT_MAX_TIME 30 × 20 s), maybe sooner: the game
  * doesn't say when. Drawn on the Stats panel's bars past what he has. Kept over a reload.
  */
-let statRaises: { stat: StatKey; at: number; sign: 1 | -1; herb?: string; lo?: number; hi?: number }[] = (() => { try { return (JSON.parse(localStorage.getItem('statRaises') ?? '[]') as typeof statRaises).filter(x => Date.now() - x.at < 10 * 60_000); } catch { return []; } })();
+let statRaises: { stat: StatKey; at: number; sign: 1 | -1; herb?: string; lo?: number; hi?: number; crossed?: number }[] = (() => { try { return (JSON.parse(localStorage.getItem('statRaises') ?? '[]') as typeof statRaises).filter(x => Date.now() - x.at < 10 * 60_000); } catch { return []; } })();
+/**
+ * GMCP's stat words with a herb's raise taken out (Char.Status gives query_stat's word: std/player/getmsg_sec.c). A
+ * raise that lifts a stat into the next word isn't growth: his own word is kept, and the raise marked; the word
+ * falling back is that raise ending, which the game doesn't otherwise say (std/living/stats.c expire_tmp_stat).
+ */
+function ownStatus(data: unknown): unknown {
+  if (!data || typeof data !== 'object' || !stats) return data;
+  const d = { ...(data as Record<string, unknown>) };
+  for (const s of STAT_KEYS) {
+    const w = d[s], own = stats.data.stats[s];
+    if (typeof w !== 'string' || !own) continue;
+    const lvl = LADDERS[s].indexOf(w.trim().toLowerCase().replace(/[-\s]+/g, ' '));
+    if (lvl < 0) continue;
+    const ups = statRaises.filter(x => x.stat === s && x.sign > 0);
+    if (lvl > own.level && ups.length) { for (const x of ups) x.crossed ??= own.level; d[s] = LADDERS[s][own.level]; keepStatRaises(); continue; }
+    const crossed = ups.filter(x => x.crossed !== undefined);
+    if (lvl <= own.level && crossed.length) {
+      // (the word fell back: the oldest raise that lifted it is over; timed if it was the only one on)
+      const x = crossed.sort((a, b) => a.at - b.at)[0];
+      if (x.herb && ups.length === 1 && supplies) { const t = Math.round((Date.now() - x.at) / 1000); ((supplies.data.herbDurations ??= {})[x.herb] ??= []).push({ at: new Date().toISOString(), lo: t - 1, hi: t + 1, how: 'word' }); supplies.touch(); output.system(`The ${x.herb}'s raise of ${s} ended (its word fell back), after ${Math.floor(t / 60)} min ${t % 60} s.`); }
+      statRaises.splice(statRaises.indexOf(x), 1); keepStatRaises();
+    }
+  }
+  return d;
+}
+/** How long a herb's raises have lasted, in a line: from its timings. */
+function herbLasts(key: string): { text: string; most: number } | null {
+  const ds = supplies?.data.herbDurations?.[key];
+  if (!ds?.length) return null;
+  const mm = (t: number) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`;
+  const lo = Math.min(...ds.map(d => d.lo)), hi = Math.max(...ds.map(d => d.hi));
+  return { text: `lasted ${mm(lo)} to ${mm(hi)} (min:s), ${ds.length} timed`, most: hi };
+}
 function keepStatRaises() { statRaises = statRaises.filter(x => Date.now() - x.at < 10 * 60_000); localStorage.setItem('statRaises', JSON.stringify(statRaises)); renderStats(); }
 window.setInterval(() => { if (statRaises.length) keepStatRaises(); }, 20_000);
 let statTestSaid: string[] | null = null;
@@ -6486,6 +6523,42 @@ function statTestsText(key: string): string | null {
   const ts = supplies?.data.herbStatTests?.[key];
   if (!ts?.length) return null;
   return ts.slice(-4).map(t => `${t.at.slice(0, 10)}: ${t.moved.length ? t.moved.map(m => `${m.stat} ${m.lo === m.hi ? `+${m.lo}` : `+${Math.max(m.lo, 0)} to +${m.hi}`} (${m.from} → ${m.to})`).join(', ') : `nothing moved a fifth${t.said.length ? ` (it said "${t.said.join(' ')}")` : ''}`}`).join('\n');
+}
+/**
+ * How long a raise lasts: meditate every 20 s (a raise ends on a 20 s beat: F_INTERVAL_BETWEEN_HP_HEALING) until the
+ * stat reads as it did before the herb, at most 11 min. Stops if he leaves the room, or another raise of it comes.
+ */
+let statWatching = false;
+async function timeStatRaise(key: string, stat: StatKey, own: { level: number; fifth?: number }) {
+  const room = mapper.current?.id, raise = [...statRaises].reverse().find(x => x.stat === stat && x.sign > 0);
+  if (!raise || statWatching) return;
+  statWatching = true;
+  output.system(`Timing the ${key}'s raise: meditating every 20 s until ${stat} reads as before (moving away stops it).`);
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  let last = Date.now();
+  try {
+    while (Date.now() - raise.at < 11 * 60_000) {
+      await new Promise(r => window.setTimeout(r, 20_000));
+      if (!connected || mapper.current?.id !== room) { output.system(`Stopped timing the ${key} (${connected ? 'he left the room' : 'disconnected'}).`); return; }
+      if (!statRaises.includes(raise)) return; // (ended by its word falling back: timed there)
+      if (statRaises.some(x => x.stat === stat && x.sign > 0 && x !== raise)) { output.system(`Stopped timing the ${key}: another raise of ${stat} came.`); return; }
+      const r = await step('meditate'), now = Date.now(), read = readMeditation(r)[stat];
+      if (read) await step('rise');
+      else { output.system(`Stopped timing the ${key}: couldn't meditate.`); return; }
+      if (read.level < own.level || (read.level === own.level && (read.fifth ?? 0) <= (own.fifth ?? 0))) {
+        const lo = Math.round((last - raise.at) / 1000), hi = Math.round((now - raise.at) / 1000);
+        ((supplies!.data.herbDurations ??= {})[key] ??= []).push({ at: new Date().toISOString(), lo, hi, how: 'meditating' });
+        supplies!.touch();
+        const i = statRaises.indexOf(raise); if (i >= 0) { statRaises.splice(i, 1); keepStatRaises(); }
+        const mm = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+        output.system(`The ${key}'s raise of ${stat} lasted ${mm(lo)} to ${mm(hi)} (min:s).`);
+        renderHerbs();
+        return;
+      }
+      last = now;
+    }
+    output.system(`The ${key}'s raise outlasted 11 minutes of timing: not timed.`);
+  } finally { statWatching = false; }
 }
 async function testHerbStat(rawName: string, loose: boolean) {
   const sp = supplies, room = mapper.current;
@@ -6528,6 +6601,8 @@ async function testHerbStat(rawName: string, loose: boolean) {
     }
     keepStatRaises();
     sp.touch();
+    const watch = moved.find(m => statRaises.filter(x => x.stat === m.stat && x.sign > 0).length === 1);
+    if (watch) void timeStatRaise(key, watch.stat as StatKey, before[watch.stat as StatKey]!);
     output.system(`Test of the ${key}: ${moved.length ? moved.map(m => `${m.stat} ${m.from} → ${m.to} (+${Math.max(m.lo, 0)}${m.hi > m.lo ? ` to +${m.hi}` : ''})`).join('; ') : 'no stat moved a fifth'}.${said.length ? ` It said: "${said.join(' ')}"` : ''}${!moved.length && said.length ? ' The game raises a stat 1 to 3 points, often less than a fifth of its step, so this shows it was raised but not by how much.' : ''}`);
   } finally { herbBusy = false; renderHerbs(); }
 }
@@ -6651,6 +6726,8 @@ function renderHerbs() {
     const ms = meas(name);
     const st = statTestsText(key);
     if (st) r.title += `\n\nStat tests (meditating before and after):\n${st}`;
+    const lasts = herbLasts(key);
+    if (lasts) r.title += `\nIts raise ${lasts.text}.`;
     if (ms) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = `Measured: ${ms.short}`; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
     const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
     const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
