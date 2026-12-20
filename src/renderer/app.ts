@@ -7591,7 +7591,7 @@ function renderHerbs() {
     const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
     { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }
     if (isSellable(name)) { r.classList.add('sellable'); r.title += '\n\n💰 Marked sellable: sold with the rest where herbs are bought (right-click to unmark).'; }
-    r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), ...(isSellable(name) ? [Object.assign(document.createElement('span'), { className: 'herb-sell', textContent: '💰' })] : []), ...(herbPrice(name) ? [Object.assign(document.createElement('span'), { className: 'herb-price', textContent: priceShort(herbPrice(name)!.each) })] : []), v, c);
+    r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), ...(herbPrice(name) ? [Object.assign(document.createElement('span'), { className: 'herb-price', textContent: priceShort(herbPrice(name)!.each) })] : []), v, c);
     return { el: r, use: useOf(name), sort: (trueName ?? key), sellable: isSellable(name) };
   };
   const comps = spellComponentRows((name, count, note, usable) => row(name, count, note, usable).el);
@@ -8039,26 +8039,69 @@ function wirePanelDrag(card: HTMLElement, head: HTMLElement) {
     savePanelOrder();
   });
 }
-/** Every panel down the right side folds by a click on its title bar (remembered); a fold shows only the title. */
+/**
+ * Every panel down the right side folds by a click on its title bar (remembered); a fold shows only the title. Each
+ * title bar has minimize / restore / maximize buttons too: minimized is folded; maximized, the panel takes the whole
+ * column and the others are put away until it's restored (remembered: localStorage 'panelMax').
+ */
+function panelState(card: HTMLElement): 'min' | 'normal' | 'max' {
+  return card.classList.contains('maxed') ? 'max' : card.classList.contains('folded') ? 'min' : 'normal';
+}
+function setPanelState(card: HTMLElement, st: 'min' | 'normal' | 'max') {
+  const col = document.getElementById('character');
+  const key = card.dataset.panel ?? card.id;
+  if (st === 'max') {
+    col?.querySelectorAll<HTMLElement>(':scope > .side-card.maxed').forEach(c => c.classList.remove('maxed'));
+    card.classList.add('maxed'); card.classList.remove('folded');
+    localStorage.setItem('panelMax', key); localStorage.setItem(`fold:${key}`, '0');
+  } else {
+    if (card.classList.contains('maxed')) localStorage.removeItem('panelMax');
+    card.classList.remove('maxed');
+    card.classList.toggle('folded', st === 'min');
+    localStorage.setItem(`fold:${key}`, st === 'min' ? '1' : '0');
+  }
+  col?.classList.toggle('has-maxed', !!col.querySelector(':scope > .side-card.maxed'));
+  col?.querySelectorAll<HTMLElement>(':scope > .side-card').forEach(panelButtons);
+  window.requestAnimationFrame(layoutScarCard);
+}
+/** A panel's title-bar buttons, for the state it's in: the two it can go to. */
+function panelButtons(card: HTMLElement) {
+  const head = card.firstElementChild as HTMLElement | null;
+  if (!head) return;
+  let box = head.querySelector<HTMLElement>(':scope > .panel-wins');
+  if (!box) { box = document.createElement('span'); box.className = 'panel-wins'; head.append(box); }
+  const st = panelState(card);
+  const want: ['min' | 'normal' | 'max', string, string][] = ([['min', '–', 'Minimize'], ['normal', '❐', 'Restore'], ['max', '□', 'Maximize']] as ['min' | 'normal' | 'max', string, string][]).filter(([s]) => s !== st);
+  const sig = want.map(w => w[0]).join(',');
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.replaceChildren(...want.map(([s, face, tip]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = `panel-win panel-win-${s}`; b.textContent = face; b.title = tip;
+    b.onclick = ev => { ev.stopPropagation(); setPanelState(card, s); };
+    return b;
+  }));
+}
 function initPanelFolding() {
   applyPanelOrder();
+  const maxKey = localStorage.getItem('panelMax');
   document.querySelectorAll<HTMLElement>('#character > .side-card').forEach(card => {
     const head = card.firstElementChild as HTMLElement | null;
     if (!head) return;
     const key = card.dataset.panel ?? card.id;
-    card.classList.toggle('folded', localStorage.getItem(`fold:${key}`) === '1');
+    card.classList.toggle('folded', localStorage.getItem(`fold:${key}`) === '1' && maxKey !== key);
+    card.classList.toggle('maxed', maxKey === key);
+    panelButtons(card);
     if (head.dataset.foldWired) return;
     head.dataset.foldWired = '1';
     head.classList.add('fold-head');
     wirePanelDrag(card, head);
     head.addEventListener('click', e => {
       if ((e.target as HTMLElement).closest('button, a, input, select')) return; // (its own buttons still work)
-      const on = !card.classList.contains('folded');
-      card.classList.toggle('folded', on);
-      localStorage.setItem(`fold:${key}`, on ? '1' : '0');
-      window.requestAnimationFrame(layoutScarCard);
+      setPanelState(card, panelState(card) === 'min' ? 'normal' : 'min');
     });
   });
+  const col = document.getElementById('character');
+  col?.classList.toggle('has-maxed', !!col.querySelector(':scope > .side-card.maxed'));
 }
 window.setTimeout(initPanelFolding, 0); // (at start too: the inventory may have nothing to draw yet)
 /**
@@ -8138,7 +8181,8 @@ function markBottomPanel() {
 }
 // (panels added, moved, shown or hidden: the whole column watched, panels made later included)
 { const col = document.getElementById('character'); if (col) {
-  const relayout = () => { markBottomPanel(); window.requestAnimationFrame(layoutScarCard); };
+  // (a title bar drawn again (the Character panel's, with his title) loses its buttons: put back)
+  const relayout = () => { markBottomPanel(); col.querySelectorAll<HTMLElement>(':scope > .side-card').forEach(c => { if (!c.firstElementChild?.querySelector(':scope > .panel-wins')) panelButtons(c); }); window.requestAnimationFrame(layoutScarCard); };
   // (the bottom filler showing, hiding or going last is the layout's own doing: not a reason to lay out again)
   const isFiller = (n: Node) => n instanceof HTMLElement && n.id === 'side-filler';
   new MutationObserver(recs => { if (recs.some(r => !isFiller(r.target) && !(r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isFiller)))) relayout(); })

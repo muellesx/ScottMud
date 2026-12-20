@@ -1615,3 +1615,15 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 /* (an NPC's class(es) beside its name in the Codex heading) */
 .pl-title .npc-head-class { margin-left: 10px; font-size: 12px; font-weight: 500; color: #a59f94; cursor: help; vertical-align: middle; }
 #herbs-body .herb-group-sellable { color: #d9b45a; }
+/* (each right-side panel's minimize / restore / maximize buttons, at the right of its title bar) */
+#character > .side-card > .fold-head { padding-right: 58px !important; }
+#character > .side-card > .fold-head > .panel-wins { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); z-index: 3; display: flex; gap: 2px; }
+#character .panel-win { width: 20px; height: 18px; padding: 0; font: 600 12px/16px -apple-system, sans-serif; letter-spacing: 0; text-transform: none; color: #cfd6e0; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.12); border-radius: 4px; cursor: pointer; }
+#character .panel-win:hover { background: rgba(255,255,255,0.18); color: #fff; }
+/* (a maximized panel: the whole column; the rest put away until it's restored) */
+#character.has-maxed > .side-card:not(.maxed), #character.has-maxed > #side-filler { display: none !important; }
+#character > .side-card.maxed { flex: 1 1 auto !important; min-height: 0; }
+#character > .side-card.maxed > :not(:first-child) { flex: 1 1 auto; min-height: 0; max-height: none !important; overflow-y: auto; }
+#character > .side-card.maxed:is(#scar-card, #inventory-card, #food-card, #herbs-card, #spells-card, #stats-card, #quests-card, #finances-card, .pack-card) { flex: 1 1 auto !important; }
+#character > .side-card.maxed:is(#stats-card, #quests-card, #finances-card) > :not(:first-child) { overflow-y: auto; }
+#character > .side-card.maxed > :not(:first-child) { align-content: start; }
