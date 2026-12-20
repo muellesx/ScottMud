@@ -6086,6 +6086,8 @@ function herbMenu(ev: MouseEvent, rawName: string) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = `🔎 Identify (show to the ${who})`;
     b.onclick = () => { m.remove(); void identifyHerb(rawName, !(supplies?.data.containers?.qarraba?.contents ?? []).some(h => h.name === rawName)); };
     m.append(b);
+    const unid = unidentifiedHerbs();
+    if (unid.length > 1) { const all = document.createElement('button'); all.type = 'button'; all.textContent = `🔎 Identify all ${unid.length} unidentified`; all.onclick = () => { m.remove(); void identifyAllHerbs(); }; m.append(all); }
   }
   if (canMeditate(mapper.current) && statHerb(rawName)) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = `🧪 Test effect (meditate, ${herbVerb(rawName)} it, meditate)`;
@@ -7121,6 +7123,14 @@ function renderSellableBadge() {
   if (!head) return;
   let b = document.getElementById('herbs-sell') as HTMLButtonElement | null;
   if (!b) { b = document.createElement('button'); b.id = 'herbs-sell'; b.type = 'button'; b.className = 'herbs-sell'; b.onclick = ev => { ev.stopPropagation(); if (herbBuyerHere()) void sellHerbStacks(sellableStacks()); }; head.insertBefore(b, document.getElementById('herbs-cool')); }
+  // (where someone names herbs: one click shows them every unidentified herb)
+  let idb = document.getElementById('herbs-identify') as HTMLButtonElement | null;
+  if (!idb) { idb = document.createElement('button'); idb.id = 'herbs-identify'; idb.type = 'button'; idb.className = 'herbs-sell herbs-identify can-sell'; idb.onclick = ev => { ev.stopPropagation(); void identifyAllHerbs(); }; head.insertBefore(idb, b); }
+  const unid = unidentifiedHerbs(), who = mapper.current?.herbIdentifier;
+  idb.hidden = !who || !unid.length;
+  idb.textContent = `🔎 Identify ${unid.length}`;
+  idb.disabled = herbBusy || !connected;
+  idb.title = `Show the ${who ?? 'herbalist'} every unidentified herb, one after another: ${unid.map(h => herbKey(h.name)).join(', ')}.`;
   const n = sellableStacks().length, buyer = herbBuyerHere();
   b.hidden = !n;
   // (what they'd fetch, from what each fetched last: those never sold yet count nothing)
@@ -7129,6 +7139,26 @@ function renderSellableBadge() {
   b.classList.toggle('can-sell', buyer);
   b.disabled = !buyer || herbBusy || !connected;
   b.title = buyer ? `Sell every herb marked sellable here, in one go: ${sellableStacks().map(herbKey).join(', ')}` : `${n} sellable stack${n === 1 ? '' : 's'}: ${sellableStacks().map(herbKey).join(', ')}. Sold in one go at an herbalist.`;
+}
+/** The herbs he holds that aren't identified: not named by the qarraba (its brackets) nor by an herbalist. */
+function unidentifiedHerbs(): { name: string; loose: boolean }[] {
+  const sp = supplies;
+  if (!sp) return [];
+  const info = sp.data.herbInfo ?? {};
+  const not = (n: string) => !bracketName(n) && !info[herbKey(n)]?.identified;
+  const inBox = (sp.data.containers?.qarraba?.contents ?? []).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && not(h.name)).map(h => ({ name: h.name, loose: false }));
+  return [...inBox, ...sp.looseHerbs().filter(h => not(h.name)).map(h => ({ name: h.name, loose: true }))];
+}
+/** Every unidentified herb shown to whoever names herbs here, one after another. */
+async function identifyAllHerbs() {
+  const todo = unidentifiedHerbs();
+  if (!todo.length || !mapper.current?.herbIdentifier) return;
+  output.system(`Identifying ${todo.length} herb${todo.length === 1 ? '' : 's'}: ${todo.map(h => herbKey(h.name)).join(', ')}.`);
+  for (const h of todo) {
+    if (!connected || !mapper.current?.herbIdentifier) break;
+    await identifyHerb(h.name, h.loose);
+  }
+  renderSellableBadge();
 }
 /** An herb's price, short: "4g 2s", "11c". */
 function priceShort(cc: number): string {
