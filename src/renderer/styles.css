@@ -1554,3 +1554,8 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .macro-form .macro-row input:first-child { width: 64px; text-align: center; }
 .macro-form .macro-row input:last-child { flex: 1; }
 .macro-form textarea { min-height: 80px; resize: vertical; font-family: ui-monospace, monospace; font-size: 12px; }
+
+/* the grid behind the skills shows only while they're being rearranged (a drag, or a slot's menu open) */
+#skill-grid:not(.arranging) { background: transparent; border-color: transparent; box-shadow: none; }
+#skill-grid:not(.arranging) .skill-slot:not(:has(.skill-icon)) { background: transparent; border-color: transparent; box-shadow: none; }
+#skill-grid, #skill-grid .skill-slot { transition: background 120ms, border-color 120ms, box-shadow 120ms; }

@@ -77,9 +77,10 @@ export class SkillBar {
       c.addEventListener('mouseenter', () => this.tipFor(i));
       c.addEventListener('click', () => { const sk = this.at(i); if (sk && !sk.state().disabled) sk.use(); window.setTimeout(() => this.render(), 30); });
       c.addEventListener('contextmenu', ev => { ev.preventDefault(); this.menu(i, ev.clientX, ev.clientY); });
-      c.addEventListener('dragstart', ev => { if (!this.slots[i]) { ev.preventDefault(); return; } this.dragFrom = i; ev.dataTransfer?.setData('text/x-skill-slot', `${i}`); c.classList.add('dragging'); });
+      c.addEventListener('dragstart', ev => { if (!this.slots[i]) { ev.preventDefault(); return; } this.dragFrom = i; ev.dataTransfer?.setData('text/x-skill-slot', `${i}`); c.classList.add('dragging'); this.box.classList.add('arranging'); });
       c.addEventListener('dragend', ev => {
         c.classList.remove('dragging');
+        this.box.classList.remove('arranging'); // (the grid behind the skills shows only while they're being moved)
         // (dropped off the grid: taken off the bar, as in LOTRO)
         if (this.dragFrom === i && ev.dataTransfer?.dropEffect === 'none') { this.slots[i] = null; this.save(); this.render(); }
         this.dragFrom = null;
@@ -172,10 +173,13 @@ export class SkillBar {
     }
     for (const it of this.extraMenu(i)) item(it.label, it.run);
     document.body.append(m);
+    this.box.classList.add('arranging');
     const r = m.getBoundingClientRect();
     m.style.left = `${Math.min(x, window.innerWidth - r.width - 8)}px`;
     m.style.top = `${Math.max(8, y - r.height)}px`;
-    const close = (ev: MouseEvent) => { if (!m.contains(ev.target as Node)) { m.remove(); document.removeEventListener('mousedown', close, true); } };
+    const done = () => { this.box.classList.remove('arranging'); };
+    const close = (ev: MouseEvent) => { if (!m.contains(ev.target as Node)) { m.remove(); done(); document.removeEventListener('mousedown', close, true); } };
+    for (const b of m.querySelectorAll('button')) b.addEventListener('click', done);
     window.setTimeout(() => document.addEventListener('mousedown', close, true), 0);
   }
 }
