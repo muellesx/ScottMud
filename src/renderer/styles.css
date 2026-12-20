@@ -1563,3 +1563,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 /* the Herbs/Components panel: a spell's category heading, folded like the herb categories */
 #herbs-body .spell-group { cursor: pointer; text-transform: none; letter-spacing: 0.02em; font-size: 11.5px; }
 #herbs-body .spell-group:hover { color: #fff; }
+/* a spell component that isn't an herb to use (a tooth, a shard, coins): drawn like the herbs, but only shown */
+#herbs-body .herb-row.herb-shown { cursor: default; }
+#herbs-body .herb-row.herb-shown .herb-verb { visibility: hidden; }
+#herbs-body .herb-row.herb-shown:hover { background: inherit; }

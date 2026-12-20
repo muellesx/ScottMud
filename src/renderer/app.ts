@@ -6472,7 +6472,7 @@ function renderSpells() {
  * has each (folded like the herb categories). A component that's also an herb with a benefit is listed here only:
  * the spell trumps.
  */
-function spellComponentRows(): HTMLElement[] {
+function spellComponentRows(herbRow: (name: string, count: number, note: string | undefined, usable: boolean) => HTMLElement): HTMLElement[] {
   if (!supplies) return [];
   const spells = Object.values(supplies.data.spells ?? {}).filter(s => s.components.length).sort((a, b) => Number(isCombatSpell(b)) - Number(isCombatSpell(a)) || a.name.localeCompare(b.name));
   const out: HTMLElement[] = [];
@@ -6486,11 +6486,22 @@ function spellComponentRows(): HTMLElement[] {
     h.title = `${s.name}: ${s.desc}${s.type ? `\nType: ${s.type}` : ''}${s.target ? ` · Target: ${s.target}` : ''}\nTakes ${s.components.join(' and ')}: one of each per cast.${n > 0 && n !== Infinity ? ` Enough for ${n}.` : ''}`;
     out.push(h);
     for (const c of s.components) {
+      const stock = spellStock(c);
+      // (what he has of it: each drawn as the herbs below are, true name, description, effect, menu and all; an herb
+      // in the qarraba or carried can be used from here as from there, the rest (teeth, shards, coins) only shown)
+      const herbs = new Set([...(supplies.data.containers?.qarraba?.contents ?? []).filter(h => !h.type || /^herbs?$/i.test(h.type)).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)]);
+      if (stock.length) {
+        if (!shut) for (const x of stock) {
+          const inJar = x.where === 'qarraba', held = x.where === 'carried';
+          const note = inJar ? undefined : held ? 'loose' : x.where === 'gems' ? 'gems' : x.where === 'purse' ? 'purse' : x.where === 'coins' ? 'coins' : `in ${x.where}`;
+          out.push(herbRow(x.name, x.count, note, (inJar || held) && herbs.has(x.name)));
+        }
+        continue;
+      }
       const r = document.createElement('div'); r.className = 'spell-comp';
       const nm = document.createElement('span'); nm.className = 'spell-comp-name'; nm.textContent = c;
       const kind = s.kinds && Object.entries(s.kinds).find(([k]) => c === k || c.endsWith(` ${k}`))?.[1];
       if (kind) { const k = document.createElement('span'); k.className = 'spell-comp-kind'; k.textContent = kind; nm.append(' ', k); }
-      const stock = spellStock(c);
       const have = document.createElement('span'); have.className = `spell-comp-have${stock.length ? '' : ' none'}`;
       r.dataset.herbs = stock.map(x => herbKey(x.name)).join('|'); herbFlashOn(r, stock.map(x => herbKey(x.name)));
       have.textContent = stock.length ? stock.map(x => `${x.count} × ${x.name.replace(/^\[[^\]]*\]\s*/, '')}${x.where === 'carried' ? '' : ` (${x.where})`}`).join(', ') : 'none';
@@ -7216,8 +7227,7 @@ function renderHerbs() {
   const inBox = (supplies.data.containers?.qarraba?.contents ?? []).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && !isSpellComponent(h.name));
   const loose = supplies.looseHerbs().filter(h => !isSpellComponent(h.name));
   const jar = supplies.herbBox();
-  const comps = spellComponentRows();
-  card.hidden = !jar && !loose.length && !inBox.length && !comps.length;
+  card.hidden = !jar && !loose.length && !inBox.length && !Object.values(supplies.data.spells ?? {}).some(s => s.components.length);
   renderSpells();
   if (herbsDue().some(h => herbTried.get(herbKey(h.name)) !== (supplies!.data.herbalismRev ?? 0))) herbCheckSoon();
   // (one in the qarraba listed without a bracketed true name isn't identified: the listing is the game's own word on it,
@@ -7240,14 +7250,14 @@ function renderHerbs() {
     if (i?.identified) return readHerb(i.text, i.trueName).use;
     return i ? i.use : bracketName(name) ? 'other' : 'unknown';
   };
-  const row = (name: string, count: number, note?: string) => {
+  const row = (name: string, count: number, note?: string, usable = true) => {
     const r = document.createElement('button'); r.type = 'button'; r.className = 'herb-row'; r.disabled = herbBusy || !connected; r.dataset.herb = herbKey(name); herbFlashOn(r, [herbKey(name)]);
     const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', hi = info[key];
     const trueName = hi?.trueName ?? bracketName(name);
     const flag = supplies!.data.herbNoEffect?.includes(key) ? ' (last time it did nothing eaten)' : '';
     r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}${hi?.told ? `: named by the ${hi.told}` : ''}\n\n${hi ? hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '') : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
-    r.onclick = () => void useHerb(name, loose);
-    r.oncontextmenu = ev => herbMenu(ev, name);
+    if (usable) { r.onclick = () => void useHerb(name, loose); r.oncontextmenu = ev => herbMenu(ev, name); }
+    else { r.classList.add('herb-shown'); r.title = r.title.replace(/\n\nClick:[\s\S]*$/, ''); }
     const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = HERB_VERBS[verb] ?? '🌿';
     const mid = document.createElement('span'); mid.className = 'herb-mid';
     const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = trueName ?? key;
@@ -7265,6 +7275,7 @@ function renderHerbs() {
     r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), v, c);
     return { el: r, use: useOf(name), sort: (trueName ?? key) };
   };
+  const comps = spellComponentRows((name, count, note, usable) => row(name, count, note, usable).el);
   const rows = [...inBox.map(h => row(h.name, h.count)), ...loose.map(h => row(h.name, h.count, 'loose'))];
   if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? 'No herbs in the qarraba.' : 'No herbs.'; replaceIfChanged(box, [...comps, e]); return; }
   const out: HTMLElement[] = [...comps];
