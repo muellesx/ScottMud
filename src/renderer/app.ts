@@ -6110,12 +6110,54 @@ function spellsFromReply(cmd: string, reply: string) {
 }
 /** "You have learned the hydrokine spell. See <help academic hydrokine> …": the list again, and its scroll. */
 function spellLine(raw: string) {
+  castRefusalLine(raw);
+  if (/You sink into a deep trance, feeling a serene calm/.test(raw)) focusedAt = Date.now();
   const l = learnedLine(raw);
   if (!l || !supplies) return;
   const sp = (supplies.data.spells ??= {});
   if (l.help && sp[l.name]) sp[l.name].help = l.help;
   spellsAsked = false; spellsCheckSoon(l.help ? { [l.name]: l.help } : undefined);
 }
+// ---- special spells: an at-will spell aimed at an enemy (cheiropoto: "Recasting the spell does, however, take longer
+// than other spells") is a special attack. Cast as a fight starts and again whenever the game says it's ready
+// ("…feel ready again to invoke the powers of cheiropoto."); "You do not feel ready yet to call upon the powers of
+// cheiropoto." until then. Guild code, not mudlib: these lines are as Scar's log of 2026-12-20 has them.
+const isSpecialSpell = (s: Spell) => isCombatSpell(s) && /\bat will\b/i.test(s.type ?? '');
+const specialReady = new Map<string, boolean>(); // (not known: taken as ready)
+let specialsAuto = localStorage.getItem('specialsAuto') !== 'off';
+let castWatch: { spell: Spell; at: number; retried: boolean } | null = null;
+/** In a fight: each special that's ready, cast. */
+function autoSpecials() {
+  if (!specialsAuto || !supplies || !connected || !encounter.active || castBusy) return;
+  const s = Object.values(supplies.data.spells ?? {}).find(x => isSpecialSpell(x) && specialReady.get(x.name) !== false);
+  if (!s) return;
+  specialReady.set(s.name, false); // (until the game says it's ready again)
+  // (a cast that leads nowhere, no "ready again" in a minute and a half: tried again)
+  window.setTimeout(() => { if (specialReady.get(s.name) === false && Date.now() - (castWatch?.at ?? 0) > 85_000) { specialReady.set(s.name, true); renderSpellBar(); autoSpecials(); } }, 90_000);
+  renderSpellBar();
+  void castSpell(s);
+}
+function castRefusalLine(raw: string) {
+  const t = raw.replace(/^(?:>\s*)+/, '').trim();
+  const ready = /feel ready again to invoke the powers of (\w+)/i.exec(t);
+  if (ready) { specialReady.set(ready[1].toLowerCase(), true); renderSpellBar(); window.setTimeout(autoSpecials, 300); return; }
+  const notYet = /do not feel ready yet to call upon the powers of (\w+)/i.exec(t);
+  if (notYet) { specialReady.set(notYet[1].toLowerCase(), false); renderSpellBar(); return; }
+  const w = castWatch;
+  if (!w || Date.now() - w.at > 4000) return;
+  // (refused for want of focus; not "you close your eyes and focus on building up the burning energy", a cast that took)
+  if (!/\b(?:not|n't)\b[^.]*\bfocused\b|\b(?:must|need to|have to)\b[^.]*\bfocus/i.test(t)) return;
+  const prep = w.spell.prep ?? 'afocus';
+  castWatch = null;
+  if (w.retried) { specialReady.set(w.spell.name, true); return; }
+  if (!w.spell.prep && supplies) { w.spell.prep = prep; supplies.touch(); }
+  output.system(`${w.spell.name}: the game wants Scar focused first. Sending ${prep}, then casting again once he's in the trance.`);
+  sendCommand(prep);
+  // ("You sink into a deep trance, feeling a serene calm." ends afocus: cast then, or after 10 s)
+  const t0 = Date.now(), again = () => { castWatch = { spell: w.spell, at: Date.now(), retried: true }; sendCommand(`cast ${w.spell.name}`); };
+  const iv = window.setInterval(() => { if (focusedAt > t0 || Date.now() - t0 > 10_000) { window.clearInterval(iv); again(); } }, 300);
+}
+let focusedAt = 0;
 let spellsAsked = false, spellsT = 0;
 const spellHelpTopic = new Map<string, string>();
 /** Once a session (and whenever he learns one): "spells", then the help scroll of each spell not read yet. Quiet. */
@@ -6211,7 +6253,7 @@ let castBusy = false;
 /** A spell's button face, from what it does (its line in "spells"). */
 function spellIcon(s: Spell): string {
   const d = s.desc.toLowerCase();
-  const by: [RegExp, string][] = [[/\b(?:ice|icicles?|frost|freez|cold|snow)/, '❄️'], [/\b(?:fire|flames?|burn|blaze|scorch)/, '🔥'], [/\b(?:lightning|thunder|shock|spark)/, '⚡'], [/\b(?:water|wave|drown)/, '💧'], [/\b(?:stone|rock|earth|quake)/, '🪨'], [/\b(?:wind|air|gust|storm)/, '🌪️'], [/\b(?:illuminat|light|glow|shine)/, '💡'], [/\b(?:communicat|message|tell|speak|talk)/, '💬'], [/\b(?:shatter|break|smash)/, '💥'], [/\b(?:heal|cure|mend)/, '✚'], [/\b(?:poison|venom)/, '☠️'], [/\b(?:shield|protect|ward|armou?r)/, '🛡️'], [/\b(?:see|vision|detect|reveal|identify)/, '👁️'], [/\b(?:teleport|travel|summon)/, '🌀']];
+  const by: [RegExp, string][] = [[/\b(?:ice|icicles?|frost|freez|cold|snow)/, '❄️'], [/\b(?:elements|strike)\b/, '☄️'], [/\b(?:fire|flames?|burn|blaze|scorch)/, '🔥'], [/\b(?:lightning|thunder|shock|spark)/, '⚡'], [/\b(?:water|wave|drown)/, '💧'], [/\b(?:stone|rock|earth|quake)/, '🪨'], [/\b(?:wind|air|gust|storm)/, '🌪️'], [/\b(?:illuminat|light|glow|shine)/, '💡'], [/\b(?:communicat|message|tell|speak|talk)/, '💬'], [/\b(?:shatter|break|smash)/, '💥'], [/\b(?:heal|cure|mend)/, '✚'], [/\b(?:poison|venom)/, '☠️'], [/\b(?:shield|protect|ward|armou?r)/, '🛡️'], [/\b(?:see|vision|detect|reveal|identify)/, '👁️'], [/\b(?:teleport|travel|summon)/, '🌀']];
   return by.find(([re]) => re.test(d))?.[1] ?? '✨';
 }
 /**
@@ -6231,8 +6273,15 @@ function renderSpellBar() {
     b.textContent = spellIcon(s);
     // (how many casts his components allow, as a badge; none for a spell that takes nothing)
     if (n !== Infinity) { const k = document.createElement('span'); k.className = `spell-n${n === 0 ? ' spell-n-none' : ''}`; k.textContent = `${n}`; b.append(k); }
-    b.title = `${s.name[0].toUpperCase()}${s.name.slice(1)}: ${s.desc}${s.components.length ? `\nTakes ${s.components.join(' and ')}.` : ''}${missing.length ? `\nMissing: ${missing.join(', ')}.` : n !== Infinity ? `\nEnough for ${n} cast${n === 1 ? '' : 's'}.` : ''}`;
+    b.title = `${s.name[0].toUpperCase()}${s.name.slice(1)}: ${s.desc}${s.components.length ? `\nTakes ${s.components.join(' and ')}.` : ''}${missing.length ? `\nMissing: ${missing.join(', ')}.` : n !== Infinity ? `\nEnough for ${n} cast${n === 1 ? '' : 's'}.` : ''}${s.prep ? `\nNeeds ${s.prep} first: sent for him when the game asks.` : ''}`;
     b.onclick = () => void castSpell(s);
+    if (isSpecialSpell(s)) {
+      const cooling = specialReady.get(s.name) === false;
+      b.classList.add('spell-special'); if (specialsAuto) b.classList.add('auto'); if (cooling) b.classList.add('cooling');
+      b.disabled ||= cooling;
+      b.title += `\n\nA special: ${specialsAuto ? 'cast by itself as a fight starts and again each time the game says it\'s ready' : 'automatic casting is off'}. ${cooling ? 'Not ready yet.' : 'Ready.'}\nRight-click: turn automatic casting ${specialsAuto ? 'off' : 'on'}.`;
+      b.oncontextmenu = ev => { ev.preventDefault(); specialsAuto = !specialsAuto; localStorage.setItem('specialsAuto', specialsAuto ? 'on' : 'off'); output.system(`Specials: automatic casting ${specialsAuto ? 'on' : 'off'}.`); renderSpellBar(); if (specialsAuto) autoSpecials(); };
+    }
     return b;
   }));
 }
@@ -6255,6 +6304,7 @@ async function castSpell(s: Spell) {
       await itemCmd(step, w => `get ${w} from ${box}`, herbWord(x.name));
       if (shut) await step(`close ${box}`);
     }
+    castWatch = { spell: s, at: Date.now(), retried: false };
     sendCommand(`cast ${s.name}`); // ("hydrokine" alone is "What?": cast <spell>, as in Scar's logs)
   } finally {
     castBusy = false;
@@ -8436,7 +8486,7 @@ async function main() {
             },
     go: dir => { sendCommand(dir); },
     // (the map's toolbar stays, at its size, with nothing in it yet: the map's tools don't apply to the fight)
-    shown: () => renderSpellBar(),
+    shown: visible => { renderSpellBar(); if (visible) window.setTimeout(autoSpecials, 500); else for (const k of specialReady.keys()) if (specialReady.get(k) === false && !castWatch) specialReady.delete(k); },
   });
   // the marker follows what Claude is doing: redraw when it changes
   let lastMarker = '';

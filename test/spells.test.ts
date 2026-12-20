@@ -43,3 +43,16 @@ test('spells: components found by name, plural, or an herb\'s true name', () => 
   assert.ok(!isComponent('eye', 'eye patch'));
   assert.ok(isComponent('quartz shard', 'quartz shard'));
 });
+
+test('spells: a scroll that asks for readying first (cheiropoto: <afocus>)', () => {
+  const scroll = [
+    '   | Spell Type:         At Will                                     |',
+    '   | Target:             Enemy                                       |',
+    '   |   Though there are no components for this spell, it does        |',
+    '   |   require you to become elementally focused (<afocus>).         |',
+  ].join('\n');
+  const r = parseSpellHelp(scroll)!;
+  assert.equal(r.type, 'At Will');
+  assert.equal(r.prep, 'afocus');
+  assert.equal(parseSpellHelp('| Spell Type: Instant |\n| Target: Enemy |')!.prep, undefined);
+});

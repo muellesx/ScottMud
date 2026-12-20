@@ -21,6 +21,9 @@ export interface Spell {
   kinds?: Record<string, string>;
   /** The help topic that has its scroll ("academic hydrokine"). */
   help?: string;
+  /** A command that readies it, when the game asks for that first ("afocus": "it does require you to become
+   * elementally focused (<afocus>)"): from its scroll, or learnt from a cast refused for want of it. */
+  prep?: string;
 }
 
 const LIST_LINE = /^([a-z]+)\s{2,}(\S.*?)(?:\s+\(([^)]*)\))?\s*$/;
@@ -39,13 +42,16 @@ export function parseSpellList(reply: string): Pick<Spell, 'name' | 'desc' | 'co
 }
 
 /** A spell's help scroll: its type, its target and the kind of each component. Null when it isn't one. */
-export function parseSpellHelp(text: string): Pick<Spell, 'type' | 'target' | 'kinds'> | null {
+export function parseSpellHelp(text: string): Pick<Spell, 'type' | 'target' | 'kinds' | 'prep'> | null {
   const field = (k: string) => new RegExp(`\\|?\\s*${k}:\\s+(.+?)\\s*\\|?\\s*$`, 'im').exec(text)?.[1]?.replace(/\s{2,}.*$/, '').trim();
   const type = field('Spell Type'), target = field('Target'), comps = field('Components');
   if (!type && !target) return null;
   const kinds: Record<string, string> = {};
   for (const m of (comps ?? '').matchAll(/([A-Za-z' -]+?)\s*\(([a-z ]+)\)/g)) kinds[m[1].trim().replace(/^(?:and\s+)/i, '').toLowerCase()] = m[2].trim();
-  return { type, target, kinds };
+  // (the scroll's text, its borders taken off and its lines run together)
+  const flat = text.split('\n').map(l => l.replace(/^[\s|\\/]+|[\s|\\/]+$/g, '')).join(' ').replace(/\s+/g, ' ');
+  const prep = /\brequires? you to [^.<]*?\(?<(\w+)>\)?/i.exec(flat)?.[1]?.toLowerCase();
+  return { type, target, kinds, ...(prep ? { prep } : {}) };
 }
 
 /** "You have learned the hydrokine spell. See <help academic hydrokine> …": the spell and its help topic. */
