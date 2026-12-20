@@ -3909,7 +3909,7 @@ const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seven
  * The copies sized up in the room he's in: each one's own stats (foeStats: its reply against his stats then), or,
  * with his own not known, the reply's words as said (rank0).
  */
-const sizedHere = { roomId: '', roster: '', copies: new Map<string, { stats: StatBands | null; rank0: number; text: string; of: number; id?: string }>() };
+const sizedHere = { roomId: '', roster: '', tried: new Set<string>(), copies: new Map<string, { stats: StatBands | null; rank0: number; text: string; of: number; id?: string }>() };
 /** A foe's own stats taken before its fight began (alone of its description in the room): for that fight, when it starts. */
 const foeRank = new Map<string, { stats: StatBands; roomId?: string; at: number }>();
 function foeRankFor(desc: string): StatBands | undefined {
@@ -3926,9 +3926,10 @@ function livingCounts(roomId: string): Map<string, number> {
 }
 function rosterSync(roomId: string, counts: Map<string, number>) {
   const sig = [...counts].map(([d, k]) => `${d}×${k}`).sort().join('|');
-  if (sizedHere.roomId !== roomId) { sizedHere.roomId = roomId; sizedHere.roster = sig; sizedHere.copies.clear(); return; }
+  if (sizedHere.roomId !== roomId) { sizedHere.roomId = roomId; sizedHere.roster = sig; sizedHere.copies.clear(); sizedHere.tried.clear(); return; }
   if (sizedHere.roster === sig) return;
   sizedHere.roster = sig;
+  sizedHere.tried.clear(); // (someone came or went: worth one more try each)
   // (one of a description, then and now: still that one; two or more: the ordinals may point elsewhere now)
   for (const [key, v] of [...sizedHere.copies]) { const desc = key.replace(/#\d+$/, ''); if (v.of > 1 || (counts.get(desc) ?? 0) !== 1) sizedHere.copies.delete(key); }
 }
@@ -3972,14 +3973,21 @@ function sizeUpRoom() {
     const n = npcs.find(desc) ?? npcHere(desc, roomId);
     // (in grind mode, every one here, in the background: shopkeepers and always-easy kinds too, so the Codex has them all)
     if (!n || (!grind.active && (npcs.classify(n).cls === 'npc' || alwaysEasy(n)))) continue;
-    for (let k = 1; k <= Math.min(of, ORDINALS.length); k++) if (!sizedHere.copies.has(`${desc}#${k}`)) due.push({ desc, k, of, n });
+    // (each copy asked about once while the room stays as it is: a reply about someone else isn't asked again and again)
+    for (let k = 1; k <= Math.min(of, ORDINALS.length); k++) if (!sizedHere.copies.has(`${desc}#${k}`) && !sizedHere.tried.has(`${desc}#${k}`)) due.push({ desc, k, of, n });
   }
   if (!due.length) return;
   sizingUp = true;
   const go = (i: number) => {
     if (i >= Math.min(due.length, 8) || mapper.current?.id !== roomId || encounter.active || !connected) { sizingUp = false; renderHere(); return; }
     const d = due[i];
-    quietly(`compare stats with ${copyWord(d.desc, d.k, d.of)}`, reply => {
+    sizedHere.tried.add(`${d.desc}#${d.k}`);
+    // (one of its description, but another here answers to the same word, "orc" for two kinds of orc: its first
+    // and last words, "rabid orc", so the game picks this one)
+    const noun = d.desc.split(' ').pop()!, w = d.desc.split(' ');
+    const shared = d.of <= 1 && [...counts.keys()].some(o => o !== d.desc && o.split(' ').pop() === noun);
+    const word = shared && w.length > 1 ? `${w[0]} ${noun}` : copyWord(d.desc, d.k, d.of);
+    quietly(`compare stats with ${word}`, reply => {
       const rank = rankOfCompare(reply);
       // (its reply names whom it sized up: only kept if that's the one asked about)
       if (rank !== null && mapper.current?.id === roomId && reply.toLowerCase().includes(d.desc)) {
