@@ -6551,13 +6551,13 @@ function allSkills(): Skill[] {
         // (one for a fight in a fight, the others out of one: the rest wait)
         st.disabled = !connected || isCombatSpell(sp) !== fighting || !!missing.length || (sp.prep === 'afocus' && focus === 'off');
         if (n !== Infinity) st.badge = `${n}`;
-        if (casting?.spell === sp.name) st.casting = Math.min(0.97, (Date.now() - casting.at) / typicalMs(castTimes, sp.name, 4000));
+        if (casting?.spell === sp.name) st.casting = { start: casting.at, total: typicalMs(castTimes, sp.name, 4000) };
         if (queued?.name === sp.name) st.queued = true;
         if (special) {
           st.auto = specialsAuto;
           if (specialReady.get(sp.name) === false && casting?.spell !== sp.name) {
-            const left = specialLeft(sp.name), total = specialCooldown(sp.name);
-            st.cooldown = { frac: left !== null && total ? Math.min(1, (left * 1000) / total) : 1, secs: left };
+            const at = specialCastAt.get(sp.name);
+            st.cooldown = { start: at ?? Date.now(), total: at ? specialCooldown(sp.name) : null };
           }
         }
         return st;
@@ -6570,7 +6570,7 @@ function allSkills(): Skill[] {
   if (needsFocus()) out.push({
     id: 'stance:afocus', name: 'Elemental focus', icon: '🧘', group: 'Stances',
     tip: () => { const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null; return `Elemental focus (afocus): ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading' : focus === 'off' ? 'off' : 'not known yet'}.${avg !== null ? ` It lasts about ${avg} min.` : ''}\nA stance: lit while it's held. It can't be taken up in a fight.${grind.active ? '\nGrind mode keeps it up.' : ''}`; },
-    state: () => ({ active: focus === 'on' || focus === 'fading', fading: focus === 'fading', disabled: !connected || fighting, ...(focusPrepAt ? { casting: Math.min(0.97, (Date.now() - focusPrepAt) / typicalMs(castTimes, 'afocus', 6000)) } : {}) }),
+    state: () => ({ active: focus === 'on' || focus === 'fading', fading: focus === 'fading', disabled: !connected || fighting, ...(focusPrepAt ? { casting: { start: focusPrepAt, total: typicalMs(castTimes, 'afocus', 6000) } } : {}) }),
     use: () => { if (focus === 'on') return; focusing = 0; refocus(true); },
   });
   // his light
@@ -6585,7 +6585,7 @@ function allSkills(): Skill[] {
     const ICON: Record<string, string> = { explore: '🧭', grind: '⚔️', loot: sellStage !== 'none' ? '💰' : '🎒' };
     for (const m of claudeModeList(job)) out.push({ id: `mode:${m.key}`, name: m.label, icon: ICON[m.key] ?? '•', group: 'Modes', tip: () => m.tip, state: () => ({ active: m.on }), use: m.toggle });
     const click = (id: string) => (document.getElementById(id) as HTMLButtonElement | null)?.click();
-    out.push({ id: 'job:hint', name: 'Hint', icon: '💡', group: 'Claude', tip: () => (document.getElementById('cc-hint')?.title ?? 'A hint'), state: () => ({ casting: job === 'hint' ? 0.5 : undefined, disabled: job === 'hint' }), use: () => click('cc-hint') });
+    out.push({ id: 'job:hint', name: 'Hint', icon: '💡', group: 'Claude', tip: () => (document.getElementById('cc-hint')?.title ?? 'A hint'), state: () => ({ casting: job === 'hint' ? { start: 0, total: null } : undefined, disabled: job === 'hint' }), use: () => click('cc-hint') });
     out.push({ id: 'job:maintain', name: 'Maintain', icon: '🔧', group: 'Claude', tip: () => (document.getElementById('cc-maintain')?.title || 'Maintenance: offline only'), state: () => ({ disabled: connected || (!!job && job !== 'maintain'), active: job === 'maintain' }), use: () => click('cc-maintain') });
     out.push({ id: 'job:repaint', name: 'Repaint', icon: '🎨', group: 'Claude', tip: () => (document.getElementById('cc-repaint')?.title || 'Repaint: offline only'), state: () => ({ disabled: connected || !!(document.getElementById('cc-repaint') as HTMLButtonElement | null)?.disabled }), use: () => click('cc-repaint') });
     out.push({ id: 'job:stop', name: 'Stop Claude', icon: '⏹️', group: 'Claude', tip: () => 'Stop Claude, or clear what it has armed.', state: () => ({ active: !!job }), use: () => click('claude-stop') });

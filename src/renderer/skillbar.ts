@@ -2,9 +2,12 @@
 // skill: a spell, a stance (afocus), his lamp, a mode (Grind, Loot), one of Claude's jobs, a macro. Skills are dragged
 // between slots to rearrange them, dragged off the grid to take them off, and put in from a slot's right-click menu.
 //
-// A slot shows its skill's state the way LOTRO did: a cooldown as a dark sweep running clockwise off the icon with the
-// seconds left; a cast under way as the icon shaded over, the shade drawing back as it goes; a toggle that's on with a
+// A slot shows its skill's state the way LOTRO did: a cooldown as a dark sweep running clockwise off the icon,
+// smoothly; a cast under way as the icon shaded over, the shade drawing back as it goes; a toggle that's on with a
 // lit inner rim; a queued skill with a pulsing rim; one that can't be used now dark and grey.
+
+/** Something under way: when it began (ms since the epoch) and how long it lasts (ms), null when that isn't known. */
+export interface Timer { start: number; total: number | null }
 
 export interface SkillState {
   /** Can't be used now (wrong for a fight or out of one, nothing to cast it with, not connected). */
@@ -13,12 +16,12 @@ export interface SkillState {
   active?: boolean;
   /** A toggle wearing off (focus fading). */
   fading?: boolean;
-  /** Being cast: how far along, 0 to 1. */
-  casting?: number;
+  /** Being cast: since when, and how long a cast of it takes (ms; null: not known yet). */
+  casting?: Timer;
   /** Queued, to go when the cast under way lands. */
   queued?: boolean;
-  /** Cooling down: what's left of it, 0 to 1, and seconds left (null: not known yet). */
-  cooldown?: { frac: number; secs: number | null };
+  /** Cooling down: since when, and how long it takes (ms; null: not known yet). */
+  cooldown?: Timer;
   /** A small count in the corner (casts his components allow). */
   badge?: string;
   /** Cast by itself whenever it's ready (the special): a gold mark. */
@@ -104,7 +107,7 @@ export class SkillBar {
     this.cells.forEach((c, i) => {
       const id = this.slots[i], sk = id ? all.get(id) : undefined;
       const st = sk?.state() ?? {};
-      const sig = sk ? `${sk.id}|${sk.icon}|${st.disabled ? 1 : 0}|${st.active ? 1 : 0}|${st.fading ? 1 : 0}|${st.casting === undefined ? '' : st.casting.toFixed(2)}|${st.queued ? 1 : 0}|${st.cooldown ? `${st.cooldown.frac.toFixed(2)}:${st.cooldown.secs}` : ''}|${st.badge ?? ''}|${st.auto ? 1 : 0}` : id ? `missing:${id}` : '';
+      const sig = sk ? `${sk.id}|${sk.icon}|${st.disabled ? 1 : 0}|${st.active ? 1 : 0}|${st.fading ? 1 : 0}|${st.casting ? `${st.casting.start}:${st.casting.total}` : ''}|${st.queued ? 1 : 0}|${st.cooldown ? `${st.cooldown.start}:${st.cooldown.total}` : ''}|${st.badge ?? ''}|${st.auto ? 1 : 0}` : id ? `missing:${id}` : '';
       if (c.dataset.sig === sig) { if (c.matches(':hover')) this.tipFor(i); return; }
       c.dataset.sig = sig;
       c.draggable = !!id;
@@ -119,14 +122,19 @@ export class SkillBar {
       c.classList.toggle('auto', !!st.auto);
       const icon = document.createElement('span'); icon.className = 'skill-icon'; icon.textContent = sk.icon;
       c.append(icon);
-      if (st.casting !== undefined) {
-        // (shaded over, the shade drawing back as the cast goes)
-        const sh = document.createElement('span'); sh.className = 'skill-cast'; sh.style.setProperty('--p', `${Math.round(st.casting * 100)}%`); c.append(sh); c.classList.add('casting');
+      // (each runs by itself, smoothly, as a CSS animation started where it stands now: nothing to redraw as it goes)
+      const run = (el: HTMLElement, t: Timer) => {
+        if (t.total === null) { el.classList.add('unknown'); return; }
+        el.style.animationDuration = `${t.total}ms`;
+        el.style.animationDelay = `${-Math.min(t.total, Math.max(0, Date.now() - t.start))}ms`;
+      };
+      if (st.casting) {
+        // (shaded over, the shade drawing back from the bottom as the cast goes)
+        const sh = document.createElement('span'); sh.className = 'skill-cast'; run(sh, st.casting); c.append(sh); c.classList.add('casting');
       }
       if (st.cooldown) {
-        const cd = document.createElement('span'); cd.className = 'skill-cd'; cd.style.setProperty('--p', `${Math.round((1 - st.cooldown.frac) * 360)}deg`);
-        if (st.cooldown.secs !== null) cd.textContent = `${st.cooldown.secs}`;
-        c.append(cd);
+        // (a dark sweep running clockwise off the icon)
+        const cd = document.createElement('span'); cd.className = 'skill-cd'; run(cd, st.cooldown); c.append(cd);
       }
       if (st.badge) { const b = document.createElement('span'); b.className = 'skill-badge'; b.textContent = st.badge; c.append(b); }
       if (c.matches(':hover')) this.tipFor(i);
@@ -139,7 +147,7 @@ export class SkillBar {
     if (!c) return;
     if (!sk) { c.dataset.tip = this.slots[i] ? `${this.slots[i]}: not known now (right-click to take it off)` : 'An empty slot: right-click to put a skill in it.'; return; }
     const st = sk.state();
-    const now = st.disabled ? 'Can\'t be used now.' : st.casting !== undefined ? 'Being cast.' : st.queued ? 'Queued: goes when the cast under way lands.' : st.cooldown ? `Cooling down${st.cooldown.secs !== null ? `: ready in ${st.cooldown.secs} s` : ''}.` : st.active ? (st.fading ? 'On, wearing off.' : 'On.') : '';
+    const now = st.disabled ? 'Can\'t be used now.' : st.casting ? 'Being cast.' : st.queued ? 'Queued: goes when the cast under way lands.' : st.cooldown ? `Cooling down${st.cooldown.total !== null ? `: ready in ${Math.max(0, Math.ceil((st.cooldown.start + st.cooldown.total - Date.now()) / 1000))} s` : ''}.` : st.active ? (st.fading ? 'On, wearing off.' : 'On.') : '';
     c.dataset.tip = `${sk.name}  ·  ${sk.group.replace(/s$/, '')}\n\n${sk.tip()}${now ? `\n\n${now}` : ''}\n\nDrag to move it; drag it off the grid to take it off; right-click for more.`;
   }
 
