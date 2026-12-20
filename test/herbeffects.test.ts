@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { effectOf, restoreRange, measured, type HerbUse, gradeSpan } from '../src/renderer/herbeffects';
+import { effectOf, herbOwnLine, restoreRange, measured, type HerbUse, gradeSpan } from '../src/renderer/herbeffects';
 
 const L = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9']; // ten bands of 10%
 const use = (b: string, a: string, maxHp = 200): HerbUse => ({ at: '2026-12-19T10:00:00Z', verb: 'eat', effects: [{ kind: 'heal' }], lines: ['You feel healthier.'], before: { health: b }, after: { health: a }, maxHp });
@@ -41,4 +41,13 @@ test('herbeffects: grades by share of his maximum', () => {
   assert.equal(gradeSpan(0.13, 0.83), 'moderate–high');
   assert.equal(gradeSpan(0.3, 0.5), 'high');
   assert.equal(gradeSpan(0.02, Infinity), 'minor or more');
+});
+
+test("herbeffects: an herb's own effect line is kept in its words", () => {
+  assert.equal(herbOwnLine('Your skin starts to glow a bright white color!'), true);
+  assert.equal(herbOwnLine('You eat a glowing yellow mushroom.'), false);
+  assert.equal(herbOwnLine('You close the qarraba.'), false);
+  assert.equal(herbOwnLine('The goblin leaves north.'), false);
+  const u: HerbUse = { at: '2026-12-20T07:40:00Z', verb: 'eat', effects: [{ kind: 'other', detail: 'Your skin starts to glow a bright white color!' }], lines: [], before: {}, after: {} };
+  assert.equal(measured([u], {})?.short, '“Your skin starts to glow a bright white color!”');
 });

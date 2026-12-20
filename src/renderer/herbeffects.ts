@@ -56,6 +56,17 @@ const LINES: [RegExp, EffectKind, string?][] = [
   [/^You (?:have been poisoned|feel (?:very )?(?:ill|sick|poisoned))\b/i, 'poisoned'],
 ];
 
+/**
+ * A line said to Scar just after he took an herb that isn't one of lib/herb_support.c's: the herb's own special
+ * effect (std/herb.c special_effect, written by the herb's coder: the glowshroom's "Your skin starts to glow a bright
+ * white color!"). Not the taking itself, nor a command's usual reply.
+ */
+export function herbOwnLine(line: string): boolean {
+  if (!/^(?:You|Your)\b/.test(line)) return false;
+  return !/^You (?:eat|apply|chew|smoke|inhale|drink|rub|swallow|get|take|put|open|close|drop|have no|can't|cannot|don't have|are not|aren't|see|hear|smell|say|ask|tell|shout|nod|smile|start|stop|cease|attack|hit|miss|killed|feel your)\b/i.test(line)
+    && !/^What\?|^Your (?:qarraba|backpack|pack|sack)\b/i.test(line);
+}
+
 /** A game line read as an herb's effect, or null. */
 export function effectOf(line: string): { kind: EffectKind; detail?: string } | null {
   const l = line.trim();
@@ -176,6 +187,12 @@ export function measured(uses: HerbUse[], ladders: Record<string, string[]>): { 
       const how = timed.length ? `lasting ${timed.length === 1 ? span(timed[0]) : `${span(Math.min(...timed))}–${span(Math.max(...timed))}`}` : 'how long: not timed yet';
       parts.push(`resists ${s.detail}, ${how}`);
       long.push(`Resistance to ${s.detail}, ${how}${timed.length ? ` (${timed.length} timed, from the herb to "You feel less resistant.")` : ''}. Its strength is capped at 40; it lasts 5 × (40 − strength/2) + 5 × random(strength) s (lib/herb_support.c add_resistance). Seen ${s.n}×.`);
+      continue;
+    }
+    // (an herb's own effect, in its coder's words (std/herb.c special_effect): what the game said, as it said it)
+    if (s.kind === 'other' && s.detail) {
+      parts.push(`“${s.detail}”`);
+      long.push(`Seen ${s.n}×: “${s.detail}”`);
       continue;
     }
     parts.push(KIND_WORDS[s.kind] ?? s.kind);

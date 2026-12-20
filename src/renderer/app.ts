@@ -8,7 +8,7 @@ import { isPasserBy, movedLine } from './passerby';
 import { SkillBar, type Skill, type SkillState } from './skillbar';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, type Spell } from './spells';
-import { effectOf, measured, type EffectKind } from './herbeffects';
+import { effectOf, herbOwnLine, measured, type EffectKind } from './herbeffects';
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, worth, worthWords, type Denom } from './finances';
 import { Character } from './character';
@@ -6138,7 +6138,12 @@ function herbEffectLine(raw: string) {
   if (REPLAY || !supplies) return;
   const line = raw.replace(/^(?:>\s*)+/, '').trim();
   const e = effectOf(line);
-  if (!e) return;
+  // (anything else said to him right after he took it, not a blow: the herb's own effect, kept in its words)
+  if (!e) {
+    const p = herbUsePending;
+    if (p && Date.now() - p.at < 3000 && herbOwnLine(line) && !combatLog?.lastKind && !p.lines.includes(line)) { p.effects.push({ kind: 'other', detail: line }); p.lines.push(line); }
+    return;
+  }
   if (e.kind === 'resist-end') {
     const open = Object.values(supplies.data.herbUses ?? {}).flat().filter(u => !u.resistEnded && u.effects.some(x => x.kind === 'resist') && Date.now() - Date.parse(u.at) < 30 * 60_000).sort((a, b) => a.at.localeCompare(b.at))[0];
     if (open) { open.resistEnded = new Date().toISOString(); supplies.touch(); renderHerbs(); }
@@ -8787,6 +8792,13 @@ async function main() {
   // (the herb store where a human names herbs shown to her, as Scar's log of 2026-12-19 has it ("Herb store", GMCP id
   // aJuZ1.): known before ScottMud learnt to notice it)
   { const hs = mapper.data.rooms['gaJuZ1.']; if (hs && !hs.herbIdentifier && /^Herb store$/i.test(hs.name)) { hs.herbIdentifier = 'human'; mapChanged(); } }
+  // (the glowshroom Scar ate on 2026-12-20, before its own effect lines were kept: "Your skin starts to glow a bright
+  // white color!", from the session log of 07:10; the log gives no exact time)
+  { const sp = supplies, key = herbKey('glowing yellow mushroom'), uses = sp?.data.herbUses?.[key];
+    if (sp && !uses?.some(u => u.effects.some(e => e.kind === 'other'))) {
+      ((sp.data.herbUses ??= {})[key] ??= []).push({ at: '2026-12-20T07:40:00.000Z', verb: 'eat', effects: [{ kind: 'other', detail: 'Your skin starts to glow a bright white color!' }], lines: ['Your skin starts to glow a bright white color!'], before: {}, after: {} });
+      sp.touch();
+    } }
   // (the herbalist named the black green-spotted mushroom three times, on 2026-12-19 and 12-20, in a wording ScottMud
   // didn't read then: filed from her words, once)
   { const sp = supplies, key = herbKey('black green-spotted mushroom');
