@@ -107,13 +107,13 @@ export function rankOfCompare(text: string): number | null {
   const w = st.reduce((a, x) => a + fightWeight(x.stat), 0);
   return w ? st.reduce((a, x) => a + x.deg * fightWeight(x.stat), 0) / w : null;
 }
-/** A rank's place on the five-step meter: trivial, easy, even match, hard, deadly. */
+/** A rank's place on the five-step meter: trivial, easy, even, hard, deadly. */
 export function rankLevel(score: number): 0 | 1 | 2 | 3 | 4 { return (score <= -2.5 ? 0 : score <= -0.75 ? 1 : score < 0.75 ? 2 : score < 2.5 ? 3 : 4); }
-export const RANK_LABELS = ['trivial', 'easy', 'even match', 'hard', 'deadly'] as const;
+export const RANK_LABELS = ['trivial', 'easy', 'even', 'hard', 'deadly'] as const;
 /** What the fights with one kind came to, by how each foe (its own stats, NpcFight.stats) ranks against Scar now. */
 export interface RankSpread { fights: number; count: number[]; killMs: (number | null)[]; kills: number[] }
 
-/** A spread in words: "Of its last 24 fights sized up: 15 easy (a kill about 40 s), 6 even match (55 s), 3 hard (1 min 30 s)." */
+/** A spread in words: "Of its last 24 fights sized up: 15 easy (a kill about 40 s), 6 even (55 s), 3 hard (1 min 30 s)." */
 export function spreadText(s: RankSpread): string {
   const t = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
   const parts = s.count.map((k, i) => (k ? `${k} ${RANK_LABELS[i]}${s.killMs[i] !== null ? ` (a kill about ${t(s.killMs[i]!)})` : ''}` : '')).filter(Boolean);

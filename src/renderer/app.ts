@@ -4892,7 +4892,7 @@ function renderHere() {
       card.append(meter);
       card.title += `\n\nNot sized up yet: ${live ? 'it will be in a moment' : 'Scar isn\'t here'}. ${spreadText(spread)}`;
     } else if (diff) meterOf(diff.level, diff.rough || diff.stale);
-    if (diff && !known.length && !spread) card.title += `\n\nLooks ${diff.label === 'even match' ? 'like an even match' : diff.label} for Scar${diff.rough ? ' (rough: his appraise enemy is untrained)' : ''}${diff.stale ? ' (sized up before his appraise improved: compare stats again)' : ''}:\n${diff.lines.join('\n')}`;
+    if (diff && !known.length && !spread) card.title += `\n\nLooks ${diff.label === 'even' ? 'like an even match' : diff.label} for Scar${diff.rough ? ' (rough: his appraise enemy is untrained)' : ''}${diff.stale ? ' (sized up before his appraise improved: compare stats again)' : ''}:\n${diff.lines.join('\n')}`;
     if (npc && (diff || known.length || spread)) {
       const xp = killXpText(npc!);
       if (xp) card.title += `\n\nA kill: ${xp}`;

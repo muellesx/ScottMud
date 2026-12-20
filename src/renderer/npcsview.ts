@@ -343,8 +343,8 @@ export class NpcsView {
     const spLevels = sp ? sp.count.map((k, i) => (k ? i : -1)).filter(i => i >= 0) : [];
     if (sp && spLevels.length > 1) {
       const lo = spLevels[0], hi = spLevels[spLevels.length - 1];
-      stat('Danger', `${RANK_LABELS[lo]}–${RANK_LABELS[hi]}`, `${spreadText(sp)}\n\nA card in the room shows that very one's reading once Scar has sized it up there.${d ? `\n\nIts last sizing up: ${d.label}.\n${d.lines.join('\n')}` : ''}`, hi >= 3 ? 'eq-stat-low' : hi === 2 ? 'eq-stat-mid' : '');
-    } else if (d) stat('Danger', d.label, `How hard a fight it is for Scar now: its own stats, as sized up, against his${d.stale ? ' (his appraise enemy has improved since: compare stats again)' : ''}:\n${d.lines.join('\n')}`, d.level >= 3 ? 'eq-stat-low' : d.level === 2 ? 'eq-stat-mid' : 'eq-stat-good');
+      stat('Danger', `${RANK_LABELS[lo]}–${RANK_LABELS[hi]}`, `${spreadText(sp)}\n\nA card in the room shows that very one's reading once Scar has sized it up there.${d ? `\n\nIts last sizing up: ${d.label}.\n${d.lines.join('\n')}` : ''}`, `npc-danger ${hi >= 3 ? 'eq-stat-low' : hi === 2 ? 'eq-stat-mid' : ''}`);
+    } else if (d) stat('Danger', d.label, `How hard a fight it is for Scar now: its own stats, as sized up, against his${d.stale ? ' (his appraise enemy has improved since: compare stats again)' : ''}:\n${d.lines.join('\n')}`, `npc-danger ${d.level >= 3 ? 'eq-stat-low' : d.level === 2 ? 'eq-stat-mid' : 'eq-stat-good'}`);
     if (big.childElementCount) numbers.append(big);
     numbers.classList.add('npc-numbers');
     if (numbers.childElementCount) right.append(numbers);
