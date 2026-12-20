@@ -2346,8 +2346,11 @@ async function herbStatus() {
 const settled = async () => { for (let i = 0; i < 4; i++) { await new Promise<void>(res => quietly('', () => res())); if (!quietQueue.some(q => q.cmd)) return; } }; // (a reply can queue more: an appraisal of his own, then the compare)
 /** The money for a sale (genesis-mudlib lib/shop.c: "You got <coins>.", or a shopkeeper's own "gives you <coins>"). */
 const SALE_MONEY = /\b(?:You got|gives you) ((?:[\w-]+ (?:platinum|gold|silver|copper)(?:,| and)? ?)+coins?)/i;
-/** What it bought: "You sold <list>." (lib/shop.c wraps it at 75 columns). */
-const SALE_WHAT = /\bYou sold (.+?)\.(?:\s|$)/i;
+/** What it bought: "You sold <list>." (lib/shop.c wraps it at 75 columns), or a shopkeeper's own words, "The
+ *  beak-nosed pale male human puts a wooden quarterstaff into the storeroom." (Scar's log of 2026-12-20: that shop
+ *  never says "You sold"). The list is the first group that matched: soldList(). */
+const SALE_WHAT = /\bYou sold (.+?)\.(?:\s|$)|\bputs (.+?) (?:into|in) (?:the|its|his|her) (?:storeroom|store|stock)\b/i;
+const soldList = (flat: string): string | undefined => { const m = SALE_WHAT.exec(flat); return m ? m[1] ?? m[2] : undefined; };
 const SALE_ONLY = /only interested in (weapons|armou?rs)\b/i;
 /** A room known to buy things: a shop by its name, or anywhere Scar has sold before. */
 function isShop(id?: string): boolean {
@@ -2382,13 +2385,14 @@ async function sellHere(): Promise<SellResult> {
   const sale = (reply: string): number => {
     const flat = reply.replace(/\s*\n\s*/g, ' ');
     const money = SALE_MONEY.exec(flat);
-    const what = SALE_WHAT.exec(flat);
+    const what = soldList(flat);
     const only = SALE_ONLY.exec(flat);
     if (only) res.only = /^weapon/i.test(only[1]) ? 'weapons' : 'armours';
-    if (!money || !what) return 0;
+    // (paid is sold, whatever the shop's words for what it took)
+    if (!money) return 0;
     const cc = coinsToCc(money[1]) ?? coinWords(money[1]);
     res.totalCc += cc;
-    res.sold.push(...what[1].split(/,\s*|\s+and\s+/).map(x => x.trim()).filter(Boolean));
+    if (what) res.sold.push(...what.split(/,\s*|\s+and\s+/).map(x => x.trim()).filter(Boolean));
     return cc;
   };
   try {
@@ -2454,7 +2458,7 @@ async function sellHere(): Promise<SellResult> {
       if (!needCodex && !needPrice) continue; // (only a picture was missing: it sells with the rest)
       const r = await act(`sell ${word}`);
       const cc = sale(r);
-      if (cc && E) { const soldName = SALE_WHAT.exec(r.replace(/\s*\n\s*/g, ' '))?.[1]; E.quoted(soldName ? oneOfItem(soldName) : name, cc, roomId); res.oneByOne.push(`${soldName ?? name} (${cc} cc)`); }
+      if (cc && E) { const soldName = soldList(r.replace(/\s*\n\s*/g, ' ')); E.quoted(soldName ? oneOfItem(soldName) : name, cc, roomId); res.oneByOne.push(`${soldName ?? name} (${cc} cc)`); }
       else if (/not interesting|only interested/i.test(r) && E) E.quoted(name, 0, roomId);
     }
 
