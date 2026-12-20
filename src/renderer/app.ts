@@ -4777,7 +4777,8 @@ function renderHere() {
       const was = npcs ? npcs.find(dead) ?? npcHere(dead, r.id) : undefined;
       card.className = 'here-card here-corpse';
       thumb.textContent = (dead[0] ?? '?').toUpperCase();
-      label.textContent = `corpse${c.n > 1 ? `s ×${c.n}` : ''} of ${was?.name ?? dead}`;
+      label.textContent = `corpse${c.n > 1 ? 's' : ''} of ${was?.name ?? dead}`;
+      hereCount(card, c.n);
       card.title = `${part}${was ? ' (click: the creature it was)' : ''}`;
       if (was) { card.classList.add('clickable'); card.onclick = () => showNpc(was.id, dead); }
       card.append(thumb, label);
@@ -4799,7 +4800,8 @@ function renderHere() {
     else if (obj) { kind = 'object'; name = obj.name; key = `obj:${obj.name}`; open = () => { showItem(obj.id); }; }
     card.className = `here-card here-${kind}`;
     thumb.textContent = kind === 'unknown' ? '?' : (name[0] ?? '?').toUpperCase();
-    label.textContent = `${name}${c.n > 1 ? ` ×${c.n}` : ''}`;
+    label.textContent = name;
+    hereCount(card, c.n); // (on the picture, not after the name, which a long one cut off)
     // someone living: their broad kind above the portrait ("dwarf"), and below just what sets them apart ("serene swarthy male")
     const living = kind === 'npc' || kind === 'player' || !!tplOf.get(part) || (kind === 'unknown' && (seen.living ? seen.living.includes(c.desc) : livingGuess(part, r.id)));
     if (living) {
@@ -4813,7 +4815,7 @@ function renderHere() {
         label.textContent = person?.name ? (person.descs[0] ?? '') : sk.rest || c.desc;
       } else if (sk.kind) {
         // (how many: with the kind, "runt ×6")
-        const cls = document.createElement('div'); cls.className = 'here-class'; cls.textContent = `${sk.kind}${c.n > 1 ? ` ×${c.n}` : ''}`;
+        const cls = document.createElement('div'); cls.className = 'here-class'; cls.textContent = sk.kind;
         card.append(cls);
         card.classList.add('has-class');
         label.textContent = name.toLowerCase() === c.desc.toLowerCase() && sk.rest ? sk.rest : name;
@@ -4835,7 +4837,7 @@ function renderHere() {
       const sk = splitKind(plain(name));
       const clsWord = (obj?.classWord ?? sk.kind).toLowerCase();
       if (clsWord) {
-        const cls = document.createElement('div'); cls.className = 'here-class'; cls.textContent = `${clsWord}${c.n > 1 ? ` ×${c.n}` : ''}`;
+        const cls = document.createElement('div'); cls.className = 'here-class'; cls.textContent = clsWord;
         card.append(cls);
         card.classList.add('has-class', 'thing');
         const same = sk.kind === clsWord || sk.kind === clsWord.replace(/s$/, '');
@@ -5271,6 +5273,12 @@ function keepMenu(ev: MouseEvent, raw: string) {
   document.body.append(m);
   const away = (e: Event) => { if (!m.contains(e.target as Node)) { m.remove(); window.removeEventListener('mousedown', away, true); } };
   window.addEventListener('mousedown', away, true);
+}
+/** How many of a thing the room holds, as a badge on its card's picture (none for one). */
+function hereCount(card: HTMLElement, n: number) {
+  if (n <= 1) return;
+  const b = document.createElement('span'); b.className = 'here-count'; b.textContent = `×${n}`;
+  card.append(b);
 }
 function isKeptItem(raw: string): boolean {
   if (!supplies) return false;
