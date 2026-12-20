@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Npcs, foeStats, type StatBands, bodyOf, kindOf, rankOfCompare, rankLevel, spreadText } from '../src/renderer/npcs';
+import { Npcs, foeStats, classOf, type StatBands, bodyOf, kindOf, rankOfCompare, rankLevel, spreadText } from '../src/renderer/npcs';
 
 const goblinA = 'He is a jaw-gnashing slovenly male goblin.\nHe is tall and lean for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling very well.\nHe is wielding a rusty scimitar.';
 const goblinB = 'He is a long-toothed lean male goblin.\nHe is short and fat for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling well.\nHe is wielding a notched club.';
@@ -234,4 +234,26 @@ test('npcs: an appraisal is kept as the foe\'s own stats, worked out with Scar\'
   scar = { strength: { lo: 20, hi: 20 }, dexterity: { lo: 20, hi: 20 }, constitution: { lo: 20, hi: 20 } };
   assert.ok(N.difficulty(o)!.score > before, 'the same foe is harder for a smaller Scar');
   assert.equal(N.size(o)!.lo > 0, true);
+});
+
+test('npcs: copies made at different levels are classes apart, each compared against its own class', () => {
+  const N = new Npcs(null);
+  const scar: StatBands = Object.fromEntries(['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'discipline'].map(k => [k, { lo: 40, hi: 40 }]));
+  N.scarStats = () => scar;
+  const o = N.examined('orc', 'He is a grim male orc.\nA big and strong orc.\nHe seems to be feeling very well.', 'r1')!;
+  const small = ['stronger', 'more agile', 'healthier', 'smarter', 'wiser', 'braver'].map(w => `You are ${w} than the grim male orc.`).join('\n'); // (about 20: a greenhorne/beginner)
+  const big = ['stronger', 'better coordinated', 'healthier', 'smarter', 'wiser', 'braver'].map(w => `The grim male orc is a bit ${w} than you.`).join('\n'); // (about 50: an adventurer)
+  for (let i = 0; i < 3; i++) N.appraised(o.id, small, 'r1');
+  N.appraised(o.id, big, 'r1');
+  const cs = N.classes(o);
+  assert.equal(cs.length, 2, 'two classes');
+  const lo = cs[0], hi = cs[1];
+  assert.ok(lo.cls < hi.cls);
+  assert.equal(hi.title, 'adventurer');
+  assert.equal(lo.readings, 3);
+  // the kind's own figure is its commonest class, never the two mixed
+  assert.equal(N.mainClass(o), lo.cls);
+  assert.ok(N.difficulty(o)!.level <= 1, 'the usual copy is easy');
+  assert.ok(N.difficulty(o, hi.cls)!.level >= 2, 'the adventurer copy is not');
+  assert.equal(classOf(foeStats(big, scar)), hi.cls, 'a fresh reading picks its class');
 });

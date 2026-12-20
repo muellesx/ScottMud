@@ -19,6 +19,7 @@ import { descKey, examSigns, LIKELY_AT, possessionsIn, playerLike, stripPosture 
 import type { LootDrop } from './loot';
 
 import { compareRatio } from './mechanics';
+import { TITLES, TITLE_LEVELS } from './character';
 import { LADDERS } from './stats';
 export interface NpcLook { at: string; roomId?: string; text: string; possessions: string[] }
 export interface NpcPlace { roomId: string; first: string; last: string }
@@ -69,6 +70,22 @@ export function foeStats(text: string, scar: StatBands): StatBands | null {
   }
   return Object.keys(out).length ? out : null;
 }
+/**
+ * A foe's class: the mortal title a player of its size would hold (sys/state_desc.h SD_AV_TITLES by SD_AV_LEVELS),
+ * from the middle of its stats' average. Copies of one kind made at different levels (a wanderer, an adventurer) are
+ * apart by this. Null: no stats.
+ */
+export function classOf(st: StatBands | null | undefined): number | null {
+  const bs = st ? Object.values(st).filter(Boolean) as { lo: number; hi: number }[] : [];
+  if (!bs.length) return null;
+  const avg = bs.reduce((a, b) => a + (b.lo + b.hi) / 2, 0) / bs.length;
+  let i = TITLE_LEVELS.length;
+  while (--i > 0 && avg < TITLE_LEVELS[i]);
+  return i;
+}
+export const className = (c: number) => TITLES[c] ?? '?';
+/** One class of a kind: its readings' stats, its fights and kills. */
+export interface FoeClass { cls: number; title: string; readings: number; stats: StatBands; fights: number; kills: number; killMs: number | null }
 /** How far ahead (+) or behind (-) a foe's stat is of Scar's, in the game's own steps of wording (0 to 3). */
 function stepOf(foe: { lo: number; hi: number }, mine: { lo: number; hi: number }): number {
   const r = ((foe.lo + foe.hi) / 2) / ((mine.lo + mine.hi) / 2);
@@ -740,8 +757,10 @@ export class Npcs {
    * middle of its last ten readings' bands. Copies of a kind can roll stats of their own (Westfold's orcs): this is
    * the kind's usual. Null: never sized up while Scar's own stats were known.
    */
-  stats(n: Npc): StatBands | null {
-    const rs = (n.appraisals ?? []).filter(a => a.stats).slice(-10);
+  stats(n: Npc, cls?: number | null): StatBands | null {
+    // (one class's readings when it's named; else the kind's commonest class: never copies of different levels mixed)
+    const c = cls ?? this.mainClass(n);
+    const rs = (n.appraisals ?? []).filter(a => a.stats && (c === null || classOf(a.stats) === c)).slice(-10);
     if (!rs.length) return null;
     const out: StatBands = {};
     const mid = (xs: number[]) => { const v = [...xs].sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
@@ -751,6 +770,34 @@ export class Npcs {
     }
     return Object.keys(out).length ? out : null;
   }
+  /** The class its readings fall in most often (the latest breaking a tie). Null: no readings with stats. */
+  mainClass(n: Npc): number | null {
+    const count = new Map<number, number>();
+    for (const a of n.appraisals ?? []) { const c = classOf(a.stats); if (c !== null) count.set(c, (count.get(c) ?? 0) + 1); }
+    let best: number | null = null, k = 0;
+    for (const [c, m] of count) if (m >= k) { best = c; k = m; }
+    return best;
+  }
+  /** Its classes, lowest first: each one's stats (from its readings), and its fights and kills (each fight's foe classed by its own stats). */
+  classes(n: Npc): FoeClass[] {
+    const out = new Map<number, FoeClass>();
+    const get = (c: number) => out.get(c) ?? (out.set(c, { cls: c, title: className(c), readings: 0, stats: {}, fights: 0, kills: 0, killMs: null }), out.get(c)!);
+    for (const a of n.appraisals ?? []) { const c = classOf(a.stats); if (c !== null) get(c).readings++; }
+    const ms = new Map<number, number[]>();
+    for (const f of n.fights) {
+      const c = classOf(f.stats);
+      if (c === null) continue;
+      const k = get(c); k.fights++;
+      if (f.outcome === 'won') { k.kills++; if (f.ms) (ms.get(c) ?? (ms.set(c, []), ms.get(c)!)).push(f.ms); }
+    }
+    for (const k of out.values()) {
+      k.stats = this.stats(n, k.cls) ?? {};
+      // (a class seen only in fights, never in a kept reading: the middle of its fights' own stats)
+      if (!Object.keys(k.stats).length) { const fs = n.fights.filter(f => classOf(f.stats) === k.cls).slice(-10); for (const key of STAT_KEYS) { const bs = fs.map(f => f.stats![key]).filter(Boolean) as { lo: number; hi: number }[]; if (bs.length) { const m = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]; k.stats[key] = { lo: m(bs.map(b => b.lo)), hi: m(bs.map(b => b.hi)) }; } } }
+      const t = ms.get(k.cls); k.killMs = t?.length ? t.reduce((a, b) => a + b, 0) / t.length : null;
+    }
+    return [...out.values()].sort((a, b) => a.cls - b.cls);
+  }
   /**
    * How hard a fight it looks for Scar now: its own stats (stats()) against his own now, stat by stat, in the game's
    * steps of wording ("a bit" 1, plain 2, "much" 3), strength, agility and health counting double (they decide a
@@ -758,11 +805,11 @@ export class Npcs {
    * Its special moves, once learnt, add what they take off him a fight: a quarter of his health a fight counts as one
    * step of the wording (a judgment: the stat lines say who wins the blows, this is what's lost to it on top).
    */
-  difficulty(n: Npc): { score: number; level: 0 | 1 | 2 | 3 | 4; label: string; lines: string[]; rough: boolean; stale: boolean } | null {
+  difficulty(n: Npc, cls?: number | null): { score: number; level: 0 | 1 | 2 | 3 | 4; label: string; lines: string[]; rough: boolean; stale: boolean } | null {
     const last = n.appraisals?.at(-1);
     if (!last) return null;
     const scar = this.scarStats?.() ?? {};
-    const own = this.stats(n);
+    const own = this.stats(n, cls);
     // (its stats against his now; a kind never read while his were known: the game's words as they were said)
     const base = own ? rankOf(own, scar) : rankOfCompare(last.text);
     if (base === null) return null;
@@ -780,8 +827,8 @@ export class Npcs {
   statOf(n: Npc, stat: (typeof STAT_KEYS)[number]): { lo: number; hi: number } | null { return this.stats(n)?.[stat] ?? null; }
 
   /** Its size: the average of its own stats (what a kill's experience goes by). Null: never sized up with his stats known. */
-  size(n: Npc): { lo: number; hi: number } | null {
-    const st = this.stats(n);
+  size(n: Npc, cls?: number | null): { lo: number; hi: number } | null {
+    const st = this.stats(n, cls);
     const bs = st ? Object.values(st) : [];
     return bs.length ? { lo: bs.reduce((a, b) => a + b!.lo, 0) / bs.length, hi: bs.reduce((a, b) => a + b!.hi, 0) / bs.length } : null;
   }

@@ -292,6 +292,21 @@ export class NpcsView {
       const c = Math.round(100 * confidence(f));
       stat('XP confidence', `${c}%`, `How sure the experience a kill gives is (the Kill/Tick figure beside this, and nothing else): the chance it's within 15% of the truth${m ? `, from ${m.kills} measured kill${m.kills === 1 ? '' : 's'} (${Math.round(m.xp)} ±${Math.round(m.margin)})` : ', from its size alone so far (no kills measured yet)'}.\n\nMore kills, each read with "stats", sharpen it. Mobs are ranked for experience only at 70% or more.`, c >= 80 ? 'eq-stat-good' : c >= 50 ? 'eq-stat-mid' : 'eq-stat-low');
     }
+    // its classes: copies made at different levels, each by the title a player its size would hold, with its own stats
+    {
+      const cs = N.classes(n);
+      if (cs.length) {
+        const sc = N.scarStats?.() ?? {};
+        const mid = (b?: { lo: number; hi: number }) => (b ? Math.round((b.lo + b.hi) / 2) : '?');
+        const line = (c: typeof cs[number]) => {
+          const d = N.difficulty(n, c.cls);
+          const st = (['strength', 'dexterity', 'constitution'] as const).map(k => `${k.slice(0, 3)} ${mid(c.stats[k])}`).join(', ');
+          return `${c.title[0].toUpperCase()}${c.title.slice(1)}: ${st}; ${d ? d.label : 'not rated'} for Scar now; ${c.kills} kill${c.kills === 1 ? '' : 's'}${c.killMs ? `, about ${Math.round(c.killMs / 1000)} s each` : ''} (${c.readings} reading${c.readings === 1 ? '' : 's'})`;
+        };
+        stat(cs.length > 1 ? 'Classes' : 'Class', cs.length > 1 ? `${cs.length}` : cs[0].title.replace(/\b\w/g, ch => ch.toUpperCase()),
+          `Copies of it by level: each sized-up one is classed by the title a player its size would hold (sys/state_desc.h SD_AV_TITLES), and compared against its class's own stats, never another's.${Object.keys(sc).length ? '' : ' (Scar\'s own stats aren\'t known yet: Danger can\'t be worked out.)'}\n\n${cs.map(line).join('\n')}`);
+      }
+    }
     // how many of it Scar has killed, beside the XP confidence
     { const k = n.fights.filter(x => x.outcome === 'won').length; stat('Kills', `${k}`, 'How many of it Scar has killed.'); }
     // copies of a kind can roll their own stats: then Danger is the range its fights met, the tooltip how often each

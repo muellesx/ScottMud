@@ -29,7 +29,7 @@ import { PAGER_RE, isAttackLine, LOOK_ONLY } from './agent';
 import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
-import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
+import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
 import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, judgeCompare, counted } from './combat';
 import { EncounterView, healthFill, manaBar, vitalBar } from './encounterview';
 import { LOOTED, DEPOSITED, parseLoot, coinWords } from './loot';
@@ -3909,7 +3909,7 @@ const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seven
  * The copies sized up in the room he's in: each one's own stats (foeStats: its reply against his stats then), or,
  * with his own not known, the reply's words as said (rank0).
  */
-const sizedHere = { roomId: '', roster: '', copies: new Map<string, { stats: StatBands | null; rank0: number; text: string; of: number }>() };
+const sizedHere = { roomId: '', roster: '', copies: new Map<string, { stats: StatBands | null; rank0: number; text: string; of: number; id?: string }>() };
 /** A foe's own stats taken before its fight began (alone of its description in the room): for that fight, when it starts. */
 const foeRank = new Map<string, { stats: StatBands; roomId?: string; at: number }>();
 function foeRankFor(desc: string): StatBands | undefined {
@@ -3935,7 +3935,17 @@ function rosterSync(roomId: string, counts: Map<string, number>) {
 /** A copy's reading here, if it's been taken since the room last changed. */
 function copyRank(roomId: string, desc: string, k: number): number | undefined {
   const c = sizedHere.roomId === roomId ? sizedHere.copies.get(`${desc}#${k}`) : undefined;
-  return c ? (c.stats ? rankOf(c.stats, scarStatsNow()) ?? c.rank0 : c.rank0) : undefined;
+  if (!c) return undefined;
+  if (!c.stats) return c.rank0;
+  // (the reading picks its class; what's compared is that class's stats, from all its readings: steadier than one)
+  const n = c.id ? npcs?.get(c.id) : undefined, cls = classOf(c.stats);
+  const kept = n && cls !== null ? npcs!.stats(n, cls) : null;
+  return rankOf(kept ?? c.stats, scarStatsNow()) ?? c.rank0;
+}
+/** A copy's class here (its title by size), if it's been sized up since the room last changed. */
+function copyClass(roomId: string, desc: string, k: number): number | null {
+  const c = sizedHere.roomId === roomId ? sizedHere.copies.get(`${desc}#${k}`) : undefined;
+  return classOf(c?.stats);
 }
 /** A kind whose copies have always been easy (five fights or more): not worth a size-up each time. */
 function alwaysEasy(n: import('./npcs').Npc): boolean {
@@ -3974,7 +3984,7 @@ function sizeUpRoom() {
       // (its reply names whom it sized up: only kept if that's the one asked about)
       if (rank !== null && mapper.current?.id === roomId && reply.toLowerCase().includes(d.desc)) {
         const st = foeStats(reply, scarStatsNow());
-        sizedHere.copies.set(`${d.desc}#${d.k}`, { stats: st, rank0: rank, text: reply.trim(), of: d.of });
+        sizedHere.copies.set(`${d.desc}#${d.k}`, { stats: st, rank0: rank, text: reply.trim(), of: d.of, id: d.n.id });
         if (d.of === 1 && st) foeRank.set(d.desc, { stats: st, roomId, at: Date.now() });
         npcs!.appraised(d.n.id, reply, roomId);
       }
@@ -4744,10 +4754,10 @@ function renderHere() {
     // (sizeUpRoom): the hardest of them. None yet: how its kind's copies have varied (a faint bar at each step, as
     // strong as that step is common). Never fought sized up: its kind's last "compare stats with", as before.
     const diff = npc && npcs ? npcs.difficulty(npc) : null;
-    const copies: { name: string; rank?: number }[] = [];
+    const copies: { name: string; rank?: number; cls: number | null }[] = [];
     if (npc && live) for (const m of tplOf.get(part)?.members ?? [part]) {
       const cm = counted(m);
-      for (let k = 1; k <= cm.n; k++) copies.push({ name: cm.n > 1 ? `${cm.desc} (${ORDINALS[k - 1] ?? k})` : cm.desc, rank: copyRank(r.id, cm.desc, k) });
+      for (let k = 1; k <= cm.n; k++) copies.push({ name: cm.n > 1 ? `${cm.desc} (${ORDINALS[k - 1] ?? k})` : cm.desc, rank: copyRank(r.id, cm.desc, k), cls: copyClass(r.id, cm.desc, k) });
     }
     const known = copies.filter(x => x.rank !== undefined);
     const spread = npc && npcs ? npcs.spread(npc) : null;
@@ -4760,7 +4770,7 @@ function renderHere() {
     if (known.length) {
       const level = Math.max(...known.map(x => rankLevel(x.rank!)));
       meterOf(level, known.length < copies.length);
-      card.title += `\n\nSized up just now${copies.length > 1 ? ' (the meter shows the hardest)' : ''}:\n${copies.map(x => `${x.name}: ${x.rank === undefined ? 'not yet' : RANK_LABELS[rankLevel(x.rank)]}`).join('\n')}`;
+      card.title += `\n\nSized up just now${copies.length > 1 ? ' (the meter shows the hardest)' : ''}:\n${copies.map(x => `${x.name}: ${x.rank === undefined ? 'not yet' : `${x.cls !== null ? `a ${className(x.cls)}, ` : ''}${RANK_LABELS[rankLevel(x.rank)]}`}`).join('\n')}`;
     } else if (spread) {
       const meter = document.createElement('div');
       meter.className = 'here-diff spread';
