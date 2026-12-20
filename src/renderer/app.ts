@@ -9033,6 +9033,8 @@ function renderRoom() {
 
 // ------------------------------------------------------------------ input & keys
 const history: string[] = [];
+/** A bare step (n, northwest, u, out…): not kept in the command history, so ↑ brings back commands worth repeating. */
+const STEP_CMD = /^\s*(?:n|s|e|w|ne|nw|se|sw|u|d|north|south|east|west|northeast|northwest|southeast|southwest|up|down|in|out)\s*$/i;
 let histIdx = -1;
 
 const NUMPAD: Record<string, string> = {
@@ -9055,7 +9057,7 @@ function setupInput() {
       const secret = serverEchoes || PASSWORD_RE.test(lastLine);
       handleInput(line);
       if (document.activeElement?.id === 'claude-input') { input.value = ''; histIdx = -1; return; } // (it went to Claude)
-      if (!secret && line.trim() && history[history.length - 1] !== line) history.push(line);
+      if (!secret && line.trim() && !STEP_CMD.test(line) && history[history.length - 1] !== line) history.push(line);
       if (history.length > 500) history.shift();
       histIdx = -1;
       if (settings.keepInput && !secret) input.select(); else input.value = '';
@@ -10081,7 +10083,7 @@ async function main() {
       const sentId = sendCommand(text);
       if (LOOK_ONLY.test(text.trim())) agent.playerTyped(text, sentId);
       const game = $<HTMLInputElement>('input');
-      if (history[history.length - 1] !== text) history.push(text); // ↑ in the game input brings it back
+      if (!STEP_CMD.test(text) && history[history.length - 1] !== text) history.push(text); // ↑ in the game input brings it back
       game.value = settings.keepInput ? text : ''; // as if typed there: kept and selected, Enter repeats it
       game.focus(); game.select();
       return true;
