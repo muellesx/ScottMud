@@ -9368,7 +9368,6 @@ async function main() {
   $('map-arrange').onclick = () => arrangeMap();
   $('map-describe').onclick = () => {
     if (claudePanel.running && claudePanel.job === 'describe') { askResolve?.('skip'); claudePanel.stop(); return; }
-    const r = mapper.current;
     claudePanel.ask(BUILTIN_PROMPTS.describe, 'describe', { focus: false });
   };
   mud.onClaudeEvent(() => setTimeout(renderRoom, 0)); // keep the Describe button in step with Claude
