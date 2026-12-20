@@ -321,7 +321,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -6142,7 +6142,7 @@ function castRefusalLine(raw: string) {
   const ready = /feel ready again to invoke the powers of (\w+)/i.exec(t);
   if (ready) { specialReady.set(ready[1].toLowerCase(), true); renderSpellBar(); window.setTimeout(autoSpecials, 300); return; }
   const notYet = /do not feel ready yet to call upon the powers of (\w+)/i.exec(t);
-  if (notYet) { specialReady.set(notYet[1].toLowerCase(), false); renderSpellBar(); return; }
+  if (notYet) { specialReady.set(notYet[1].toLowerCase(), false); combatLog?.specialCast(null); renderSpellBar(); return; }
   const w = castWatch;
   if (!w || Date.now() - w.at > 4000) return;
   // (refused for want of focus; not "you close your eyes and focus on building up the burning energy", a cast that took)
@@ -6275,6 +6275,9 @@ function renderSpellBar() {
     if (n !== Infinity) { const k = document.createElement('span'); k.className = `spell-n${n === 0 ? ' spell-n-none' : ''}`; k.textContent = `${n}`; b.append(k); }
     b.title = `${s.name[0].toUpperCase()}${s.name.slice(1)}: ${s.desc}${s.components.length ? `\nTakes ${s.components.join(' and ')}.` : ''}${missing.length ? `\nMissing: ${missing.join(', ')}.` : n !== Infinity ? `\nEnough for ${n} cast${n === 1 ? '' : 's'}.` : ''}${s.prep ? `\nNeeds ${s.prep} first: sent for him when the game asks.` : ''}`;
     b.onclick = () => void castSpell(s);
+    // (what its blows have been learnt to do, by element: from the foe's health before and after)
+    const learnt = Object.keys(combatLog?.data.hits ?? {}).filter(k => k.startsWith(`${s.name}: `)).map(k => { const d = combatLog!.learntDamage(k), n = combatLog!.blowSamples(k); return `${k.slice(s.name.length + 2)}: ${d === null ? 'not learnt yet' : `about ${Math.round(d)}% of a foe's health`} (${n} reading${n === 1 ? '' : 's'})`; });
+    if (learnt.length) b.title += `\n\nIts blows, learnt from fights:\n${learnt.join('\n')}`;
     if (isSpecialSpell(s)) {
       const cooling = specialReady.get(s.name) === false;
       b.classList.add('spell-special'); if (specialsAuto) b.classList.add('auto'); if (cooling) b.classList.add('cooling');
@@ -6305,6 +6308,7 @@ async function castSpell(s: Spell) {
       if (shut) await step(`close ${box}`);
     }
     castWatch = { spell: s, at: Date.now(), retried: false };
+    if (isCombatSpell(s)) combatLog?.specialCast(s.name); // (its blow, learnt: combatlog.ts)
     sendCommand(`cast ${s.name}`); // ("hydrokine" alone is "What?": cast <spell>, as in Scar's logs)
   } finally {
     castBusy = false;

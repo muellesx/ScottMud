@@ -331,3 +331,30 @@ test('lastKind: his landed blows are mine, a foe\'s on him theirs, misses neithe
   log.line('The orc swings at your body with its club, but you dodge its attack.', ctx);
   assert.equal(log.lastKind, null);
 });
+
+test('combatlog: his special spell (cheiropoto) is his blow, learnt by element; not the foe\'s special move', () => {
+  const c = new CombatLog(null);
+  const kroug = 'inexperienced red-haired female kroug';
+  let t = 1_000_000;
+  const at = (l: string) => { t += 1500; return c.line(l, ctx as never, t); };
+  at(`You stab the ${kroug}'s legs with your deadly steel broadsword.`);
+  at(`The ${kroug} is feeling well.`);
+  c.specialCast('cheiropoto', t);
+  at('You close your eyes and focus on building up the burning energy within you.');
+  assert.equal(at(`Energetic sparks fly from your fingers and turn into many brilliant streams of flame as they streak towards the ${kroug}.`), true);
+  assert.equal(c.lastKind, 'mine');
+  at(`The massive heat from the streams of flame start to boil the ${kroug}'s blood as the flames envelop her in their incinerating heat.`);
+  assert.equal(c.lastKind, 'mine', 'what it did is his too');
+  assert.equal(c.data.hits!['cheiropoto: fire'].n, 1);
+  assert.equal(c.data.hits!['cheiropoto: fire'].gear, 'cheiropoto');
+  assert.deepEqual(Object.keys(c.data.specials?.[kroug] ?? {}), [], 'not filed as the kroug\'s special move');
+  at(`The ${kroug} is somewhat hurt.`);
+  assert.equal(c.blowSamples('cheiropoto: fire'), 1, 'a health reading after it: a sample');
+  // a second cast, earth; refused casts never count
+  c.specialCast('cheiropoto', t);
+  at(`You sweep your hands across your body in a flourish and cause the sand to rise up from the ground. With a quick flick, you send the shower of tiny particles towards the ${kroug}.`);
+  assert.equal(c.data.hits!['cheiropoto: earth'].n, 1);
+  c.specialCast(null, t);
+  at(`You stab the ${kroug}'s body with your deadly steel broadsword.`);
+  assert.equal(c.data.hits!['cheiropoto: earth'].n, 1);
+});

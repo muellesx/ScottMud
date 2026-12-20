@@ -207,6 +207,8 @@ const NOT_SPECIAL = new RegExp([
   // standing in his way or letting go, not hurting him: "steps in front of you as you head toward the stairs",
   // "dodges into you as you try to flee", "releases his grip on you"
   String.raw`\bas you (?:try|attempt|head|leave|go)\b|\breleases (?:his|her|its|their) grip\b`,
+  // something of his sent at the foe, a spell of his: "Energetic sparks fly from your fingers … towards the {foe}"
+  String.raw`\byour\b.*\btowards? (?:the )?(?:\{foe\}|[\w' -]+?)\.?$`,
 ].join('|'), 'i');
 /** A foe that didn't dare attack him (it lacks the discipline: cmd/live/social.c). */
 const DARE = /looks at you as if ready to attack, though you see fear/i;
@@ -272,6 +274,15 @@ export class CombatLog {
     }
     f.frac = frac; f.known = 0; f.custom = [];
   }
+  /**
+   * A special spell of his just cast (cheiropoto): its blow is the next line within 20 s that sends something at a foe
+   * ("…you send the shower of tiny particles towards the kroug", "Energetic sparks fly from your fingers … towards
+   * the kroug"), and the line after it, what it did, is part of it. One blow a cast, learnt like his weapon's own
+   * blows (the gear is the spell), by its element. Guild code, not mudlib: as Scar's log of 2026-12-20 has it.
+   */
+  private castPending: { spell: string; at: number } | null = null;
+  private castLanded: { foe: string; at: number } | null = null;
+  specialCast(spell: string | null, now = Date.now()) { this.castPending = spell ? { spell: spell.toLowerCase(), at: now } : null; }
   /** The last of his weapon's own blows read (taken by whoever reacts to it: the foe's health bar). */
   lastCustom: { foe: string; key: string } | null = null;
   /** How many health readings a weapon's own blow has been in (its damage is fitted from them). */
@@ -425,6 +436,29 @@ export class CombatLog {
     // the foe's health, and its death
     if ((m = /^The (.+?) (?:is|seems to be|looks) (.+?)\.$/.exec(l)) && HEALTH_LADDER.includes(m[2].toLowerCase())) { this.health(m[1].toLowerCase(), (HEALTH_LADDER.indexOf(m[2].toLowerCase()) + 0.5) / HEALTH_LADDER.length, now); return false; }
     if ((m = /^The (.+?) died\.$/.exec(l))) { this.health(m[1].toLowerCase(), 0, now); this.foes.delete(m[1].toLowerCase()); return false; }
+    // his special spell landing (before the foe's special moves: "…from your fingers … towards the kroug" is his)
+    {
+      const low = l.toLowerCase();
+      const live = () => [...this.foes.keys()].filter(d => now - this.foes.get(d)!.seen < 60_000).find(d => low.includes(d));
+      if (this.castLanded && now - this.castLanded.at < 3000 && low.includes(this.castLanded.foe) && !/\byou\b/i.test(l)) { this.castLanded = null; this.lastKind = 'mine'; return true; }
+      const c = this.castPending;
+      if (c && now - c.at < 20_000 && /\b(?:you|your)\b/i.test(l) && /\b(?:towards?|at|into|upon|onto|over)\b/i.test(l)) {
+        const foeDesc = live();
+        if (foeDesc) {
+          this.castPending = null;
+          const el = /\b(?:sand|earth|stone|rock|dust|pebbles?)\b/i.test(l) ? 'earth' : /\b(?:flames?|fire|sparks?|heat|burning)\b/i.test(l) ? 'fire' : /\b(?:water|ice|icicles?|frost|mist|rain)\b/i.test(l) ? 'water' : /\b(?:wind|air|gust|lightning|storm)\b/i.test(l) ? 'air' : 'other';
+          const gk = `${c.spell}: ${el}`;
+          const h = ((this.data.hits ??= {})[gk] ??= { gear: c.spell, n: 0, dmg: 0, samples: 0 }); h.n++; h.example = l.replace(new RegExp(foeDesc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), '{foe}');
+          this.lastCustom = { foe: foeDesc, key: gk };
+          this.foe(foeDesc, now).custom.push(gk);
+          this.lastAt = now;
+          this.castLanded = { foe: foeDesc, at: now };
+          this.lastKind = 'mine';
+          this.changed();
+          return true;
+        }
+      }
+    }
     // in a fight, a line that's no standard blow: a weapon's own hit message (it names the foe and his weapon), or a
     // foe's special move (it names the foe and does something to him)
     if (now - this.lastAt < 8000 && /^Your?\b/.test(l) && !/\b(?:attacks you|died|flees|panics|leaves|arrives|You killed|You attack)\b/i.test(l)) {
