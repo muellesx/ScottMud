@@ -496,7 +496,9 @@ function processLine(raw: string, isPrompt: boolean) {
   // misses (the game's gagmisses is off so the combat log can count them): read, not shown
   // misses: never in the main console; the combat console shows them when there is one. Any other line a console's
   // filter takes goes there instead of the main console (consoles.ts).
-  if (!gagged && !trig.gag) {
+  // (panic back to nothing, std/combat/cbase.c cb_add_panic: every few rounds of a fight, and the Panic bar shows it)
+  const calm = !isPrompt && /^(?:>\s*)*You feel calm again\.\s*$/.test(plain);
+  if (!gagged && !trig.gag && !calm) {
     const miss = !isPrompt && isMissLine(plain), cls = [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined;
     const t0 = plain.replace(/^(?:>\s*)+/, '').trim();
     const taken = !isPrompt && consoles.route(t0, o => o.append(segs, trig.highlight, cls), miss || foeLine(t0));
