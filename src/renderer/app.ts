@@ -4707,7 +4707,64 @@ function splitKind(desc: string): { kind: string; rest: string } {
   const kind = last.replace(/(?:ves)$/, 'f').replace(/([^s])s$/, '$1'); // (dwarves -> dwarf, runts -> runt)
   return { kind, rest: core.join(' ') };
 }
+/** What lies loose in the room he's in, to pick up: corpses (how many) and things on the floor (coins, items; not the
+ *  room's fixed things, nor anyone living). From the room's last look, if it's this room and recent. */
+function lootHere(): { corpses: number; items: { desc: string; n: number }[] } {
+  const r = mapper.current, seen = r ? lastContents.get(r.id) : undefined;
+  const out = { corpses: 0, items: [] as { desc: string; n: number }[] };
+  if (!r || !seen || Date.now() - Date.parse(seen.at) > 30 * 60_000) return out;
+  for (const part of seen.parts) {
+    if (isFixed(r.id, part)) continue;
+    const c = counted(part);
+    if (/^corpses? of\b/i.test(c.desc)) { out.corpses += c.n; continue; }
+    if (/\b(?:corpse|remains|skeleton)s?\b/i.test(c.desc)) continue;
+    const living = seen.living ? seen.living.includes(c.desc) : livingGuess(part, r.id);
+    if (living || playerDesc(c.desc) || npcs?.find(c.desc)) continue;
+    out.items.push({ desc: c.desc, n: c.n });
+  }
+  return out;
+}
+let lootingAll = false;
+/** The Loot all button (under Herb run): shown while there's a corpse or something loose here. */
+function renderLootAll() {
+  const b = document.getElementById('room-loot-all') as HTMLButtonElement | null;
+  if (!b) return;
+  const l = lootHere();
+  b.hidden = !lootingAll && !l.corpses && !l.items.length;
+  if (b.hidden) return;
+  const what = [l.corpses ? `${l.corpses} corpse${l.corpses === 1 ? '' : 's'}` : '', ...l.items.map(i => (i.n > 1 ? `${i.n} × ${i.desc}` : i.desc))].filter(Boolean);
+  b.textContent = lootingAll ? '💰 Looting…' : '💰 Loot all';
+  b.title = `Take everything here and pack it: ${what.join(', ')}.\n${l.corpses ? 'Each corpse emptied ("get all from corpse"), ' : ''}${l.items.length ? 'what lies on the floor picked up, ' : ''}${supplies?.packCommands() ? `then "${supplies.packCommands()!.fill}"` : 'kept in hand (no pack known)'}.`;
+  b.disabled = !connected || lootingAll || encounter.active;
+  b.onclick = () => void lootAll();
+}
+/**
+ * Everything here taken: each corpse emptied in turn ("get all from first corpse", "…second corpse": get takes from
+ * the first container a word names, cmd/live/things.c), what lies on the floor picked up one by one (not "get all",
+ * which would try the corpses too), then the pack filled.
+ */
+async function lootAll() {
+  if (lootingAll || !connected) return;
+  const l = lootHere();
+  lootingAll = true; renderLootAll();
+  const took: string[] = [];
+  const grab = (r: string) => { for (const line of r.split('\n')) { const m = /^\s*(?:>\s*)*You (?:get|take|pick up) (.+?)(?: from .+)?\.$/i.exec(line); if (m) took.push(m[1]); } };
+  try {
+    const ord = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+    for (let i = 0; i < Math.min(l.corpses, ord.length); i++) grab(await act(l.corpses === 1 ? 'get all from corpse' : `get all from ${ord[i]} corpse`));
+    for (const it of l.items) {
+      if (isCoins(it.desc)) { grab(await act('get coins')); continue; }
+      const name = oneOfItem(it.desc);
+      for (let k = 0; k < Math.min(it.n, 10); k++) { const r = await itemCmd(act, w => `get ${w}`, name); grab(r); if (!/You (?:get|take|pick up)\b/i.test(r)) break; }
+    }
+    const pc = supplies?.packCommands();
+    if (pc && took.length) await act(pc.fill);
+    output.system(took.length ? `Loot all: took ${took.join('; ')}${pc ? ', and filled the pack' : ''}.` : 'Loot all: nothing could be taken.');
+  } finally { lootingAll = false; renderLootAll(); }
+  await new Promise<string>(res => quietly('i', res));
+}
 function renderHere() {
+  renderLootAll();
   if (REPLAY) return;
   sizeUpSoon(); // (the room's living, each sized up once he stops here)
   const box = document.getElementById('room-here');
@@ -6810,6 +6867,7 @@ function startSkillBar() {
     localStorage.setItem('placed:lithodermu', '1');
   }
   window.setInterval(() => skillBar?.render(), 250);
+  window.setInterval(renderLootAll, 1000); // (Loot all: lit again when a fight ends, gone when the room's emptied)
 }
 
 /**
