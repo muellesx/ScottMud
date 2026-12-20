@@ -5,6 +5,9 @@
 // The cha-ching: a sale is done.
 // The alarm: you're under attack (Claude stopped because something hit you, or you fled or died).
 
+import { REPLAY } from './replayclock';
+
+// (a replay of old sessions is silent: it reads hours of play in minutes, and none of it is happening now)
 let ctx: AudioContext | null = null;
 let last = 0, lastAsk = 0;
 
@@ -60,6 +63,7 @@ export function chaChing() {
   const now = Date.now();
   if (now - lastCash < 1500) return;
   lastCash = now;
+  if (REPLAY) return;
   // the cha: a quick burst of noise, like the drawer's rattle
   try {
     ctx ??= new AudioContext();
@@ -78,6 +82,7 @@ export function chaChing() {
 }
 
 function play(notes: readonly (readonly [number, number])[], length = 0.9, wave: OscillatorType = 'sine', peak = 0.18, flat = false) {
+  if (REPLAY) return;
   try {
     ctx ??= new AudioContext();
     if (ctx.state === 'suspended') void ctx.resume();
