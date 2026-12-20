@@ -351,8 +351,11 @@ export class Equipment {
 
   find(name: string) {
     const n = norm(name);
+    // (an imbued copy is its own entry: "unusual wooden buckler" isn't the wooden buckler, so a name without the
+    // rarity word doesn't reach it by its last words)
+    const rare = (i: Item) => /\b(?:unusual|peculiar|exotic)\b/.test(i.name) && !/\b(?:unusual|peculiar|exotic)\b/.test(n);
     return this.all.find(i => i.name === n) ?? this.all.find(i => i.variants?.includes(n))
-      ?? this.all.find(i => i.name.endsWith(` ${n}`) || i.name.split(' ').includes(n)) ?? this.all.find(i => i.words?.includes(n));
+      ?? this.all.find(i => !rare(i) && (i.name.endsWith(` ${n}`) || i.name.split(' ').includes(n))) ?? this.all.find(i => !rare(i) && i.words?.includes(n));
   }
 
   /** The game took (ok) or didn't take a phrase for this object in a command: kept, to name it well later. */
