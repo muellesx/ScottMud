@@ -8509,10 +8509,10 @@ function renderRoom() {
     describe.title = 'Claude is describing the room. Click to stop it.';
   } else {
     const st = r ? exploreStatus(r) : 'none';
-    describe.hidden = !r || r !== mapper.current || !claudePanel;
+    // (a room already fully described, or with nothing to describe, has no button: there's nothing left to do)
+    describe.hidden = !r || r !== mapper.current || !claudePanel || st === 'described' || st === 'nothing';
     describe.disabled = claudeBusy();
     describe.title = st === 'partial' ? 'Finish describing this room'
-      : st === 'described' || st === 'nothing' ? 'Describe this room again (it was already described)'
       : 'Describe this room: Claude examines everything here, talks to NPCs, reads any books, tests for hidden exits and writes it up';
   }
   // Genesis rooms often have no short name: the "name" is the first paragraph of the description.
@@ -9369,7 +9369,6 @@ async function main() {
   $('map-describe').onclick = () => {
     if (claudePanel.running && claudePanel.job === 'describe') { askResolve?.('skip'); claudePanel.stop(); return; }
     const r = mapper.current;
-    if (r && ['described', 'nothing'].includes(exploreStatus(r)) && !confirm(`"${roomTitle(r)}" is already described. Describe it again?`)) return;
     claudePanel.ask(BUILTIN_PROMPTS.describe, 'describe', { focus: false });
   };
   mud.onClaudeEvent(() => setTimeout(renderRoom, 0)); // keep the Describe button in step with Claude
