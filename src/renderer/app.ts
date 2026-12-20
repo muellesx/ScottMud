@@ -7048,7 +7048,16 @@ async function sellHerbs(rawName: string) {
     // nothing to put back, and trying each wording of it only draws "Put what?")
     const all = /You sold (.+?)\.?\s*$/im.exec(r)?.[1];
     const soldAll = !!all && (count === 1 || /^(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+|many)\b/i.test(all) && (wordCount(all.split(' ')[0]) ?? count) >= count);
+    // (gone from the panel as soon as the shop says so, not when the qarraba is next listed)
+    if (soldAll) {
+      const box = sp.data.containers?.qarraba;
+      if (!loose && box) box.contents = box.contents.filter(h => h.name !== rawName);
+      if (loose) sp.data.carried = (sp.data.carried ?? []).filter(c => c.name !== rawName);
+      sp.touch(); renderHerbs(); // (still busy: the qarraba is closed and listed next)
+    }
     if (!loose) { if (!soldAll) await itemCmd(step, w => `put ${many(w)} in qarraba`, oneOfItem(key)); await step('close qarraba'); }
+    // (and the qarraba listed again now, to be sure, rather than five seconds after)
+    if (!loose) { window.clearTimeout(qlistTimer); await step('qlist'); }
   } finally {
     herbBusy = false; renderHerbs();
   }
