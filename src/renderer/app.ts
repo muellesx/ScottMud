@@ -7123,11 +7123,22 @@ function renderSellableBadge() {
   if (!b) { b = document.createElement('button'); b.id = 'herbs-sell'; b.type = 'button'; b.className = 'herbs-sell'; b.onclick = ev => { ev.stopPropagation(); if (herbBuyerHere()) void sellHerbStacks(sellableStacks()); }; head.insertBefore(b, document.getElementById('herbs-cool')); }
   const n = sellableStacks().length, buyer = herbBuyerHere();
   b.hidden = !n;
-  b.textContent = buyer ? `💰 Sell ${n}` : `💰 ${n}`;
+  // (what they'd fetch, from what each fetched last: those never sold yet count nothing)
+  const worth = sellableStacks().reduce((t, nm) => t + (herbPrice(nm)?.each ?? 0) * herbStack(nm).count, 0);
+  b.textContent = `${buyer ? `💰 Sell ${n}` : `💰 ${n}`}${worth ? ` · ~${priceShort(worth)}` : ''}`;
   b.classList.toggle('can-sell', buyer);
   b.disabled = !buyer || herbBusy || !connected;
   b.title = buyer ? `Sell every herb marked sellable here, in one go: ${sellableStacks().map(herbKey).join(', ')}` : `${n} sellable stack${n === 1 ? '' : 's'}: ${sellableStacks().map(herbKey).join(', ')}. Sold in one go at an herbalist.`;
 }
+/** An herb's price, short: "4g 2s", "11c". */
+function priceShort(cc: number): string {
+  const out: string[] = [];
+  let left = Math.round(cc);
+  for (const [v, u] of [[1728, 'p'], [144, 'g'], [12, 's'], [1, 'c']] as const) { const k = Math.floor(left / v); left -= k * v; if (k) out.push(`${k}${u}`); if (out.length === 2) break; }
+  return out.join(' ') || '<1c';
+}
+/** What an herb fetched last at an herbalist, for one, or undefined. */
+const herbPrice = (name: string) => supplies?.data.herbPrices?.[herbKey(name)];
 /** Whether he marked this herb sellable. */
 const isSellable = (name: string) => !!supplies?.data.herbSellable?.includes(herbKey(name));
 /** The herbs he marked sellable that he has now, in the qarraba or loose. */
@@ -7181,6 +7192,10 @@ async function sellOneStack(step: (cmd: string) => Promise<string>, rawName: str
     // (what wasn't bought goes back; when the shop took them all ("You sold four bits of strange moss.") there is
     // nothing to put back, and trying each wording of it only draws "Put what?")
     const all = /You sold (.+?)\.?\s*$/im.exec(r)?.[1];
+    // (what one fetched: "You got 16 gold and 8 silver coins." for "four bits of strange moss")
+    const got = coinsToCc(/You got (.+?)\.?\s*$/im.exec(r)?.[1] ?? '');
+    const k = all ? (/^an?\b/i.test(all) ? 1 : wordCount(all.split(' ')[0])) : undefined;
+    if (sold && got && k) { (sp.data.herbPrices ??= {})[key] = { each: got / k, n: k, at: new Date().toISOString() }; sp.touch(); }
     const soldAll = !!all && (count === 1 || /^(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+|many)\b/i.test(all) && (wordCount(all.split(' ')[0]) ?? count) >= count);
     // (gone from the panel as soon as the shop says so, not when the qarraba is next listed)
     if (soldAll) {
@@ -7504,8 +7519,9 @@ function renderHerbs() {
     if (ms) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = herbLasts(key) ? ms.short.replace(/for up to 10 min/, `for ${herbLasts(key)!.text.replace(/^lasted (.+?) \(min:s\).*/, '$1 min')}`) : ms.short; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
     const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
     const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
+    { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }
     if (isSellable(name)) { r.classList.add('sellable'); r.title += '\n\n💰 Marked sellable: sold with the rest where herbs are bought (right-click to unmark).'; }
-    r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), ...(isSellable(name) ? [Object.assign(document.createElement('span'), { className: 'herb-sell', textContent: '💰' })] : []), v, c);
+    r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), ...(isSellable(name) ? [Object.assign(document.createElement('span'), { className: 'herb-sell', textContent: '💰' })] : []), ...(herbPrice(name) ? [Object.assign(document.createElement('span'), { className: 'herb-price', textContent: priceShort(herbPrice(name)!.each) })] : []), v, c);
     return { el: r, use: useOf(name), sort: (trueName ?? key) };
   };
   const comps = spellComponentRows((name, count, note, usable) => row(name, count, note, usable).el);
@@ -8966,6 +8982,15 @@ async function main() {
   // (the herb store where a human names herbs shown to her, as Scar's log of 2026-12-19 has it ("Herb store", GMCP id
   // aJuZ1.): known before ScottMud learnt to notice it)
   { const hs = mapper.data.rooms['gaJuZ1.']; if (hs && !hs.herbIdentifier && /^Herb store$/i.test(hs.name)) { hs.herbIdentifier = 'human'; mapChanged(); } }
+  // (the two herb sales in the log of 2026-12-20, before prices were kept: "You got 16 gold and 8 silver coins. You
+  // sold four bits of strange moss." and "You got 7 silver and 11 copper coins. You sold five bunch of leaves.")
+  if (supplies && !supplies.data.herbPrices) {
+    supplies.data.herbPrices = {
+      'bit of strange moss': { each: (16 * 144 + 8 * 12) / 4, n: 4, at: '2026-12-20T06:30:00.000Z' },
+      'bunch of leaves': { each: (7 * 12 + 11) / 5, n: 5, at: '2026-12-20T06:31:00.000Z' },
+    };
+    supplies.touch();
+  }
   // (the glowshroom Scar ate on 2026-12-20, before its own effect lines were kept: "Your skin starts to glow a bright
   // white color!", from the session log of 07:10; the log gives no exact time)
   { const sp = supplies, key = herbKey('glowing yellow mushroom'), uses = sp?.data.herbUses?.[key];

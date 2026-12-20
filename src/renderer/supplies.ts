@@ -121,6 +121,8 @@ export interface SupplyData {
   herbNoEffect?: string[];
   /** Herbs (by key) he marked as sellable: sold together, in one go, where herbs are bought. */
   herbSellable?: string[];
+  /** What an herb fetched at an herbalist, by key: coppers for one, how many were sold then, and when. */
+  herbPrices?: Record<string, { each: number; n: number; at: string }>;
   /** What examining each herb said (herbs.ts), by its short name: identified or not, and what it's for. */
   herbInfo?: Record<string, import('./herbs').HerbInfo>;
   /** Each use of each herb (herbeffects.ts): what it said and the vital words before and after, the last 40. */
