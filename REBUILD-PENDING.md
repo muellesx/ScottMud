@@ -8,3 +8,4 @@ Last rebuild: 2026-12-20 (commit `506763e`, 107 sessions).
 
 | Date | Commit | What changed | What a rebuild would correct, and roughly how much |
 |---|---|---|---|
+| 2026-12-20 | `9bb7c8a` | Spell blows: a foe attacking him mid-cast ("slashes you with its claws") no longer taken for the spell; hydrokine filed as water | A few blows per session where a foe has a special attack: cheiropoto water and hydrokine learnt damage slightly off, hydrokine split over other/earth/water. Small. |
