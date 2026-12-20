@@ -3998,12 +3998,13 @@ function sizeUpRoom() {
   rosterSync(roomId, counts);
   // (walking on, a fight, Claude at work or another compare out: not now; the next change in the room asks again)
   if (walk.active || encounter.active || claudePanel?.running || compareAsk) return;
-  const due: { desc: string; k: number; of: number; n: import('./npcs').Npc }[] = [];
+  const due: { desc: string; k: number; of: number; n?: import('./npcs').Npc }[] = [];
   for (const [desc, of] of counts) {
     if (playerDesc(desc)) continue;
     const n = npcs.find(desc) ?? npcHere(desc, roomId);
-    // (in grind mode, every one here, in the background: shopkeepers and always-easy kinds too, so the Codex has them all)
-    if (!n || (!grind.active && (npcs.classify(n).cls === 'npc' || alwaysEasy(n)))) continue;
+    // (in grind mode, every one here, in the background: shopkeepers, always-easy kinds and ones the Codex doesn't have
+    // yet too, so it has them all; one it doesn't have is examined first, which files it)
+    if (grind.active ? false : !n || npcs.classify(n).cls === 'npc' || alwaysEasy(n)) continue;
     // (each copy asked about once while the room stays as it is: a reply about someone else isn't asked again and again)
     for (let k = 1; k <= Math.min(of, ORDINALS.length); k++) if (!sizedHere.copies.has(`${desc}#${k}`) && !sizedHere.tried.has(`${desc}#${k}`)) due.push({ desc, k, of, n });
   }
@@ -4018,17 +4019,19 @@ function sizeUpRoom() {
     const noun = d.desc.split(' ').pop()!, w = d.desc.split(' ');
     const shared = d.of <= 1 && [...counts.keys()].some(o => o !== d.desc && o.split(' ').pop() === noun);
     const word = shared && w.length > 1 ? `${w[0]} ${noun}` : copyWord(d.desc, d.k, d.of);
-    quietly(`compare stats with ${word}`, reply => {
+    const compare = (n: import('./npcs').Npc | undefined) => quietly(`compare stats with ${word}`, reply => {
       const rank = rankOfCompare(reply);
       // (its reply names whom it sized up: only kept if that's the one asked about)
       if (rank !== null && mapper.current?.id === roomId && reply.toLowerCase().includes(d.desc)) {
         const st = foeStats(reply, scarStatsNow());
-        sizedHere.copies.set(`${d.desc}#${d.k}`, { stats: st, rank0: rank, text: reply.trim(), of: d.of, id: d.n.id });
+        sizedHere.copies.set(`${d.desc}#${d.k}`, { stats: st, rank0: rank, text: reply.trim(), of: d.of, id: n?.id });
         if (d.of === 1 && st) foeRank.set(d.desc, { stats: st, roomId, at: Date.now() });
-        npcs!.appraised(d.n.id, reply, roomId);
+        if (n) npcs!.appraised(n.id, reply, roomId);
       }
       window.setTimeout(() => go(i + 1), 300);
     });
+    if (d.n) compare(d.n);
+    else quietly(`exa ${word}`, exa => { npcFromReply(`exa ${word}`, exa, roomId); compare(npcs!.find(d.desc) ?? npcHere(d.desc, roomId)); });
   };
   go(0);
 }
