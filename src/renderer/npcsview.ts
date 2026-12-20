@@ -149,6 +149,9 @@ export class NpcsView {
     const k = N.classify(n);
     if (k.cls === 'npc') title.append(el('span', 'npc-role', ` ${k.role}`));
     if (gist && gist !== N.label(n)) title.append(el('span', 'npc-gist', ` · ${gist}`));
+    // (its classes by name, with how many sized-up copies in each: a lone odd one stands out)
+    const cs = N.classes(n);
+    if (cs.length) { const c = el('span', 'npc-class', ` · ${cs.map(x => (cs.length > 1 ? `${x.title} ${x.readings + x.fights}` : x.title)).join(', ')}`); c.title = 'Its classes: the title a player its size would hold, and how many readings and fights fell in each.'; title.append(c); }
     row.append(icon, title);
     row.onclick = () => { this.selected = n.id; this.render(); };
     return row;
@@ -303,7 +306,8 @@ export class NpcsView {
           const st = (['strength', 'dexterity', 'constitution'] as const).map(k => `${k.slice(0, 3)} ${mid(c.stats[k])}`).join(', ');
           return `${c.title[0].toUpperCase()}${c.title.slice(1)}: ${st}; ${d ? d.label : 'not rated'} for Scar now; ${c.kills} kill${c.kills === 1 ? '' : 's'}${c.killMs ? `, about ${Math.round(c.killMs / 1000)} s each` : ''} (${c.readings} reading${c.readings === 1 ? '' : 's'})`;
         };
-        stat(cs.length > 1 ? 'Classes' : 'Class', cs.length > 1 ? `${cs.length}` : cs[0].title.replace(/\b\w/g, ch => ch.toUpperCase()),
+        const cap = (t: string) => t.replace(/\b\w/g, ch => ch.toUpperCase());
+        stat(cs.length > 1 ? 'Classes' : 'Class', cs.map(c => (cs.length > 1 ? `${cap(c.title)} ${c.readings + c.fights}` : cap(c.title))).join(' · '),
           `Copies of it by level: each sized-up one is classed by the title a player its size would hold (sys/state_desc.h SD_AV_TITLES), and compared against its class's own stats, never another's.${Object.keys(sc).length ? '' : ' (Scar\'s own stats aren\'t known yet: Danger can\'t be worked out.)'}\n\n${cs.map(line).join('\n')}`);
       }
     }
