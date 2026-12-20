@@ -271,3 +271,21 @@ export function hitChance(wchit: number, defence: number, term = 0, blind?: { at
   for (let i = 0; i < N; i++) { const x = ((i + 0.5) / N) * 4; p += ih4(x) * Math.min(1, (x * w * (1 - q)) / q / d) * (4 / N); }
   return Math.max(0, Math.min(1, p));
 }
+
+/**
+ * The chance a search for herbs finds one (std/room/description.c search_for_herbs, calc_pros, calc_cons): it finds
+ * when
+ *   herbalism + random(WIS / 3) − cons − (difficulty × 10 − 50) > 0,
+ *   cons = 15 with no herbalism + 45 when he can't see + searched² × 5 + random((100 − INT) / 3),
+ * where `searched` is the room's own count (a miss adds 1, a find 2) until it resets, and `difficulty` is the herb's
+ * (std/herb.c set_find_diff; the herb picked at random from the room's). random(n) is a whole number 0…n−1 (0 when
+ * n ≤ 1). Counted exactly over both rolls.
+ */
+export function herbFindChance(o: { skill: number; wis: number; int: number; searched: number; difficulty: number; dark?: boolean }): number {
+  const a = Math.max(1, Math.floor(o.wis / 3)), b = Math.max(1, Math.floor((100 - o.int) / 3));
+  const base = o.skill - (o.skill > 0 ? 0 : 15) - (o.dark ? 45 : 0) - o.searched * o.searched * 5 - (o.difficulty * 10 - 50);
+  // found when base + x − y > 0, x in 0…a−1, y in 0…b−1: for each x, the y below base + x
+  let hits = 0;
+  for (let x = 0; x < a; x++) hits += Math.max(0, Math.min(b, base + x));
+  return hits / (a * b);
+}

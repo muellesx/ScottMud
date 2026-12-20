@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { weaponWorth, armourWorth, hitPenFor, acFor, conditionFactor, capacityKg, encBand, expOnKill, maxHp, maxMana, fleeAt, statToExp, expToStat, skillCost, skillFactor, restMinutes, fatiguePerMinute, penLoss } from '../src/renderer/mechanics';
+import { weaponWorth, armourWorth, hitPenFor, acFor, conditionFactor, capacityKg, encBand, expOnKill, maxHp, maxMana, fleeAt, statToExp, expToStat, skillCost, skillFactor, restMinutes, fatiguePerMinute, penLoss, herbFindChance } from '../src/renderer/mechanics';
 
 test('mechanics: the mudlib formulas', () => {
   assert.equal(weaponWorth(20, 15), 320);
@@ -88,4 +88,15 @@ test('to-hit: the mudlib\'s rule (cb_tohit): hit class against defence, DEX and 
   const T = toHitTerm(45, 35, 40, 0);
   for (let i = 0; i < 40000; i++) { const s = rnd(28) + rnd(28) + rnd(28) + rnd(28), d = rnd(72); if (4 * fixnorm(s, d) + T > 0) hits++; }
   assert.ok(Math.abs(hits / 40000 - hitChance(28, 72, T)) < 0.02, `${hits / 40000} against ${hitChance(28, 72, T)}`);
+});
+
+test('mechanics: a herb search finds as std/room/description.c says', () => {
+  const o = { skill: 30, wis: 60, int: 60, searched: 0, difficulty: 5 };
+  // 30 + random(20) − random(13) − 0 > 0: always
+  assert.equal(herbFindChance(o), 1);
+  // searched 3 times: −45 more; 30 − 45 + x − y > 0 needs x ≥ 16: rarely
+  assert.ok(herbFindChance({ ...o, searched: 3 }) < 0.1 && herbFindChance({ ...o, searched: 3 }) > 0);
+  assert.equal(herbFindChance({ ...o, searched: 4 }), 0);
+  // an easy herb (difficulty 2: +30) still turns up after three searches
+  assert.equal(herbFindChance({ ...o, searched: 3, difficulty: 2 }), 1);
 });

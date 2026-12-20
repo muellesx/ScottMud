@@ -1597,3 +1597,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 /* under the direction pad, in a room known to grow herbs */
 #room-herb-search { margin: 0 10px 8px 4px; padding: 6px 4px; font-size: 12px; border-color: #4e7a3a; background: #1d2a17; color: #cfe8bf; }
 #room-herb-search:hover:not(:disabled) { background: #28391f; }
+#room-herb-search.spent { border-color: #6b3a35; background: #2a1715; color: #c9a19c; }
+#room-herb-search.wanted:not(.spent) { border-color: #d9a93a; box-shadow: 0 0 6px rgba(255, 210, 74, 0.35); }
+#herbs-body .spell-comp-go { margin-left: 4px; padding: 0 6px; font-size: 11px; line-height: 16px; border-radius: 8px; border: 1px solid #4e7a3a; background: #1d2a17; color: #cfe8bf; cursor: pointer; }

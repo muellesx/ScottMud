@@ -20,7 +20,7 @@ export interface ScarMarker {
 }
 
 /** A room's herb record for its tooltip: a herb spot and every herb found there, or that it has none. */
-function herbTip(r: Room, m: Mapper): string {
+function herbTip(r: Room, m: Mapper, wanted: (r: Room) => string[] = () => []): string {
   const h = r.herbs;
   if (!h) return '';
   if (h.spot === 'none') return '\n✕ No herbs to search for here';
@@ -28,7 +28,8 @@ function herbTip(r: Room, m: Mapper): string {
   const st = m.herbState(r);
   const at = st.until ? new Date(st.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   const now = st.state === 'spent' ? `\n   Searched out: worth searching again about ${at}` : st.state === 'picked' ? '\n   One found: a second may still be there' : '';
-  return `\n● Herb spot${f.length ? `: ${f.map(([n, x]) => `${n}${x.n > 1 ? ` ×${x.n}` : ''}`).join(', ')}` : ' (nothing found here yet)'}${now}`;
+  const want = wanted(r);
+  return `${want.map(w => `\n🎯 ${w}`).join('')}\n● Herb spot${f.length ? `: ${f.map(([n, x]) => `${n}${x.n > 1 ? ` ×${x.n}` : ''}`).join(', ')}` : ' (nothing found here yet)'}${now}`;
 }
 
 export class MapView {
@@ -60,6 +61,8 @@ export class MapView {
 
   /** Why a room gets a dot (a quest tie-in, something of peculiar interest), or null for no dot. */
   marker: (room: Room) => string | null = () => null;
+  /** Herbs found in a room that he's short of for a spell (a gold ring round its herb dot). */
+  wantedHerbs: (room: Room) => string[] = () => [];
   onSelect: (room: Room | null) => void = () => {};
   onTravel: (room: Room) => void = () => {};
   /**
@@ -207,7 +210,7 @@ export class MapView {
       if (r) {
         this.tooltip.hidden = false;
         const refused = Object.entries(r.blocked ?? {}).map(([e, m]) => `\n✕ ${e}: ${m}`).join('');
-        this.tooltip.textContent = `[${r.id}] ${roomTitle(r)}${r.area ? ` — ${r.area}` : ''}\nExits: ${Object.keys(r.exits).join(', ') || 'none'}${refused}\n${statusLine(r)}${(w => w.length ? `\n◌ Due another look: ${w.join('; ')}` : '')(this.staleWhy(r))}${(m => m ? `\n◆ ${m}` : '')(this.marker(r))}${this.secretRooms.has(r.id) ? '\n▨ Only reached by ways the game doesn\'t list' : ''}${herbTip(r, this.mapper)}${r.dangerous ? '\n⚠ Dangerous: Claude never goes in' : ''}${r.lock ? `\n▪ Locked with ${this.mapper.lockMates(r.id).length - 1} other room${this.mapper.lockMates(r.id).length === 2 ? '' : 's'}: Arrange keeps their layout` : ''}`;
+        this.tooltip.textContent = `[${r.id}] ${roomTitle(r)}${r.area ? ` — ${r.area}` : ''}\nExits: ${Object.keys(r.exits).join(', ') || 'none'}${refused}\n${statusLine(r)}${(w => w.length ? `\n◌ Due another look: ${w.join('; ')}` : '')(this.staleWhy(r))}${(m => m ? `\n◆ ${m}` : '')(this.marker(r))}${this.secretRooms.has(r.id) ? '\n▨ Only reached by ways the game doesn\'t list' : ''}${herbTip(r, this.mapper, this.wantedHerbs)}${r.dangerous ? '\n⚠ Dangerous: Claude never goes in' : ''}${r.lock ? `\n▪ Locked with ${this.mapper.lockMates(r.id).length - 1} other room${this.mapper.lockMates(r.id).length === 2 ? '' : 's'}: Arrange keeps their layout` : ''}`;
         this.tooltip.style.left = `${e.offsetX + 14}px`;
         this.tooltip.style.top = `${e.offsetY + 14}px`;
       } else if (this.backBtn && Math.hypot(e.offsetX - this.backBtn.x, e.offsetY - this.backBtn.y) <= this.backBtn.r + 2) {
@@ -1151,7 +1154,10 @@ export class MapView {
       if (has('down')) { ctx.beginPath(); ctx.moveTo(p.x, p.y + s * 0.35); ctx.lineTo(p.x - s * 0.22, p.y + s * 0.05); ctx.lineTo(p.x + s * 0.22, p.y + s * 0.05); ctx.fill(); }
       if (Object.keys(r.exits).some(e => !dirVector(e) && !r.transit?.[e] && !r.implied?.[e])) { ctx.beginPath(); ctx.arc(p.x + s * 0.32, p.y - s * 0.32, Math.max(2, s * 0.12), 0, Math.PI * 2); ctx.fill(); }
       // a herb spot (searching it for herbs works here): a green dot in the bottom-left corner
-      if (r.herbs?.spot === 'spot') { const hs = this.mapper.herbState(r).state; ctx.save(); ctx.fillStyle = hs === 'spent' ? '#e5483d' : hs === 'picked' ? '#e0a030' : '#3fbf4f'; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(2.2, s * 0.13), 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore(); }
+      if (r.herbs?.spot === 'spot') { const hs = this.mapper.herbState(r).state; ctx.save(); ctx.fillStyle = hs === 'spent' ? '#e5483d' : hs === 'picked' ? '#e0a030' : '#3fbf4f'; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(2.2, s * 0.13), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        // (a herb he's short of for a spell grows here: a gold ring round the dot)
+        if (this.wantedHerbs(r).length) { ctx.strokeStyle = '#ffd24a'; ctx.lineWidth = Math.max(1.5, s * 0.05); ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(4, s * 0.21), 0, Math.PI * 2); ctx.stroke(); }
+        ctx.restore(); }
       // (a way to another zone, a ship's berth or gangway: the anchor among the room's icons)
       if (isCur) this.markerAt = { x: p.x, y: p.y, rad: Math.max(4, s * 0.24), alpha: ctx.globalAlpha }; // drawn on its own layer, on top
     }

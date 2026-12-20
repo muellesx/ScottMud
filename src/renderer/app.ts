@@ -2,7 +2,8 @@
 
 import './errtrap'; // (first of all: catches what stops startup)
 import { REPLAY, advanceTo, jumpTo } from './replayclock';
-import { Consoles } from './consoles'; // (first: a replay's clock is in place before anything sets a timer)
+import { Consoles } from './consoles';
+import { herbFindChance } from './mechanics'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
 import { isPasserBy, movedLine } from './passerby';
 import { SkillBar, type Skill, type SkillState } from './skillbar';
@@ -6554,6 +6555,20 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
       const have = document.createElement('span'); have.className = `spell-comp-have${stock.length ? '' : ' none'}`;
       r.dataset.herbs = stock.map(x => herbKey(x.name)).join('|'); herbFlashOn(r, stock.map(x => herbKey(x.name)));
       have.textContent = stock.length ? stock.map(x => `${x.count} × ${x.name.replace(/^\[[^\]]*\]\s*/, '')}${x.where === 'carried' ? '' : ` (${x.where})`}`).join(', ') : 'none';
+      // (none of it: the nearest herb spot where it has been found, a click to go there)
+      if (!stock.length) {
+        const info = supplies.data.herbInfo ?? {};
+        const ck = `${mapper.current?.id}|${c}`, hit = nearSpotCache.get(ck);
+        const near = hit && Date.now() - hit.at < 10_000 ? hit.near : mapper.nearest(rm => Object.keys(rm.herbs?.found ?? {}).some(n => isComponent(c, n, info[herbKey(n)]?.trueName)), 1)[0];
+        nearSpotCache.set(ck, { at: Date.now(), near });
+        if (near) {
+          const go = document.createElement('button'); go.type = 'button'; go.className = 'spell-comp-go';
+          go.textContent = `→ ${roomTitle(near.room)}${near.path.length ? ` (${near.path.length} step${near.path.length === 1 ? '' : 's'})` : ' (here)'}`;
+          go.title = `The nearest herb spot where ${c} has been found. Click to go there.`;
+          go.onclick = () => travelTo(near.room);
+          have.append(' ', go);
+        }
+      }
       r.title = stock.length ? stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'carried' : x.where === 'gems' ? 'with his gems' : x.where === 'purse' ? 'in his purse' : `in the ${x.where}`}`).join('\n') : `He has no ${c}.`;
       r.append(nm, have);
       if (!shut) out.push(r);
@@ -6840,7 +6855,10 @@ const HERBY = /\b(?:berry|berries|leaf|leaves|mushroom|moss|bark|stalk|root|flow
 function herbSearchCommand(cmd: string) {
   const c = cmd.trim().toLowerCase();
   const alias = (supplies?.data.herbSearchAliases ?? []).includes(c);
-  if (alias || /^search\b/.test(c)) herbSearch = { cmd: c, roomId: mapper.current?.id, at: Date.now(), herb: alias || /\bherbs?\b/.test(c) };
+  // ("search here for frosty raspberry": a search for one herb, when it's one he knows)
+  const one = /^search\s+(?:here\s+)?for\s+(.+)$/.exec(c)?.[1];
+  const known = !!one && Object.entries(supplies?.data.herbInfo ?? {}).some(([k, v]) => k === one || v.trueName?.toLowerCase() === one);
+  if (alias || /^search\b/.test(c)) herbSearch = { cmd: c, roomId: mapper.current?.id, at: Date.now(), herb: alias || /\bherbs?\b/.test(c) || known };
 }
 function herbSearchLine(raw: string) {
   const l = raw.replace(/^(?:>\s*)+/, '').trim();
@@ -6869,6 +6887,46 @@ function herbSearchLine(raw: string) {
     if (!f[2]) stashFoundHerb(name);
   }
 }
+/** The nearest herb spot for a component, from where he stands (the map's search walks every room): a few seconds. */
+const nearSpotCache = new Map<string, { at: number; near: { room: Room; path: string[] } | undefined }>();
+/** A spell's component counts as short while he has fewer than this many of it. */
+const COMPONENT_LOW = 3;
+/** The herbs he's short of for a spell, by what a find calls them ("frosty red berry"): herb → the spells. Kept a
+ *  couple of seconds (the map asks for every room it draws). */
+let wantedCache: { at: number; map: Map<string, string[]> } | null = null;
+function wantedHerbs(): Map<string, string[]> {
+  if (wantedCache && Date.now() - wantedCache.at < 2000) return wantedCache.map;
+  const out = new Map<string, string[]>();
+  if (supplies) {
+    const info = supplies.data.herbInfo ?? {};
+    const names = new Set<string>(Object.keys(info));
+    for (const r of Object.values(mapper.data.rooms)) for (const n of Object.keys(r.herbs?.found ?? {})) names.add(n);
+    for (const sp of Object.values(supplies.data.spells ?? {})) for (const c of sp.components) {
+      if (spellStock(c).reduce((t, x) => t + x.count, 0) >= COMPONENT_LOW) continue;
+      for (const n of names) if (isComponent(c, n, info[herbKey(n)]?.trueName)) { const l = out.get(n) ?? []; if (!l.includes(sp.name)) l.push(sp.name); out.set(n, l); }
+    }
+  }
+  wantedCache = { at: Date.now(), map: out };
+  return out;
+}
+/** Herbs found in this room that he's short of for a spell. */
+const wantedHere = (r: Room) => Object.keys(r.herbs?.found ?? {}).filter(n => wantedHerbs().has(n));
+/**
+ * His chance of finding a herb here with the next search (herbFindChance, mechanics.ts): his herbalism, his wisdom
+ * and intelligence (the middle of what's known), and the room's count of searches since it last reset (none after
+ * the reset wait). By the herb's difficulty, which isn't known: the room's herbs are picked at random.
+ */
+function herbOdds(r: Room): { count: number; at: (difficulty: number) => number } | null {
+  const skill = skillLevel(supplies?.data.herbalismRank);
+  if (skill === null || !supplies?.data.herbalismRank) return null;
+  const mid = (b: { lo: number; hi: number } | null) => b && Number.isFinite(b.hi) ? (b.lo + b.hi) / 2 : b ? b.lo : 50;
+  const wis = mid(statBounds('wisdom')), int = mid(statBounds('intelligence'));
+  const h = r.herbs, fresh = !h?.lastAt || Date.now() - Date.parse(h.lastAt) >= mapper.herbWait();
+  const count = fresh ? 0 : h?.count ?? 0;
+  return { count, at: d => herbFindChance({ skill, wis, int, searched: count, difficulty: d }) };
+}
+/** The name to search for one herb by: its true name once identified, else what it looks like. */
+const herbSearchName = (found: string) => (supplies?.data.herbInfo?.[herbKey(found)]?.trueName ?? found).toLowerCase();
 /** A one-word command that turned out to search for herbs (the game's alias for it): known from then on. */
 function learnHerbAlias(cmd: string) {
   const c = cmd.trim().toLowerCase();
@@ -8569,12 +8627,45 @@ function renderPad() {
   if (hs) {
     const h = r?.herbs;
     hs.hidden = h?.spot !== 'spot';
-    if (!hs.hidden && h) {
-      const found = Object.entries(h.found ?? {}).sort((a, b) => b[1].n - a[1].n).map(([n, f]) => `${n} (${f.n}×)`);
+    if (!hs.hidden && h && r) {
+      const found = Object.entries(h.found ?? {}).sort((a, b) => b[1].n - a[1].n);
       const ago = h.lastAt ? Math.round((Date.now() - Date.parse(h.lastAt)) / 60_000) : null;
-      hs.title = `Search here for herbs.\n${found.length ? `Found here: ${found.join(', ')}.` : 'Herbs grow here (none found yet).'}${ago !== null ? `\nLast searched ${ago < 1 ? 'just now' : `${ago} min ago`}.` : ''}`;
+      const odds = herbOdds(r), pct = (x: number) => `${Math.round(x * 100)}%`;
+      // (searched out: even a herb of middling difficulty has next to no chance until the room resets)
+      const spent = odds ? odds.at(5) < 0.03 : mapper.herbState(r).state === 'spent';
+      const back = h.lastAt ? new Date(Date.parse(h.lastAt) + mapper.herbWait()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+      const want = wantedHere(r);
+      hs.classList.toggle('spent', spent);
+      hs.classList.toggle('wanted', want.length > 0);
+      hs.textContent = spent ? `🌿 Searched out${back ? ` · back ~${back}` : ''}` : `${want.length ? '🎯' : '🌿'} Search for herbs${odds ? ` · ${pct(odds.at(5))}` : ''}`;
+      hs.title = [
+        'Search here for herbs. Right-click: search for one herb found here.',
+        found.length ? `Found here: ${found.map(([n, f]) => `${n} (${f.n}×)`).join(', ')}.` : 'Herbs grow here (none found yet).',
+        ...want.map(n => `🎯 ${n}: short of it for ${wantedHerbs().get(n)!.join(', ')}.`),
+        odds ? `Next search, by the herb's difficulty (not known: the room picks one at random): easy ${pct(odds.at(2))}, middling ${pct(odds.at(5))}, hard ${pct(odds.at(8))}.` : 'His herbalism isn\'t known yet (type "skills"): no odds.',
+        odds ? `Searched ${odds.count} (a miss counts 1, a find 2; each costs searched² × 5 against him, std/room/description.c) since the room last reset.` : '',
+        ago !== null ? `Last searched ${ago < 1 ? 'just now' : `${ago} min ago`}${spent && back ? `; worth trying again about ${back}` : ''}.` : '',
+      ].filter(Boolean).join('\n');
       hs.disabled = !connected;
       hs.onclick = () => { handleInput('search here for herbs'); focusGame(); };
+      // (one herb: found here before, by its true name once identified; the game finds it only if he can identify it)
+      hs.oncontextmenu = ev => {
+        ev.preventDefault();
+        if (!found.length) return;
+        document.getElementById('inv-menu')?.remove();
+        const m = document.createElement('div'); m.id = 'inv-menu'; m.className = 'inv-menu';
+        for (const [n] of found.sort((a, b) => Number(wantedHerbs().has(b[0])) - Number(wantedHerbs().has(a[0])))) {
+          const b = document.createElement('button'); b.type = 'button';
+          const w = wantedHerbs().get(n);
+          b.textContent = `${w ? '🎯' : '🌿'} Search for ${herbSearchName(n)}${w ? ` (for ${w.join(', ')})` : ''}`;
+          b.onclick = () => { m.remove(); handleInput(`search here for ${herbSearchName(n)}`); focusGame(); };
+          m.append(b);
+        }
+        document.body.append(m);
+        m.style.left = `${Math.min(ev.clientX, window.innerWidth - m.offsetWidth - 8)}px`; m.style.top = `${Math.min(ev.clientY, window.innerHeight - m.offsetHeight - 8)}px`;
+        const close = (e: MouseEvent) => { if (!m.contains(e.target as Node)) { m.remove(); document.removeEventListener('mousedown', close, true); } };
+        document.addEventListener('mousedown', close, true);
+      };
     }
   }
 }
@@ -9140,6 +9231,7 @@ async function main() {
     return why.length ? why.join('\n◆ ') : null;
   };
   mapView.onTravel = r => { travelMode = null; travelTo(r); };
+  mapView.wantedHerbs = r => wantedHere(r).map(n => `${n} (short of it for ${wantedHerbs().get(n)!.join(', ')})`);
   mapView.scarMarker = scarMarker;
   encounterView = new EncounterView($('map-wrap'), encounter, {
     picture: f => foePics.get(foeKey(f)) ?? null,
