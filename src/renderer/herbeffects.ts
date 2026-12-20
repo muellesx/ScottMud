@@ -142,7 +142,7 @@ export function measured(uses: HerbUse[], ladders: Record<string, string[]>): { 
       continue;
     }
     if (s.kind === 'stat' || s.kind === 'stat-loss') {
-      parts.push(`${s.detail} ${s.kind === 'stat' ? 'up' : 'down'} for a while`);
+      parts.push(`${s.detail} ${s.kind === 'stat' ? '+' : '−'}1–3 for up to 10 min`);
       long.push(`${s.detail} ${s.kind === 'stat' ? 'up' : 'down'} 1 to 3 points (random), for (strength/2 + random strength) × 20 s, at most 10 min (lib/herb_support.c do_tmp_stat; sys/formulas.h). The game doesn't say when it ends, so how long can't be measured. Seen ${s.n}×.`);
       continue;
     }
@@ -156,5 +156,5 @@ export function measured(uses: HerbUse[], ladders: Record<string, string[]>): { 
     parts.push(KIND_WORDS[s.kind] ?? s.kind);
     long.push(`${KIND_WORDS[s.kind] ?? s.kind}: ${s.n}×${s.kind === 'none' ? ' (taken the wrong way, or a cure with nothing to cure)' : ''}.`);
   }
-  return { kinds: [...seen.values()].map(s => s.kind), short: `${parts.join('; ')} · ${uses.length} use${uses.length === 1 ? '' : 's'}`, long };
+  return { kinds: [...seen.values()].map(s => s.kind), short: parts.join('; '), long };
 }

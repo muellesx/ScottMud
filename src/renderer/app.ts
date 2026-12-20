@@ -1231,7 +1231,7 @@ function nextQuiet() {
   mapper.noteCommand(q.cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
   finances?.onCommand(q.cmd);
   supplies?.onCommand(q.cmd); // (an "i" is read for the inventory, hidden or not)
-  if (q.mine) output.echo(`[Claude] ${q.cmd}`); else if (settings.echoCommands && !isCheckCmd(q.cmd)) output.echo(`[ScottMud] ${q.cmd}`);
+  if (q.mine) output.echo(`[Claude] ${q.cmd}`); else if (settings.echoCommands && !isCheckCmd(q.cmd) && !(statWatching && /^(?:meditate|rise)$/.test(q.cmd))) output.echo(`[ScottMud] ${q.cmd}`);
   mud.send(q.cmd, false);
 }
 function finishQuiet() {
@@ -1257,7 +1257,7 @@ function quietLine(plain: string, isPrompt: boolean): boolean {
   if (/^[|+]/.test(t)) { quiet.lines.push(t); return true; }
   if (YOU_HIT.test(t) || /\b(?:attacks you|hits you|died|You killed|tells you|says:|shouts:)\b/.test(t)) return false;
   // (someone coming or going isn't part of the reply either: it still shows, a check being gagged)
-  if (!/^You\b/.test(t) && /\b(?:arrives?|leaves?|has arrived|has left|wanders? (?:in|off|away)|enters|departs|flees|panics)\b/.test(t) && !/:\s*$/.test(t)) return false;
+  if (/^[A-Z]/.test(t) && !/^You\b/.test(t) && /\b(?:arrives?|leaves?|has arrived|has left|wanders? (?:in|off|away)|enters|departs|flees|panics)\b/.test(t) && !/:\s*$/.test(t)) return false;
   quiet.lines.push(t);
   return true;
 }
@@ -6205,12 +6205,18 @@ function renderSpells() {
 }
 let castBusy = false;
 /** The map's bar in a fight: a button for each combat spell, greyed out while one of its components is missing. */
+/**
+ * The Spells panel, above Claude's: a button for each spell he knows that fits now: in a fight the ones aimed at an
+ * enemy, out of one the rest.
+ */
 function renderSpellBar() {
-  const bar = document.getElementById('map-spells');
+  const bar = document.getElementById('spell-bar');
   if (!bar || !supplies) return;
-  const spells = Object.values(supplies.data.spells ?? {}).filter(isCombatSpell).sort((a, b) => a.name.localeCompare(b.name));
-  if (!spells.length) { const e = document.createElement('span'); e.className = 'spell-none'; e.textContent = 'No combat spells known.'; bar.replaceChildren(e); return; }
-  bar.replaceChildren(...spells.map(s => {
+  const fighting = encounter.active;
+  const spells = Object.values(supplies.data.spells ?? {}).filter(s => isCombatSpell(s) === fighting).sort((a, b) => a.name.localeCompare(b.name));
+  const head = document.createElement('span'); head.className = 'spell-head'; head.textContent = fighting ? 'Combat spells' : 'Spells';
+  if (!spells.length) { const e = document.createElement('span'); e.className = 'spell-none'; e.textContent = Object.keys(supplies.data.spells ?? {}).length ? (fighting ? 'None for a fight.' : 'Only combat spells: they show in a fight.') : 'No spells known.'; bar.replaceChildren(head, e); return; }
+  bar.replaceChildren(head, ...spells.map(s => {
     const n = spellCasts(s), missing = s.components.filter(c => !spellStock(c).length);
     const b = document.createElement('button'); b.type = 'button'; b.className = 'spell-btn';
     b.disabled = !!missing.length || !connected || castBusy;
@@ -6728,7 +6734,7 @@ function renderHerbs() {
     if (st) r.title += `\n\nStat tests (meditating before and after):\n${st}`;
     const lasts = herbLasts(key);
     if (lasts) r.title += `\nIts raise ${lasts.text}.`;
-    if (ms) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = `Measured: ${ms.short}`; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
+    if (ms) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = herbLasts(key) ? ms.short.replace(/for up to 10 min/, `for ${herbLasts(key)!.text.replace(/^lasted (.+?) \(min:s\).*/, '$1 min')}`) : ms.short; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
     const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
     const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
     r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), v, c);
@@ -8409,7 +8415,7 @@ async function main() {
             },
     go: dir => { sendCommand(dir); },
     // (the map's toolbar stays, at its size, with nothing in it yet: the map's tools don't apply to the fight)
-    shown: visible => { const t = document.getElementById('map-tools'); if (t) t.classList.toggle('in-encounter', visible); if (visible) renderSpellBar(); },
+    shown: () => renderSpellBar(),
   });
   // the marker follows what Claude is doing: redraw when it changes
   let lastMarker = '';

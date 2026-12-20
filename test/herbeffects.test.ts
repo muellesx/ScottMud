@@ -22,7 +22,7 @@ test('herbeffects: a fixed heal, narrowed by each use', () => {
   assert.equal(top.hi, Infinity, 'ending at full only bounds it from below');
   assert.equal(Math.round(top.lo), 100);
   const m = measured([use('w2', 'w4'), use('w5', 'w6')], { health: L })!;
-  assert.match(m.short, /^heals 20–40 hp · 2 uses$/);
+  assert.match(m.short, /^heals 20–40 hp$/);
 });
 
 test('herbeffects: a resistance timed to its end; a stat boost only bounded', () => {
@@ -30,6 +30,6 @@ test('herbeffects: a resistance timed to its end; a stat boost only bounded', ()
   const s: HerbUse = { at: '2026-12-19T11:00:00Z', verb: 'eat', effects: [{ kind: 'stat', detail: 'strength' }], lines: [], before: {}, after: {} };
   const m = measured([r, s], {})!;
   assert.match(m.short, /resists fire, lasting 3 min 20 s/);
-  assert.match(m.short, /strength up for a while/);
+  assert.match(m.short, /strength \+1–3 for up to 10 min/);
   assert.ok(m.long.some(l => /can't be measured/.test(l)));
 });

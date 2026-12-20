@@ -59,17 +59,14 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
 #map-tools button.icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; }
 #map-tools button:disabled { opacity: 0.35; cursor: default; }
 #map-tools button[hidden] { display: none; }
-/* during an encounter: the bar stays, empty for now */
-#map-tools.in-encounter > *:not(#map-spells) { visibility: hidden; }
-/* in a fight, the map's bar holds his combat spells instead of the map's tools */
-#map-tools { position: relative; }
-#map-spells { display: none; }
-#map-tools.in-encounter #map-spells { display: flex; position: absolute; inset: 0; align-items: center; gap: 6px; padding: 0 8px; }
-#map-spells .spell-btn { padding: 3px 10px; font-weight: 600; border-radius: 5px; border: 1px solid #4d6a8f; background: #22324a; color: #cfe2ff; cursor: pointer; }
-#map-spells .spell-btn:hover:not(:disabled) { background: #2d4466; }
-#map-spells .spell-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-#map-spells .spell-btn .spell-n { margin-left: 6px; font-weight: 400; color: #9fb6d6; font-variant-numeric: tabular-nums; }
-#map-spells .spell-none { color: #8f8a80; font-size: 12px; }
+/* the Spells panel, above Claude's and as tall: the spells that fit now (in a fight, those aimed at an enemy) */
+#right > #spell-bar { flex: 0 0 auto; min-height: 52px; box-sizing: border-box; margin-top: 6px; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--panel); border-radius: 6px; }
+#spell-bar .spell-head { color: #a59f94; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; margin-right: 4px; }
+#spell-bar .spell-btn { padding: 6px 12px; font-weight: 600; border-radius: 6px; border: 1px solid #4d6a8f; background: #22324a; color: #cfe2ff; cursor: pointer; }
+#spell-bar .spell-btn:hover:not(:disabled) { background: #2d4466; }
+#spell-bar .spell-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+#spell-bar .spell-btn .spell-n { margin-left: 6px; font-weight: 400; color: #9fb6d6; font-variant-numeric: tabular-nums; }
+#spell-bar .spell-none { color: #8f8a80; font-size: 12px; }
 #room-picture-make.busy svg { animation: pic-pulse 1.2s ease-in-out infinite; }
 .check { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
 #map-wrap { flex: 1; position: relative; min-height: 0; }
