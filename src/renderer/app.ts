@@ -8007,7 +8007,9 @@ function savePanelOrder() {
 }
 /** Drag a panel by its title bar; dropped on another panel, it goes above or below it (whichever half it's over). */
 function wirePanelDrag(card: HTMLElement, head: HTMLElement) {
-  head.draggable = true;
+  // (Finances is fixed at the bottom: not dragged, and nothing dropped below it)
+  const pinned = card.id === 'finances-card';
+  head.draggable = !pinned;
   head.addEventListener('dragstart', e => {
     if ((e.target as HTMLElement) !== head && (e.target as HTMLElement).closest('[draggable="true"]') !== head) return; // (an item's own drag)
     draggingPanel = card;
@@ -8020,7 +8022,7 @@ function wirePanelDrag(card: HTMLElement, head: HTMLElement) {
   card.addEventListener('dragover', e => {
     if (!e.dataTransfer?.types.includes(PANEL_DRAG) || !draggingPanel || draggingPanel === card) return;
     e.preventDefault(); e.dataTransfer.dropEffect = 'move';
-    const up = above(e);
+    const up = pinned || above(e);
     card.classList.toggle('panel-drop-above', up); card.classList.toggle('panel-drop-below', !up);
   });
   card.addEventListener('dragleave', e => { if (!card.contains(e.relatedTarget as Node | null)) card.classList.remove('panel-drop-above', 'panel-drop-below'); });
@@ -8035,7 +8037,7 @@ function wirePanelDrag(card: HTMLElement, head: HTMLElement) {
     const live = (k: string) => col ? [...col.children].find((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('side-card') && panelKey(c) === k) : undefined;
     const moving = live(key), target = card.isConnected ? card : live(panelKey(card));
     if (!moving || !target || moving === target) return;
-    if (above(e)) target.before(moving); else target.after(moving);
+    if (pinned || above(e)) target.before(moving); else target.after(moving);
     savePanelOrder();
   });
 }
@@ -8071,7 +8073,7 @@ function panelButtons(card: HTMLElement) {
   let box = head.querySelector<HTMLElement>(':scope > .panel-wins');
   if (!box) { box = document.createElement('span'); box.className = 'panel-wins'; head.append(box); }
   const st = panelState(card);
-  const want: ['min' | 'normal' | 'max', string, string][] = ([['min', '–', 'Minimize'], ['normal', '❐', 'Restore'], ['max', '□', 'Maximize']] as ['min' | 'normal' | 'max', string, string][]).filter(([s]) => s !== st);
+  const want: ['min' | 'normal' | 'max', string, string][] = ([['min', '–', 'Minimize'], ['normal', '❐', 'Restore'], ['max', '□', 'Maximize']] as ['min' | 'normal' | 'max', string, string][]).filter(([s]) => s !== st && !(s === 'max' && card.id === 'finances-card'));
   const sig = want.map(w => w[0]).join(',');
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
@@ -8083,7 +8085,7 @@ function panelButtons(card: HTMLElement) {
 }
 function initPanelFolding() {
   applyPanelOrder();
-  const maxKey = localStorage.getItem('panelMax');
+  const maxKey = localStorage.getItem('panelMax') === 'finances-card' ? null : localStorage.getItem('panelMax');
   document.querySelectorAll<HTMLElement>('#character > .side-card').forEach(card => {
     const head = card.firstElementChild as HTMLElement | null;
     if (!head) return;
@@ -8165,7 +8167,11 @@ function fitSideFiller() {
   if (!col) return;
   let filler = document.getElementById('side-filler');
   if (!filler) { filler = document.createElement('div'); filler.id = 'side-filler'; filler.setAttribute('aria-hidden', 'true'); }
-  if (col.lastElementChild !== filler) col.append(filler); // (always last, whatever panels were added or moved)
+  // (Finances always last, the empty space just above it, whatever panels were added or moved)
+  const fin = document.getElementById('finances-card');
+  if (fin && fin.parentElement === col && col.lastElementChild !== fin) col.append(fin);
+  if (fin && fin.parentElement === col) { if (fin.previousElementSibling !== filler) fin.before(filler); }
+  else if (col.lastElementChild !== filler) col.append(filler);
   if (filler.hidden) filler.hidden = false;
   // (with no room left it has no height at all: hidden then, so it doesn't add a gap either)
   if (filler.getBoundingClientRect().height < 2) filler.hidden = true;
