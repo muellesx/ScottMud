@@ -1582,3 +1582,13 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .console-form textarea, .console-form input:not([type]), .console-form input[name="name"] { font-family: var(--font-mono); font-size: 12px; }
 .console-form .row { display: flex; gap: 8px; }
 .console-form .spacer { flex: 1; }
+
+/* herbs marked sellable: a coin and a gold edge; one just put away flashes gold */
+#herbs-body .herb-row.sellable { box-shadow: inset 3px 0 0 #d9a93a; }
+#herbs-body .herb-sell { flex: 0 0 auto; font-size: 11px; margin-right: 2px; }
+@keyframes herb-flash-sell { 0% { background-color: rgba(255, 196, 40, 0.75); box-shadow: inset 3px 0 0 #ffd76a, 0 0 10px rgba(255, 200, 60, 0.6); } 100% { background-color: transparent; } }
+.herb-flash-sell { animation: herb-flash-sell 3s ease-out; }
+.herbs-sell { margin-left: auto; margin-right: 6px; padding: 0 7px; font: 600 10.5px/18px -apple-system, sans-serif; border-radius: 9px; border: 1px solid #6b5420; background: #2a2210; color: #d9b45a; }
+.herbs-sell.can-sell { background: #6b5014; color: #fff2c8; border-color: #d9a93a; cursor: pointer; }
+.herbs-sell.can-sell:hover { background: #8a6818; }
+.herbs-sell:disabled:not(.can-sell) { opacity: 1; cursor: default; }

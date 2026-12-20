@@ -119,6 +119,8 @@ export interface SupplyData {
   herbVerbNot?: Record<string, string[]>;
   /** Herbs that, eaten, gave "You don't feel any effect." (they want another verb, or nothing to heal). */
   herbNoEffect?: string[];
+  /** Herbs (by key) he marked as sellable: sold together, in one go, where herbs are bought. */
+  herbSellable?: string[];
   /** What examining each herb said (herbs.ts), by its short name: identified or not, and what it's for. */
   herbInfo?: Record<string, import('./herbs').HerbInfo>;
   /** Each use of each herb (herbeffects.ts): what it said and the vital words before and after, the last 40. */
