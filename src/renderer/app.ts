@@ -1793,6 +1793,36 @@ function stoneLine(line: string) {
   }
 }
 
+/**
+ * Teeth (hydrokine's component) kept at 30: after a kill, while he has fewer than that in his qarraba (and loose, on
+ * their way in), "cut tooth from corpse" until it fails. "You cut a tooth from the corpse of a mean female orc." /
+ * "There's no such thing to get from the corpse of a mean female orc." (Scar's logs). The loose ones then go into the
+ * qarraba with the other components (stashComponentsSoon).
+ */
+const TEETH_KEEP = 30;
+const TOOTH = /\b(?:tooth|teeth)\b/i;
+function teethHeld(): number {
+  const sp = supplies;
+  if (!sp) return 0;
+  let k = 0;
+  for (const [box, b] of Object.entries(sp.data.containers ?? {})) if (HERB_BOX.test(box)) for (const c of b.contents) if (TOOTH.test(c.name)) k += c.count;
+  for (const c of sp.data.carried ?? []) if (TOOTH.test(c.name)) k += c.count;
+  return k;
+}
+async function cutTeeth() {
+  if (!connected || !supplies?.herbBox() || REPLAY) return;
+  let have = teethHeld(), cut = 0;
+  while (have < TEETH_KEEP && connected) {
+    const r = await act('cut tooth from corpse');
+    if (!/^\s*(?:>\s*)*You cut an? \w+ from\b/im.test(r)) break;
+    have++; cut++;
+  }
+  if (!cut) return;
+  output.system(`Teeth: cut ${cut} from the corpse (${have} now${have >= TEETH_KEEP ? ', enough' : ''}).`);
+  for (const n of [...componentStashTried]) if (TOOTH.test(n)) componentStashTried.delete(n);
+  await new Promise<string>(res => quietly('i', res));
+  stashComponentsSoon();
+}
 /** A line of game text while grinding: a kill (loot it), or loot too heavy to carry. */
 function grindLine(line: string) {
   if (!connected) return;
@@ -1804,8 +1834,9 @@ function grindLine(line: string) {
     const next = () => { if (grind.active) { window.setTimeout(attackNext, 300); window.setTimeout(grindAssess, 1200); } };
     // (a draconian gone to stone: the weapon back in hand before anything else: stoneLine)
     const after = (f: () => void) => window.setTimeout(() => { if (stone.recovery) void stone.recovery.finally(f); else f(); }, 600);
-    if (lootMode) after(() => { void lootKill().finally(next); });
-    else after(() => { void lootImbued().finally(next); }); // (Loot off: only what's imbued, rare and never sold)
+    // (then teeth, for hydrokine, grinding or not: cutTeeth)
+    if (lootMode) after(() => { void lootKill().then(cutTeeth).finally(next); });
+    else after(() => { void lootImbued().then(cutTeeth).finally(next); }); // (Loot off: only what's imbued, rare and never sold)
     return;
   }
   if (/\b(?:too heavy|can(?:no|')t carry|carrying too much|you are (?:too )?(?:heavily )?(?:loaded|encumbered)|is too much for you to carry)\b/i.test(t)) lootHeavy = true;
