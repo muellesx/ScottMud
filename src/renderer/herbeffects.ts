@@ -63,6 +63,9 @@ const LINES: [RegExp, EffectKind, string?][] = [
  */
 export function herbOwnLine(line: string): boolean {
   if (!/^(?:You|Your)\b/.test(line)) return false;
+  // (his guild's spell coming ready again: "You sense the power of the elements stirring within you and feel ready again
+  // to invoke the powers of cheiropoto.", on paramol 2026-12-20)
+  if (/\bfeel ready again to invoke\b|^You sense the power of the elements\b/i.test(line)) return false;
   // (his walking's own lines, a reply to a step taken just after: "You pass the gates.", "You swim across the river.")
   if (/^You (?:pass|swim|walk|wade|climb|go|enter|leave|follow|jump|crawl|step|cross|board|disembark|arrive|ride|run|sneak|squeeze|travel|move|head|duck|slip|push|pull|knock|search|find|are (?:in|at|on|standing))\b/i.test(line)) return false;
   return !/^You (?:eat|apply|chew|smoke|inhale|drink|rub|swallow|get|take|put|open|close|drop|have no|can't|cannot|don't have|are not|aren't|see|hear|smell|say|ask|tell|shout|nod|smile|start|stop|cease|attack|hit|miss|killed|feel your)\b/i.test(line)

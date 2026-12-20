@@ -55,3 +55,18 @@ test('herbs: the stat a description names (tuo: strengthening, enhancing)', () =
   assert.equal(readHerb(tuo, 'tuo').use, 'enhancing');
   assert.equal(herbStat('A red berry, sweet and juicy.'), null);
 });
+
+test('herb categories from Scar\'s own herbs\' descriptions (2026-12-20)', () => {
+  const h = (t: string) => readHerb(t);
+  const handasse = h('This is a small green-yellow mushroom with a narrow head on a dark stalk, known as Handasse. Even though it looks quite poisonous it can be eaten without any harm. It is said that eating it can even make you more perceptive and speed the processes of the mind. It has been found in many places in Middle Earth, but it is most common in Gondor.');
+  assert.equal(handasse.use, 'enhancing'); assert.equal(handasse.trueName, 'handasse');
+  const flame = h('This is a very valuable herb, known as flameroot. It is hotter than even the hottest peppers. It is said to give people resistance against fire when eaten...for those who brave its hot taste!');
+  assert.equal(flame.trueName, 'flameroot'); assert.equal(flame.use, 'enhancing');
+  assert.equal(h('A yarrow! This is one of the jewels in any village witch\'s kitchen. This beautiful, aromatic and also tasty herb is famous for its medicinal uses for strengthening the sick and weak of body.').use, 'healing');
+  const kuko = h('This large leaf is called kuko. It can be recognized easily by its bright yellow color. It is rare, and valuable, only found in the depths of the wildest jungles and forests. When chewed, it is said to give one a greater awareness.');
+  assert.equal(kuko.trueName, 'kuko'); assert.equal(kuko.use, 'enhancing');
+  assert.equal(h('This is a tiny berry that is bright orange in color. It is known as lore. It is a very rare herb, only found in forests and jungles. When eaten, it is said to give you more knowledge, thus the name lore.').use, 'enhancing');
+  assert.equal(h('This berry is very large in size, about 3 centimeters in diameter. It is a deep purple color. It is said to grow only in the dark, wet places such as a bog or swamp. It is known as mindleech, as it has the power to drain the power out of the minds of wizards and sages.').use, 'poison');
+  assert.equal(h('This is the bark of willow, a shrub or tree found in temperate open areas and riverbanks. Willow bark is rumoured to have some medicinal value when chewed.').use, 'healing');
+  assert.equal(h('This is a large, broad-headed mushroom that is bright yellow in color. It is glowing with a soft glow. It is known as glowshroom, and is said to make a person\'s skin glow if eaten.').trueName, 'glowshroom');
+});

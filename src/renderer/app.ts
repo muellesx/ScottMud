@@ -6564,7 +6564,7 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
   const none = new Set<string>();
   for (const s of spells) for (const c of s.components) {
     const stock = spellStock(c);
-    for (const x of stock) { const k = `${x.where}|${x.name}`; (have.get(k) ?? have.set(k, { x, for: new Set() }).get(k)!).for.add(s.name); }
+    for (const [j, x] of stock.entries()) { const k = `${x.where}|${x.name}|${stock.slice(0, j).filter(y => y.where === x.where && y.name === x.name).length}`; (have.get(k) ?? have.set(k, { x, for: new Set() }).get(k)!).for.add(s.name); }
     if (!stock.length) none.add(c);
   }
   const forText = (f: Set<string>) => [...f].map(n => `${n[0].toUpperCase()}${n.slice(1)}`).join(', ');
@@ -7294,17 +7294,24 @@ async function identifyHerb(rawName: string, loose: boolean) {
   if (herbBusy) return;
   herbBusy = true; renderHerbs();
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
-  const key = herbKey(rawName), word = herbWord(rawName);
+  let key = herbKey(rawName);
+  const word = herbWord(rawName);
+  // (what the game handed over, by its reply: a shorter word can take another herb ("root": the red flameroot for the
+  // tiny black root, Scar's identify of 2026-12-20, filed under the wrong herb); what's said is kept for that one)
+  const gotKey = (reply: string, re: RegExp) => { const m = re.exec(reply.replace(/\s*\n\s*/g, ' ')); return m ? herbKey(m[1].replace(/^(?:an?|the|your)\s+/i, '')) : undefined; };
   try {
     if (!loose) {
       await step('open qarraba');
       const g = await itemCmd(step, w => `get ${w} from qarraba`, word);
       await step('close qarraba');
       if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${key} out of the qarraba: ${g.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`); return; }
+      const k = gotKey(g, /You (?:get|take|pick up) (.+?) from\b/i);
+      if (k && k !== key) { output.system(`(the game handed over the ${k}, not the ${key}: it's the ${k} that's shown)`); key = k; }
     }
     // (what they say comes as lines after the show's own reply: waited for, up to a few seconds)
     const told = new Promise<{ name?: string; text?: string; said: string[] }>(res => { herbShown = { who, at: Date.now(), said: [], done: res }; window.setTimeout(() => { if (herbShown?.done === res) { const p = herbShown; herbShown = null; res({ name: p.name, text: p.text, said: p.said }); } }, 8000); });
-    await itemCmd(step, w => `show ${w} to ${who}`, word);
+    const shown = await itemCmd(step, w => `show ${w} to ${who}`, word);
+    { const k = gotKey(shown, /You show (.+?) to\b/i); if (k && k !== key) { output.system(`(it was the ${k} that was shown, not the ${key})`); key = k; } }
     const r = await told;
     if (r.name) {
       const text = r.text ?? '';
@@ -7544,6 +7551,17 @@ async function herbCheck() {
  * The Herbs panel: grouped by what each is for (herbs.ts: healing, curing, enhancing, other, poisonous, not
  * identified), each with its true name once known and the sentence its use was read from.
  */
+/**
+ * A row for one of two (or more) qarraba stacks of one name: herbs of different makers that look the same. The game
+ * keeps them apart; which of them the herbalist named, or a use measured, isn't known (taking one by name takes the
+ * first the game finds): said on the row, and its name marked as unconfirmed.
+ */
+function lookAlike(el: HTMLElement, key: string, n: number) {
+  el.classList.add('herb-lookalike');
+  const nm = el.querySelector('.herb-name');
+  if (nm && supplies?.data.herbInfo?.[key]?.identified) nm.setAttribute('data-unsure', '?');
+  el.title = `⚠ ${n} stacks of "${key}" in the qarraba that the game won't put together: herbs from ${n} different makers that look the same (std/herb.c: a stack merges only with one from the same herb file). One may not be what the other is${key === 'brown broad-headed mushroom' ? ' (its own description: "often confused with other similar brown mushrooms")' : ''}.\n\nWhat's known of "${key}" (its name, what using it did) was learnt from one of them, which one isn't known: taking one by name takes the first the game finds.\n\n${el.title}`;
+}
 function renderHerbs() {
   renderHerbCooldown();
   const box = document.getElementById('herbs-body'), card = document.getElementById('herbs-card');
@@ -7562,7 +7580,15 @@ function renderHerbs() {
   // and outranks a reading of its description that took "This is a very large berry" for a name)
   const stored = supplies.data.herbInfo ?? {};
   const boxedUnid = new Set(inBox.filter(h => !bracketName(h.name)).map(h => herbKey(h.name)));
-  const info: typeof stored = Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, boxedUnid.has(k) && v.identified && !v.told ? { ...v, identified: false, trueName: undefined, use: 'unknown' as HerbUse, why: undefined } : v]));
+  // (each identified one read again by the rules as they are now: a name or use misread when it was filed is put right;
+  // a name the herbalist gave, or the qarraba's brackets, stands)
+  const brackets = new Map(inBox.map(h => [herbKey(h.name), bracketName(h.name)] as const));
+  const reread = (k: string, v: (typeof stored)[string]): (typeof stored)[string] => {
+    if (!v.identified || !v.text) return v;
+    const re = readHerb(v.text, v.told ? v.trueName : brackets.get(k));
+    return { ...v, use: re.use === 'unknown' ? v.use : re.use, why: re.why ?? v.why, trueName: v.told ? v.trueName : brackets.get(k) ?? re.trueName ?? v.trueName };
+  };
+  const info: typeof stored = Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, boxedUnid.has(k) && v.identified && !v.told ? { ...v, identified: false, trueName: undefined, use: 'unknown' as HerbUse, why: undefined } : reread(k, v)]));
   const ladders = herbLadders();
   const meas = (name: string) => measured(supplies!.data.herbUses?.[herbKey(name)] ?? [], ladders);
   // (what using it showed outranks what its description's words suggest)
@@ -7577,7 +7603,7 @@ function renderHerbs() {
     if (k.some(x => x === 'stat' || x === 'resist')) return 'enhancing';
     // (read again from its description: entries filed before healing was split say only "healing")
     const i = info[herbKey(name)];
-    if (i?.identified) return readHerb(i.text, i.trueName).use;
+    if (i?.identified) return i.use;
     return i ? i.use : bracketName(name) ? 'other' : 'unknown';
   };
   const row = (name: string, count: number, note?: string, usable = true) => {
@@ -7610,7 +7636,20 @@ function renderHerbs() {
     return { el: r, use: useOf(name), sort: (trueName ?? key), sellable: isSellable(name) };
   };
   const comps = spellComponentRows((name, count, note, usable) => row(name, count, note, usable).el);
-  const rows = [...inBox.map(h => row(h.name, h.count)), ...loose.map(h => row(h.name, h.count, 'loose'))];
+  // (two stacks of one name in the qarraba: herbs of two makers that look alike (std/herb.c: a heap merges only with
+  // one of the same file and herb name, MASTER + "_" + herb_name). Each kept apart, lettered in the listing's order)
+  const sameName = new Map<string, number>();
+  for (const h of inBox) sameName.set(herbKey(h.name), (sameName.get(herbKey(h.name)) ?? 0) + 1);
+  const seenName = new Map<string, number>();
+  const boxRow = (h: { name: string; count: number }) => {
+    const k = herbKey(h.name), n = sameName.get(k) ?? 1;
+    if (n < 2) return row(h.name, h.count);
+    const i = seenName.get(k) ?? 0; seenName.set(k, i + 1);
+    const x = row(h.name, h.count, `look-alike ${String.fromCharCode(65 + i)}`);
+    lookAlike(x.el, k, n);
+    return x;
+  };
+  const rows = [...inBox.map(boxRow), ...loose.map(h => row(h.name, h.count, 'loose'))];
   if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? 'No herbs in the qarraba.' : 'No herbs.'; replaceIfChanged(box, [...comps, e]); return; }
   const out: HTMLElement[] = [...comps];
   for (const g of HERB_GROUPS) {
@@ -9163,6 +9202,10 @@ async function main() {
   // "Your stomach feels a bit queasy.", the healing comes after)
   { const sp = supplies, key = herbKey('handful of small purple berries');
     if (sp && !sp.data.herbTold?.[key]) { (sp.data.herbTold ??= {})[key] = { use: 'healing', text: 'heals over time', at: '2026-12-20T20:00:00.000Z' }; sp.touch(); } }
+  // (the tiny black root was filed with what the herbalist said of the red flameroot, on 2026-12-20: Identify had taken
+  // "root" out of the qarraba and got the red one. Forgotten, so it's identified again)
+  { const sp = supplies, i = sp?.data.herbInfo?.['tiny black root'];
+    if (sp && i && /bright red in color/i.test(i.text)) { delete sp.data.herbInfo!['tiny black root']; sp.touch(); } }
   // (the herbalist named the black green-spotted mushroom three times, on 2026-12-19 and 12-20, in a wording ScottMud
   // didn't read then: filed from her words, once)
   { const sp = supplies, key = herbKey('black green-spotted mushroom');

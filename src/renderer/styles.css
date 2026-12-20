@@ -1627,3 +1627,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 #character > .side-card.maxed:is(#scar-card, #inventory-card, #food-card, #herbs-card, #spells-card, #stats-card, #quests-card, #finances-card, .pack-card) { flex: 1 1 auto !important; }
 #character > .side-card.maxed:is(#stats-card, #quests-card, #finances-card) > :not(:first-child) { overflow-y: auto; }
 #character > .side-card.maxed > :not(:first-child) { align-content: start; }
+/* (two qarraba stacks of one name: look-alikes from different herb makers) */
+#herbs-body .herb-row.herb-lookalike { box-shadow: inset 3px 0 0 #b07ad9; }
+#herbs-body .herb-row.herb-lookalike .herb-name[data-unsure]::after { content: ' ?'; color: #b07ad9; font-weight: 700; }
