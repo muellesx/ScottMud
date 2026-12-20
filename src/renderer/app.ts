@@ -6755,13 +6755,25 @@ function renderHerbs() {
   for (const g of HERB_GROUPS) {
     const of = rows.filter(x => x.use === g.use).sort((a, b) => a.sort.localeCompare(b.sort));
     if (!of.length) continue;
-    const h = document.createElement('div'); h.className = `herb-group herb-group-${g.use}`;
-    h.textContent = `${g.label} · ${of.length}`;
-    h.title = `${g.about}\n\nRead from the words of each herb's identified description (the game doesn't state an herb's effect): hover an herb for its whole description.`;
-    out.push(h, ...of.map(x => x.el));
+    const shut = herbGroupsShut.has(g.use);
+    const h = document.createElement('div'); h.className = `herb-group herb-group-${g.use}${shut ? ' shut' : ''}`; h.dataset.group = g.use;
+    h.textContent = `${shut ? '▸' : '▾'} ${g.label} · ${of.length}`;
+    h.title = `${g.about}\n\nRead from the words of each herb's identified description (the game doesn't state an herb's effect): hover an herb for its whole description.\n\nClick to ${shut ? 'show' : 'hide'} these herbs.`;
+    // (folded: only a herb just put away shows, for its flash)
+    out.push(h, ...(shut ? of.filter(x => Date.now() - (herbFlashAt.get(x.el.dataset.herb ?? '') ?? 0) < HERB_FLASH_MS + 3000) : of).map(x => x.el));
   }
   replaceIfChanged(box, out);
 }
+// (Herbs panel groups folded away by a click on their heading: kept between sessions)
+const herbGroupsShut = new Set<string>(JSON.parse(localStorage.getItem('herbGroupsShut') ?? '[]') as string[]);
+document.getElementById('herbs-body')?.addEventListener('click', ev => {
+  const h = (ev.target as Element).closest<HTMLElement>('.herb-group[data-group]');
+  if (!h) return;
+  const g = h.dataset.group!;
+  if (herbGroupsShut.has(g)) herbGroupsShut.delete(g); else herbGroupsShut.add(g);
+  localStorage.setItem('herbGroupsShut', JSON.stringify([...herbGroupsShut]));
+  renderHerbs();
+});
 /** Something Scar could put on: a weapon or armour in the Codex, or a name that says where it's worn (boots, a cloak…). */
 function canEquip(name: string): boolean {
   const it = equipment?.find(name);
