@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { effectOf, restoreRange, measured, type HerbUse } from '../src/renderer/herbeffects';
+import { effectOf, restoreRange, measured, type HerbUse, gradeSpan } from '../src/renderer/herbeffects';
 
 const L = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9']; // ten bands of 10%
 const use = (b: string, a: string, maxHp = 200): HerbUse => ({ at: '2026-12-19T10:00:00Z', verb: 'eat', effects: [{ kind: 'heal' }], lines: ['You feel healthier.'], before: { health: b }, after: { health: a }, maxHp });
@@ -22,7 +22,8 @@ test('herbeffects: a fixed heal, narrowed by each use', () => {
   assert.equal(top.hi, Infinity, 'ending at full only bounds it from below');
   assert.equal(Math.round(top.lo), 100);
   const m = measured([use('w2', 'w4'), use('w5', 'w6')], { health: L })!;
-  assert.match(m.short, /^heals 20–40 hp$/);
+  assert.equal(m.short, 'heals: moderate', '20–40 of 200: 10–20%');
+  assert.ok(m.long.some(l => /heals 20–40 hp/.test(l)), 'the numbers in the tooltip');
 });
 
 test('herbeffects: a resistance timed to its end; a stat boost only bounded', () => {
@@ -32,4 +33,12 @@ test('herbeffects: a resistance timed to its end; a stat boost only bounded', ()
   assert.match(m.short, /resists fire, lasting 3 min 20 s/);
   assert.match(m.short, /strength \+1–3 for up to 10 min/);
   assert.ok(m.long.some(l => /can't be measured/.test(l)));
+});
+
+test('herbeffects: grades by share of his maximum', () => {
+  assert.equal(gradeSpan(0.001, 0.066), 'minor');
+  assert.equal(gradeSpan(0.001, 0.13), 'minor–moderate');
+  assert.equal(gradeSpan(0.13, 0.83), 'moderate–high');
+  assert.equal(gradeSpan(0.3, 0.5), 'high');
+  assert.equal(gradeSpan(0.02, Infinity), 'minor or more');
 });

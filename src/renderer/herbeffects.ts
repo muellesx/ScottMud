@@ -118,6 +118,17 @@ export function restoreRange(uses: HerbUse[], vital: string, ladder: string[], m
   return { lo, hi, uses: n, points, clash, skipped };
 }
 
+/**
+ * An effect's grade by its share of his maximum: minor up to 8% (for health about 3 ticks of his own healing,
+ * a minute), moderate to 25%, high above. A range across grades gives both ends ("minor–moderate").
+ */
+export const GRADES: [number, string][] = [[0.08, 'minor'], [0.25, 'moderate'], [Infinity, 'high']];
+export function gradeSpan(lo: number, hi: number): string {
+  const g = (x: number) => GRADES.find(([t]) => x <= t)![1];
+  const a = g(lo), b = hi === Infinity ? 'high' : g(hi);
+  return a === b ? a : hi === Infinity && a !== 'high' ? `${a} or more` : `${a}–${b}`;
+}
+
 const VITAL_OF: Partial<Record<EffectKind, string>> = { heal: 'health', mana: 'mana', rest: 'fatigue' };
 const KIND_WORDS: Partial<Record<EffectKind, string>> = { heal: 'heals', mana: 'restores mana', rest: 'eases fatigue', harm: 'hurts', 'mana-loss': 'drains mana', tire: 'tires', none: 'no effect felt', poisoned: 'poisons' };
 
@@ -146,7 +157,12 @@ export function measured(uses: HerbUse[], ladders: Record<string, string[]>): { 
       const fmt = (x: number) => { const v = r?.points ? x : x * 100; return `${x > 0 ? Math.max(1, Math.round(v)) : 0}`; };
       const amount = !r ? `(how much: not measured yet${of.length && of.every(u => u.before[vital] === (ladders[vital] ?? [])[(ladders[vital] ?? []).length - 1]) ? ': taken at full' : ''})` : r.hi === Infinity ? `at least ${fmt(r.lo)}${unit}` : `${fmt(r.lo)}–${fmt(r.hi)}${unit}`;
       const what = `${KIND_WORDS[s.kind]} ${amount}`.replace(' hp', vital === 'mana' ? ' mana' : ' hp');
-      parts.push(what);
+      // (the row: a grade by share of his maximum, which keeps its sense as he grows; the numbers stay in the tooltip)
+      if (r) {
+        const maxes = of.map(u => vital === 'health' ? u.maxHp : u.maxMana).filter((x): x is number => !!x);
+        const mx = r.points && maxes.length ? maxes.reduce((a, b) => a + b, 0) / maxes.length : 1;
+        parts.push(`${KIND_WORDS[s.kind]}: ${gradeSpan(r.lo / mx, r.hi / mx)}`);
+      } else parts.push(`${KIND_WORDS[s.kind]}: not measured yet${of.length && of.every(u => u.before[vital] === (ladders[vital] ?? [])[(ladders[vital] ?? []).length - 1]) ? ' (taken at full)' : ''}`);
       long.push(`${what}: from ${r?.uses ?? 0} use${r?.uses === 1 ? '' : 's'} with ${vital} words before and after${r?.clash ? " (they don't quite agree: his maximum is estimated from his stats; the spread is shown)" : '; each use narrows it (the amount is fixed: lib/herb_support.c)'}${r && (r.skipped.full || r.skipped.worse) ? `. Not counted: ${[r.skipped.full ? `${r.skipped.full} taken at full (lost against his maximum)` : '', r.skipped.worse ? `${r.skipped.worse} where he was worse after (blows landed meanwhile)` : ''].filter(Boolean).join(', ')}` : ''}.`);
       continue;
     }
