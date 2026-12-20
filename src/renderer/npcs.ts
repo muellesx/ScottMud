@@ -26,10 +26,10 @@ export interface NpcFight { at: string; roomId?: string; outcome: 'started' | 'w
    * How this very one sized up against Scar then (rankOfCompare: -3 far weaker … +3 far stronger). Copies of one
    * kind can roll different stats (Westfold's orcs), so each fight keeps its own foe's reading.
    */
-  rank?: number }
+  stats?: StatBands }
 export interface NpcNote { at: string; text: string; by: 'claude' | 'player' | 'auto'; roomId?: string; source?: string }
 /** "compare stats with <it>": what Scar made of it, and how good his appraise enemy skill was then. */
-export interface NpcAppraisal { at: string; roomId?: string; text: string; skill: string; rev: number; /** Scar's growth in each stat then (steps counted), to allow for his growth since */ steps?: Record<string, number> }
+export interface NpcAppraisal { at: string; roomId?: string; /** The game's words, as said (evidence; nothing is worked out from them after the reading). */ text: string; skill: string; rev: number; /** Its own stats, as that reading puts them: each line's band against Scar's own stats then (nothing kept relative to him). */ stats?: StatBands }
 
 /**
  * One "compare stats with" reply read stat by stat (cmd/live/state.c words each line): the step (0 about the same,
@@ -52,7 +52,39 @@ function compareSteps(text: string): { stat: (typeof STAT_KEYS)[number]; deg: nu
 }
 /** Strength, agility and health decide a fight: they count double. */
 const fightWeight = (stat: string) => (stat === 'strength' || stat === 'dexterity' || stat === 'constitution' ? 2 : 1);
-/** A size-up as one number, -3 (far weaker than Scar) to +3 (far stronger), as Scar stood then. Null: no stat lines in it. */
+/** Stat ranges, in the game's own units (a stat of 40 is 40). */
+export type StatBands = Partial<Record<(typeof STAT_KEYS)[number], { lo: number; hi: number }>>;
+/**
+ * A "compare stats with" reply turned into the foe's own stats: each line ("You are a bit stronger than the orc") is a
+ * ratio band (mechanics.ts compareRatio, from cmd/live/state.c) applied to Scar's own stat then. Null when no line
+ * could be read against a stat of his that's known.
+ */
+export function foeStats(text: string, scar: StatBands): StatBands | null {
+  const out: StatBands = {};
+  for (const { stat, deg } of compareSteps(text)) {
+    const mine = scar[stat];
+    if (!mine) continue;
+    const [a, b] = compareRatio(Math.abs(deg), deg > 0);
+    out[stat] = { lo: mine.lo * a, hi: mine.hi * b };
+  }
+  return Object.keys(out).length ? out : null;
+}
+/** How far ahead (+) or behind (-) a foe's stat is of Scar's, in the game's own steps of wording (0 to 3). */
+function stepOf(foe: { lo: number; hi: number }, mine: { lo: number; hi: number }): number {
+  const r = ((foe.lo + foe.hi) / 2) / ((mine.lo + mine.hi) / 2);
+  if (!(r > 0)) return 0;
+  const behind = r < 1, q = behind ? r : 1 / r; // (q ≤ 1: the smaller over the larger)
+  const step = q >= 0.9375 ? 0 : q >= 0.625 ? 1 : q >= 0.3125 ? 2 : 3;
+  return behind ? -step : step;
+}
+/** A foe's stats against Scar's now, as one number: -3 (far weaker) to +3 (far stronger). Null: nothing to compare. */
+export function rankOf(foe: StatBands | undefined, scar: StatBands): number | null {
+  if (!foe) return null;
+  let sum = 0, w = 0;
+  for (const k of STAT_KEYS) { const f = foe[k], m = scar[k]; if (!f || !m) continue; sum += stepOf(f, m) * fightWeight(k); w += fightWeight(k); }
+  return w ? sum / w : null;
+}
+/** A size-up read straight off the game's words, against Scar as he stood when it was said (for a reading that can't be turned into stats: his own not known). */
 export function rankOfCompare(text: string): number | null {
   const st = compareSteps(text);
   const w = st.reduce((a, x) => a + fightWeight(x.stat), 0);
@@ -61,7 +93,7 @@ export function rankOfCompare(text: string): number | null {
 /** A rank's place on the five-step meter: trivial, easy, even match, hard, deadly. */
 export function rankLevel(score: number): 0 | 1 | 2 | 3 | 4 { return (score <= -2.5 ? 0 : score <= -0.75 ? 1 : score < 0.75 ? 2 : score < 2.5 ? 3 : 4); }
 export const RANK_LABELS = ['trivial', 'easy', 'even match', 'hard', 'deadly'] as const;
-/** What the fights with one kind came to, by how each foe sized up (NpcFight.rank). */
+/** What the fights with one kind came to, by how each foe (its own stats, NpcFight.stats) ranks against Scar now. */
 export interface RankSpread { fights: number; count: number[]; killMs: (number | null)[]; kills: number[] }
 
 /** A spread in words: "Of its last 24 fights sized up: 15 easy (a kill about 40 s), 6 even match (55 s), 3 hard (1 min 30 s)." */
@@ -161,7 +193,7 @@ export interface NpcTemplate {
 
 export interface NpcData {
   /** 2: areas by map distance, kinds apart from entries. (Older stores aren't read: the Codex is rebuilt from the session logs.) */
-  version: 2; npcs: Npc[]; next: number;
+  version: 3; npcs: Npc[]; next: number;
   /** Scar's appraise enemy skill: its level, and a count that goes up with every lesson (older appraisals are then due again). */
   appraise?: { level: string; rev: number };
   templates?: Record<string, NpcTemplate>;
@@ -304,6 +336,8 @@ export class Npcs {
   /** What its special moves take off Scar in a fight, learnt from his health readings (set by the app): % of his maximum
    *  a fight, with its doubt and the uses it rests on. Null: none learnt. */
   specialToll?: (n: Npc) => { perFight: number; sd: number; uses: number; fights: number } | null;
+  /** Scar's own stats now (stats.ts ranges): what a reading is turned into stats with, and what stats are ranked against. */
+  scarStats?: () => StatBands;
   /** Where Scar is now (set by the app): descriptions are looked up there. */
   hereNow?: () => string | undefined;
   /**
@@ -354,8 +388,8 @@ export class Npcs {
   dropped = 0;
   constructor(raw: unknown, private notify: () => void = () => {}) {
     // (only a store of this version is read: there is no carrying older ones over)
-    const d = (raw as Partial<NpcData> | null)?.version === 2 ? raw as Partial<NpcData> : null;
-    this.data = { version: 2, npcs: Array.isArray(d?.npcs) ? d!.npcs : [], next: Number(d?.next) || 1, appraise: d?.appraise, ...(d?.scar ? { scar: d.scar } : {}), ...(d?.templates ? { templates: d.templates, nextTemplate: d.nextTemplate } : {}), ...(d?.lootBatch ? { lootBatch: d.lootBatch } : {}), ...(d?.pendingIntros ? { pendingIntros: d.pendingIntros } : {}), ...(d?.pendingFindings ? { pendingFindings: d.pendingFindings } : {}) };
+    const d = (raw as Partial<NpcData> | null)?.version === 3 ? raw as Partial<NpcData> : null;
+    this.data = { version: 3, npcs: Array.isArray(d?.npcs) ? d!.npcs : [], next: Number(d?.next) || 1, appraise: d?.appraise, ...(d?.scar ? { scar: d.scar } : {}), ...(d?.templates ? { templates: d.templates, nextTemplate: d.nextTemplate } : {}), ...(d?.lootBatch ? { lootBatch: d.lootBatch } : {}), ...(d?.pendingIntros ? { pendingIntros: d.pendingIntros } : {}), ...(d?.pendingFindings ? { pendingFindings: d.pendingFindings } : {}) };
     this.tidy();
     // only examined NPCs are in the Codex: an entry no examine ever filled (from a write-up or an introduction alone) goes
     const before = this.data.npcs.length;
@@ -677,20 +711,8 @@ export class Npcs {
     this.notify();
     return { up, down };
   }
-  /** How far Scar has grown in each stat since a reading (steps; less than none when a death shrank him), and in all
-   *  of them together. */
-  growthSince(a: NpcAppraisal): { by: Record<string, number>; total: number; fight: number } {
-    const by: Record<string, number> = {};
-    let total = 0, fight = 0;
-    for (const k of STAT_KEYS) {
-      const d = (this.scar.steps[k] ?? 0) - (a.steps?.[k] ?? 0);
-      if (d) { by[k] = d; total += d; if (k === 'strength' || k === 'dexterity' || k === 'constitution') fight += d; }
-    }
-    return { by, total, fight };
-  }
-  /** A reading Scar has outgrown, or shrunk out of (two steps or more either way in the stats that decide a fight): worth comparing again. */
-  outgrown(n: Npc): boolean { const last = n.appraisals?.at(-1); return !!last && Math.abs(this.growthSince(last).fight) >= 2; }
-
+  /** Sized up only while Scar's own stats weren't known: its readings can't be turned into its stats. Worth comparing again, now that they are. */
+  unmeasured(n: Npc): boolean { return !!n.appraisals?.length && !n.appraisals.some(a => a.stats) && Object.keys(this.scarStats?.() ?? {}).length > 0; }
   /** Scar's appraise enemy skill now. */
   get appraise() { return this.data.appraise ??= { level: 'untrained', rev: 0 }; }
 
@@ -707,76 +729,61 @@ export class Npcs {
     const n = this.get(id);
     if (!n) return;
     const a = this.appraise;
-    (n.appraisals ??= []).push({ at: now(), roomId, text: text.trim(), skill: a.level, rev: a.rev, steps: { ...this.scar.steps } });
+    const stats = foeStats(text, this.scarStats?.() ?? {});
+    (n.appraisals ??= []).push({ at: now(), roomId, text: text.trim(), skill: a.level, rev: a.rev, ...(stats ? { stats } : {}) });
     if (n.appraisals.length > 10) n.appraisals.shift();
     this.notify();
   }
 
   /**
-   * How hard a fight it looks, from its latest "compare stats with": each stat line read as Scar ahead or
-   * behind, by how much ("a bit" 1, plain 2, "much" 3), strength, agility and health counting double (they
-   * decide a fight; wits and nerve less). -3 (far weaker than Scar) to +3 (far stronger). Null: never sized up.
+   * Its own stats, as its readings put them (each kept as stats when it was read: NpcAppraisal.stats): per stat, the
+   * middle of its last ten readings' bands. Copies of a kind can roll stats of their own (Westfold's orcs): this is
+   * the kind's usual. Null: never sized up while Scar's own stats were known.
+   */
+  stats(n: Npc): StatBands | null {
+    const rs = (n.appraisals ?? []).filter(a => a.stats).slice(-10);
+    if (!rs.length) return null;
+    const out: StatBands = {};
+    const mid = (xs: number[]) => { const v = [...xs].sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
+    for (const k of STAT_KEYS) {
+      const bs = rs.map(a => a.stats![k]).filter((b): b is { lo: number; hi: number } => !!b);
+      if (bs.length) out[k] = { lo: mid(bs.map(b => b.lo)), hi: mid(bs.map(b => b.hi)) };
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  /**
+   * How hard a fight it looks for Scar now: its own stats (stats()) against his own now, stat by stat, in the game's
+   * steps of wording ("a bit" 1, plain 2, "much" 3), strength, agility and health counting double (they decide a
+   * fight; wits and nerve less). -3 (far weaker than Scar) to +3 (far stronger). Null: never sized up.
    * Its special moves, once learnt, add what they take off him a fight: a quarter of his health a fight counts as one
    * step of the wording (a judgment: the stat lines say who wins the blows, this is what's lost to it on top).
    */
-  difficulty(n: Npc): { score: number; level: 0 | 1 | 2 | 3 | 4; label: string; lines: string[]; rough: boolean; stale: boolean; grown: number; outgrown: boolean } | null {
+  difficulty(n: Npc): { score: number; level: 0 | 1 | 2 | 3 | 4; label: string; lines: string[]; rough: boolean; stale: boolean } | null {
     const last = n.appraisals?.at(-1);
     if (!last) return null;
-    const g = this.growthSince(last);
-    let sum = 0, weight = 0;
-    const lines: string[] = [];
-    for (const { stat, deg: d0, line } of compareSteps(last.text)) {
-      // Scar has grown in this stat since: each step of his counts about one step of the game's wording in his favour
-      // (shrunk by a death since: as many steps the other way)
-      const deg = Math.max(-3, Math.min(3, d0 - (g.by[stat] ?? 0)));
-      sum += deg * fightWeight(stat); weight += fightWeight(stat);
-      lines.push(line);
-    }
-    if (!weight) return null;
+    const scar = this.scarStats?.() ?? {};
+    const own = this.stats(n);
+    // (its stats against his now; a kind never read while his were known: the game's words as they were said)
+    const base = own ? rankOf(own, scar) : rankOfCompare(last.text);
+    if (base === null) return null;
+    const lines = own
+      ? STAT_KEYS.filter(k => own[k]).map(k => `${k[0].toUpperCase()}${k.slice(1)}: about ${Math.round((own[k]!.lo + own[k]!.hi) / 2)}${scar[k] ? ` (Scar ${Math.round((scar[k]!.lo + scar[k]!.hi) / 2)})` : ''}`)
+      : compareSteps(last.text).map(x => x.line);
     const toll = this.specialToll?.(n) ?? null;
-    if (toll && toll.perFight >= 1) lines.push(`Its special moves take about ${Math.round(toll.perFight)}% ±${Math.round(toll.sd)} of Scar's health a fight (${toll.uses} learnt use${toll.uses === 1 ? '' : 's'} over ${toll.fights} fight${toll.fights === 1 ? '' : 's'}), counted on top.`);
-    const score = Math.max(-3, Math.min(3, sum / weight + (toll ? toll.perFight / 25 : 0)));
+    if (toll && toll.perFight >= 1) lines.push(`Its special moves take about ${Math.round(toll.perFight)}% ±${Math.round(toll.sd)} of Scar's health a fight (${toll.uses} learnt use${toll.uses === 1 ? '' : 's'} over ${toll.fights} fight${toll.fights === 1 ? '' : 's'}).`);
+    const score = Math.max(-3, Math.min(3, base + (toll ? toll.perFight / 25 : 0)));
     const level = rankLevel(score);
-    const label = RANK_LABELS[level];
-    return { score, level, label, lines, rough: /^(?:untrained|novice|beginner|amateur|awkward|poor|apprentice)/i.test(this.appraise.level ?? 'untrained'), stale: last.rev < this.appraise.rev, grown: g.total, outgrown: g.fight >= 2 };
+    return { score, level, label: RANK_LABELS[level], lines, rough: /^(?:untrained|novice|beginner|amateur|awkward|poor|apprentice)/i.test(this.appraise.level ?? 'untrained'), stale: last.rev < this.appraise.rev };
   }
 
-  /**
-   * Its size: the average of its stats (what a kill's experience goes by), from its latest "compare stats with"
-   * read against Scar's own stats (each line a ratio band: mechanics.ts compareRatio). Null: never sized up, or
-   * Scar's stats aren't known.
-   */
-  /** One of its stats, from its latest "compare stats with" read against Scar's (each line a ratio band). Null when not known. */
-  statOf(n: Npc, stat: (typeof STAT_KEYS)[number], scar: Partial<Record<(typeof STAT_KEYS)[number], { lo: number; hi: number }>>): { lo: number; hi: number } | null {
-    const last = n.appraisals?.at(-1), mine = scar[stat];
-    if (!last || !mine) return null;
-    for (const raw of last.text.split('\n')) {
-      const l = raw.trim();
-      if (statOfLine(l) !== stat) continue;
-      const step = /\b(?:about (?:as|the same)|equal(?:ly)?|similar)\b/i.test(l) ? 0 : /\b(?:a (?:little )?bit|slightly|a little|somewhat)\b/i.test(l) ? 1 : /\b(?:much|far|a lot|way|considerably|vastly|incredibly)\b/i.test(l) ? 3 : 2;
-      const worse = /\b(?:weaker|clumsier|clumsy|slower|frailer|sicklier|dumber|stupider|more foolish|more cowardly|more fearful|less)\b/i.test(l);
-      const [a, b] = compareRatio(step, /^you are\b/i.test(l) ? worse : !worse);
-      return { lo: mine.lo * a, hi: mine.hi * b };
-    }
-    return null;
-  }
+  /** One of its own stats (stats()). Null when not known. */
+  statOf(n: Npc, stat: (typeof STAT_KEYS)[number]): { lo: number; hi: number } | null { return this.stats(n)?.[stat] ?? null; }
 
-  size(n: Npc, scar: Partial<Record<(typeof STAT_KEYS)[number], { lo: number; hi: number }>>): { lo: number; hi: number } | null {
-    const last = n.appraisals?.at(-1);
-    if (!last) return null;
-    let lo = 0, hi = 0, k = 0;
-    for (const raw of last.text.split('\n')) {
-      const l = raw.trim();
-      const stat = statOfLine(l);
-      const mine = stat ? scar[stat] : undefined;
-      if (!stat || !mine) continue;
-      const step = /\b(?:about (?:as|the same)|equal(?:ly)?|similar)\b/i.test(l) ? 0 : /\b(?:a (?:little )?bit|slightly|a little|somewhat)\b/i.test(l) ? 1 : /\b(?:much|far|a lot|way|considerably|vastly|incredibly)\b/i.test(l) ? 3 : 2;
-      const youFirst = /^you are\b/i.test(l);
-      const worse = /\b(?:weaker|clumsier|clumsy|slower|frailer|sicklier|dumber|stupider|more foolish|more cowardly|more fearful|less)\b/i.test(l);
-      const [a, b] = compareRatio(step, youFirst ? worse : !worse);
-      lo += mine.lo * a; hi += mine.hi * b; k++;
-    }
-    return k ? { lo: lo / k, hi: hi / k } : null;
+  /** Its size: the average of its own stats (what a kill's experience goes by). Null: never sized up with his stats known. */
+  size(n: Npc): { lo: number; hi: number } | null {
+    const st = this.stats(n);
+    const bs = st ? Object.values(st) : [];
+    return bs.length ? { lo: bs.reduce((a, b) => a + b!.lo, 0) / bs.length, hi: bs.reduce((a, b) => a + b!.hi, 0) / bs.length } : null;
   }
 
   /**
@@ -1043,11 +1050,11 @@ export class Npcs {
   }
 
   /** How the foe of its open fight (or one just ended) sized up: kept on that fight. */
-  rankFight(id: string, rank: number) {
+  rankFight(id: string, stats: StatBands) {
     const n = this.get(id);
-    const f = n ? [...n.fights].reverse().find(x => Date.now() - Date.parse(x.at) < 10 * 60_000 && (x.outcome === 'started' || x.rank === undefined)) : undefined;
+    const f = n ? [...n.fights].reverse().find(x => Date.now() - Date.parse(x.at) < 10 * 60_000 && (x.outcome === 'started' || x.stats === undefined)) : undefined;
     if (!f) return;
-    f.rank = rank;
+    f.stats = stats;
     this.notify();
   }
 
@@ -1057,10 +1064,12 @@ export class Npcs {
    * Null: fewer than three fights had their foe sized up.
    */
   spread(n: Npc): RankSpread | null {
-    const fs = n.fights.filter(f => f.rank !== undefined).slice(-40);
+    // (each foe's own stats, as sized up then, against Scar's now: a kind he's outgrown stops counting as hard)
+    const scar = this.scarStats?.() ?? {};
+    const fs = n.fights.map(f => ({ f, r: rankOf(f.stats, scar) })).filter(x => x.r !== null).slice(-40);
     if (fs.length < 3) return null;
     const count = [0, 0, 0, 0, 0], ms = [0, 0, 0, 0, 0], kills = [0, 0, 0, 0, 0];
-    for (const f of fs) { const l = rankLevel(f.rank!); count[l]++; if (f.outcome === 'won' && f.ms) { ms[l] += f.ms; kills[l]++; } }
+    for (const { f, r } of fs) { const l = rankLevel(r!); count[l]++; if (f.outcome === 'won' && f.ms) { ms[l] += f.ms; kills[l]++; } }
     return { fights: fs.length, count, killMs: ms.map((t, i) => (kills[i] ? t / kills[i] : null)), kills };
   }
 

@@ -29,7 +29,7 @@ import { PAGER_RE, isAttackLine, LOOK_ONLY } from './agent';
 import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
-import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankLevel, RANK_LABELS, spreadText } from './npcs';
+import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
 import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, judgeCompare, counted } from './combat';
 import { EncounterView, healthFill, manaBar, vitalBar } from './encounterview';
 import { LOOTED, DEPOSITED, parseLoot, coinWords } from './loot';
@@ -890,7 +890,7 @@ function mobRankFacts(n: import('./npcs').Npc): import('./npcsview').MobFacts {
 }
 function mobFactsNow(n: import('./npcs').Npc, light = false): import('./npcsview').MobFacts {
   const sc = scarStatsNow();
-  const size = npcs?.size(n, sc) ?? undefined;
+  const size = npcs?.size(n) ?? undefined;
   const vals = Object.values(sc);
   const ka = vals.length >= 6 ? { lo: vals.reduce((s, x) => s + x.lo, 0) / 6, hi: vals.reduce((s, x) => s + x.hi, 0) / 6 } : null;
   // (what he gets: the kill's worth less his brutality's share, then less his guild's tax, std/living/savevars.c add_exp_combat)
@@ -1106,7 +1106,7 @@ function fightNow(): import('./combatlog').FightNow {
     recovering: xpMeter?.recovering ?? undefined,
   };
 }
-const scarStatsNow = () => Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }]));
+const scarStatsNow = (): StatBands => Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }]));
 // The combat model (combatmodel.ts): what the fights say of weapons, foes and Scar. Kept apart from the window so it
 // can be tested by itself; these names are how the rest of the app asks it.
 const combatModel = new CombatModel({ log: () => combatLog, equipment: () => equipment, npcs: () => npcs, stat: k => statBounds(k) });
@@ -2002,8 +2002,8 @@ function attackNext() {
       // up, when the last one of it sized up anywhere was stronger
       const { n: of } = counted(p), before = counts.get(desc) ?? 0;
       counts.set(desc, before + of);
-      const s = npcs!.spread(n), last = n.appraisals?.at(-1)?.text;
-      const kindHard = s ? (s.count[3] + s.count[4]) * 2 > s.fights : !!last && judgeCompare(last) === 'stronger';
+      const s = npcs!.spread(n);
+      const kindHard = s ? (s.count[3] + s.count[4]) * 2 > s.fights : (npcs!.difficulty(n)?.level ?? 0) >= 3;
       for (let k = before + 1; k <= before + of; k++) {
         const r = here ? copyRank(here, desc, k) : undefined;
         if (r !== undefined ? rankLevel(r) >= 3 : kindHard) continue;
@@ -3068,7 +3068,7 @@ function handleInput(line: string) {
       const s = npcs!.spread(n), d = npcs!.difficulty(n);
       const say = own !== undefined ? (rankLevel(own) >= 3 ? `looked ${RANK_LABELS[rankLevel(own)]} for Scar when he sized it up just now` : null)
         : s ? ((s.count[3] + s.count[4]) * 4 >= s.fights ? `can be hard: ${s.count[3] + s.count[4]} of its last ${s.fights} sized up were hard or worse, and this one hasn't been sized up` : null)
-        : d && d.level >= 3 ? `looked ${d.label} for Scar when he sized it up${d.stale || d.outgrown ? ' (a while ago)' : ''}` : null;
+        : d && d.level >= 3 ? `looked ${d.label} for Scar when he sized it up${d.stale ? ' (a while ago)' : ''}` : null;
       if (say) { riskTold.add(n.id); output.system(`⚠ The ${desc?.[0] ?? n.descs[0] ?? n.kind} ${say}. Dying costs ${DEATH_COST}.`); }
     } }
   if (line.trim()) lastTypedAt = Date.now();
@@ -3905,12 +3905,16 @@ function copyWord(desc: string, k: number, of: number): string {
   return `${ORDINALS[k - 1] ?? k} ${w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]}`;
 }
 const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
-const sizedHere = { roomId: '', roster: '', copies: new Map<string, { rank: number; text: string; of: number }>() };
-/** A foe's reading taken before its fight began (alone of its description in the room): for that fight, when it starts. */
-const foeRank = new Map<string, { rank: number; roomId?: string; at: number }>();
-function foeRankFor(desc: string): number | undefined {
+/**
+ * The copies sized up in the room he's in: each one's own stats (foeStats: its reply against his stats then), or,
+ * with his own not known, the reply's words as said (rank0).
+ */
+const sizedHere = { roomId: '', roster: '', copies: new Map<string, { stats: StatBands | null; rank0: number; text: string; of: number }>() };
+/** A foe's own stats taken before its fight began (alone of its description in the room): for that fight, when it starts. */
+const foeRank = new Map<string, { stats: StatBands; roomId?: string; at: number }>();
+function foeRankFor(desc: string): StatBands | undefined {
   const r = foeRank.get(desc);
-  return r && r.roomId === mapper.current?.id && Date.now() - r.at < 5 * 60_000 ? r.rank : undefined;
+  return r && r.roomId === mapper.current?.id && Date.now() - r.at < 5 * 60_000 ? r.stats : undefined;
 }
 /** The living in a room, by description, and how many of each (in the game's order). */
 function livingCounts(roomId: string): Map<string, number> {
@@ -3930,7 +3934,8 @@ function rosterSync(roomId: string, counts: Map<string, number>) {
 }
 /** A copy's reading here, if it's been taken since the room last changed. */
 function copyRank(roomId: string, desc: string, k: number): number | undefined {
-  return sizedHere.roomId === roomId ? sizedHere.copies.get(`${desc}#${k}`)?.rank : undefined;
+  const c = sizedHere.roomId === roomId ? sizedHere.copies.get(`${desc}#${k}`) : undefined;
+  return c ? (c.stats ? rankOf(c.stats, scarStatsNow()) ?? c.rank0 : c.rank0) : undefined;
 }
 /** A kind whose copies have always been easy (five fights or more): not worth a size-up each time. */
 function alwaysEasy(n: import('./npcs').Npc): boolean {
@@ -3941,7 +3946,8 @@ let sizeUpT = 0, sizingUp = false;
 function sizeUpSoon() {
   if (REPLAY || !connected || !npcs) return;
   window.clearTimeout(sizeUpT);
-  sizeUpT = window.setTimeout(sizeUpRoom, 1500); // (only where he stops: never every room walked through)
+  // (only where he stops: never every room walked through; in grind mode, as soon as he's in)
+  sizeUpT = window.setTimeout(sizeUpRoom, grind.active ? 300 : 1500);
 }
 function sizeUpRoom() {
   const roomId = mapper.current?.id;
@@ -3954,7 +3960,8 @@ function sizeUpRoom() {
   for (const [desc, of] of counts) {
     if (playerDesc(desc)) continue;
     const n = npcs.find(desc) ?? npcHere(desc, roomId);
-    if (!n || npcs.classify(n).cls === 'npc' || alwaysEasy(n)) continue;
+    // (in grind mode, every one here, in the background: shopkeepers and always-easy kinds too, so the Codex has them all)
+    if (!n || (!grind.active && (npcs.classify(n).cls === 'npc' || alwaysEasy(n)))) continue;
     for (let k = 1; k <= Math.min(of, ORDINALS.length); k++) if (!sizedHere.copies.has(`${desc}#${k}`)) due.push({ desc, k, of, n });
   }
   if (!due.length) return;
@@ -3966,8 +3973,9 @@ function sizeUpRoom() {
       const rank = rankOfCompare(reply);
       // (its reply names whom it sized up: only kept if that's the one asked about)
       if (rank !== null && mapper.current?.id === roomId && reply.toLowerCase().includes(d.desc)) {
-        sizedHere.copies.set(`${d.desc}#${d.k}`, { rank, text: reply.trim(), of: d.of });
-        if (d.of === 1) foeRank.set(d.desc, { rank, roomId, at: Date.now() });
+        const st = foeStats(reply, scarStatsNow());
+        sizedHere.copies.set(`${d.desc}#${d.k}`, { stats: st, rank0: rank, text: reply.trim(), of: d.of });
+        if (d.of === 1 && st) foeRank.set(d.desc, { stats: st, roomId, at: Date.now() });
         npcs!.appraised(d.n.id, reply, roomId);
       }
       window.setTimeout(() => go(i + 1), 300);
@@ -3977,11 +3985,12 @@ function sizeUpRoom() {
 }
 /** A size-up just read: on its fight, if one is on with it; else kept for the fight it may start. */
 function rankFoe(desc: string, text: string) {
-  const rank = rankOfCompare(text);
-  if (rank === null || !npcs) return;
+  // (its own stats, worked out now against his own: kept on its fight, never a rank against him)
+  const st = foeStats(text, scarStatsNow());
+  if (!st || !npcs) return;
   const id = fightsOpen.get(desc);
-  if (id) npcs.rankFight(id, rank);
-  else foeRank.set(desc, { rank, roomId: mapper.current?.id, at: Date.now() });
+  if (id) npcs.rankFight(id, st);
+  else foeRank.set(desc, { stats: st, roomId: mapper.current?.id, at: Date.now() });
 }
 
 function fileCompare(reply: string, roomId: string | undefined, justExamined?: import('./npcs').Npc, typed?: string) {
@@ -4091,14 +4100,14 @@ function npcHere(words: string, roomId: string | undefined) {
 const reappraiseTold = new Set<string>();
 function reappraiseNote(n: import('./npcs').Npc | undefined) {
   if (!n || !npcs) return;
-  // outgrown (Scar two steps or more stronger, more agile or healthier since): in codex maintenance, sized up again
+  // sized up only before his own stats were known (its own can't be worked out): in codex maintenance, sized up again
   // now, quietly, once a session (not while Claude works: its commands and these would cross)
-  if (connected && npcs.outgrown(n) && !comparedThisSession.has(n.id) && !claudePanel?.running && !encounter.active) {
+  if (connected && npcs.unmeasured(n) && !comparedThisSession.has(n.id) && !claudePanel?.running && !encounter.active) {
     comparedThisSession.add(n.id);
     const d = n.descs[0]?.split(' ') ?? [];
     const word = d.length >= 2 ? `${d[0]} ${d[d.length - 1]}` : n.called ?? n.kind;
     const roomId = mapper.current?.id;
-    output.system(`Codex maintenance: Scar has grown since ${npcs.label(n)} was sized up; comparing stats again.`);
+    output.system(`Codex maintenance: ${npcs.label(n)} was sized up before Scar's own stats were known; comparing stats again to work out its own.`);
     describing = describing.then(async () => { const reply = await q(`compare stats with ${word}`); if (!USELESS.test(reply.trim())) fileCompare(reply, roomId, n, word); });
     return;
   }
@@ -4759,8 +4768,8 @@ function renderHere() {
       for (let i = 0; i < 5; i++) { const pip = document.createElement('span'); pip.className = `s${i}`; pip.style.opacity = spread.count[i] ? `${0.25 + 0.75 * (spread.count[i] / most)}` : '0'; meter.append(pip); }
       card.append(meter);
       card.title += `\n\nNot sized up yet: ${live ? 'it will be in a moment' : 'Scar isn\'t here'}. ${spreadText(spread)}`;
-    } else if (diff) meterOf(diff.level, diff.rough || diff.stale || diff.outgrown);
-    if (diff && !known.length && !spread) card.title += `\n\nLooks ${diff.label === 'even match' ? 'like an even match' : diff.label} for Scar${diff.grown ? ` (adjusted for his growth since it was sized up: ${diff.grown} step${diff.grown === 1 ? '' : 's'}${diff.outgrown ? '; worth comparing stats again' : ''})` : ''}${diff.rough ? ' (rough: his appraise enemy is untrained)' : ''}${diff.stale ? ' (sized up before his appraise improved: compare stats again)' : ''}:\n${diff.lines.join('\n')}`;
+    } else if (diff) meterOf(diff.level, diff.rough || diff.stale);
+    if (diff && !known.length && !spread) card.title += `\n\nLooks ${diff.label === 'even match' ? 'like an even match' : diff.label} for Scar${diff.rough ? ' (rough: his appraise enemy is untrained)' : ''}${diff.stale ? ' (sized up before his appraise improved: compare stats again)' : ''}:\n${diff.lines.join('\n')}`;
     if (npc && (diff || known.length || spread)) {
       const xp = killXpText(npc!);
       if (xp) card.title += `\n\nA kill: ${xp}`;
@@ -5686,7 +5695,7 @@ function killXpText(n: import('./npcs').Npc): string | undefined {
   if (xp?.measured) return `about ${Math.round(xp.measured.xp)} ±${Math.round(xp.measured.margin)} combat experience a kill, measured from the progress words over ${xp.measured.kills} kills (after his brutality${f.brute ? `, ${f.brute.word}` : ''}: the kill itself is worth about ${Math.round(xp.measured.raw)}).`;
   if (xp) return `about ${Math.round(xp.lo)}–${Math.round(xp.hi)} combat experience a kill, predicted from its size and his, after his brutality${f.brute ? ` (${f.brute.word})` : ''}: not measured yet.`;
   const sc = Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }]));
-  const size = npcs?.size(n, sc);
+  const size = npcs?.size(n);
   const vals = Object.values(sc);
   if (!size || vals.length < 6) return undefined;
   const ka = { lo: vals.reduce((s, x) => s + x.lo, 0) / 6, hi: vals.reduce((s, x) => s + x.hi, 0) / 6 };
@@ -6183,6 +6192,24 @@ const isSpecialSpell = (s: Spell) => isCombatSpell(s) && /\bat will\b/i.test(s.t
 const specialReady = new Map<string, boolean>(); // (not known: taken as ready)
 let specialsAuto = localStorage.getItem('specialsAuto') !== 'off';
 let castWatch: { spell: Spell; at: number; retried: boolean } | null = null;
+/**
+ * How long each special takes to be ready again: from the cast to "…feel ready again to invoke the powers of X.",
+ * learnt from play (the last twelve, their middle). The guild's code isn't in the mudlib.
+ */
+const specialCastAt = new Map<string, number>();
+const specialCooldowns: Record<string, number[]> = (() => { try { return JSON.parse(localStorage.getItem('specialCooldowns') ?? '{}'); } catch { return {}; } })();
+function specialCooldown(name: string): number | null {
+  const v = [...(specialCooldowns[name] ?? [])].sort((a, b) => a - b);
+  return v.length ? v[Math.floor(v.length / 2)] : null;
+}
+/** Seconds until a cooling special is ready, by what it has taken before; null when not known. */
+function specialLeft(name: string): number | null {
+  const at = specialCastAt.get(name), cd = specialCooldown(name);
+  if (specialReady.get(name) !== false || !at || cd === null) return null;
+  return Math.max(0, Math.ceil((at + cd - Date.now()) / 1000));
+}
+// (the badge counts down: redrawn each second while one is cooling)
+window.setInterval(() => { if ([...specialReady.values()].includes(false)) renderSpellBar(); }, 1000);
 /** In a fight: each special that's ready, cast. */
 function autoSpecials() {
   if (!specialsAuto || !supplies || !connected || !encounter.active || castBusy) return;
@@ -6197,9 +6224,13 @@ function autoSpecials() {
 function castRefusalLine(raw: string) {
   const t = raw.replace(/^(?:>\s*)+/, '').trim();
   const ready = /feel ready again to invoke the powers of (\w+)/i.exec(t);
-  if (ready) { specialReady.set(ready[1].toLowerCase(), true); renderSpellBar(); window.setTimeout(autoSpecials, 300); return; }
+  if (ready) {
+    const name = ready[1].toLowerCase(), at = specialCastAt.get(name);
+    if (at) { const dt = Date.now() - at; if (dt > 3000 && dt < 180_000) { (specialCooldowns[name] ??= []).push(dt); if (specialCooldowns[name].length > 12) specialCooldowns[name].shift(); localStorage.setItem('specialCooldowns', JSON.stringify(specialCooldowns)); } specialCastAt.delete(name); }
+    specialReady.set(name, true); renderSpellBar(); window.setTimeout(autoSpecials, 300); return;
+  }
   const notYet = /do not feel ready yet to call upon the powers of (\w+)/i.exec(t);
-  if (notYet) { specialReady.set(notYet[1].toLowerCase(), false); combatLog?.specialCast(null); renderSpellBar(); return; }
+  if (notYet) { specialCastAt.delete(notYet[1].toLowerCase()); specialReady.set(notYet[1].toLowerCase(), false); combatLog?.specialCast(null); renderSpellBar(); return; }
   focusLine(t);
 }
 // ---- elemental focus (cheiropoto needs it: "In order to cast cheiropoto, you have to be elementally focused.").
@@ -6388,7 +6419,15 @@ function renderSpellBar() {
       col.classList.add(`el-${primaryElement() ?? 'none'}`, `focus-${focus}`);
       const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null;
       col.title = `Elemental focus${primaryElement() ? ` (${primaryElement()})` : ''}: ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading' : focus === 'off' ? 'off' : 'not known yet'}.${avg !== null ? ` It has lasted about ${avg} min (${focusLasted.length} timed).` : ''}\n${grind.active ? 'Grind mode keeps him focused: renewed out of a fight, and no fight started without it.' : 'Kept up only in grind mode.'} It can't be renewed in a fight.\nClick: focus now.`;
-      col.onclick = ev => { if ((ev.target as Element).closest('.spell-btn') || encounter.active) return; focusing = 0; if (focus === 'on') focus = 'unknown'; refocus(true); };
+      const enter = () => { if (encounter.active || !connected) return; focusing = 0; if (focus === 'on') focus = 'unknown'; refocus(true); };
+      col.onclick = ev => { if ((ev.target as Element).closest('.spell-btn')) return; enter(); };
+      // (the focus itself, as a button the size of the spells': lit while focused)
+      const fb = document.createElement('button'); fb.type = 'button'; fb.className = `spell-btn focus-btn focus-${focus}`;
+      fb.textContent = '🧘';
+      fb.title = col.title;
+      fb.disabled = !connected || encounter.active;
+      fb.onclick = ev => { ev.stopPropagation(); enter(); };
+      col.append(fb);
     }
     col.append(...mine.map(spellButton));
     cols.push(col);
@@ -6418,6 +6457,8 @@ function spellButton(s: Spell): HTMLElement {
     const n = spellCasts(s), missing = s.components.filter(c => !spellStock(c).length);
     const b = document.createElement('button'); b.type = 'button'; b.className = 'spell-btn';
     b.disabled = !!missing.length || !connected || castBusy;
+    // (one that needs focus waits for it: the others in the panel can still be cast)
+    if (s.prep === 'afocus' && focus === 'off') b.disabled = true;
     b.textContent = spellIcon(s);
     // (how many casts his components allow, as a badge; none for a spell that takes nothing)
     if (n !== Infinity) { const k = document.createElement('span'); k.className = `spell-n${n === 0 ? ' spell-n-none' : ''}`; k.textContent = `${n}`; b.append(k); }
@@ -6433,6 +6474,9 @@ function spellButton(s: Spell): HTMLElement {
       if (unfocused) b.classList.add(focus === 'off' ? 'unfocused' : 'fading');
       if (s.prep === 'afocus') { const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null; b.title += `\nElemental focus: ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading (renewed out of a fight)' : focus === 'off' ? 'off: it can\'t be renewed in a fight, so ScottMud focuses him when the fight ends' : 'not known yet'}${avg !== null ? `; it has lasted about ${avg} min (${focusLasted.length} timed)` : ''}.`; }
       b.disabled ||= cooling;
+      // (its countdown, as a badge: seconds till it's ready, by how long it has taken before)
+      const left = cooling ? specialLeft(s.name) : null;
+      if (cooling) { const k = document.createElement('span'); k.className = 'spell-n spell-cd'; k.textContent = left === null ? '…' : `${left}`; b.append(k); }
       b.title += `\n\nA special: ${specialsAuto ? 'cast by itself as a fight starts and again each time the game says it\'s ready' : 'automatic casting is off'}. ${cooling ? 'Not ready yet.' : 'Ready.'}\nRight-click: turn automatic casting ${specialsAuto ? 'off' : 'on'}.`;
       b.oncontextmenu = ev => { ev.preventDefault(); specialsAuto = !specialsAuto; localStorage.setItem('specialsAuto', specialsAuto ? 'on' : 'off'); output.system(`Specials: automatic casting ${specialsAuto ? 'on' : 'off'}.`); renderSpellBar(); if (specialsAuto) autoSpecials(); };
     }
@@ -6458,6 +6502,7 @@ async function castSpell(s: Spell) {
       if (shut) await step(`close ${box}`);
     }
     castWatch = { spell: s, at: Date.now(), retried: false };
+    if (isSpecialSpell(s)) { specialCastAt.set(s.name, Date.now()); specialReady.set(s.name, false); }
     if (isCombatSpell(s)) combatLog?.specialCast(s.name); // (its blow, learnt: combatlog.ts)
     sendCommand(`cast ${s.name}`); // ("hydrokine" alone is "What?": cast <spell>, as in Scar's logs)
   } finally {
@@ -8416,6 +8461,7 @@ async function main() {
   // an NPC put with its template: its fights go with the kind
   npcs.onKindChanged = (from, to) => { combatLog?.rekey(from, to); mobFactsDirty(); };
   // what its special moves take off Scar a fight (learnt from his health readings, combatlog.ts), for its Danger
+  npcs.scarStats = scarStatsNow;
   npcs.specialToll = n => {
     const t = combatLog?.specialToll(npcs!.kindKey(n));
     if (!t) return null;

@@ -50,7 +50,6 @@ export class CombatModel {
   private get log() { return this.d.log(); }
   private get eq() { return this.d.equipment(); }
   private mid(k: StatKey): number | undefined { const b = this.d.stat(k); return b ? (b.lo + b.hi) / 2 : undefined; }
-  private scarStats() { const out: Partial<Record<StatKey, { lo: number; hi: number }>> = {}; for (const k of ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'discipline'] as StatKey[]) { const b = this.d.stat(k); if (b) out[k] = b; } return out; }
 
   /** Everything worked out from the fights is good until they change (or the app says something else did). */
   private stamp = -1;
@@ -212,7 +211,7 @@ export class CombatModel {
     if (this.foeHpCache.has(key)) return this.foeHpCache.get(key)!;
     const N = this.d.npcs();
     const n = N?.get(foe);
-    const con = n ? N!.statOf(n, 'constitution', this.scarStats()) : null;
+    const con = n ? N!.statOf(n, 'constitution') : null;
     const fights = this.log?.foeHp(foe, { pen: (g, s) => this.penOf(g, s), acAt: (f, w) => this.foeAcAt(f, w), attackPen, meanBlow, except, wear: (g, at) => this.wearPen(g, at), scar: this.scarForFit() }) ?? null;
     const parts: Estimate[] = [];
     if (con) { const lo = maxHp(con.lo), hi = maxHp(con.hi), mid = (lo + hi) / 2; parts.push(estimate(mid, Math.max(mid * 0.1, (hi - lo) / Math.sqrt(12)), 0, 'mudlib')); }
@@ -250,7 +249,7 @@ export class CombatModel {
     // the attack's hit class: the weapon's as the Codex has it (a bare hand's from the mudlib: F_UNARMED_HIT is near its pen)
     const wchit = split?.hit ?? (hand ? hand.pen : this.appraisedPen(gear)?.pen ?? 30);
     const N = this.d.npcs(), n = N?.get(foe);
-    const foeDex = n ? N!.statOf(n, 'dexterity', this.scarStats()) : null;
+    const foeDex = n ? N!.statOf(n, 'dexterity') : null;
     const term = (c: FightContext | undefined, load: number) => { const dex = c?.dex ?? this.mid('dexterity'); return dex !== undefined && foeDex ? toHitTerm(dex, (foeDex.lo + foeDex.hi) / 2, load * 100, 0) : -(load * 100) / 4; };
     // (in the dark with no blind combat known: taken as a quarter of his hit class, the skill's start for most)
     const p = (r: FightRecord | null, def: number, load: number, dark: boolean) => hitChance(wchit, def, term(r?.ctx, load), dark ? { attacker: 25 } : undefined);

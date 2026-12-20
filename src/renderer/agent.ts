@@ -1443,7 +1443,7 @@ export class Agent {
         if (!this.d.npcs) throw new Error('The Codex\'s NPCs are not available.');
         const N = this.d.npcs();
         const hits = N.search(String(p.query ?? ''));
-        return { total: hits.length, npcs: hits.slice(0, 20).map(n => ({ npc_id: n.id, npc: N.label(n), kind: n.kind, seen_as: n.descs.slice(0, 4), fought: n.fights.length || undefined, roams: N.roams(n) || undefined, sized_up: n.appraisals?.at(-1)?.text.split('\n')[0], reappraise: N.needsReappraisal(n) || N.outgrown(n) || undefined, difficulty: N.difficulty(n)?.label, xp_per_kill: this.killXp(n), template: N.template(n)?.name })) };
+        return { total: hits.length, npcs: hits.slice(0, 20).map(n => ({ npc_id: n.id, npc: N.label(n), kind: n.kind, seen_as: n.descs.slice(0, 4), fought: n.fights.length || undefined, roams: N.roams(n) || undefined, sized_up: n.appraisals?.at(-1)?.text.split('\n')[0], reappraise: N.needsReappraisal(n) || N.unmeasured(n) || undefined, difficulty: N.difficulty(n)?.label, xp_per_kill: this.killXp(n), template: N.template(n)?.name })) };
       }
       case 'get_npc': {
         if (!this.d.npcs) throw new Error('The Codex\'s NPCs are not available.');
@@ -2352,7 +2352,7 @@ export class Agent {
     if (this.d.killXp) return this.d.killXp(n);
     const sc = this.d.scarStats?.();
     if (!sc) return undefined;
-    const size = this.d.npcs!().size(n, sc as never);
+    const size = this.d.npcs!().size(n);
     const vals = Object.values(sc).filter((x): x is { lo: number; hi: number } => !!x);
     if (!size || vals.length < 6) return undefined;
     const ka = { lo: vals.reduce((s, x) => s + x.lo, 0) / 6, hi: vals.reduce((s, x) => s + x.hi, 0) / 6 };
@@ -2375,11 +2375,11 @@ export class Agent {
       fights: n.fights.map(f => ({ at: f.at, outcome: f.outcome, text: f.text })),
       loot: (() => { const per = N.lootPerCorpse(n, i => this.d.sellValue?.(i) ?? null); return per ? { per_corpse_copper: Math.round(per.cc), corpses: per.corpses, items_not_valued_yet: per.unvalued || undefined, drops: n.loot?.items } : undefined; })(),
       sized_up: n.appraisals?.map(a => ({ at: a.at, said: a.text, scar_appraise_enemy_then: a.skill })),
-      reappraise: N.needsReappraisal(n) ? `Scar's appraise enemy has improved since (now ${N.appraise.level}): "compare stats with" it again next time it's here.` : N.outgrown(n) ? 'Scar has grown stronger, more agile or healthier since it was sized up: "compare stats with" it again next time it\'s here.' : !n.appraisals?.length ? 'never sized up: "compare stats with" it when you meet it' : undefined,
+      reappraise: N.needsReappraisal(n) ? `Scar's appraise enemy has improved since (now ${N.appraise.level}): "compare stats with" it again next time it's here.` : N.unmeasured(n) ? 'sized up only before Scar\'s own stats were known, so its own stats aren\'t worked out: "compare stats with" it again next time it\'s here.' : !n.appraisals?.length ? 'never sized up: "compare stats with" it when you meet it' : undefined,
       template: (t => t ? { id: t.id, name: t.name, members: N.members(t).length, note: 'One of many made from the same template (random adjectives and features, the rest of the examine shared): one picture for them all. Call them by the template\'s name ("another Fort Sybarus Dwarf Guard"); rename_template if its name could be better (never one the player named).' } : undefined)(N.template(n)),
       xp_per_kill: this.killXp(n),
       special_moves: (sp => sp.length ? sp.slice(0, 6).map(([m, k]) => `${m} (×${k})`) : undefined)(this.d.specials?.(n.id) ?? []),
-      difficulty: (d => d ? `${d.label}${d.grown ? ' (allowing for Scar\'s growth since it was sized up)' : ''}${d.rough ? ', a rough guess: his appraise enemy is untrained' : ''}` : undefined)(N.difficulty(n)),
+      difficulty: (d => d ? `${d.label}${d.rough ? ', a rough guess: his appraise enemy is untrained' : ''}` : undefined)(N.difficulty(n)),
       scar_appraise_enemy_now: N.appraise.level,
       notes: n.notes.map(t => t.text),
     };

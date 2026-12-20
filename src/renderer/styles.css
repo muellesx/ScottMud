@@ -87,6 +87,13 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
 #spell-bar .spell-col-academic.focus-on, #spell-bar .spell-col-academic.focus-fading {
   background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(135deg, var(--el-a), var(--el-b), var(--el-a)) border-box;
   box-shadow: 0 0 10px var(--el-glow); cursor: default; }
+/* the panel is the focus button too: it lifts on hover when a click would focus him */
+#spell-bar .spell-col-academic:not(.focus-on):hover { filter: brightness(1.25); }
+#spell-bar .focus-btn { filter: grayscale(0.9) brightness(0.75); }
+#spell-bar .focus-btn.focus-on { filter: none; box-shadow: 0 0 8px var(--el-glow); border-color: var(--el-b); }
+#spell-bar .focus-btn.focus-fading { filter: saturate(0.6); border-color: var(--el-a); }
+/* a special's countdown: seconds till it's ready */
+#spell-bar .spell-n.spell-cd { background: #3a3f48; color: #e6e1d6; min-width: 16px; }
 #spell-bar .spell-col-academic.focus-fading { animation: focus-fade 1.6s ease-in-out infinite; }
 @keyframes focus-fade { 50% { box-shadow: 0 0 2px var(--el-glow); filter: saturate(0.5); } }
 #spell-bar .spell-none { color: #8f8a80; font-size: 12px; }

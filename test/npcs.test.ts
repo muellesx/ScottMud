@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Npcs, bodyOf, kindOf, rankOfCompare, rankLevel, spreadText } from '../src/renderer/npcs';
+import { Npcs, foeStats, type StatBands, bodyOf, kindOf, rankOfCompare, rankLevel, spreadText } from '../src/renderer/npcs';
 
 const goblinA = 'He is a jaw-gnashing slovenly male goblin.\nHe is tall and lean for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling very well.\nHe is wielding a rusty scimitar.';
 const goblinB = 'He is a long-toothed lean male goblin.\nHe is short and fat for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling well.\nHe is wielding a notched club.';
@@ -84,7 +84,7 @@ test('npcs: comparing stats is kept with Scar\'s appraise skill then; a lesson m
 });
 
 test('npcs: only examined NPCs are kept in the Codex', () => {
-  const N = new Npcs({ version: 2, next: 3, npcs: [
+  const N = new Npcs({ version: 3, next: 3, npcs: [
     { id: 'npc1', kind: 'crier', descs: ['town crier'], looks: [], places: [], fights: [], talk: [], firstSeen: '', lastSeen: '' },
     { id: 'npc2', kind: 'goblin', descs: ['foul goblin'], looks: [{ at: '', text: 'He is a foul goblin.', possessions: [] }], places: [], fights: [], talk: [], firstSeen: '', lastSeen: '' },
   ] });
@@ -158,7 +158,7 @@ test('npcs: a made-up mob whose examine is one of a few random texts is one kind
 
 test('areas are by map distance: the same words far off on the same map are another kind of mob', () => {
   const body = 'This orc is a filthy brute.';
-  const N = new Npcs({ version: 2, next: 2, npcs: [
+  const N = new Npcs({ version: 3, next: 2, npcs: [
     { id: 'npc1', kind: 'orc', descs: ['dark-skinned male orc'], body, looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [{ roomId: 'emnet', first: '2026-12-01T00:00:00Z', last: '2026-12-01T00:00:00Z' }], firstSeen: '2026-12-01T00:00:00Z', lastSeen: '2026-12-01T00:00:00Z' },
   ] } as never, () => {});
   const pos: Record<string, { zone: string; x: number; y: number; z: number }> = {
@@ -177,7 +177,7 @@ test('areas are by map distance: the same words far off on the same map are anot
 });
 
 test('kinds: what fights are filed under is the template for one of many, else the entry', () => {
-  const N = new Npcs({ version: 2, next: 3, templates: { t1: { id: 't1', key: 'k', name: 'Fort Sybarus Dwarf Guard', kind: 'dwarf', lines: [], firstSeen: '2026-12-01T00:00:00Z' } }, npcs: [
+  const N = new Npcs({ version: 3, next: 3, templates: { t1: { id: 't1', key: 'k', name: 'Fort Sybarus Dwarf Guard', kind: 'dwarf', lines: [], firstSeen: '2026-12-01T00:00:00Z' } }, npcs: [
     { id: 'npc1', kind: 'dwarf', descs: ['calm limping male dwarf'], body: 'a', template: 't1', looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [], firstSeen: '', lastSeen: '' },
     { id: 'npc2', kind: 'dwarf', descs: ['mean short-legged male dwarf'], body: 'b', template: 't1', looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [], firstSeen: '', lastSeen: '' },
     { id: 'npc3', kind: 'human', descs: ['old shopkeeper'], body: 'c', looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [], firstSeen: '', lastSeen: '' },
@@ -202,8 +202,10 @@ test('npcs: copies of one kind that roll different stats: each fight keeps its o
   const o = N.examined('orc', 'He is a grim male orc.\nA big and strong orc.\nHe is wearing a dirty studded leather armour.\nHe seems to be feeling very well.', 'r1')!;
   assert.ok(o, 'an orc entry');
   assert.equal(N.spread(o), null, 'nothing sized up yet');
-  const fight = (rank: number, ms: number) => { N.fight(o.id, 'started', 'r1'); N.rankFight(o.id, rank); N.fight(o.id, 'won', 'r1', undefined, ms); };
-  fight(w, 40_000); fight(w, 44_000); fight(s, 90_000); fight(w, 36_000);
+  let scar: StatBands = Object.fromEntries(['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'discipline'].map(k => [k, { lo: 39, hi: 41 }]));
+  N.scarStats = () => scar;
+  const fight = (text: string, ms: number) => { N.fight(o.id, 'started', 'r1'); N.rankFight(o.id, foeStats(text, scar)!); N.fight(o.id, 'won', 'r1', undefined, ms); };
+  fight(weak, 40_000); fight(weak, 44_000); fight(strong, 90_000); fight(weak, 36_000);
   const sp = N.spread(o)!;
   assert.equal(sp.fights, 4);
   assert.equal(sp.count[1], 3);
@@ -211,4 +213,25 @@ test('npcs: copies of one kind that roll different stats: each fight keeps its o
   assert.equal(Math.round(sp.killMs[1]! / 1000), 40, 'the easy ones: their own kill time');
   assert.equal(sp.killMs[rankLevel(s)], 90_000, 'the hard one: its own');
   assert.match(spreadText(sp), /^Copies of it roll their own stats\. Of its last 4 fights/);
+  // (what's kept is the foes' own stats: Scar grown to half again his size, the strong one is no longer hard)
+  scar = Object.fromEntries(Object.entries(scar).map(([k, b]) => [k, { lo: b!.lo * 1.5, hi: b!.hi * 1.5 }]));
+  const later = N.spread(o)!;
+  assert.equal(later.count[3] + later.count[4], 0, 'outgrown: none hard now');
+  assert.ok(later.count[0] + later.count[1] >= 3);
+});
+
+test('npcs: an appraisal is kept as the foe\'s own stats, worked out with Scar\'s stats then', () => {
+  const N = new Npcs(null);
+  let scar: StatBands = { strength: { lo: 40, hi: 40 }, dexterity: { lo: 40, hi: 40 }, constitution: { lo: 40, hi: 40 } };
+  N.scarStats = () => scar;
+  const o = N.examined('orc', 'He is a grim male orc.\nA big and strong orc.\nHe seems to be feeling very well.', 'r1')!;
+  N.appraised(o.id, 'You are a bit stronger than the grim male orc.\nThe grim male orc is about as agile as you.\nYou are healthier than the grim male orc.', 'r1');
+  const st = N.stats(o)!;
+  assert.ok(st.strength!.lo >= 25 && st.strength!.hi <= 37.6, `a bit weaker than 40: ${JSON.stringify(st.strength)}`);
+  assert.ok(st.dexterity!.lo >= 37 && st.dexterity!.hi <= 43, 'about as agile');
+  assert.ok(!('steps' in o.appraisals![0]), 'nothing of Scar kept on it');
+  const before = N.difficulty(o)!.score;
+  scar = { strength: { lo: 20, hi: 20 }, dexterity: { lo: 20, hi: 20 }, constitution: { lo: 20, hi: 20 } };
+  assert.ok(N.difficulty(o)!.score > before, 'the same foe is harder for a smaller Scar');
+  assert.equal(N.size(o)!.lo > 0, true);
 });
