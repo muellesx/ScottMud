@@ -6430,6 +6430,9 @@ function looseComponents() {
  * live 2026-12-20): the last word made plural.
  */
 function pluralWord(w: string): string {
+  // ("bunch of leaves" is "bunches of leaves": the word before "of" takes the plural)
+  const of = / of /.exec(w);
+  if (of) return `${pluralWord(w.slice(0, of.index))}${w.slice(of.index)}`;
   const ws = w.split(' '), last = ws.pop()!;
   const irr: Record<string, string> = { tooth: 'teeth', foot: 'feet', leaf: 'leaves', mouse: 'mice', man: 'men', knife: 'knives', loaf: 'loaves', fungus: 'fungi', handful: 'handfuls' };
   const p = irr[last] ?? (/[^aeiou]y$/.test(last) ? last.slice(0, -1) + 'ies' : /(?:s|x|z|ch|sh)$/.test(last) ? last + 'es' : last + 's');
@@ -6996,6 +6999,11 @@ function herbStack(rawName: string): { count: number; loose: boolean } {
  * inventory, FIND_STR_IN_OBJECT), "sell <all of them>", and whatever wasn't bought back into the qarraba. Herb shops
  * are domain code, not in the mudlib: their answer is shown as it comes.
  */
+/** A count as the game words it ("four", "12"), or undefined. */
+function wordCount(w: string): number | undefined {
+  const n = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'].indexOf(w.toLowerCase());
+  return n >= 0 ? n : /^\d+$/.test(w) ? Number(w) : undefined;
+}
 async function sellHerbs(rawName: string) {
   const sp = supplies;
   if (!sp || !connected) { output.system('Not connected.'); return; }
@@ -7015,8 +7023,11 @@ async function sellHerbs(rawName: string) {
     const sold = /\b(?:You sold|You got|gives you)\b/i.test(r);
     output.system(sold ? `Sold the ${key}: ${first(r)}` : `The ${key} didn't sell: ${first(r) || 'no reply'}`);
     if (sold && mapper.current && !mapper.current.herbShop) { mapper.current.herbShop = true; mapChanged(); }
-    // (whatever is still on him goes back: none left is a harmless refusal)
-    if (!loose) { await itemCmd(step, w => `put ${many(w)} in qarraba`, oneOfItem(key)); await step('close qarraba'); }
+    // (what wasn't bought goes back; when the shop took them all ("You sold four bits of strange moss.") there is
+    // nothing to put back, and trying each wording of it only draws "Put what?")
+    const all = /You sold (.+?)\.?\s*$/im.exec(r)?.[1];
+    const soldAll = !!all && (count === 1 || /^(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+|many)\b/i.test(all) && (wordCount(all.split(' ')[0]) ?? count) >= count);
+    if (!loose) { if (!soldAll) await itemCmd(step, w => `put ${many(w)} in qarraba`, oneOfItem(key)); await step('close qarraba'); }
   } finally {
     herbBusy = false; renderHerbs();
   }
