@@ -5783,7 +5783,9 @@ function isHerbCommand(cmd: string): boolean {
   const m = /^\s*(eat|apply|chew|smoke|inhale|drink)\s+(.+?)\s*$/i.exec(cmd);
   if (!m || !supplies) return false;
   const want = m[2].toLowerCase().replace(/^(?:a|an|the|one|1)\s+/, '').split(/\s+/).map(singular);
-  const herbs = [...(supplies.data.containers?.qarraba?.contents ?? []).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)].map(n => herbKey(n).split(/\s+/).map(singular));
+  // (by its look, "green rose", or by its true name, "pawnrose": an identified herb is used by that: herbWord)
+  const names = [...(supplies.data.containers?.qarraba?.contents ?? []).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)];
+  const herbs = names.flatMap(n => [herbKey(n), bracketName(n)?.toLowerCase(), supplies!.data.herbInfo?.[herbKey(n)]?.trueName].filter((x): x is string => !!x)).map(n => n.split(/\s+/).map(singular));
   return herbs.some(ws => want[want.length - 1] === ws[ws.length - 1] && want.every(w => ws.includes(w)));
 }
 function herbCommand(cmd: string) {
