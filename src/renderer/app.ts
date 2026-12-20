@@ -3,6 +3,7 @@
 import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
 import { isPasserBy, movedLine } from './passerby';
+import { SkillBar, type Skill, type SkillState } from './skillbar';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, type Spell } from './spells';
 import { effectOf, measured, type EffectKind } from './herbeffects';
@@ -6356,13 +6357,14 @@ function focusLine(t: string) {
   }
   const el = /focus your studies upon the element of (\w+)|your primary element is (?:the element of )?(\w+)/i.exec(t);
   if (el) { localStorage.setItem('primaryElement', (el[1] ?? el[2]).toLowerCase()); renderSpellBar(); return; }
-  if (/You find yourself fully elementally focused/i.test(t)) { focusing = 0; focusOnAt = Date.now(); setFocus('on'); if (grind.active) window.setTimeout(attackNext, 1500); return; }
+  if (/You calm yourself and prepare to focus yourself elementally/i.test(t)) { focusPrepAt = Date.now(); return; }
+  if (/You find yourself fully elementally focused/i.test(t)) { if (focusPrepAt) learnTime(castTimes, 'afocus', Date.now() - focusPrepAt, 'castTimes'); focusPrepAt = 0; focusing = 0; focusOnAt = Date.now(); setFocus('on'); if (grind.active) window.setTimeout(attackNext, 1500); return; }
   if (/You can sense yourself losing your elemental focus/i.test(t)) { setFocus('fading'); window.setTimeout(refocus, 500); return; }
   if (/your elemental focus dissipates/i.test(t)) {
     if (focusOnAt) { focusLasted.push(Math.round((Date.now() - focusOnAt) / 1000)); if (focusLasted.length > 20) focusLasted.shift(); localStorage.setItem('focusLasted', JSON.stringify(focusLasted)); focusOnAt = 0; }
     setFocus('off'); window.setTimeout(refocus, 500); return;
   }
-  if (/It would be unwise to try to focus while in combat/i.test(t)) { focusing = 0; return; }
+  if (/It would be unwise to try to focus while in combat/i.test(t)) { focusing = 0; focusPrepAt = 0; return; }
   // (afocus while focused: whatever the game says to it, "already … focused", he is)
   if (/\balready\b[^.]*\bfocused\b/i.test(t)) { focusing = 0; setFocus('on'); return; }
 }
@@ -6488,6 +6490,124 @@ function spellIcon(s: Spell): string {
   const by: [RegExp, string][] = [[/\b(?:ice|icicles?|frost|freez|cold|snow)/, '❄️'], [/\b(?:elements|strike)\b/, '☄️'], [/\b(?:fire|flames?|burn|blaze|scorch)/, '🔥'], [/\b(?:lightning|thunder|shock|spark)/, '⚡'], [/\b(?:water|wave|drown)/, '💧'], [/\b(?:stone|rock|earth|quake)/, '🪨'], [/\b(?:wind|air|gust|storm)/, '🌪️'], [/\b(?:illuminat|light|glow|shine)/, '💡'], [/\b(?:communicat|message|tell|speak|talk)/, '💬'], [/\b(?:shatter|break|smash)/, '💥'], [/\b(?:heal|cure|mend)/, '✚'], [/\b(?:poison|venom)/, '☠️'], [/\b(?:shield|protect|ward|armou?r)/, '🛡️'], [/\b(?:see|vision|detect|reveal|identify)/, '👁️'], [/\b(?:teleport|travel|summon)/, '🌀']];
   return by.find(([re]) => re.test(d))?.[1] ?? '✨';
 }
+// ------------------------------------------------------------------ the skill grid (skillbar.ts)
+// 15 by 2 slots above the prompt, in place of the spell panels and the Claude bar's buttons. Each skill here is
+// something already in ScottMud, drawn as LOTRO drew its quickslots.
+/** How long a cast takes, by spell (from "cast X" to its blow landing), and afocus (from "You calm yourself…" to "fully
+ *  focused"): the last few, their middle. What a cast's shade draws back by. */
+const castTimes: Record<string, number[]> = (() => { try { return JSON.parse(localStorage.getItem('castTimes') ?? '{}'); } catch { return {}; } })();
+function learnTime(store: Record<string, number[]>, k: string, ms: number, key: string) {
+  if (!(ms > 300 && ms < 60_000)) return;
+  (store[k] ??= []).push(ms); if (store[k].length > 9) store[k].shift();
+  localStorage.setItem(key, JSON.stringify(store));
+}
+const typicalMs = (store: Record<string, number[]>, k: string, dflt: number) => { const v = [...(store[k] ?? [])].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : dflt; };
+let focusPrepAt = 0;
+/** Macros: a name, an icon and the lines it sends, as if typed (a slash command too: "/sell"). */
+interface Macro { id: string; name: string; icon: string; cmds: string[] }
+const macros: Macro[] = (() => { try { const m = JSON.parse(localStorage.getItem('skillMacros') ?? 'null'); if (Array.isArray(m)) return m; } catch { /* none */ } return [{ id: 'macro:sell', name: 'Sell', icon: '💰', cmds: ['/sell'] }]; })();
+const saveMacros = () => localStorage.setItem('skillMacros', JSON.stringify(macros));
+async function runMacro(m: Macro) {
+  for (const c of m.cmds) { if (!c.trim()) continue; handleInput(c.trim()); await new Promise(r => window.setTimeout(r, 400)); }
+}
+/** A small form for a macro: its name, an icon (an emoji) and its lines, one command a line. */
+function editMacro(m?: Macro, slot?: number) {
+  document.querySelector('.macro-form')?.remove();
+  const f = document.createElement('div'); f.className = 'macro-form';
+  const name = Object.assign(document.createElement('input'), { placeholder: 'Name', value: m?.name ?? '' });
+  const icon = Object.assign(document.createElement('input'), { placeholder: 'Icon (an emoji)', value: m?.icon ?? '⚙️', maxLength: 4 });
+  const cmds = Object.assign(document.createElement('textarea'), { placeholder: 'One command a line, as typed ("/sell", "get all from corpse")', value: m?.cmds.join('\n') ?? '' });
+  const ok = Object.assign(document.createElement('button'), { type: 'button', textContent: m ? 'Save' : 'Make it', className: 'primary' });
+  const no = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Cancel' });
+  const t = document.createElement('div'); t.className = 'macro-title'; t.textContent = m ? `Macro: ${m.name}` : 'A new macro';
+  const row = document.createElement('div'); row.className = 'macro-row'; row.append(icon, name);
+  const btns = document.createElement('div'); btns.className = 'macro-row'; btns.append(no, ok);
+  f.append(t, row, cmds, btns);
+  no.onclick = () => f.remove();
+  ok.onclick = () => {
+    const lines = cmds.value.split('\n').map(x => x.trim()).filter(Boolean);
+    if (!name.value.trim() || !lines.length) return;
+    if (m) { m.name = name.value.trim(); m.icon = icon.value.trim() || '⚙️'; m.cmds = lines; }
+    else { const nm: Macro = { id: `macro:${Date.now().toString(36)}`, name: name.value.trim(), icon: icon.value.trim() || '⚙️', cmds: lines }; macros.push(nm); skillBar?.place(nm.id, slot); }
+    saveMacros(); f.remove(); skillBar?.render();
+  };
+  document.body.append(f);
+  name.focus();
+}
+/** Every skill there is now. */
+function allSkills(): Skill[] {
+  const out: Skill[] = [];
+  const fighting = encounter.active;
+  const cap = (x: string) => x[0].toUpperCase() + x.slice(1);
+  // spells
+  for (const sp of Object.values(supplies?.data.spells ?? {}).sort((a, b) => Number(isSpecialSpell(b)) - Number(isSpecialSpell(a)) || a.name.localeCompare(b.name))) {
+    const special = isSpecialSpell(sp);
+    out.push({
+      id: `spell:${sp.name}`, name: cap(sp.name), icon: spellIcon(sp), group: 'Spells',
+      tip: () => { const b = spellButton(sp); return b.title; },
+      state: () => {
+        const n = spellCasts(sp), missing = sp.components.filter(c => !spellStock(c).length);
+        const st: SkillState = {};
+        // (one for a fight in a fight, the others out of one: the rest wait)
+        st.disabled = !connected || isCombatSpell(sp) !== fighting || !!missing.length || (sp.prep === 'afocus' && focus === 'off');
+        if (n !== Infinity) st.badge = `${n}`;
+        if (casting?.spell === sp.name) st.casting = Math.min(0.97, (Date.now() - casting.at) / typicalMs(castTimes, sp.name, 4000));
+        if (queued?.name === sp.name) st.queued = true;
+        if (special) {
+          st.auto = specialsAuto;
+          if (specialReady.get(sp.name) === false && casting?.spell !== sp.name) {
+            const left = specialLeft(sp.name), total = specialCooldown(sp.name);
+            st.cooldown = { frac: left !== null && total ? Math.min(1, (left * 1000) / total) : 1, secs: left };
+          }
+        }
+        return st;
+      },
+      use: () => { if (special && specialReady.get(sp.name) === false) return; requestCast(sp); },
+      menu: special ? () => [{ label: `Automatic casting: turn ${specialsAuto ? 'off' : 'on'}`, run: () => { specialsAuto = !specialsAuto; localStorage.setItem('specialsAuto', specialsAuto ? 'on' : 'off'); if (specialsAuto) autoSpecials(); } }] : undefined,
+    });
+  }
+  // the Academy's stance: elemental focus, a toggle
+  if (needsFocus()) out.push({
+    id: 'stance:afocus', name: 'Elemental focus', icon: '🧘', group: 'Stances',
+    tip: () => { const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null; return `Elemental focus (afocus): ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading' : focus === 'off' ? 'off' : 'not known yet'}.${avg !== null ? ` It lasts about ${avg} min.` : ''}\nA stance: lit while it's held. It can't be taken up in a fight.${grind.active ? '\nGrind mode keeps it up.' : ''}`; },
+    state: () => ({ active: focus === 'on' || focus === 'fading', fading: focus === 'fading', disabled: !connected || fighting, ...(focusPrepAt ? { casting: Math.min(0.97, (Date.now() - focusPrepAt) / typicalMs(castTimes, 'afocus', 6000)) } : {}) }),
+    use: () => { if (focus === 'on') return; focusing = 0; refocus(true); },
+  });
+  // his light
+  { const it = (supplies?.data.carried ?? []).find(c => /\b(?:lamp|lantern|torch)\b/i.test(c.name)); const lit = !!supplies?.data.lit;
+    out.push({ id: 'item:lamp', name: 'Lamp', icon: '🏮', group: 'Items',
+      tip: () => (it ? `${cap(it.name)}: ${lit ? 'lit' : supplies?.data.low ? 'out of oil' : 'out'}. A toggle: a click ${lit ? 'puts it out' : 'lights it'}.` : 'No lamp, lantern or torch in hand.'),
+      state: () => ({ active: lit, disabled: !connected || !it || (!lit && !!supplies?.data.low) }),
+      use: () => { if (it) void useItem(it.name, lit ? 'extinguish' : 'light'); } }); }
+  // Claude's modes and jobs (the Claude bar's buttons)
+  if (claudePanel) {
+    const job = claudePanel.running ? claudePanel.job : null;
+    const ICON: Record<string, string> = { explore: '🧭', grind: '⚔️', loot: sellStage !== 'none' ? '💰' : '🎒' };
+    for (const m of claudeModeList(job)) out.push({ id: `mode:${m.key}`, name: m.label, icon: ICON[m.key] ?? '•', group: 'Modes', tip: () => m.tip, state: () => ({ active: m.on }), use: m.toggle });
+    const click = (id: string) => (document.getElementById(id) as HTMLButtonElement | null)?.click();
+    out.push({ id: 'job:hint', name: 'Hint', icon: '💡', group: 'Claude', tip: () => (document.getElementById('cc-hint')?.title ?? 'A hint'), state: () => ({ casting: job === 'hint' ? 0.5 : undefined, disabled: job === 'hint' }), use: () => click('cc-hint') });
+    out.push({ id: 'job:maintain', name: 'Maintain', icon: '🔧', group: 'Claude', tip: () => (document.getElementById('cc-maintain')?.title || 'Maintenance: offline only'), state: () => ({ disabled: connected || (!!job && job !== 'maintain'), active: job === 'maintain' }), use: () => click('cc-maintain') });
+    out.push({ id: 'job:repaint', name: 'Repaint', icon: '🎨', group: 'Claude', tip: () => (document.getElementById('cc-repaint')?.title || 'Repaint: offline only'), state: () => ({ disabled: connected || !!(document.getElementById('cc-repaint') as HTMLButtonElement | null)?.disabled }), use: () => click('cc-repaint') });
+    out.push({ id: 'job:stop', name: 'Stop Claude', icon: '⏹️', group: 'Claude', tip: () => 'Stop Claude, or clear what it has armed.', state: () => ({ active: !!job }), use: () => click('claude-stop') });
+  }
+  // macros
+  for (const m of macros) out.push({ id: m.id, name: m.name, icon: m.icon, group: 'Macros', tip: () => `${m.name} (a macro): ${m.cmds.join(' ; ')}`, state: () => ({ disabled: !connected && m.cmds.some(c => !c.startsWith('/')) }), use: () => void runMacro(m),
+    menu: () => [{ label: 'Edit this macro…', run: () => editMacro(m) }, { label: 'Delete this macro', run: () => { const i = macros.indexOf(m); if (i >= 0) { macros.splice(i, 1); saveMacros(); } } }] });
+  return out;
+}
+let skillBar: SkillBar | null = null;
+function startSkillBar() {
+  const box = document.getElementById('skill-grid');
+  if (!box || skillBar || REPLAY) return;
+  skillBar = new SkillBar(box, allSkills, slot => [{ label: '➕ New macro…', run: () => editMacro(undefined, slot) }],
+    () => {
+      // (the top row: his spells, his stance, his lamp; the bottom: modes, Claude's jobs, the Sell macro)
+      const top = allSkills().filter(x => x.group === 'Spells' || x.group === 'Stances' || x.group === 'Items').map(x => x.id).slice(0, 15);
+      return [...top, ...Array(15 - top.length).fill(''), 'mode:grind', 'mode:loot', 'mode:explore', 'job:hint', 'macro:sell', 'job:maintain', 'job:repaint', 'job:stop'].map(x => x || null) as string[];
+    });
+  window.setInterval(() => skillBar?.render(), 250);
+}
+
 /**
  * The spell panels, above Claude's and as tall: Anyone's (his light, anything not a guild's) filling the row, then one
  * per guild (by its help topic's first word: "academic cheiropoto" is the Academy's), as small as it can be, at the
@@ -6495,6 +6615,7 @@ function spellIcon(s: Spell): string {
  */
 const guildOf = (s: Spell) => s.help?.split(/\s+/)[0]?.toLowerCase() ?? 'general';
 function renderSpellBar() {
+  skillBar?.render();
   const bar = document.getElementById('spell-bar');
   if (!bar || !supplies) return;
   const fighting = encounter.active;
@@ -7865,6 +7986,18 @@ function renderInventory() {
  */
 const JOB_NAMES: Record<string, string> = { explore: 'exploring', describe: 'describing the room', maintain: 'doing maintenance', shoprun: 'on a shop run', grind: 'grinding', guide: 'guiding you through a quest', hint: 'working out a hint', quests: 'reading the quest orb', library: 'reading books', connections: 'settling connections', plain: 'answering', pickquests: 'choosing quests' };
 let ccShown = '';
+/** The Claude bar's modes (Explore, Grind, Loot or Sell): lit while on, a click turns one on or off. Also the skill grid's. */
+function claudeModeList(job: string | null) {
+  const m: { key: string; label: string; on: boolean; tip: string; toggle: () => void; cls?: string }[] = [
+    { key: 'explore', label: claudePanel.armedJob === 'explore' ? 'Explore…' : 'Explore', on: job === 'explore' || claudePanel.armedJob === 'explore', tip: 'Claude explores this zone: describes every room and tests every exit. A click asks first for anything Claude should know (Enter to start, an empty Enter just starts; Esc cancels). Click again while it runs to stop after the room it\'s in.', toggle: () => { if (job === 'explore') $('claude-stop').click(); else if (claudePanel.armedJob === 'explore') claudePanel.disarm(); else if (!claudeBusy()) claudePanel.arm('explore', BUILTIN_PROMPTS.explore, 'exploring'); else output.system('Claude is busy: stop it first.'); } },
+    { key: 'grind', label: 'Grind', on: grind.active, tip: 'Grind mode here: after each kill, attack the next mob in the room, and, with Loot on, turn the Loot button into Sell when he\'s over taxed (looting is the Loot toggle\'s)', toggle: () => (grind.active ? grindStop() : grindAsk('')) },
+    sellStage !== 'none'
+      ? { key: 'loot', label: { due: 'Sell', waiting: 'Waiting…', selling: 'Selling…', back: 'Resume Grind', none: '' }[sellStage], on: sellStage === 'waiting' || sellStage === 'selling', cls: sellStage === 'due' ? 'due' : sellStage === 'back' ? 'back' : '',
+        tip: { due: 'Scar is loaded: sell. Waits for the fight (and Claude) to finish, then Claude walks him to the shop and sells.', waiting: 'Waiting for the fight (or Claude) to finish before the shop run: click to call it off', selling: 'Claude is walking to the shop and selling (Stop ends it)', back: 'Walk him back to the room he left from, and grind on', none: '' }[sellStage], toggle: () => sellButton() }
+      : { key: 'loot', label: 'Loot', on: lootMode, tip: 'Loot: every kill\'s corpse is looted ("get all from corpse", then into his pack), whatever else is on. Off: corpses are left alone, except that anything imbued (unusual, peculiar or exotic) is still taken. Remembered.', toggle: () => setLootMode(!lootMode) },
+  ];
+  return m;
+}
 function renderClaudeControl() {
   if (REPLAY) return; // (a replay draws nothing: REPLAY.md)
   const status = document.getElementById('cc-status'), modes = document.getElementById('cc-modes'), q = document.getElementById('cc-question');
@@ -7875,14 +8008,7 @@ function renderClaudeControl() {
   status.hidden = !status.textContent; // (nothing said while Claude is idle)
   status.classList.toggle('cc-busy', !!job || !!claudeControl());
   // the modes: lit while on; a click turns one on or off
-  const m: { key: string; label: string; on: boolean; tip: string; toggle: () => void; cls?: string }[] = [
-    { key: 'explore', label: claudePanel.armedJob === 'explore' ? 'Explore…' : 'Explore', on: job === 'explore' || claudePanel.armedJob === 'explore', tip: 'Claude explores this zone: describes every room and tests every exit. A click asks first for anything Claude should know (Enter to start, an empty Enter just starts; Esc cancels). Click again while it runs to stop after the room it\'s in.', toggle: () => { if (job === 'explore') $('claude-stop').click(); else if (claudePanel.armedJob === 'explore') claudePanel.disarm(); else if (!claudeBusy()) claudePanel.arm('explore', BUILTIN_PROMPTS.explore, 'exploring'); else output.system('Claude is busy: stop it first.'); } },
-    { key: 'grind', label: 'Grind', on: grind.active, tip: 'Grind mode here: after each kill, attack the next mob in the room, and, with Loot on, turn the Loot button into Sell when he\'s over taxed (looting is the Loot toggle\'s)', toggle: () => (grind.active ? grindStop() : grindAsk('')) },
-    sellStage !== 'none'
-      ? { key: 'loot', label: { due: 'Sell', waiting: 'Waiting…', selling: 'Selling…', back: 'Resume Grind', none: '' }[sellStage], on: sellStage === 'waiting' || sellStage === 'selling', cls: sellStage === 'due' ? 'due' : sellStage === 'back' ? 'back' : '',
-        tip: { due: 'Scar is loaded: sell. Waits for the fight (and Claude) to finish, then Claude walks him to the shop and sells.', waiting: 'Waiting for the fight (or Claude) to finish before the shop run: click to call it off', selling: 'Claude is walking to the shop and selling (Stop ends it)', back: 'Walk him back to the room he left from, and grind on', none: '' }[sellStage], toggle: () => sellButton() }
-      : { key: 'loot', label: 'Loot', on: lootMode, tip: 'Loot: every kill\'s corpse is looted ("get all from corpse", then into his pack), whatever else is on. Off: corpses are left alone, except that anything imbued (unusual, peculiar or exotic) is still taken. Remembered.', toggle: () => setLootMode(!lootMode) },
-  ];
+  const m = claudeModeList(job);
   const sig = m.map(x => `${x.key}:${x.on}:${x.label}:${x.cls ?? ''}`).join(',');
   if (sig !== ccShown) {
     ccShown = sig;
@@ -8476,7 +8602,7 @@ async function main() {
   finances = new Finances(await mud.loadStore('finances').catch(() => null), () => { window.clearTimeout(financesSaveTimer); financesSaveTimer = window.setTimeout(() => mud.saveStore('finances', finances!.data), 1000); renderFinances(); });
   gameVerbs = new GameVerbs(await mud.loadStore('verbs').catch(() => null), () => { window.clearTimeout(gameVerbsSaveTimer); gameVerbsSaveTimer = window.setTimeout(() => mud.saveStore('verbs', gameVerbs!.data), 3000); });
   combatLog = new CombatLog(await mud.loadStore('fights').catch(() => null), () => { window.clearTimeout(combatSaveTimer); combatSaveTimer = window.setTimeout(() => { mud.saveStore('fights', combatLog!.data); renderSlots(); }, 2000); equipment?.recalc(); mobFactsDirty(); if (equipmentView && isOpen('equipment')) equipmentView.render(); });
-  combatLog.onSpellLanded = () => castDone(); // (a cast is over when its blow lands: the queued one goes)
+  combatLog.onSpellLanded = sp => { if (casting && casting.spell === sp) learnTime(castTimes, sp, Date.now() - casting.at, 'castTimes'); castDone(); }; // (a cast is over when its blow lands: the queued one goes)
   if (combatLog.rolled) void mud.saveStore('fights', combatLog.data); // (older fights rolled together by day: combatlog.ts rollUp)
   // a weapon's own blow message seen for the first time: learnt by its name, its damage fitted from the foe's health
   combatLog.onNewHit = (gear, phrase) => output.system(`New blow of the ${gear}: "${phrase}". Its damage will be learnt from the foe's health readings.`);
@@ -9316,6 +9442,7 @@ async function main() {
   // Claude Control: kept current; Claude's command approvals (Allow / Always / Skip) live in it too
   $('claude-control').append($('agent-ask'));
   claudePanel.onQuestion = () => renderClaudeControl();
+  startSkillBar(); // (the skill grid: its skills need the Claude panel and his supplies)
   $('cc-repaint').onclick = () => void repaintArea();
   dropTarget($('room-panel'), GROUND); // (his things dragged onto the room: dropped here)
   $('cc-hint').onclick = () => { requestHint(); window.setTimeout(renderClaudeControl, 50); };

@@ -1497,3 +1497,51 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 
 /* the NPC list: each kind's classes by name (the title a player its size would hold) */
 .npc-row .npc-class { color: #9fb6c8; font-size: 11px; }
+
+/* ---- the skill grid (skillbar.ts): 15 by 2 quickslots above the prompt, after LOTRO's. The spell panels and the
+   Claude bar's buttons are in it now; the Claude bar keeps only its status line and its questions. */
+#right > #spell-bar, #cc-row { display: none !important; }
+#claude-control { padding: 0 10px; gap: 4px; border-top: 0; }
+#claude-control:has(#cc-status[hidden]):has(#cc-question[hidden]) { display: none; }
+#skill-grid { flex: 0 0 auto; display: grid; grid-template-columns: repeat(15, minmax(0, 44px)); gap: 3px; justify-content: center; padding: 5px 6px;
+  margin-top: 4px; background: linear-gradient(#17130e, #0e0c09); border-top: 1px solid #5a4528; border-bottom: 1px solid #2b2116;
+  box-shadow: inset 0 1px 0 rgba(255, 220, 150, 0.08); }
+.skill-slot { position: relative; aspect-ratio: 1; border-radius: 3px; cursor: pointer; overflow: hidden; user-select: none;
+  background: radial-gradient(circle at 50% 40%, #232428, #0b0c0e 75%);
+  border: 1px solid #6b5432; box-shadow: inset 0 0 0 1px #1a140c, inset 0 0 6px rgba(0, 0, 0, 0.8), 0 0 0 1px #000; }
+.skill-slot:not(:has(.skill-icon)) { cursor: default; background: #0b0c0e; border-color: #3a2e1e; }
+.skill-slot:hover:not(.disabled):has(.skill-icon) { border-color: #c9a060; box-shadow: inset 0 0 0 1px #1a140c, inset 0 0 10px rgba(255, 210, 120, 0.25), 0 0 0 1px #000; }
+.skill-slot:active:not(.disabled):has(.skill-icon) .skill-icon { transform: scale(0.92); }
+.skill-slot .skill-icon { position: absolute; inset: 0; display: grid; place-items: center; font-size: 21px; line-height: 1; filter: drop-shadow(0 1px 1px #000); transition: transform 60ms; }
+/* can't be used now: dark and grey */
+.skill-slot.disabled { cursor: default; }
+.skill-slot.disabled .skill-icon { filter: grayscale(1) brightness(0.45); }
+/* a toggle that's on: a lit inner rim, gold */
+.skill-slot.active { border-color: #f3cf74; box-shadow: inset 0 0 0 1px #f3cf74, inset 0 0 12px rgba(243, 207, 116, 0.55), 0 0 6px rgba(243, 207, 116, 0.45); }
+.skill-slot.active.fading { animation: skill-fade 1.4s ease-in-out infinite; }
+@keyframes skill-fade { 50% { box-shadow: inset 0 0 0 1px #8a6c32, inset 0 0 4px rgba(243, 207, 116, 0.15); } }
+/* cast by itself when ready (the special): a small gold corner */
+.skill-slot.auto::after { content: ''; position: absolute; top: 0; left: 0; border-top: 9px solid #d9a840; border-right: 9px solid transparent; }
+/* queued, to go when the cast under way lands: a pulsing pale rim */
+.skill-slot.queued { border-color: #bfe6ff; animation: skill-queued 0.9s ease-in-out infinite; }
+@keyframes skill-queued { 50% { box-shadow: inset 0 0 0 2px rgba(191, 230, 255, 0.85), 0 0 8px rgba(191, 230, 255, 0.6); } }
+/* a cast under way: shaded over, the shade drawing back from the bottom as it goes */
+.skill-slot .skill-cast { position: absolute; inset: 0; background: linear-gradient(to top, rgba(255, 236, 170, 0.18) 0 var(--p), rgba(6, 8, 14, 0.72) var(--p) 100%); }
+.skill-slot.casting { border-color: #ffe7a0; }
+/* cooling down: a dark sweep running clockwise off the icon, the seconds left on it */
+.skill-slot .skill-cd { position: absolute; inset: 0; display: grid; place-items: center; font: 700 13px/1 -apple-system, sans-serif; color: #fff;
+  text-shadow: 0 0 3px #000, 0 0 2px #000; background: conic-gradient(transparent 0 var(--p), rgba(0, 0, 0, 0.68) var(--p) 360deg); }
+.skill-slot .skill-badge { position: absolute; right: 2px; bottom: 1px; font: 700 10px/1 -apple-system, sans-serif; color: #f2ead8; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.skill-slot.missing { background: repeating-linear-gradient(45deg, #1a1212 0 4px, #120d0d 4px 8px); }
+.skill-slot.dragging { opacity: 0.35; }
+.skill-slot.drop { border-color: #fff; box-shadow: 0 0 0 1px #fff, 0 0 8px rgba(255, 255, 255, 0.5); }
+.skill-menu { max-height: 70vh; overflow-y: auto; }
+.skill-menu .skill-menu-group { margin-top: 4px; color: #c9a060; }
+/* a macro's form */
+.macro-form { position: fixed; z-index: 60; left: 50%; bottom: 140px; transform: translateX(-50%); width: 340px; display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; background: #16130e; border: 1px solid #6b5432; border-radius: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6); }
+.macro-form .macro-title { color: #e8c983; font-weight: 600; }
+.macro-form .macro-row { display: flex; gap: 6px; justify-content: flex-end; }
+.macro-form .macro-row input:first-child { width: 64px; text-align: center; }
+.macro-form .macro-row input:last-child { flex: 1; }
+.macro-form textarea { min-height: 80px; resize: vertical; font-family: ui-monospace, monospace; font-size: 12px; }
