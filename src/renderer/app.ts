@@ -3838,6 +3838,8 @@ function onGmcp(pkg: string, data: unknown) {
     if (typeof pg === 'string') xpMeter?.progress(pg);
   } else if (p === 'char.login') {
     lastLoginAt = Date.now();
+    // (a new login: his focus from before isn't known to be there)
+    if (focus !== 'unknown') { focusOnAt = 0; setFocus('unknown'); }
     // (the name typed at the login prompt, then Scar where he logs in: not a portal; and any it was taken for, gone)
     mapper.forgetAct();
     const who = (data as { name?: string } | null)?.name;
@@ -6433,11 +6435,20 @@ function castRefusalLine(raw: string) {
 // ("You can sense yourself losing your elemental focus." then "…your elemental focus dissipates.") and can't be
 // renewed in a fight ("You are in the middle of combat! It would be unwise to try to focus while in combat."). So
 // it's renewed between fights: when it fades, and when a fight ends without it. Guild code: Scar's log of 2026-12-20.
-let focus: 'on' | 'fading' | 'off' | 'unknown' = 'unknown';
+type FocusState = 'on' | 'fading' | 'off' | 'unknown';
+let focus = 'unknown' as FocusState;
+// (kept over a reload, ⌘R while he stays connected: the game says nothing of it again until it fades. Not past a
+// new login, nor once it has been longer than his focus has ever lasted)
+{ try {
+  const st = JSON.parse(localStorage.getItem('focusState') ?? 'null') as { f: FocusState; at: number; onAt: number } | null;
+  const lasted = (() => { try { return JSON.parse(localStorage.getItem('focusLasted') ?? '[]') as number[]; } catch { return []; } })();
+  const most = (lasted.length ? Math.max(...lasted) : 3600) * 1000 * 1.2;
+  if (st && (st.f === 'on' || st.f === 'fading' || st.f === 'off') && Date.now() - (st.f === 'off' ? st.at : st.onAt || st.at) < (st.f === 'off' ? 3600_000 : most)) focus = st.f;
+} catch { /* */ } }
 // (his primary element: "You choose to focus your studies upon the element of Water." Water as Scar chose it on
 // 2026-12-20, before ScottMud read the line)
 const primaryElement = () => (localStorage.getItem('primaryElement') ?? 'water') as 'water' | 'fire' | 'earth' | 'air';
-let focusing = 0, focusOnAt = 0;
+let focusing = 0, focusOnAt = (() => { try { return (JSON.parse(localStorage.getItem('focusState') ?? 'null') as { onAt?: number } | null)?.onAt ?? 0; } catch { return 0; } })();
 const focusLasted: number[] = (() => { try { return JSON.parse(localStorage.getItem('focusLasted') ?? '[]') as number[]; } catch { return []; } })();
 /** Whether any spell he knows needs focus (learnt from a refusal, or read from its scroll). */
 const needsFocus = () => Object.values(supplies?.data.spells ?? {}).some(x => x.prep === 'afocus');
@@ -6464,7 +6475,7 @@ function focusLine(t: string) {
   // (afocus while focused: whatever the game says to it, "already … focused", he is)
   if (/\balready\b[^.]*\bfocused\b/i.test(t)) { focusing = 0; setFocus('on'); return; }
 }
-function setFocus(f: typeof focus) { if (focus === f) return; focus = f; renderSpellBar(); }
+function setFocus(f: typeof focus) { localStorage.setItem('focusState', JSON.stringify({ f, at: Date.now(), onAt: f === 'off' || f === 'unknown' ? 0 : focusOnAt })); if (focus === f) return; focus = f; renderSpellBar(); }
 /** Out of a fight, focus not on: afocus (once at a time; given 30 s to take). */
 function refocus(manual = false) {
   if (!manual && !grind.active) return; // (kept up by itself only in grind mode)
