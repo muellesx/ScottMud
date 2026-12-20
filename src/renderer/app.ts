@@ -5246,6 +5246,32 @@ const SLOT_SHAPES: Record<Slot, string> = {
  * under a vest): the last put on shows, the tooltip lists them all.
  */
 /** Marked to keep in the game ("keep <item>": the shops won't buy it): a little lock on its card, slot or panel. */
+/**
+ * keep / unkeep one of his things, from a right-click (the game's keep: no shop takes it, lib/shop.c). Only what's in
+ * his hands or worn: keep doesn't reach into a pack. The reply ("Keep protecting …", "Removed keep protection from …")
+ * is what marks it (Supplies.keepLine).
+ */
+async function toggleKeep(raw: string) {
+  if (!connected || !supplies) { output.system('Scar has to be in the game to keep or unkeep something.'); return; }
+  const name = oneOfItem(raw.replace(/\s*\(.*?\)\s*$/, ''));
+  const kept = isKeptItem(raw), verb = kept ? 'unkeep' : 'keep';
+  const r = await itemCmd(act, w => `${verb} ${w}`, name);
+  if (NOT_UNDERSTOOD.test(r) || !r.trim()) output.system(`Couldn't ${verb} the ${name}${r.trim() ? `: "${r.trim().split('\n')[0]}"` : ''}.`);
+  renderInventory();
+}
+/** A one-line menu at the pointer: Keep or Unkeep. */
+function keepMenu(ev: MouseEvent, raw: string) {
+  ev.preventDefault();
+  document.getElementById('inv-menu')?.remove();
+  const m = document.createElement('div'); m.id = 'inv-menu'; m.className = 'inv-menu';
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = isKeptItem(raw) ? 'Unkeep' : 'Keep';
+  b.onclick = () => { m.remove(); void toggleKeep(raw); };
+  m.append(b);
+  m.style.left = `${Math.min(ev.clientX, window.innerWidth - 170)}px`; m.style.top = `${Math.min(ev.clientY, window.innerHeight - 60)}px`;
+  document.body.append(m);
+  const away = (e: Event) => { if (!m.contains(e.target as Node)) { m.remove(); window.removeEventListener('mousedown', away, true); } };
+  window.addEventListener('mousedown', away, true);
+}
 function isKeptItem(raw: string): boolean {
   if (!supplies) return false;
   const n = oneOfItem(raw.replace(/\s*\(.*?\)\s*$/, '')).toLowerCase();
@@ -5351,6 +5377,7 @@ function renderSlots() {
       let clickT: number | undefined;
       if (obj) { cell.classList.add('clickable'); cell.onclick = () => { window.clearTimeout(clickT); clickT = window.setTimeout(() => showItem(obj.id), 260); }; }
       cell.ondblclick = ev => { ev.preventDefault(); window.clearTimeout(clickT); void moveItem(top, WORN, null); };
+      cell.oncontextmenu = ev => keepMenu(ev, top);
       cell.draggable = true;
       cell.addEventListener('dragstart', e => { e.dataTransfer?.setData(DRAG_TYPE, JSON.stringify({ name: top, from: WORN })); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; cell.classList.add('dragging'); });
       cell.addEventListener('dragend', () => cell.classList.remove('dragging'));
@@ -8369,6 +8396,13 @@ function renderInventory() {
     if (!box) opt('Permanent', isPerm, () => { markPermanent(perm, name, !isPerm); if (!isPerm) markQuest(perm, name, false); output.system(isPerm ? `"${name}" is no longer counted as permanent.` : `"${name}" is counted as permanent now.`); });
     if (!box) opt('Quest item', isQuest, () => { markQuest(perm, name, !isQuest); if (!isQuest && isPerm) markPermanent(perm, name, false); output.system(isQuest ? `"${name}" is no longer counted as a quest item.` : `"${name}" is counted as a quest item now.`); });
     if (!box) opt('Let ScottMud decide', false, () => { markPermanent(perm, name, null); markQuest(perm, name, null); output.system(`"${name}": back to what the signs say.`); });
+    // keep / unkeep (in his hands only: keep doesn't reach into a pack)
+    if (!box) {
+      const sep = document.createElement('div'); sep.className = 'inv-menu-sep'; m.append(sep);
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = isKeptItem(name) ? 'Unkeep' : 'Keep';
+      b.onclick = () => { m.remove(); void toggleKeep(name); };
+      m.append(b);
+    }
     // drop it (not something bound to him: permanent or a quest item); out of its container first
     if (!isPerm && !isQuest) {
       const sep = document.createElement('div'); sep.className = 'inv-menu-sep'; m.append(sep);
