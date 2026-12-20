@@ -121,7 +121,8 @@ export class SkillBar {
       c.classList.toggle('fading', !!st.fading);
       c.classList.toggle('queued', !!st.queued);
       c.classList.toggle('auto', !!st.auto);
-      const icon = document.createElement('span'); icon.className = 'skill-icon'; icon.textContent = sk.icon;
+      const icon = document.createElement('span'); icon.className = 'skill-icon';
+      if (sk.icon.startsWith('<svg')) icon.innerHTML = sk.icon; else icon.textContent = sk.icon; // (a drawn icon, or an emoji)
       c.append(icon);
       // (each runs by itself, smoothly, as a CSS animation started where it stands now: nothing to redraw as it goes)
       const run = (el: HTMLElement, t: Timer) => {

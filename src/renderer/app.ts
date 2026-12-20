@@ -6534,6 +6534,20 @@ function editMacro(m?: Macro, slot?: number) {
   document.body.append(f);
   name.focus();
 }
+/** A lantern, drawn: its glass aglow with a flame when lit, dark when not. */
+function lanternIcon(lit: boolean): string {
+  const glass = lit ? 'url(#lg)' : '#2a3038', bars = lit ? '#6b4a1c' : '#4a4f57', metal = lit ? '#c9a15a' : '#7d8189';
+  return `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+    <defs><radialGradient id="lg" cx="50%" cy="58%" r="60%"><stop offset="0" stop-color="#fff6c8"/><stop offset="0.45" stop-color="#ffc94a"/><stop offset="1" stop-color="#d9731c"/></radialGradient><radialGradient id="lglow"><stop offset="0" stop-color="#ffc560" stop-opacity="0.6"/><stop offset="1" stop-color="#ffc560" stop-opacity="0"/></radialGradient></defs>
+    ${lit ? '<circle cx="12" cy="12.5" r="11.5" fill="url(#lglow)"/>' : ''}
+    <path d="M9 4.2a3 3 0 0 1 6 0" fill="none" stroke="${metal}" stroke-width="1.3"/>
+    <path d="M7.2 7h9.6l-1.2-2.1H8.4z" fill="${metal}"/>
+    <rect x="7.6" y="7" width="8.8" height="11" rx="1.2" fill="${glass}" stroke="${metal}" stroke-width="1"/>
+    <path d="M10.5 7v11M13.5 7v11" stroke="${bars}" stroke-width="0.8"/>
+    ${lit ? '<path d="M12 10.2c1.4 1.6 1.6 2.9 0 4.6c-1.6-1.7-1.4-3 0-4.6z" fill="#fffbe6"/>' : '<path d="M12 12.6v2" stroke="#55595f" stroke-width="0.9"/>'}
+    <path d="M6.8 18h10.4l-0.9 2H7.7z" fill="${metal}"/>
+  </svg>`;
+}
 /** Every skill there is now. */
 function allSkills(): Skill[] {
   const out: Skill[] = [];
@@ -6575,7 +6589,7 @@ function allSkills(): Skill[] {
   });
   // his light
   { const it = (supplies?.data.carried ?? []).find(c => /\b(?:lamp|lantern|torch)\b/i.test(c.name)); const lit = !!supplies?.data.lit;
-    out.push({ id: 'item:lamp', name: 'Lamp', icon: '🏮', group: 'Items',
+    out.push({ id: 'item:lamp', name: 'Lamp', icon: lanternIcon(lit), group: 'Items',
       tip: () => (it ? `${cap(it.name)}: ${lit ? 'lit' : supplies?.data.low ? 'out of oil' : 'out'}. A toggle: a click ${lit ? 'puts it out' : 'lights it'}.` : 'No lamp, lantern or torch in hand.'),
       state: () => ({ active: lit, disabled: !connected || !it || (!lit && !!supplies?.data.low) }),
       use: () => { if (it) void useItem(it.name, lit ? 'extinguish' : 'light'); } }); }
