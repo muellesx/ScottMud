@@ -2,6 +2,7 @@
 
 import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
+import { isPasserBy } from './passerby';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, type Spell } from './spells';
 import { effectOf, measured, type EffectKind } from './herbeffects';
@@ -1257,7 +1258,7 @@ function quietLine(plain: string, isPrompt: boolean): boolean {
   if (/^[|+]/.test(t)) { quiet.lines.push(t); return true; }
   if (YOU_HIT.test(t) || /\b(?:attacks you|hits you|died|You killed|tells you|says:|shouts:)\b/.test(t)) return false;
   // (someone coming or going isn't part of the reply either: it still shows, a check being gagged)
-  if (/^[A-Z]/.test(t) && !/^You\b/.test(t) && /\b(?:arrives?|leaves?|has arrived|has left|wanders? (?:in|off|away)|enters|departs|flees|panics)\b/.test(t) && !/:\s*$/.test(t)) return false;
+  if (isPasserBy(t)) return false;
   quiet.lines.push(t);
   return true;
 }
