@@ -310,3 +310,13 @@ test('one of a plural, as the game makes them (language.c plural_word): greavese
   assert.equal(oneOf('three black iron bracerses').name, 'black iron bracers');
   assert.equal(oneOf('Gondorian steel greaves').name, 'gondorian steel greaves', 'one of them: left alone');
 });
+
+test('food: a spell component (orc tooth, filed under Food by the game) is never a meal', () => {
+  const s = new Supplies(null, () => {});
+  s.data.spells = { hydrokine: { name: 'hydrokine', desc: 'Hurl icicles at your enemy', components: ['tooth', 'frosty raspberry'] } as never };
+  s.data.food = [{ name: 'orc tooth', count: 1 }, { name: 'bread', count: 2 }] as never;
+  assert.ok(!s.edible('orc tooth'));
+  assert.equal(s.nextMeal()!.name, 'bread');
+  s.data.food = [{ name: 'orc tooth', count: 1 }] as never;
+  assert.equal(s.nextMeal(), null);
+});

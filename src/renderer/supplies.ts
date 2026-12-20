@@ -141,6 +141,7 @@ const EMPTY: SupplyData = { version: 1, lamp: null, lit: false, flasks: null, em
 
 export { singular } from './plural';
 import { singular } from './plural';
+import { isComponent } from './spells';
 
 /** One of a food, from the game's words for some of it: "ten cups of creamed oats" -> "cup of creamed oats". */
 export function oneOf(text: string): { name: string; count: number; atLeast?: boolean } {
@@ -312,8 +313,18 @@ export class Supplies {
 
   /** Scar can eat this now (not known to be too big, or too big only at a smaller constitution than he has). */
   edible(name: string): boolean {
+    // (the game's inventory files an orc tooth under Food, but it's a spell's component, or a body part kept for one:
+    // never a meal. Taken out of the qarraba to cast, one was eaten by a hungry Scar before the cast went out.)
+    if (this.notFood(name)) return false;
     const k = this.data.foods[name];
     return !k?.tooBig || k.tooBig.con !== (this.body().con ?? k.tooBig.con);
+  }
+
+  /** A spell's component, or something the qarraba lists as a body part ("Corpse"): not to be eaten. */
+  notFood(name: string): boolean {
+    const n = name.toLowerCase();
+    if (Object.values(this.data.spells ?? {}).some(sp => sp.components.some(c => isComponent(c, n)))) return true;
+    return Object.values(this.data.containers ?? {}).some(b => b.contents.some(i => i.type && /^corpse$/i.test(i.type) && i.name.toLowerCase().replace(/^\[[^\]]*\]\s*/, '') === n.replace(/^(?:an?|the)\s+/, '')));
   }
 
   /** What to eat next from what he carries: something known to fit (the biggest-eaten first), else something untried. */
