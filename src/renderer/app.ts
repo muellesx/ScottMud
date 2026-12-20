@@ -5978,8 +5978,8 @@ function renderHerbCooldown() {
   const left = Math.ceil((herbReadyAt - Date.now()) / 1000);
   el.hidden = false;
   el.classList.toggle('cooling', left > 0); el.classList.toggle('ready', left <= 0);
-  el.textContent = left > 0 ? `Next herb ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Herb ready';
-  el.title = `Herb cooldown: ${herbCooldownMs / 1000} seconds after each herb (learnt from play). ${left > 0 ? 'A herb taken before this runs out is refused ("…is too much for you").' : 'It has run out.'}`;
+  el.textContent = left > 0 ? 'pending' : 'ready';
+  el.title = `Herb cooldown: ${herbCooldownMs / 1000} seconds after each herb (learnt from play). ${left > 0 ? `Next herb in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}; one taken before this runs out is refused ("…is too much for you").` : 'It has run out.'}`;
   if (left > 0) herbCoolTimer = window.setTimeout(renderHerbCooldown, 1000 - (Date.now() % 1000) + 5);
 }
 /** The ways a herb is taken (std/herb.c: "eat" unless the herb sets its own ingest verb), with the panel's icon for each. */
@@ -7178,7 +7178,7 @@ function renderSellableBadge() {
   const head = document.getElementById('herbs-head');
   if (!head) return;
   let b = document.getElementById('herbs-sell') as HTMLButtonElement | null;
-  if (!b) { b = document.createElement('button'); b.id = 'herbs-sell'; b.type = 'button'; b.className = 'herbs-sell'; b.onclick = ev => { ev.stopPropagation(); if (herbBuyerHere()) void sellHerbStacks(sellableStacks()); }; head.insertBefore(b, document.getElementById('herbs-cool')); }
+  if (!b) { b = document.createElement('button'); b.id = 'herbs-sell'; b.type = 'button'; b.className = 'herbs-sell'; b.onclick = ev => { ev.stopPropagation(); if (herbBuyerHere()) void sellHerbStacks(sellableStacks()); }; head.append(b); }
   // (where someone names herbs: one click shows them every unidentified herb)
   let idb = document.getElementById('herbs-identify') as HTMLButtonElement | null;
   if (!idb) { idb = document.createElement('button'); idb.id = 'herbs-identify'; idb.type = 'button'; idb.className = 'herbs-sell herbs-identify can-sell'; idb.onclick = ev => { ev.stopPropagation(); void identifyAllHerbs(); }; head.insertBefore(idb, b); }

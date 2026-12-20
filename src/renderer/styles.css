@@ -1607,3 +1607,8 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 #herbs-body .herb-row.herb-missing .herb-count { color: #e5483d; }
 #herbs-body .herb-row.herb-missing .herb-name { color: #c9c2b6; }
 #herbs-body .herb-row.herb-missing .spell-comp-go { align-self: flex-start; margin: 2px 0 0; }
+/* (the herb cooldown beside the panel's title; the sell and identify buttons go to the right) */
+#herbs-head { justify-content: flex-start; gap: 8px; }
+#herbs-cool { font-size: 10.5px; padding: 0 7px; line-height: 16px; }
+/* (the side bars' estimates (load, packs' weight, food, combat and quest progress): bars only, the words in their tooltips) */
+#character-head #char-vitals .vital-label, #food-head #food-bar .vital-label, .head-bar .vital-label, .pack-head .pack-amt { display: none; }
