@@ -6929,6 +6929,14 @@ function herbIdentifyLine(raw: string) {
   p.said.push(say[2]);
   const known = /I know of this\W*(?:it is|it's) known as (?:an? |the )?(.+?)\W*$/i.exec(say[2]);
   if (known) { p.speaker = say[1]; p.name = known[1].toLowerCase(); return; }
+  // (the other herbalist's way: its name and its description in one breath, "Oh! That is known as nightshade. This
+  // is a small looking mushroom. … poisonous in the extreme.")
+  const oneLine = /\bThat is known as (?:an? |the )?([^.!]+?)[.!]\s*(.*)$/i.exec(say[2]);
+  if (oneLine) {
+    p.speaker = say[1]; p.name = oneLine[1].trim().toLowerCase();
+    if (oneLine[2].trim()) { p.text = oneLine[2].replace(/\\n/g, ' ').trim(); if (p.done) { const d = p.done; herbShown = null; d({ name: p.name, text: p.text, said: p.said }); } }
+    return;
+  }
   if (p.name && !p.text) { p.text = say[2]; if (p.done) { const d = p.done; herbShown = null; d({ name: p.name, text: p.text, said: p.said }); } }
 }
 /**
@@ -8660,6 +8668,14 @@ async function main() {
   // (the herb store where a human names herbs shown to her, as Scar's log of 2026-12-19 has it ("Herb store", GMCP id
   // aJuZ1.): known before ScottMud learnt to notice it)
   { const hs = mapper.data.rooms['gaJuZ1.']; if (hs && !hs.herbIdentifier && /^Herb store$/i.test(hs.name)) { hs.herbIdentifier = 'human'; mapChanged(); } }
+  // (the herbalist named the black green-spotted mushroom three times, on 2026-12-19 and 12-20, in a wording ScottMud
+  // didn't read then: filed from her words, once)
+  { const sp = supplies, key = herbKey('black green-spotted mushroom');
+    if (sp && !sp.data.herbInfo?.[key]?.identified) {
+      const text = 'This is a small looking mushroom. It has a short, stubby stem, but a large and pointed head. It is black, except for its head which has many green spots. You recognize this as one of the most lethal herbs known. It is nightshade, poisonous in the extreme.';
+      (sp.data.herbInfo ??= {})[key] = { ...readHerb(text, 'nightshade'), text, identified: true, trueName: 'nightshade', rev: sp.data.herbalismRev ?? 0, at: '2026-12-20T06:22:17.150Z', told: 'mysterious dark-eyed female human' };
+      sp.touch();
+    } }
   // herb spots found in the old session logs (scripts/backfill-herb-spots.ts): merged into the map once, then marked applied
   { const hb = await mud.loadStore('herb-backfill').catch(() => null) as { applied?: boolean; aliases?: string[]; rooms?: Record<string, { spot: 'spot' | 'none'; found: Record<string, { n: number; last: string }> }> } | null;
     if (hb?.rooms && !hb.applied && !REPLAY) {
