@@ -53,6 +53,8 @@ export interface Room {
   meditate?: boolean;
   /** Someone here names herbs shown to them ("show <herb> to human"): the word to address them by. */
   herbIdentifier?: string;
+  /** Herbs can be sold here: learnt from its herbalist listing them ("The herbalist says: I have:") or a sale. */
+  herbShop?: boolean;
   /**
    * What searching it for herbs has shown (std/room/description.c search_for_herbs): 'spot' when the room grows herbs
    * ("You search everywhere, but find no herbs." or a find), 'none' when it has no herb search at all ("Your search

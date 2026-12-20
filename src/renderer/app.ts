@@ -375,7 +375,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -6070,6 +6070,14 @@ function herbMenu(ev: MouseEvent, rawName: string) {
     b.onclick = () => { m.remove(); void testHerbStat(rawName, !(supplies?.data.containers?.qarraba?.contents ?? []).some(h => h.name === rawName)); };
     m.append(b);
   }
+  // (where herbs are bought: the whole stack)
+  if (herbBuyerHere()) {
+    const b = document.createElement('button'); b.type = 'button';
+    const have = herbStack(rawName);
+    b.textContent = `💰 Sell ${have.count > 1 ? `all ${have.count}` : 'it'}`;
+    b.onclick = () => { m.remove(); void sellHerbs(rawName); };
+    m.append(b);
+  }
   const ways = herbVerbsFor(rawName);
   for (const [v, icon] of Object.entries(HERB_VERBS).filter(([v]) => ways.includes(v))) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = `${v === cur ? '✓ ' : ''}${icon} ${v[0].toUpperCase()}${v.slice(1)}`;
@@ -6962,6 +6970,57 @@ function herbIdentifyLine(raw: string) {
  * Identify: out of the qarraba (if it's in it), shown to whoever here names herbs, what they say kept as the herb's
  * true name and description, and back into the qarraba.
  */
+/** Whether herbs can be sold here: a room known for it (its herbalist listed his wares, or one was sold), or one where
+ *  someone names herbs, or someone here called a herbalist. */
+function herbBuyerHere(): boolean {
+  const r = mapper.current;
+  if (!r) return false;
+  return !!(r.herbShop || r.herbIdentifier || /\bherb/i.test(r.name ?? '') || (lastContents.get(r.id)?.living ?? []).some(c => /\bherbalist\b/i.test(c)));
+}
+/** The room is a herb shop: its keeper lists herbs for sale. */
+function herbShopLine(raw: string) {
+  const l = raw.replace(/^(?:>\s*)+/, '').trim();
+  if (!/^The herbalist says: I have:/i.test(l)) return;
+  const r = mapper.current;
+  if (r && !r.herbShop) { r.herbShop = true; mapChanged(); }
+}
+/** How many he has of an herb, and where: the qarraba's stack, else the loose ones. */
+function herbStack(rawName: string): { count: number; loose: boolean } {
+  const inBox = (supplies?.data.containers?.qarraba?.contents ?? []).find(h => h.name === rawName);
+  if (inBox) return { count: inBox.count, loose: false };
+  const l = supplies?.looseHerbs().find(h => h.name === rawName);
+  return { count: l?.count ?? 1, loose: true };
+}
+/**
+ * Sell a whole stack of an herb to the herbalist here: out of the qarraba (lib/shop.c sells only what's in his own
+ * inventory, FIND_STR_IN_OBJECT), "sell <all of them>", and whatever wasn't bought back into the qarraba. Herb shops
+ * are domain code, not in the mudlib: their answer is shown as it comes.
+ */
+async function sellHerbs(rawName: string) {
+  const sp = supplies;
+  if (!sp || !connected) { output.system('Not connected.'); return; }
+  if (herbBusy) return;
+  const { count, loose } = herbStack(rawName);
+  herbBusy = true; renderHerbs();
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const key = herbKey(rawName), many = (w: string) => count > 1 ? pluralWord(w) : w;
+  const first = (t: string) => t.split('\n').map(x => x.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' ');
+  try {
+    if (!loose) {
+      await step('open qarraba');
+      const g = await itemCmd(step, w => `get ${many(w)} from qarraba`, oneOfItem(key));
+      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { await step('close qarraba'); output.system(`Couldn't take the ${key} out of the qarraba: ${first(g) || 'no reply'}`); return; }
+    }
+    const r = await itemCmd(step, w => `sell ${many(w)}`, oneOfItem(key));
+    const sold = /\b(?:You sold|You got|gives you)\b/i.test(r);
+    output.system(sold ? `Sold the ${key}: ${first(r)}` : `The ${key} didn't sell: ${first(r) || 'no reply'}`);
+    if (sold && mapper.current && !mapper.current.herbShop) { mapper.current.herbShop = true; mapChanged(); }
+    // (whatever is still on him goes back: none left is a harmless refusal)
+    if (!loose) { await itemCmd(step, w => `put ${many(w)} in qarraba`, oneOfItem(key)); await step('close qarraba'); }
+  } finally {
+    herbBusy = false; renderHerbs();
+  }
+}
 async function identifyHerb(rawName: string, loose: boolean) {
   const sp = supplies, who = mapper.current?.herbIdentifier;
   if (!sp || !connected || !who) { output.system(connected ? 'No one here names herbs.' : 'Not connected.'); return; }
