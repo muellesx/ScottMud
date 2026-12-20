@@ -1,5 +1,6 @@
 // Renderer entry: wires the telnet stream to output, triggers, mapper, vitals and UI.
 
+import './errtrap'; // (first of all: catches what stops startup)
 import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
 import { isPasserBy, movedLine } from './passerby';
@@ -305,6 +306,11 @@ let quests: QuestBook;
 /** Scar growing (stats, training, items…): blocked quests get flagged to be looked at again. */
 let growth: GrowthWatch | undefined;
 let supplies: Supplies | undefined;
+/** A herb-panel redraw the spells asked for, waiting for the next tick (see renderSpells). */
+let herbsFromSpells = 0;
+/** Herbs/Components categories folded away by a click on their heading: kept between sessions. (Up here: the panels
+ *  render while this file is still loading, and reading it before its line throws.) */
+const herbGroupsShut = new Set<string>(JSON.parse(localStorage.getItem('herbGroupsShut') ?? '[]') as string[]);
 let suppliesSaveTimer: number | undefined;
 let finances: Finances | undefined;
 let financesSaveTimer: number | undefined;
@@ -6457,7 +6463,9 @@ function renderSpells() {
   spellsCheckSoon();
   card.hidden = true; // (its spells are categories at the top of the Herbs/Components panel now: spellComponentRows)
   box.replaceChildren();
-  renderHerbs();
+  // (on the next tick, not now: panels render while this file is still loading, and the herb panel reads state
+  // declared further down; read before its line, that throws and stops the rest of startup)
+  if (!herbsFromSpells) herbsFromSpells = window.setTimeout(() => { herbsFromSpells = 0; renderHerbs(); }, 0);
 }
 /**
  * The Herbs/Components panel's top: a category for each spell that takes components, with what it takes and where he
@@ -7273,7 +7281,7 @@ function renderHerbs() {
   replaceIfChanged(box, out);
 }
 // (Herbs panel groups folded away by a click on their heading: kept between sessions)
-const herbGroupsShut = new Set<string>(JSON.parse(localStorage.getItem('herbGroupsShut') ?? '[]') as string[]);
+// (herbGroupsShut: declared near the top, since panels render while the file is still loading)
 document.getElementById('herbs-body')?.addEventListener('click', ev => {
   const h = (ev.target as Element).closest<HTMLElement>('.herb-group[data-group]');
   if (!h) return;
