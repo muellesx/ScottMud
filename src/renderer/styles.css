@@ -69,6 +69,25 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
 /* a special (an at-will attack spell): a gold ring while it fires by itself; dim while it isn't ready */
 #spell-bar .spell-btn.spell-special.auto { border-color: #c9a227; box-shadow: 0 0 0 1px rgba(201, 162, 39, 0.45); }
 #spell-bar .spell-btn.spell-special.cooling { opacity: 0.4; }
+#spell-bar .spell-btn.spell-special.unfocused { border-color: #b4483d; box-shadow: 0 0 0 1px rgba(180, 72, 61, 0.6); opacity: 0.5; }
+#spell-bar .spell-btn.spell-special.fading { border-color: #d98a3d; box-shadow: 0 0 0 1px rgba(217, 138, 61, 0.6); }
+/* the Spells panel's columns: what anyone can use first, then a guild's each, with a hairline between */
+#spell-bar .spell-col { display: flex; flex-direction: column; gap: 2px; padding: 0 10px 0 0; }
+#spell-bar .spell-col + .spell-col { border-left: 1px solid var(--border); padding-left: 10px; }
+#spell-bar .spell-col-head { color: #8f8a80; font-size: 9.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; line-height: 1; }
+#spell-bar .spell-col-row { display: flex; align-items: center; gap: 6px; }
+#spell-bar .spell-col-row .spell-btn { width: 34px; height: 34px; font-size: 18px; }
+/* his light, a push button: warm and glowing while lit */
+#spell-bar .lamp-btn { filter: grayscale(0.85) brightness(0.8); }
+#spell-bar .lamp-btn.lit { filter: none; border-color: #d9a35b; background: #3a2c17; box-shadow: 0 0 8px rgba(240, 180, 70, 0.55); }
+/* the Academy's elemental focus: a light */
+#spell-bar .focus-chip { height: 22px; padding: 0 8px 0 18px; position: relative; border-radius: 11px; border: 1px solid var(--border); background: var(--panel-2); color: #cfc9bd; font: 600 11px/20px -apple-system, sans-serif; cursor: pointer; }
+#spell-bar .focus-chip::before { content: ''; position: absolute; left: 7px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: #77726a; }
+#spell-bar .focus-chip.focus-on::before { background: #5fc46a; box-shadow: 0 0 6px #5fc46a; }
+#spell-bar .focus-chip.focus-fading::before { background: #d98a3d; box-shadow: 0 0 6px #d98a3d; }
+#spell-bar .focus-chip.focus-off { color: #e8a49c; border-color: #8a3a32; }
+#spell-bar .focus-chip.focus-off::before { background: #e5483d; box-shadow: 0 0 6px #e5483d; }
+#spell-bar .focus-chip:disabled { cursor: default; }
 #spell-bar .spell-none { color: #8f8a80; font-size: 12px; }
 #room-picture-make.busy svg { animation: pic-pulse 1.2s ease-in-out infinite; }
 .check { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }

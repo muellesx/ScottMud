@@ -6111,7 +6111,6 @@ function spellsFromReply(cmd: string, reply: string) {
 /** "You have learned the hydrokine spell. See <help academic hydrokine> …": the list again, and its scroll. */
 function spellLine(raw: string) {
   castRefusalLine(raw);
-  if (/You sink into a deep trance, feeling a serene calm/.test(raw)) focusedAt = Date.now();
   const l = learnedLine(raw);
   if (!l || !supplies) return;
   const sp = (supplies.data.spells ??= {});
@@ -6129,7 +6128,7 @@ let castWatch: { spell: Spell; at: number; retried: boolean } | null = null;
 /** In a fight: each special that's ready, cast. */
 function autoSpecials() {
   if (!specialsAuto || !supplies || !connected || !encounter.active || castBusy) return;
-  const s = Object.values(supplies.data.spells ?? {}).find(x => isSpecialSpell(x) && specialReady.get(x.name) !== false);
+  const s = Object.values(supplies.data.spells ?? {}).find(x => isSpecialSpell(x) && specialReady.get(x.name) !== false && !(x.prep === 'afocus' && focus === 'off'));
   if (!s) return;
   specialReady.set(s.name, false); // (until the game says it's ready again)
   // (a cast that leads nowhere, no "ready again" in a minute and a half: tried again)
@@ -6143,21 +6142,46 @@ function castRefusalLine(raw: string) {
   if (ready) { specialReady.set(ready[1].toLowerCase(), true); renderSpellBar(); window.setTimeout(autoSpecials, 300); return; }
   const notYet = /do not feel ready yet to call upon the powers of (\w+)/i.exec(t);
   if (notYet) { specialReady.set(notYet[1].toLowerCase(), false); combatLog?.specialCast(null); renderSpellBar(); return; }
-  const w = castWatch;
-  if (!w || Date.now() - w.at > 4000) return;
-  // (refused for want of focus; not "you close your eyes and focus on building up the burning energy", a cast that took)
-  if (!/\b(?:not|n't)\b[^.]*\bfocused\b|\b(?:must|need to|have to)\b[^.]*\bfocus/i.test(t)) return;
-  const prep = w.spell.prep ?? 'afocus';
-  castWatch = null;
-  if (w.retried) { specialReady.set(w.spell.name, true); return; }
-  if (!w.spell.prep && supplies) { w.spell.prep = prep; supplies.touch(); }
-  output.system(`${w.spell.name}: the game wants Scar focused first. Sending ${prep}, then casting again once he's in the trance.`);
-  sendCommand(prep);
-  // ("You sink into a deep trance, feeling a serene calm." ends afocus: cast then, or after 10 s)
-  const t0 = Date.now(), again = () => { castWatch = { spell: w.spell, at: Date.now(), retried: true }; sendCommand(`cast ${w.spell.name}`); };
-  const iv = window.setInterval(() => { if (focusedAt > t0 || Date.now() - t0 > 10_000) { window.clearInterval(iv); again(); } }, 300);
+  focusLine(t);
 }
-let focusedAt = 0;
+// ---- elemental focus (cheiropoto needs it: "In order to cast cheiropoto, you have to be elementally focused.").
+// afocus: "…prepare to focus yourself elementally." … "You find yourself fully elementally focused." It wears off
+// ("You can sense yourself losing your elemental focus." then "…your elemental focus dissipates.") and can't be
+// renewed in a fight ("You are in the middle of combat! It would be unwise to try to focus while in combat."). So
+// it's renewed between fights: when it fades, and when a fight ends without it. Guild code: Scar's log of 2026-12-20.
+let focus: 'on' | 'fading' | 'off' | 'unknown' = 'unknown';
+let focusing = 0, focusOnAt = 0;
+const focusLasted: number[] = (() => { try { return JSON.parse(localStorage.getItem('focusLasted') ?? '[]') as number[]; } catch { return []; } })();
+/** Whether any spell he knows needs focus (learnt from a refusal, or read from its scroll). */
+const needsFocus = () => Object.values(supplies?.data.spells ?? {}).some(x => x.prep === 'afocus');
+function focusLine(t: string) {
+  const need = /^In order to cast (\w+), you have to be elementally focused/i.exec(t);
+  if (need) {
+    const sp = supplies?.data.spells?.[need[1].toLowerCase()];
+    if (sp && sp.prep !== 'afocus' && supplies) { sp.prep = 'afocus'; supplies.touch(); }
+    if (sp) specialReady.set(sp.name, true);
+    combatLog?.specialCast(null);
+    setFocus('off');
+    return;
+  }
+  if (/You find yourself fully elementally focused/i.test(t)) { focusing = 0; focusOnAt = Date.now(); setFocus('on'); return; }
+  if (/You can sense yourself losing your elemental focus/i.test(t)) { setFocus('fading'); window.setTimeout(refocus, 500); return; }
+  if (/your elemental focus dissipates/i.test(t)) {
+    if (focusOnAt) { focusLasted.push(Math.round((Date.now() - focusOnAt) / 1000)); if (focusLasted.length > 20) focusLasted.shift(); localStorage.setItem('focusLasted', JSON.stringify(focusLasted)); focusOnAt = 0; }
+    setFocus('off'); window.setTimeout(refocus, 500); return;
+  }
+  if (/It would be unwise to try to focus while in combat/i.test(t)) { focusing = 0; return; }
+  // (afocus while focused: whatever the game says to it, "already … focused", he is)
+  if (/\balready\b[^.]*\bfocused\b/i.test(t)) { focusing = 0; setFocus('on'); return; }
+}
+function setFocus(f: typeof focus) { if (focus === f) return; focus = f; renderSpellBar(); }
+/** Out of a fight, focus not on: afocus (once at a time; given 30 s to take). */
+function refocus() {
+  if (!connected || !needsFocus() || focus === 'on' || encounter.active || Date.now() - focusing < 30_000) return;
+  focusing = Date.now();
+  output.system(focus === 'fading' ? 'Elemental focus fading: renewing it (afocus).' : 'Not elementally focused: focusing (afocus) before the next fight.');
+  sendCommand('afocus');
+}
 let spellsAsked = false, spellsT = 0;
 const spellHelpTopic = new Map<string, string>();
 /** Once a session (and whenever he learns one): "spells", then the help scroll of each spell not read yet. Quiet. */
@@ -6257,16 +6281,71 @@ function spellIcon(s: Spell): string {
   return by.find(([re]) => re.test(d))?.[1] ?? '✨';
 }
 /**
- * The Spells panel, above Claude's: a button for each spell he knows that fits now: in a fight the ones aimed at an
- * enemy, out of one the rest.
+ * The Spells panel, above Claude's and as tall: a column for what anyone can use (none known yet), then one per
+ * guild (by its help topic's first word: "academic cheiropoto" is the Academy's), each with what fits now (in a fight,
+ * what's aimed at an enemy). A guild's column carries what it needs: the Academy's, Scar's elemental focus.
  */
+const GUILD_LABEL: Record<string, string> = { academic: 'Academy' };
+const guildOf = (s: Spell) => s.help?.split(/\s+/)[0]?.toLowerCase() ?? 'general';
 function renderSpellBar() {
   const bar = document.getElementById('spell-bar');
   if (!bar || !supplies) return;
   const fighting = encounter.active;
-  const spells = Object.values(supplies.data.spells ?? {}).filter(s => isCombatSpell(s) === fighting).sort((a, b) => a.name.localeCompare(b.name));
-  if (!spells.length) { const e = document.createElement('span'); e.className = 'spell-none'; e.textContent = Object.keys(supplies.data.spells ?? {}).length ? (fighting ? 'Nothing to cast in a fight.' : 'Nothing to cast out of a fight.') : 'Nothing known to cast.'; replaceIfChanged(bar, [e]); return; }
-  replaceIfChanged(bar, spells.map(s => {
+  const all = Object.values(supplies.data.spells ?? {});
+  const fits = all.filter(s => isCombatSpell(s) === fighting).sort((a, b) => a.name.localeCompare(b.name));
+  const keys = [...new Set(all.map(guildOf))].sort((a, b) => Number(a !== 'general') - Number(b !== 'general') || a.localeCompare(b));
+  const cols: HTMLElement[] = [];
+  // (what anyone can use, leftmost: his light, while it has something to burn)
+  const anyone: HTMLElement[] = [];
+  const lamp = lampButton(); if (lamp) anyone.push(lamp);
+  if (!keys.includes('general') && anyone.length) keys.unshift('general');
+  for (const g of keys) {
+    const mine = fits.filter(s => guildOf(s) === g);
+    const academy = g === 'academic' && needsFocus();
+    const extra = g === 'general' ? anyone : [];
+    if (!mine.length && !academy && !extra.length) continue;
+    const col = document.createElement('div'); col.className = `spell-col spell-col-${g}`;
+    const head = document.createElement('div'); head.className = 'spell-col-head'; head.textContent = GUILD_LABEL[g] ?? (g === 'general' ? 'Anyone' : g[0].toUpperCase() + g.slice(1));
+    col.append(head);
+    const row = document.createElement('div'); row.className = 'spell-col-row';
+    if (academy) row.append(focusChip());
+    row.append(...extra, ...mine.map(spellButton));
+    col.append(row);
+    cols.push(col);
+  }
+  if (!cols.length) { const e = document.createElement('span'); e.className = 'spell-none'; e.textContent = all.length ? (fighting ? 'Nothing to cast in a fight.' : 'Nothing to cast out of a fight.') : 'Nothing known to cast.'; replaceIfChanged(bar, [e]); return; }
+  replaceIfChanged(bar, cols);
+}
+/**
+ * His light source, as a push button: a lamp, lantern or torch he carries (not packed away) that still has something
+ * to burn (not "low" and out: burnt out or out of oil, supplies.ts). Lit, it glows; a push lights it or puts it out.
+ */
+function lampButton(): HTMLElement | null {
+  const sp = supplies;
+  if (!sp) return null;
+  const it = (sp.data.carried ?? []).find(c => /\b(?:lamp|lantern|torch)\b/i.test(c.name));
+  if (!it) return null;
+  const lit = !!sp.data.lit;
+  if (!lit && sp.data.low) return null; // (burnt out, or out of oil: nothing to light until it's filled)
+  const b = document.createElement('button'); b.type = 'button'; b.className = `spell-btn lamp-btn${lit ? ' lit' : ''}`;
+  b.textContent = '🏮';
+  b.title = `${it.name[0].toUpperCase()}${it.name.slice(1)}: ${lit ? 'lit' : 'out'}.\nClick: ${lit ? 'put it out' : 'light it'}.`;
+  b.disabled = !connected;
+  b.onclick = () => void useItem(it.name, lit ? 'extinguish' : 'light');
+  return b;
+}
+/** The Academy's focus, as a light: on (green), fading (amber), off (red), not known (grey). A click focuses him, out of a fight. */
+function focusChip(): HTMLElement {
+  const c = document.createElement('button'); c.type = 'button'; c.className = `focus-chip focus-${focus}`;
+  c.textContent = 'Focus';
+  const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null;
+  c.title = `Elemental focus: ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading: renewed as soon as he\'s out of a fight' : focus === 'off' ? 'off. It can\'t be renewed in a fight: ScottMud focuses him as the fight ends' : 'not known yet (it shows after afocus, or a cast)'}.${avg !== null ? `\nIt has lasted about ${avg} min (${focusLasted.length} timed).` : ''}\nCheiropoto needs it.\nClick: afocus now (not in a fight).`;
+  c.disabled = !connected || encounter.active;
+  c.onclick = () => { focusing = 0; if (focus === 'on') focus = 'unknown'; refocus(); };
+  return c;
+}
+/** A spell's button: its icon, a badge with the casts his components allow, and (a special) its state. */
+function spellButton(s: Spell): HTMLElement {
     const n = spellCasts(s), missing = s.components.filter(c => !spellStock(c).length);
     const b = document.createElement('button'); b.type = 'button'; b.className = 'spell-btn';
     b.disabled = !!missing.length || !connected || castBusy;
@@ -6281,13 +6360,15 @@ function renderSpellBar() {
     if (isSpecialSpell(s)) {
       const cooling = specialReady.get(s.name) === false;
       b.classList.add('spell-special'); if (specialsAuto) b.classList.add('auto'); if (cooling) b.classList.add('cooling');
+      const unfocused = s.prep === 'afocus' && (focus === 'off' || focus === 'fading');
+      if (unfocused) b.classList.add(focus === 'off' ? 'unfocused' : 'fading');
+      if (s.prep === 'afocus') { const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null; b.title += `\nElemental focus: ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading (renewed out of a fight)' : focus === 'off' ? 'off: it can\'t be renewed in a fight, so ScottMud focuses him when the fight ends' : 'not known yet'}${avg !== null ? `; it has lasted about ${avg} min (${focusLasted.length} timed)` : ''}.`; }
       b.disabled ||= cooling;
       b.title += `\n\nA special: ${specialsAuto ? 'cast by itself as a fight starts and again each time the game says it\'s ready' : 'automatic casting is off'}. ${cooling ? 'Not ready yet.' : 'Ready.'}\nRight-click: turn automatic casting ${specialsAuto ? 'off' : 'on'}.`;
       b.oncontextmenu = ev => { ev.preventDefault(); specialsAuto = !specialsAuto; localStorage.setItem('specialsAuto', specialsAuto ? 'on' : 'off'); output.system(`Specials: automatic casting ${specialsAuto ? 'on' : 'off'}.`); renderSpellBar(); if (specialsAuto) autoSpecials(); };
     }
     return b;
-  }));
-}
+  }
 /**
  * Casts a spell at the foe he's fighting (the spell's own command; with no target named the game takes his enemy).
  * A component he has only in a container is taken out first, the qarraba opened and closed around it, since the
@@ -8194,7 +8275,7 @@ async function main() {
   if (growth) stats.status(growth.status); // (the words last seen, until GMCP says them again)
   renderStats();
   renderFinances();
-  supplies = new Supplies(await mud.loadStore('supplies').catch(() => null), () => { window.clearTimeout(suppliesSaveTimer); suppliesSaveTimer = window.setTimeout(() => mud.saveStore('supplies', supplies!.data), 1000); window.clearTimeout(inventoryTimer); inventoryTimer = window.setTimeout(renderInventory, 300); },
+  supplies = new Supplies(await mud.loadStore('supplies').catch(() => null), () => { window.clearTimeout(suppliesSaveTimer); suppliesSaveTimer = window.setTimeout(() => mud.saveStore('supplies', supplies!.data), 1000); window.clearTimeout(inventoryTimer); inventoryTimer = window.setTimeout(() => { renderInventory(); renderSpellBar(); }, 300); },
     () => ({ stomach: vitalWord('food'), con: growth?.status.constitution, fatigue: vitalWord('fatigue') }));
   // (a reading taken while a tested herb's raise was on, before ScottMud knew not to keep one: the test's first reading
   // is his own stat)
@@ -8490,7 +8571,7 @@ async function main() {
             },
     go: dir => { sendCommand(dir); },
     // (the map's toolbar stays, at its size, with nothing in it yet: the map's tools don't apply to the fight)
-    shown: visible => { renderSpellBar(); if (visible) window.setTimeout(autoSpecials, 500); else for (const k of specialReady.keys()) if (specialReady.get(k) === false && !castWatch) specialReady.delete(k); },
+    shown: visible => { renderSpellBar(); if (visible) window.setTimeout(autoSpecials, 500); else { window.setTimeout(refocus, 1500); } if (!visible) for (const k of specialReady.keys()) if (specialReady.get(k) === false && !castWatch) specialReady.delete(k); },
   });
   // the marker follows what Claude is doing: redraw when it changes
   let lastMarker = '';

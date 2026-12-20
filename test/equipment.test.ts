@@ -157,10 +157,10 @@ test('equipment: the mudlib arithmetic: skill ranks, appraisal and sale windows,
 
 test('equipment: a plain item never finds its imbued copy\'s entry (wooden buckler vs unusual wooden buckler)', () => {
   const E = new Equipment(null);
-  const u = E.ensure('unusual wooden buckler');
+  const u = (E as unknown as { ensure(n: string): unknown }).ensure('unusual wooden buckler');
   assert.equal(E.find('unusual wooden buckler'), u);
   assert.equal(E.find('wooden buckler'), undefined, 'the plain one has no entry yet: not the unusual one\'s');
-  const p = E.ensure('wooden buckler');
+  const p = (E as unknown as { ensure(n: string): unknown }).ensure('wooden buckler');
   assert.equal(E.find('wooden buckler'), p);
   assert.notEqual(p, u);
 });
