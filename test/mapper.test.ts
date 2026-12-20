@@ -1603,3 +1603,39 @@ test('herb spots: amber after a find, red once searched out, green again after t
   m.herbSearched('r1', true, 'orange berry', t + 11_000 + 40 * 60_000);
   assert.equal(m.herbWait(), 40 * 60_000);
 });
+
+test('a flee: the arrival put down to a step he had queued is set right, linked only by the way it can have been', () => {
+  const { m } = mk();
+  let fight = false;
+  m.inFight = () => fight;
+  m.gmcpRoomInfo({ num: 1, name: 'Foothills A', long: 'A.', exits: ['west', 'east', 'south'], x: 44, y: 1 });
+  fight = true;
+  // he queues "s" mid-fight (refused: "You are too busy"), then panics and runs east
+  m.noteCommand('s');
+  m.gmcpRoomInfo({ num: 2, name: 'Foothills E', long: 'E.', exits: ['west', 'north'], x: 48, y: 1 }); // (east, by Genesis's grid; "north" back would fit south too)
+  const r1 = m.data.rooms['g1'];
+  assert.equal(r1.exits.south, 'g2'); // (taken for the step, as before)
+  const d = m.fled();
+  assert.equal(d, 'east');
+  assert.equal(m.data.rooms['g1'].exits.south, null);
+  assert.equal(m.data.rooms['g1'].exits.east, 'g2');
+  assert.equal(m.current?.id, 'g2');
+  const a = m.data.rooms['g1'], e = m.data.rooms['g2'];
+  assert.deepEqual([e.x - a.x, e.y - a.y], [1, 0]);
+});
+
+test('a flee with no grid: linked only when one unlinked exit fits; else not linked', () => {
+  const { m } = mk();
+  let fight = false;
+  m.inFight = () => fight;
+  m.gmcpRoomInfo({ num: 1, name: 'A', long: 'A.', exits: ['east', 'south'] });
+  fight = true;
+  m.noteCommand('s');
+  m.gmcpRoomInfo({ num: 2, name: 'E', long: 'E.', exits: ['west'] });
+  assert.equal(m.fled(), 'east');
+  assert.equal(m.data.rooms['g1'].exits.east, 'g2');
+  assert.equal(m.data.rooms['g1'].exits.south, null);
+  m.gmcpRoomInfo({ num: 3, name: 'F', long: 'F.', exits: ['east', 'west', 'north', 'south'] });
+  assert.equal(m.fled(), null);
+  assert.ok(!Object.values(m.data.rooms['g2'].exits).includes('g3'));
+});

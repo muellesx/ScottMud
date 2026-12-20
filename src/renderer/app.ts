@@ -499,7 +499,9 @@ function processLine(raw: string, isPrompt: boolean) {
   // (panic back to nothing, std/combat/cbase.c cb_add_panic: every few rounds of a fight, and the Panic bar shows it)
   const calm = !isPrompt && /^(?:>\s*)*You feel calm again\.\s*$/.test(plain);
   // (he panicked and ran, cmd/live and std/combat/cbase.c run_away: where he ends up is no portal of the last command)
-  if (!isPrompt && /^(?:>\s*)*(?:Your legs run away with you!|You panic!|You flee\b)/.test(plain)) mapper.forgetAct();
+  // (std/combat/cbase.c cb_run_away: he's sent out of random exits until one takes him, the new room shown, and only
+  // then "Your legs run away with you!": the arrival is put right as a flee, mapper.ts fled())
+  if (!isPrompt && /^(?:>\s*)*Your legs run away with you!/.test(plain)) { const d = mapper.fled(); if (d !== null) output.system(`(map: he fled ${d}: the step put on the map as he ran is set right)`); }
   if (!gagged && !trig.gag && !calm) {
     const miss = !isPrompt && isMissLine(plain), cls = [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined;
     const t0 = plain.replace(/^(?:>\s*)+/, '').trim();
@@ -9088,6 +9090,7 @@ async function main() {
   const saved = (await mud.loadMap()) as MapData | null;
   mapper = new Mapper(saved && saved.version === 1 ? saved : emptyMap(), settings.mapper, mapChanged);
   if (REPLAY) mapper.noUndo = true;
+  mapper.inFight = () => { try { return encounter.active; } catch { return false; } };
   // (a fight's command once taken for a way somewhere, when he fled just after: gone)
   { const n = mapper.dropFalsePortals(); if (n) output.system(`Map: ${n} exit${n === 1 ? '' : 's'} learnt from a command that never moves him (a cast, a kill…: he fled just after) removed.`); }
   transcriber = new Transcriber(() => settings.mapper.promptRegex, e => mud.appendTranscript(e), e => { search.invalidate(); renderRoom(); dossierFromReply(e); });

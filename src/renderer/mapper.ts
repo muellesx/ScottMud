@@ -4,6 +4,8 @@
 import type { MapperConfig } from '../shared/types';
 
 export interface Room {
+  /** Genesis's own grid place (room.info x, y), where the area gives one: which way one room lies from another. */
+  gxy?: [number, number];
   id: string;
   /** Dark: seen as "A dark room." without a light (true), or seen lit without one (false). */
   dark?: boolean;
@@ -270,6 +272,8 @@ export function parseExitList(list: string): string[] {
     .filter(Boolean);
 }
 
+/** A step on Genesis's grid (x east, y south) as its compass direction. */
+const GRID_DIRS: Record<string, string> = { '1,0': 'east', '-1,0': 'west', '0,1': 'south', '0,-1': 'north', '1,1': 'southeast', '-1,1': 'southwest', '1,-1': 'northeast', '-1,-1': 'northwest' };
 export interface SeenRoom {
   name: string;
   desc: string;
@@ -279,6 +283,8 @@ export interface SeenRoom {
   gmcpExits?: Record<string, string>;
   area?: string;
   coords?: [number, number, number];
+  /** Genesis's own grid place for it, where the area gives one (room.info "x", "y": y grows southward). */
+  gxy?: [number, number];
 }
 
 /** A command sent to the MUD, waiting for its response (which ends at the next prompt). */
@@ -830,6 +836,7 @@ export class Mapper {
       gmcpExits: exits,
       area: info.area !== undefined ? String(info.area) : info.zone !== undefined ? String(info.zone) : undefined,
       coords,
+      ...(typeof info.x === 'number' && typeof info.y === 'number' ? { gxy: [info.x, info.y] as [number, number] } : {}),
     }, att.dir, att.p);
     const r = this.data.rooms['g' + String(id)];
     if (blank && r && !r.desc) r.blank = true;
@@ -903,6 +910,45 @@ export class Mapper {
   }
   /** Forget the last command as a portal's maybe (a login: the name typed at the prompt is no command that takes him anywhere). */
   forgetAct() { this.lastAct = null; }
+  /** Whether a fight is on (set by the app): arrivals in one are kept, to be put right if he fled. */
+  inFight: () => boolean = () => false;
+  private fightArrival: { at: number; before: string; undoLen: number; seen: SeenRoom; fromId: string | null; toId?: string } | null = null;
+  private refleeing = false;
+  /**
+   * He fled (panicked, std/combat/cbase.c cb_may_panic → run_away; or "flee"): the game shows the room he ran to
+   * first and says so after. That arrival was put down to whatever command was waiting (a step he'd queued, a drink,
+   * a refused move "after all") and linked and placed by it. Undone, and made again as a flee: linked only by the
+   * one way it can have been (the exit of the room he left that already leads there, or the only unlinked one whose
+   * way back the new room lists), else not linked at all. How it was set right, or null when nothing was.
+   */
+  fled(): string | null {
+    this.lastAct = null; this.lastRefused = null;
+    const fa = this.fightArrival;
+    this.fightArrival = null;
+    if (!fa || Date.now() - fa.at > 5000 || !fa.fromId) return null;
+    this.data = JSON.parse(fa.before) as MapData;
+    this.ensureZones();
+    if (this.undoStack.length > fa.undoLen) this.undoStack.length = fa.undoLen;
+    const from = this.data.rooms[fa.fromId];
+    const to = fa.toId ? this.data.rooms[fa.toId] : undefined;
+    let dir: string | null = null;
+    if (from) {
+      const already = Object.entries(from.exits).find(([, v]) => v && v === fa.toId)?.[0];
+      // (Genesis's own grid, where the area has one: the way the new room lies from the old, if that's an exit)
+      const a = from.gxy, b = fa.seen.gxy;
+      const byGrid = a && b ? GRID_DIRS[`${Math.sign(b[0] - a[0])},${Math.sign(b[1] - a[1])}`] : undefined;
+      if (already) dir = already;
+      else if (byGrid && byGrid in from.exits) dir = byGrid;
+      else {
+        const back = new Set(to ? Object.keys(to.exits) : fa.seen.exits);
+        const cands = Object.entries(from.exits).filter(([e, v]) => !v && isStdDir(e) && back.has(opposite(e) ?? '')).map(([e]) => e);
+        if (cands.length === 1) dir = cands[0];
+      }
+    }
+    this.refleeing = true;
+    try { this.applyRoom(fa.seen, dir, null); } finally { this.refleeing = false; }
+    return dir;
+  }
   /**
    * Take out portals a command was wrongly taken for, everywhere (the character's name typed at the login prompt, then
    * Scar appearing where he logs in, looked like one). Returns how many rooms had it.
@@ -1848,6 +1894,9 @@ export class Mapper {
         sig = this.sig(seen.name, seen.exits);
       }
     }
+    // (in a fight, the map as it was before this arrival, and the arrival itself: if he turns out to have fled
+    // (the game says so only after the new room), it's put right: fled())
+    if (this.inFight() && !this.refleeing) this.fightArrival = { at: Date.now(), before: JSON.stringify(this.data), undoLen: this.undoStack.length, seen, fromId: cur?.id ?? null, toId: seen.gmcpId };
     this.snapshot();
     /** boarding or leaving a ship: this move goes to another zone */
     const tk = p?.transit ?? (dir ? transitKind(dir) : null);
@@ -1966,6 +2015,7 @@ export class Mapper {
     if (seen.gmcpId ? !!seen.desc : seen.desc.length >= target.desc.length) target.desc = seen.desc;
     if (target.explored && !target.explored.desc && target.desc) target.explored.desc = target.desc;
     if (seen.area) target.area = seen.area;
+    if (seen.gxy) target.gxy = seen.gxy;
     if (darkSeen) target.dark = true;
     target.visits++;
 
