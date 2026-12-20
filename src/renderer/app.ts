@@ -6378,7 +6378,7 @@ document.addEventListener('mousedown', () => { window.clearTimeout(tipT); panelT
 // (the panels are drawn afresh whenever his things change, often right after: the flash's start is kept here, and a row
 // drawn again carries on with it from where it had got to)
 const herbFlashAt = new Map<string, number>();
-const HERB_FLASH_MS = 1000;
+const HERB_FLASH_MS = 3000;
 /** On a freshly drawn row: the flash, if its herb's is still going. */
 function herbFlashOn(row: HTMLElement, keys: string[]) {
   const at = Math.max(...keys.map(k => herbFlashAt.get(k) ?? 0)), gone = Date.now() - at;

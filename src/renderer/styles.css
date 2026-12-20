@@ -1086,7 +1086,7 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 #panel-tip[hidden] { display: none; }
 /* a herb just put away: yellow, fading over a second */
 @keyframes herb-flash { from { background-color: rgba(240, 200, 60, 0.6); } to { background-color: transparent; } }
-.herb-flash { animation: herb-flash 1s ease-out; }
+.herb-flash { animation: herb-flash 3s ease-out; }
 /* Spell Components: under each spell, what it takes and where he has it */
 #spells-card { flex: 0 0 auto; }
 #spells-card[hidden] { display: none; }
