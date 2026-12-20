@@ -1639,3 +1639,20 @@ test('a flee with no grid: linked only when one unlinked exit fits; else not lin
   assert.equal(m.fled(), null);
   assert.ok(!Object.values(m.data.rooms['g2'].exits).includes('g3'));
 });
+
+test('fixGridLinks: a link the game\'s grid and the room back say goes another way is unlinked; a cross-area one is left', () => {
+  const { m } = mk();
+  const d = (m as unknown as { data: { rooms: Record<string, unknown> } }).data;
+  d.rooms = {
+    a: { id: 'a', name: 'Corner', desc: '', exits: { north: 'b', northwest: 'b' }, x: 0, y: 0, z: 0, gxy: [20, 21], visits: 1 },
+    b: { id: 'b', name: 'Westend', desc: '', exits: { southeast: 'a' }, x: -1, y: -1, z: 0, gxy: [16, 19], visits: 1 },
+    // (two areas' grids side by side: no back link the grid's way, so not judged)
+    c: { id: 'c', name: 'Road', desc: '', exits: { east: 'e' }, x: 0, y: 5, z: 0, gxy: [30, 3], visits: 1 },
+    e: { id: 'e', name: 'Plain', desc: '', exits: { west: 'c' }, x: 1, y: 5, z: 0, gxy: [2, 3], visits: 1 },
+  };
+  assert.equal(m.fixGridLinks(), 1);
+  const r = d.rooms as Record<string, { exits: Record<string, string | null> }>;
+  assert.equal(r.a.exits.north, null);
+  assert.equal(r.a.exits.northwest, 'b');
+  assert.equal(r.c.exits.east, 'e');
+});

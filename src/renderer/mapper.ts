@@ -273,6 +273,15 @@ export function parseExitList(list: string): string[] {
 }
 
 /** A step on Genesis's grid (x east, y south) as its compass direction. */
+const OPP8: Record<string, string> = { north: 'south', south: 'north', east: 'west', west: 'east', northeast: 'southwest', southwest: 'northeast', northwest: 'southeast', southeast: 'northwest' };
+const COMPASS8 = new Set(['north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest']);
+/** Which way a place on the game's grid lies from a room (same area only: each area has its own grid). */
+function gridDir(from: { gxy?: [number, number]; area?: string }, to: [number, number], toArea?: string): string | undefined {
+  if (!from.gxy || (from.area && toArea && from.area !== toArea)) return undefined;
+  const dx = to[0] - from.gxy[0], dy = to[1] - from.gxy[1];
+  if (!dx && !dy) return undefined;
+  return GRID_DIRS[`${Math.sign(dx)},${Math.sign(dy)}`];
+}
 const GRID_DIRS: Record<string, string> = { '1,0': 'east', '-1,0': 'west', '0,1': 'south', '0,-1': 'north', '1,1': 'southeast', '-1,1': 'southwest', '1,-1': 'northeast', '-1,-1': 'northwest' };
 export interface SeenRoom {
   name: string;
@@ -954,6 +963,30 @@ export class Mapper {
    * Scar appearing where he logs in, looked like one). Returns how many rooms had it.
    */
   /** Portals that are a command never taking him anywhere (NOT_PORTAL), learnt before it said so: removed. How many. */
+  /**
+   * Links that the game's grid says go another way (filed under a neighbouring command when commands outran the
+   * game), where the room back links the grid's way: unlinked, and the grid's way linked if it wasn't.
+   */
+  fixGridLinks(): number {
+    const rooms = this.data.rooms;
+    let n = 0;
+    for (const r of Object.values(rooms)) {
+      if (!r.gxy) continue;
+      for (const [d, t] of Object.entries(r.exits)) {
+        const to = t ? rooms[t] : undefined;
+        if (!to?.gxy || !COMPASS8.has(d) || to.id === r.id) continue;
+        const g = gridDir(r, to.gxy, to.area);
+        // (the grid's way, confirmed by the map: the room back links to this one the opposite way. Each area has its
+        // own grid, and a link across two of them can't be judged)
+        if (!g || g === d || !(g in r.exits) || to.exits[OPP8[g]] !== r.id) continue;
+        r.exits[d] = null;
+        if (r.exits[g] === null) r.exits[g] = to.id;
+        n++;
+      }
+    }
+    if (n) this.onChange();
+    return n;
+  }
   dropFalsePortals(): number {
     const cmds = new Set(Object.values(this.data.rooms).flatMap(r => r.portals ?? []).filter(c => NOT_PORTAL.test(c)));
     let n = 0;
@@ -1915,6 +1948,18 @@ export class Mapper {
     }
 
     if (seen.gmcpId) target = rooms[seen.gmcpId];
+    // (the game's grid, where both rooms have a place on it, says which way he went: with commands sent faster than the
+    // game answers, the one a room is credited to can be its neighbour's ("nw" refused, then "n" seen to arrive
+    // north-west: Gelan's square, 2026-12-20, seven links filed a step round))
+    // (only where the map already agrees, the room linked that way from here or back to here the other way: each
+    // area has its own grid, and the rooms don't say which area)
+    if (dir && cur && !portal && seen.gxy && target) {
+      const byGrid = gridDir(cur, seen.gxy, seen.area);
+      if (byGrid && byGrid !== dir && COMPASS8.has(dir) && byGrid in cur.exits && (cur.exits[byGrid] === target.id || target.exits[OPP8[byGrid]] === cur.id)) {
+        this.ev.notice(`(map: "${dir}" arrived ${byGrid} of where you were, by the game's grid: filed as ${byGrid})`);
+        dir = byGrid;
+      }
+    }
 
     if (!target && !seen.gmcpId && cur && dir) {
       const linked = cur.exits[dir];

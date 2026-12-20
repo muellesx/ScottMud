@@ -9247,6 +9247,7 @@ async function main() {
   if (REPLAY) mapper.noUndo = true;
   mapper.inFight = () => { try { return encounter.active; } catch { return false; } };
   // (a fight's command once taken for a way somewhere, when he fled just after: gone)
+  { const n = mapper.fixGridLinks(); if (n) output.system(`Map: ${n} link${n === 1 ? '' : 's'} filed under the wrong way out (commands sent faster than the game answered) put right by the game's grid.`); }
   { const n = mapper.dropFalsePortals(); if (n) output.system(`Map: ${n} exit${n === 1 ? '' : 's'} learnt from a command that never moves him (a cast, a kill…: he fled just after) removed.`); }
   transcriber = new Transcriber(() => settings.mapper.promptRegex, e => mud.appendTranscript(e), e => { search.invalidate(); renderRoom(); dossierFromReply(e); });
   transcriber.load(await mud.loadTranscripts().catch(() => []));
