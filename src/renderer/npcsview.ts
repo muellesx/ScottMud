@@ -307,8 +307,11 @@ export class NpcsView {
           return `${c.title[0].toUpperCase()}${c.title.slice(1)}: ${st}; ${d ? d.label : 'not rated'} for Scar now; ${c.kills} kill${c.kills === 1 ? '' : 's'}${c.killMs ? `, about ${Math.round(c.killMs / 1000)} s each` : ''} (${c.readings} reading${c.readings === 1 ? '' : 's'})`;
         };
         const cap = (t: string) => t.replace(/\b\w/g, ch => ch.toUpperCase());
-        stat(cs.length > 1 ? 'Classes' : 'Class', cs.map(c => (cs.length > 1 ? `${cap(c.title)} ${c.readings + c.fights}` : cap(c.title))).join(' · '),
-          `Copies of it by level: each sized-up one is classed by the title a player its size would hold (sys/state_desc.h SD_AV_TITLES), and compared against its class's own stats, never another's.${Object.keys(sc).length ? '' : ' (Scar\'s own stats aren\'t known yet: Danger can\'t be worked out.)'}\n\n${cs.map(line).join('\n')}`);
+        // (beside its name in the heading, not among the tiles)
+        const t = this.detail.querySelector('h3.pl-title');
+        if (t) { const c = el('span', 'npc-head-class', cs.map(c => (cs.length > 1 ? `${cap(c.title)} ${c.readings + c.fights}` : cap(c.title))).join(' · '));
+          c.title = `${cs.length > 1 ? 'Classes' : 'Class'}: copies of it by level: each sized-up one is classed by the title a player its size would hold (sys/state_desc.h SD_AV_TITLES), and compared against its class's own stats, never another's.${cs.length > 1 ? ' The number after each is how many readings and fights fell in it.' : ''}${Object.keys(sc).length ? '' : ' (Scar\'s own stats aren\'t known yet: Danger can\'t be worked out.)'}\n\n${cs.map(line).join('\n')}`;
+          t.append(c); }
       }
     }
     // how many of it Scar has killed, beside the XP confidence

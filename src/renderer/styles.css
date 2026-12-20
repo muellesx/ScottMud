@@ -1612,3 +1612,5 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 #herbs-cool { font-size: 10.5px; padding: 0 7px; line-height: 16px; }
 /* (the side bars' estimates (load, packs' weight, food, combat and quest progress): bars only, the words in their tooltips) */
 #character-head #char-vitals .vital-label, #food-head #food-bar .vital-label, .head-bar .vital-label, .pack-head .pack-amt { display: none; }
+/* (an NPC's class(es) beside its name in the Codex heading) */
+.pl-title .npc-head-class { margin-left: 10px; font-size: 12px; font-weight: 500; color: #a59f94; cursor: help; vertical-align: middle; }
