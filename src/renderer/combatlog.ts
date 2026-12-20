@@ -286,6 +286,8 @@ export class CombatLog {
    */
   private castPending: { spell: string; at: number } | null = null;
   private castLanded: { foe: string; at: number } | null = null;
+  /** His spell's blow just landed (the cast is over: the next can go). */
+  onSpellLanded?: (spell: string) => void;
   specialCast(spell: string | null, now = Date.now()) { this.castPending = spell ? { spell: spell.toLowerCase(), at: now } : null; }
   private castEl: string | null = null;
   private dropSpellLines() {
@@ -478,6 +480,7 @@ export class CombatLog {
           this.castLanded = { foe: foeDesc, at: now };
           this.lastKind = 'mine';
           this.changed();
+          this.onSpellLanded?.(c.spell);
           return true;
         }
       }

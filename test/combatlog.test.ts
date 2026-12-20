@@ -365,6 +365,7 @@ test('combatlog: a spell whose blow names no foe (earth: "You stomp your feet…
   const orc = 'watching small male orc';
   let t = 2_000_000;
   const at = (l: string) => { t += 1500; return c.line(l, ctx as never, t); };
+  const landed: string[] = []; c.onSpellLanded = sp => landed.push(sp);
   at(`You stab the ${orc}'s body with your deadly steel broadsword.`);
   c.specialCast('cheiropoto', t);
   at('You close your eyes and focus on building up the impregnable energy within you.');
@@ -373,6 +374,7 @@ test('combatlog: a spell whose blow names no foe (earth: "You stomp your feet…
   at(`The ground beneath the ${orc} rumbles and he tries to catch his footing, but he cannot maintain his balance and falls upon some sharp rocks, hurting his legs.`);
   assert.equal(c.data.hits!['cheiropoto: earth']?.n, 1);
   assert.equal(c.data.hits!['cheiropoto: other'], undefined);
+  assert.deepEqual(landed, ['cheiropoto'], 'the cast is over when its blow lands, not before (the stomp names no foe)');
   // water: its follow-up has "you" in it, and is still his
   c.specialCast('cheiropoto', t);
   at('You close your eyes and focus on building up the mercurial energy within you.');

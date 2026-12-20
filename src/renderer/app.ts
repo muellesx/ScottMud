@@ -6211,6 +6211,36 @@ const specialReady = new Map<string, boolean>(); // (not known: taken as ready)
 let specialsAuto = localStorage.getItem('specialsAuto') !== 'off';
 let castWatch: { spell: Spell; at: number; retried: boolean } | null = null;
 /**
+ * One cast at a time: from "cast X" until its blow lands, any other is "You are too busy casting a spell to
+ * hydrokine." (Scar's log, 2026-12-20). So casting is queued, one deep, as LOTRO's skills were: a click while one is
+ * being cast queues that spell (another click replaces it; a click on the queued one takes it off), and it goes the
+ * moment the cast lands. The special is queued by itself whenever nothing else is: it fires each time it's ready and
+ * nothing is being cast.
+ */
+let casting: { spell: string; at: number } | null = null;
+let queued: Spell | null = null;
+const CAST_MAX_MS = 15_000; // (a cast whose landing wasn't seen: over by then)
+function castingNow(): boolean { if (casting && Date.now() - casting.at > CAST_MAX_MS) casting = null; return !!casting; }
+/** A spell's button pressed: cast now, or queued behind the cast going on. */
+function requestCast(s: Spell) {
+  if (castingNow() || castBusy) {
+    queued = queued?.name === s.name ? null : s;
+    renderSpellBar();
+    return;
+  }
+  queued = null;
+  void castSpell(s);
+}
+/** The cast is over (its blow landed, or it was refused): the queued one goes, else the special if it's ready. */
+function castDone() {
+  casting = null;
+  const q = queued;
+  if (q && connected && !(isSpecialSpell(q) && specialReady.get(q.name) === false)) { queued = null; window.setTimeout(() => { if (!castingNow()) void castSpell(q); else queued = q; renderSpellBar(); }, 300); }
+  else window.setTimeout(autoSpecials, 300);
+  renderSpellBar();
+}
+window.setInterval(() => { if (casting && Date.now() - casting.at > CAST_MAX_MS) castDone(); }, 2000);
+/**
  * How long each special takes to be ready again: from the cast to "…feel ready again to invoke the powers of X.",
  * learnt from play (the last twelve, their middle). The guild's code isn't in the mudlib.
  */
@@ -6231,6 +6261,9 @@ window.setInterval(() => { if ([...specialReady.values()].includes(false)) rende
 /** In a fight: each special that's ready, cast. */
 function autoSpecials() {
   if (!specialsAuto || !supplies || !connected || !encounter.active || castBusy) return;
+  // (one cast at a time: not while one is going on, and a spell queued by hand goes first)
+  if (castingNow()) return;
+  if (queued) { castDone(); return; }
   const s = Object.values(supplies.data.spells ?? {}).find(x => isSpecialSpell(x) && specialReady.get(x.name) !== false && !(x.prep === 'afocus' && focus === 'off'));
   if (!s) return;
   specialReady.set(s.name, false); // (until the game says it's ready again)
@@ -6241,6 +6274,20 @@ function autoSpecials() {
 }
 function castRefusalLine(raw: string) {
   const t = raw.replace(/^(?:>\s*)+/, '').trim();
+  // (another cast still going: this one waits in the queue, unless he's queued something else since)
+  const busy = /^You are too busy casting a spell to (\w+)/i.exec(t);
+  if (busy) {
+    const sp = supplies?.data.spells?.[busy[1].toLowerCase()];
+    if (casting?.spell === busy[1].toLowerCase()) casting = { spell: '?', at: castWatch?.at ?? Date.now() }; // (the one going on is an earlier one)
+    else casting ??= { spell: '?', at: Date.now() };
+    if (sp && isSpecialSpell(sp)) { specialReady.set(sp.name, true); specialCastAt.delete(sp.name); }
+    else if (sp && !queued) queued = sp;
+    combatLog?.specialCast(null);
+    renderSpellBar();
+    return;
+  }
+  // (refused outright: no cast is going on)
+  if (/^In order to cast \w+, you have to be|^You do not feel ready yet to call upon/i.test(t) && casting) casting = null;
   const ready = /feel ready again to invoke the powers of (\w+)/i.exec(t);
   if (ready) {
     const name = ready[1].toLowerCase(), at = specialCastAt.get(name);
@@ -6474,14 +6521,18 @@ function lampButton(): HTMLElement | null {
 function spellButton(s: Spell): HTMLElement {
     const n = spellCasts(s), missing = s.components.filter(c => !spellStock(c).length);
     const b = document.createElement('button'); b.type = 'button'; b.className = 'spell-btn';
-    b.disabled = !!missing.length || !connected || castBusy;
+    b.disabled = !!missing.length || !connected; // (busy casting: a click queues it)
     // (one that needs focus waits for it: the others in the panel can still be cast)
     if (s.prep === 'afocus' && focus === 'off') b.disabled = true;
     b.textContent = spellIcon(s);
     // (how many casts his components allow, as a badge; none for a spell that takes nothing)
     if (n !== Infinity) { const k = document.createElement('span'); k.className = `spell-n${n === 0 ? ' spell-n-none' : ''}`; k.textContent = `${n}`; b.append(k); }
     b.title = `${s.name[0].toUpperCase()}${s.name.slice(1)}: ${s.desc}${s.components.length ? `\nTakes ${s.components.join(' and ')}.` : ''}${missing.length ? `\nMissing: ${missing.join(', ')}.` : n !== Infinity ? `\nEnough for ${n} cast${n === 1 ? '' : 's'}.` : ''}${s.prep ? `\nNeeds ${s.prep} first: sent for him when the game asks.` : ''}`;
-    b.onclick = () => void castSpell(s);
+    b.onclick = () => requestCast(s);
+    // (the one being cast, and the one queued after it: as LOTRO showed them)
+    if (casting?.spell === s.name) b.classList.add('casting');
+    if (queued?.name === s.name) { b.classList.add('queued'); b.title += '\n\nQueued: cast the moment the current cast lands. Click again to take it off.'; }
+    else if (castingNow()) b.title += '\n\nA cast is going on: a click queues this one after it (one deep: another click replaces it).';
     // (what its blows have been learnt to do, by element: from the foe's health before and after)
     const learnt = Object.keys(combatLog?.data.hits ?? {}).filter(k => k.startsWith(`${s.name}: `)).map(k => { const d = combatLog!.learntDamage(k), n = combatLog!.blowSamples(k); return `${k.slice(s.name.length + 2)}: ${d === null ? 'not learnt yet' : `about ${Math.round(d)}% of a foe's health`} (${n} reading${n === 1 ? '' : 's'})`; });
     if (learnt.length) b.title += `\n\nIts blows, learnt from fights:\n${learnt.join('\n')}`;
@@ -6520,6 +6571,7 @@ async function castSpell(s: Spell) {
       if (shut) await step(`close ${box}`);
     }
     castWatch = { spell: s, at: Date.now(), retried: false };
+    casting = { spell: s.name, at: Date.now() };
     if (isSpecialSpell(s)) { specialCastAt.set(s.name, Date.now()); specialReady.set(s.name, false); }
     if (isCombatSpell(s)) combatLog?.specialCast(s.name); // (its blow, learnt: combatlog.ts)
     sendCommand(`cast ${s.name}`); // ("hydrokine" alone is "What?": cast <spell>, as in Scar's logs)
@@ -8390,6 +8442,7 @@ async function main() {
   finances = new Finances(await mud.loadStore('finances').catch(() => null), () => { window.clearTimeout(financesSaveTimer); financesSaveTimer = window.setTimeout(() => mud.saveStore('finances', finances!.data), 1000); renderFinances(); });
   gameVerbs = new GameVerbs(await mud.loadStore('verbs').catch(() => null), () => { window.clearTimeout(gameVerbsSaveTimer); gameVerbsSaveTimer = window.setTimeout(() => mud.saveStore('verbs', gameVerbs!.data), 3000); });
   combatLog = new CombatLog(await mud.loadStore('fights').catch(() => null), () => { window.clearTimeout(combatSaveTimer); combatSaveTimer = window.setTimeout(() => { mud.saveStore('fights', combatLog!.data); renderSlots(); }, 2000); equipment?.recalc(); mobFactsDirty(); if (equipmentView && isOpen('equipment')) equipmentView.render(); });
+  combatLog.onSpellLanded = () => castDone(); // (a cast is over when its blow lands: the queued one goes)
   if (combatLog.rolled) void mud.saveStore('fights', combatLog.data); // (older fights rolled together by day: combatlog.ts rollUp)
   // a weapon's own blow message seen for the first time: learnt by its name, its damage fitted from the foe's health
   combatLog.onNewHit = (gear, phrase) => output.system(`New blow of the ${gear}: "${phrase}". Its damage will be learnt from the foe's health readings.`);
@@ -8704,7 +8757,7 @@ async function main() {
             },
     go: dir => { sendCommand(dir); },
     // (the map's toolbar stays, at its size, with nothing in it yet: the map's tools don't apply to the fight)
-    shown: visible => { renderSpellBar(); if (visible) window.setTimeout(autoSpecials, 500); else { window.setTimeout(refocus, 1500); } if (!visible) for (const k of specialReady.keys()) if (specialReady.get(k) === false && !castWatch) specialReady.delete(k); },
+    shown: visible => { if (!visible) { casting = null; queued = null; } renderSpellBar(); if (visible) window.setTimeout(autoSpecials, 500); else { window.setTimeout(refocus, 1500); } if (!visible) for (const k of specialReady.keys()) if (specialReady.get(k) === false && !castWatch) specialReady.delete(k); },
   });
   // the marker follows what Claude is doing: redraw when it changes
   let lastMarker = '';

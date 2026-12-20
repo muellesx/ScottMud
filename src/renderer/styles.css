@@ -92,6 +92,10 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
 #spell-bar .focus-btn { filter: grayscale(0.9) brightness(0.75); }
 #spell-bar .focus-btn.focus-on { filter: none; box-shadow: 0 0 8px var(--el-glow); border-color: var(--el-b); }
 #spell-bar .focus-btn.focus-fading { filter: saturate(0.6); border-color: var(--el-a); }
+/* the cast queue (one deep, as LOTRO's): the spell being cast, and the one queued after it */
+#spell-bar .spell-btn.casting { outline: 2px solid #f0d27a; outline-offset: 1px; }
+#spell-bar .spell-btn.queued { outline: 2px dashed #7fd4ff; outline-offset: 2px; animation: spell-queued 1s ease-in-out infinite; }
+@keyframes spell-queued { 50% { outline-color: rgba(127, 212, 255, 0.25); } }
 /* a special's countdown: seconds till it's ready */
 #spell-bar .spell-n.spell-cd { background: #3a3f48; color: #e6e1d6; min-width: 16px; }
 #spell-bar .spell-col-academic.focus-fading { animation: focus-fade 1.6s ease-in-out infinite; }
