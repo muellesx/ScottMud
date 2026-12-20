@@ -6889,6 +6889,51 @@ function herbSearchLine(raw: string) {
     if (!f[2]) stashFoundHerb(name);
   }
 }
+// ---- a herb run: ScottMud walks the herb spots of this zone worth searching, nearest first (a herb he's short of
+// for a spell before the rest), searches each while the odds hold, and goes on until none is left. Stops for a fight,
+// a refused step, or a click on its button.
+let herbRun: { zone?: string; visited: Set<string>; stop: boolean; found: number; searched: number } | null = null;
+/** Worth searching now: a herb spot not searched out (a middling herb at least a 1-in-4 chance), not dangerous. */
+const herbRunWorth = (r: Room) => r.herbs?.spot === 'spot' && !r.dangerous && (() => { const o = herbOdds(r); return o ? o.at(5) >= 0.25 : mapper.herbState(r).state !== 'spent'; })();
+/** Waits for something, checking every 300 ms: whether it came before the time ran out. */
+const waitFor = (cond: () => boolean, ms: number) => new Promise<boolean>(res => { const t0 = Date.now(); const iv = window.setInterval(() => { if (cond() || Date.now() - t0 > ms) { window.clearInterval(iv); res(cond()); } }, 300); });
+async function startHerbRun() {
+  if (herbRun) { herbRun.stop = true; walk.stop(); output.system('Herb run: stopping.'); return; }
+  if (!connected || !mapper.current) return;
+  const run = herbRun = { zone: mapper.current.zone, visited: new Set<string>(), stop: false, found: 0, searched: 0 };
+  output.system('Herb run: walking the herb spots here worth searching, nearest first. Click the button again to stop.');
+  renderPad();
+  const halt = () => run.stop || !connected || encounter.active;
+  try {
+    while (!halt()) {
+      const ok = (r: Room) => r.zone === run.zone && !run.visited.has(r.id) && herbRunWorth(r);
+      const near = mapper.nearest(r => ok(r) && wantedHere(r).length > 0, 1, true)[0] ?? mapper.nearest(ok, 1, true)[0];
+      if (!near || near.path.length > 40) { output.system(`Herb run: no more herb spots worth searching nearby.`); break; }
+      run.visited.add(near.room.id);
+      if (near.path.length) {
+        travelTo(near.room, true);
+        // (until the walk is over: there, or stopped by a refused step)
+        await waitFor(() => halt() || !walk.active, 180_000);
+        if (halt()) break;
+        if (mapper.current?.id !== near.room.id) { output.system(`Herb run: couldn't reach ${roomTitle(near.room)}; stopping.`); break; }
+      }
+      // (searched while it's worth it: a find adds 2 to the room's count, a miss 1)
+      for (let i = 0; i < 3 && !halt() && herbRunWorth(near.room); i++) {
+        const before = Object.values(near.room.herbs?.found ?? {}).reduce((t, f) => t + f.n, 0);
+        handleInput('search here for herbs');
+        run.searched++;
+        await waitFor(() => halt() || herbSearch === null, 25_000);
+        await new Promise(r => setTimeout(r, 1500)); // (the find examined and put away)
+        const after = Object.values(near.room.herbs?.found ?? {}).reduce((t, f) => t + f.n, 0);
+        if (after > before) run.found++; else break;
+      }
+    }
+    if (encounter.active) output.system('Herb run: a fight; stopping.');
+  } finally {
+    output.system(`Herb run over: ${run.searched} search${run.searched === 1 ? '' : 'es'}, ${run.found} herb${run.found === 1 ? '' : 's'} found.`);
+    herbRun = null; renderPad();
+  }
+}
 /** The nearest herb spot for a component, from where he stands (the map's search walks every room): a few seconds. */
 const nearSpotCache = new Map<string, { at: number; near: { room: Room; path: string[] } | undefined }>();
 /** A spell's component counts as short while he has fewer than this many of it. */
@@ -8668,7 +8713,18 @@ function renderPad() {
     const mid = document.createElement('div'); mid.className = 'pad-mid';
     mid.append(btn('up', 'u', '▲', 'half'), btn('down', 'd', '▼', 'half'));
     return mid;
-  }));  // (a room known to grow herbs: a search for them, under the pad, as if typed (herbSearchCommand reads it))
+  }));  // (the herb run: shown while there's a herb spot worth searching in this zone, or while one is going)
+  const hr = document.getElementById('room-herb-run') as HTMLButtonElement | null;
+  if (hr) {
+    const spots = r ? Object.values(mapper.data.rooms).filter(x => x.zone === r.zone && x.herbs?.spot === 'spot').length : 0;
+    hr.hidden = !herbRun && spots < 2;
+    hr.classList.toggle('running', !!herbRun);
+    hr.textContent = herbRun ? '■ Stop herb run' : `🧭 Herb run (${spots} spots)`;
+    hr.title = herbRun ? 'Stop the herb run.' : 'Walk the herb spots of this area worth searching, nearest first (any with a herb short for a spell before the rest), search each while the odds hold, and stop when none is left, for a fight, or a step that fails.';
+    hr.disabled = !connected;
+    hr.onclick = () => void startHerbRun();
+  }
+  // (a room known to grow herbs: a search for them, under the pad, as if typed (herbSearchCommand reads it))
   const hs = document.getElementById('room-herb-search') as HTMLButtonElement | null;
   if (hs) {
     const h = r?.herbs;

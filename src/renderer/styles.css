@@ -1601,3 +1601,5 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 #room-herb-search.wanted:not(.spent) { border-color: #d9a93a; box-shadow: 0 0 6px rgba(255, 210, 74, 0.35); }
 #herbs-body .spell-comp-go { margin-left: 4px; padding: 0 6px; font-size: 11px; line-height: 16px; border-radius: 8px; border: 1px solid #4e7a3a; background: #1d2a17; color: #cfe8bf; cursor: pointer; }
 #herbs-body .herb-price { flex: 0 0 auto; font-size: 10.5px; color: #d9b45a; margin-right: 4px; font-variant-numeric: tabular-nums; }
+#room-herb-run { margin: 0 10px 8px 4px; padding: 5px 4px; font-size: 11.5px; border-color: #3a5a7a; background: #17212a; color: #bfd6e8; }
+#room-herb-run.running { border-color: #d9a93a; background: #3a2c10; color: #ffe6a8; }
