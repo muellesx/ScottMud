@@ -48,6 +48,8 @@ test("herbeffects: an herb's own effect line is kept in its words", () => {
   assert.equal(herbOwnLine('You eat a glowing yellow mushroom.'), false);
   assert.equal(herbOwnLine('You close the qarraba.'), false);
   assert.equal(herbOwnLine('The goblin leaves north.'), false);
+  assert.equal(herbOwnLine('You pass the gates.'), false);
+  assert.equal(herbOwnLine('You swim across the river.'), false);
   const u: HerbUse = { at: '2026-12-20T07:40:00Z', verb: 'eat', effects: [{ kind: 'other', detail: 'Your skin starts to glow a bright white color!' }], lines: [], before: {}, after: {} };
   assert.equal(measured([u], {})?.short, '“Your skin starts to glow a bright white color!”');
 });

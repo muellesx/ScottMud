@@ -63,6 +63,8 @@ const LINES: [RegExp, EffectKind, string?][] = [
  */
 export function herbOwnLine(line: string): boolean {
   if (!/^(?:You|Your)\b/.test(line)) return false;
+  // (his walking's own lines, a reply to a step taken just after: "You pass the gates.", "You swim across the river.")
+  if (/^You (?:pass|swim|walk|wade|climb|go|enter|leave|follow|jump|crawl|step|cross|board|disembark|arrive|ride|run|sneak|squeeze|travel|move|head|duck|slip|push|pull|knock|search|find|are (?:in|at|on|standing))\b/i.test(line)) return false;
   return !/^You (?:eat|apply|chew|smoke|inhale|drink|rub|swallow|get|take|put|open|close|drop|have no|can't|cannot|don't have|are not|aren't|see|hear|smell|say|ask|tell|shout|nod|smile|start|stop|cease|attack|hit|miss|killed|feel your)\b/i.test(line)
     && !/^What\?|^Your (?:qarraba|backpack|pack|sack)\b/i.test(line);
 }
@@ -153,7 +155,8 @@ export function span(ms: number): string { const s = Math.round(ms / 1000); retu
 export function measured(uses: HerbUse[], ladders: Record<string, string[]>): { kinds: EffectKind[]; short: string; long: string[] } | null {
   if (!uses.length) return null;
   const seen = new Map<string, { kind: EffectKind; detail?: string; n: number }>();
-  for (const u of uses) for (const e of u.effects) { if (e.kind === 'resist-end') continue; const k = `${e.kind}|${e.detail ?? ''}`; const s = seen.get(k) ?? { ...e, n: 0 }; s.n++; seen.set(k, s); }
+  for (const u of uses) for (const e of u.effects) { if (e.kind === 'resist-end') continue; if (e.kind === 'other' && e.detail && !herbOwnLine(e.detail)) continue; // (one filed before the rule below grew: a walking line, say)
+    const k = `${e.kind}|${e.detail ?? ''}`; const s = seen.get(k) ?? { ...e, n: 0 }; s.n++; seen.set(k, s); }
   const parts: string[] = [], long: string[] = [];
   // ("You feel healthier." is also a constitution boost's line: a heal only when the health word moved up at least once)
   for (const s of seen.values()) {
