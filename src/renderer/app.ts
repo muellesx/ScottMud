@@ -6525,63 +6525,73 @@ function renderSpells() {
   if (!herbsFromSpells) herbsFromSpells = window.setTimeout(() => { herbsFromSpells = 0; renderHerbs(); }, 0);
 }
 /**
- * The Herbs/Components panel's top: a category for each spell that takes components, with what it takes and where he
- * has each (folded like the herb categories). A component that's also an herb with a benefit is listed here only:
- * the spell trumps.
+ * The Herbs/Components panel's top: one "Spell Components" category holding everything his spells take, each drawn
+ * as the herbs below are (true name, description, effect, menu and all), with which spells it's for. A component he
+ * has none of gets a card of the same look, its count 0, and the nearest herb spot where it has been found. A
+ * component that's also an herb with a benefit is listed here only: the spell trumps.
  */
 function spellComponentRows(herbRow: (name: string, count: number, note: string | undefined, usable: boolean) => HTMLElement): HTMLElement[] {
   if (!supplies) return [];
   const spells = Object.values(supplies.data.spells ?? {}).filter(s => s.components.length).sort((a, b) => Number(isCombatSpell(b)) - Number(isCombatSpell(a)) || a.name.localeCompare(b.name));
-  const out: HTMLElement[] = [];
-  for (const s of spells) {
-    const n = spellCasts(s);
-    const key = `spell:${s.name}`, shut = herbGroupsShut.has(key);
-    const h = document.createElement('div'); h.className = `herb-group spell-group${shut ? ' shut' : ''}`; h.dataset.group = key;
-    const t = document.createElement('span'); t.textContent = `${shut ? '▸' : '▾'} ${spellIcon(s)} ${s.name[0].toUpperCase()}${s.name.slice(1)}`;
-    const st = document.createElement('span'); st.className = `spell-state ${n > 0 ? 'ok' : 'short'}`; st.textContent = n > 0 ? `ready · ${n === Infinity ? '∞' : `×${n}`}` : 'missing a component';
-    h.append(t, st);
-    h.title = `${s.name}: ${s.desc}${s.type ? `\nType: ${s.type}` : ''}${s.target ? ` · Target: ${s.target}` : ''}\nTakes ${s.components.join(' and ')}: one of each per cast.${n > 0 && n !== Infinity ? ` Enough for ${n}.` : ''}`;
-    out.push(h);
-    for (const c of s.components) {
-      const stock = spellStock(c);
-      // (what he has of it: each drawn as the herbs below are, true name, description, effect, menu and all; an herb
-      // in the qarraba or carried can be used from here as from there, the rest (teeth, shards, coins) only shown)
-      const herbs = new Set([...(supplies.data.containers?.qarraba?.contents ?? []).filter(h => !h.type || /^herbs?$/i.test(h.type)).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)]);
-      if (stock.length) {
-        if (!shut) for (const x of stock) {
-          const inJar = x.where === 'qarraba', held = x.where === 'carried';
-          const note = inJar ? undefined : held ? 'loose' : x.where === 'gems' ? 'gems' : x.where === 'purse' ? 'purse' : x.where === 'coins' ? 'coins' : `in ${x.where}`;
-          out.push(herbRow(x.name, x.count, note, (inJar || held) && herbs.has(x.name)));
-        }
-        continue;
-      }
-      const r = document.createElement('div'); r.className = 'spell-comp';
-      const nm = document.createElement('span'); nm.className = 'spell-comp-name'; nm.textContent = c;
+  if (!spells.length) return [];
+  const key = 'spells', shut = herbGroupsShut.has(key);
+  const herbs = new Set([...(supplies.data.containers?.qarraba?.contents ?? []).filter(h => !h.type || /^herbs?$/i.test(h.type)).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)]);
+  // (each thing he has once, however many spells take it; and each component he has none of once)
+  const have = new Map<string, { x: SpellStock; for: Set<string> }>();
+  const none = new Map<string, { comp: string; kind?: string; for: Set<string> }>();
+  for (const s of spells) for (const c of s.components) {
+    const stock = spellStock(c);
+    for (const x of stock) { const k = `${x.where}|${x.name}`; (have.get(k) ?? have.set(k, { x, for: new Set() }).get(k)!).for.add(s.name); }
+    if (!stock.length) {
       const kind = s.kinds && Object.entries(s.kinds).find(([k]) => c === k || c.endsWith(` ${k}`))?.[1];
-      if (kind) { const k = document.createElement('span'); k.className = 'spell-comp-kind'; k.textContent = kind; nm.append(' ', k); }
-      const have = document.createElement('span'); have.className = `spell-comp-have${stock.length ? '' : ' none'}`;
-      r.dataset.herbs = stock.map(x => herbKey(x.name)).join('|'); herbFlashOn(r, stock.map(x => herbKey(x.name)));
-      have.textContent = stock.length ? stock.map(x => `${x.count} × ${x.name.replace(/^\[[^\]]*\]\s*/, '')}${x.where === 'carried' ? '' : ` (${x.where})`}`).join(', ') : 'none';
-      // (none of it: the nearest herb spot where it has been found, a click to go there)
-      if (!stock.length) {
-        const info = supplies.data.herbInfo ?? {};
-        const ck = `${mapper.current?.id}|${c}`, hit = nearSpotCache.get(ck);
-        const near = hit && Date.now() - hit.at < 10_000 ? hit.near : mapper.nearest(rm => Object.keys(rm.herbs?.found ?? {}).some(n => isComponent(c, n, info[herbKey(n)]?.trueName)), 1)[0];
-        nearSpotCache.set(ck, { at: Date.now(), near });
-        if (near) {
-          const go = document.createElement('button'); go.type = 'button'; go.className = 'spell-comp-go';
-          go.textContent = `→ ${roomTitle(near.room)}${near.path.length ? ` (${near.path.length} step${near.path.length === 1 ? '' : 's'})` : ' (here)'}`;
-          go.title = `The nearest herb spot where ${c} has been found. Click to go there.`;
-          go.onclick = () => travelTo(near.room);
-          have.append(' ', go);
-        }
-      }
-      r.title = stock.length ? stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'carried' : x.where === 'gems' ? 'with his gems' : x.where === 'purse' ? 'in his purse' : `in the ${x.where}`}`).join('\n') : `He has no ${c}.`;
-      r.append(nm, have);
-      if (!shut) out.push(r);
+      (none.get(c) ?? none.set(c, { comp: c, kind, for: new Set() }).get(c)!).for.add(s.name);
     }
   }
-  return out;
+  const forText = (f: Set<string>) => [...f].map(n => `${n[0].toUpperCase()}${n.slice(1)}`).join(', ');
+  const h = document.createElement('div'); h.className = `herb-group spell-group${shut ? ' shut' : ''}`; h.dataset.group = key;
+  const t = document.createElement('span'); t.textContent = `${shut ? '▸' : '▾'} ✨ Spell Components · ${have.size + none.size}`;
+  const short = spells.filter(s => spellCasts(s) <= 0);
+  const st = document.createElement('span'); st.className = `spell-state ${short.length ? 'short' : 'ok'}`;
+  st.textContent = short.length ? `${short.length} spell${short.length === 1 ? '' : 's'} short` : 'all ready';
+  h.append(t, st);
+  h.title = spells.map(s => { const n = spellCasts(s); return `${spellIcon(s)} ${s.name}: takes ${s.components.join(' and ')} — ${n > 0 ? `ready${n === Infinity ? '' : ` ×${n}`}` : 'missing a component'}`; }).join('\n') + `\n\nClick to ${shut ? 'show' : 'hide'} these.`;
+  const rows: { sort: string; el: HTMLElement }[] = [];
+  for (const { x, for: f } of have.values()) {
+    const inJar = x.where === 'qarraba', held = x.where === 'carried';
+    const note = inJar ? undefined : held ? 'loose' : x.where === 'gems' ? 'gems' : x.where === 'purse' ? 'purse' : x.where === 'coins' ? 'coins' : `in ${x.where}`;
+    const el = herbRow(x.name, x.count, note, (inJar || held) && herbs.has(x.name));
+    el.title = `For ${forText(f)}.\n\n${el.title}`;
+    rows.push({ sort: el.querySelector('.herb-name')?.firstChild?.textContent ?? x.name, el });
+  }
+  for (const { comp: c, kind, for: f } of none.values()) {
+    // (none of it: a card like the rest, its count 0, with the nearest herb spot where it has been found)
+    const r = document.createElement('div'); r.className = 'herb-row herb-shown herb-missing spell-comp'; r.dataset.herbs = '';
+    const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = '✨';
+    const mid = document.createElement('span'); mid.className = 'herb-mid';
+    const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = c;
+    if (kind) { const k = document.createElement('span'); k.className = 'herb-short'; k.textContent = ` ${kind}`; n.append(k); }
+    const w = document.createElement('span'); w.className = 'herb-why'; w.textContent = `for ${forText(f)} · none`;
+    mid.append(n, w);
+    const info = supplies.data.herbInfo ?? {};
+    const ck = `${mapper.current?.id}|${c}`, hit = nearSpotCache.get(ck);
+    const near = hit && Date.now() - hit.at < 10_000 ? hit.near : mapper.nearest(rm => Object.keys(rm.herbs?.found ?? {}).some(nm => isComponent(c, nm, info[herbKey(nm)]?.trueName)), 1)[0];
+    nearSpotCache.set(ck, { at: Date.now(), near });
+    if (near) {
+      const go = document.createElement('button'); go.type = 'button'; go.className = 'spell-comp-go';
+      go.textContent = `→ ${roomTitle(near.room)}${near.path.length ? ` (${near.path.length} step${near.path.length === 1 ? '' : 's'})` : ' (here)'}`;
+      go.title = `The nearest herb spot where ${c} has been found. Click to go there.`;
+      go.onclick = () => travelTo(near.room);
+      mid.append(go);
+    }
+    const cnt = document.createElement('span'); cnt.className = 'herb-count'; cnt.textContent = '0';
+    r.title = `He has no ${c}. For ${forText(f)}.`;
+    r.append(i, mid, cnt);
+    rows.push({ sort: c, el: r });
+  }
+  rows.sort((a, b) => a.sort.localeCompare(b.sort));
+  // (folded: only one just put away shows, for its flash)
+  const shown = shut ? rows.filter(x => Date.now() - (herbFlashAt.get(x.el.dataset.herb ?? '') ?? 0) < HERB_FLASH_MS + 3000) : rows;
+  return [h, ...shown.map(x => x.el)];
 }
 let castBusy = false;
 /** The map's bar in a fight: a button for each combat spell, greyed out while one of its components is missing. */
