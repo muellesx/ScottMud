@@ -123,6 +123,7 @@ export function skillWeight(skill: string): number {
   return 0.25 + 0.65 * Math.min(1, k / 50);
 }
 
+import { itemNoun, itemNounAdj } from './itemwords';
 import { conditionFactor, hitPenFor, acFor, weaponWear, armourWear } from './mechanics';
 import { imbuementsIn, unknownMarks, type Imbuement } from './imbuements';
 
@@ -381,10 +382,10 @@ export class Equipment {
     const n = norm(it?.name ?? name);
     const ok = [...(it?.words ?? [])].sort((a, b) => a.split(' ').length - b.split(' ').length || a.length - b.length)[0];
     if (ok) return ok;
-    const w = n.split(' ');
-    const last = w[w.length - 1];
-    if (!it?.notWords?.includes(last)) return last;
-    return w.length > 1 ? `${w[0]} ${last}` : last;
+    // (its noun, the simplest word the game takes: "helm" for the helm with horns, "armour" for a suit of armour)
+    const noun = itemNoun(n);
+    if (!it?.notWords?.includes(noun)) return noun;
+    return itemNounAdj(n);
   }
 
   /**

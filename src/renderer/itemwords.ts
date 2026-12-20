@@ -39,3 +39,31 @@ export function learnWords(key: string, failed: string[], worked: string, l: Ite
   }
   return changed;
 }
+
+/**
+ * What a thing is, in one word: its noun, the simplest the game takes (std/object.c: an object answers to its
+ * names, which its coder sets to its noun; adjectives are optional). "helm with two short straight orange horns" is a
+ * helm (Scar's log of 2026-12-20: "appraise helm horns" and "get horns" were "What?"); "suit of hardened leather
+ * armour" is armour ("sell armour" took it); "pair of soft leather boots" is boots; "black partisan" is a partisan.
+ * A portion or vessel of something is known by what's in it; any other "X of Y" by X ("staff of the Medusa").
+ */
+export const PORTION_WORDS = /^(?:bits?|patch(?:es)?|tufts?|clumps?|clusters?|blades?|twigs?|shreds?|flakes?|scraps?|drops?|dabs?|pairs?|sets?|suits?|bundles?|bunches?|piles?|heaps?|coils?|lengths?|bolts?|bales?|bowls?|cups?|mugs?|glass(?:es)?|goblets?|tankards?|pints?|flasks?|bottles?|jugs?|vials?|plates?|platters?|slices?|pieces?|chunks?|loa(?:f|ves)|handfuls?|bunch(?:es)?|sprigs?|bags?|sacks?|pouch(?:es)?|portions?|helpings?|skins?|kegs?|barrels?|jars?|pots?|baskets?|strips?|hunks?|wedges?|sticks?|rolls?|bars?|pinch(?:es)?|cans?)$/;
+export function itemNoun(name: string): string {
+  const n = name.replace(/\s*\(.*?\)\s*$/, '').toLowerCase().replace(/^(?:an?|the|some|\d+|two|three|four|five|six|seven|eight|nine|ten|many)\s+/, '')
+    .replace(/\b(?:burning|lit|unlit|open|opened|closed|empty|full|lighted|extinguished)\s+/g, '')
+    // (what it's with, or what's on it, describes it: not its noun)
+    .replace(/\s+(?:with|bearing|showing|covered|decorated|adorned|engraved|inlaid|set|made|that|which)\b.*$/, '').trim();
+  const last = (s: string) => s.split(' ').pop() ?? s;
+  const of = /^(.+?) of (?:the |an? )?(.+)$/.exec(n);
+  if (of) return PORTION_WORDS.test(last(of[1])) ? last(of[2]) : last(of[1]);
+  return last(n);
+}
+/** Its noun with the adjective just before it, to tell two of a kind apart ("orange helm", "leather armour"). */
+export function itemNounAdj(name: string): string {
+  const noun = itemNoun(name);
+  const n = name.replace(/\s*\(.*?\)\s*$/, '').toLowerCase().replace(/\s+(?:with|bearing|showing|covered|decorated|adorned|engraved|inlaid|set|made|that|which)\b.*$/, '');
+  const words = (/ of /.test(n) && PORTION_WORDS.test(n.split(' of ')[0].split(' ').pop() ?? '') ? n.split(' of ').slice(1).join(' of ') : n.split(' of ')[0]).split(' ');
+  const i = words.lastIndexOf(noun);
+  const adj = i > 0 ? words[i - 1] : undefined;
+  return adj && !/^(?:an?|the|some|burning|lit|unlit|open|opened|closed|empty|full)$/.test(adj) ? `${adj} ${noun}` : noun;
+}

@@ -22,3 +22,18 @@ test('item words: what worked is tried first next time, and the dropped adjectiv
   learnWords('old male human sitting on the bench', ['old male human sitting on the bench'], 'bench', l);
   assert.deepEqual(l.notAdj, before);
 });
+
+import { itemNoun, itemNounAdj } from '../src/renderer/itemwords';
+test('an item\'s simplest noun', () => {
+  assert.equal(itemNoun('a helm with two short straight orange horns'), 'helm');
+  assert.equal(itemNoun('suit of hardened leather armour'), 'armour');
+  assert.equal(itemNoun('three suits of hardened leather armour'), 'armour');
+  assert.equal(itemNoun('a pair of soft leather boots'), 'boots');
+  assert.equal(itemNoun('black partisan'), 'partisan');
+  assert.equal(itemNoun('stout black haversack (open)'), 'haversack');
+  assert.equal(itemNoun('staff of the Medusa'), 'staff');
+  assert.equal(itemNoun('bowl of onion soup'), 'soup');
+  assert.equal(itemNounAdj('a helm with two short straight orange horns'), 'helm');
+  assert.equal(itemNounAdj('suit of hardened leather armour'), 'leather armour');
+  assert.equal(itemNounAdj('black partisan'), 'black partisan');
+});

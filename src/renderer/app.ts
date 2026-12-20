@@ -55,7 +55,7 @@ import { SettingsDialog } from './settings';
 import { Agent, AgentState } from './agent';
 import { Transcriber } from './transcript';
 import type { XpGuild } from './xpmeter';
-import { orderWords, learnWords, emptyLearnt, type ItemWordsLearnt } from './itemwords';
+import { orderWords, learnWords, emptyLearnt, itemNoun, itemNounAdj, PORTION_WORDS, type ItemWordsLearnt } from './itemwords';
 import { MapSearch } from './search';
 import { ClaudePanel } from './claudepanel';
 import { QuestBook, questKnowhow } from './quests';
@@ -1528,7 +1528,8 @@ function oneOfItem(text: string): string {
 /** How to name an item in a command so the game picks it: first word and last ("splintered wooden spear" -> "splintered spear"). */
 // (a state the inventory shows isn't part of the name the game takes: "closed qarraba" is "You find no closed qarraba.", "qarraba" works)
 const STATE_WORDS = /\b(?:burning|lit|unlit|open|opened|closed|empty|full|lighted|extinguished)\s+/gi;
-const itemWord = (name: string) => { const w = name.replace(/\s*\(.*?\)\s*$/, '').replace(STATE_WORDS, '').trim().split(' '); return w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]; };
+/** Its noun with the adjective before it ("leather armour"), to tell two of a kind apart (itemwords.ts itemNounAdj). */
+const itemWord = (name: string) => itemNounAdj(name.replace(STATE_WORDS, ''));
 
 /** Is this thing something an open quest is after (then it's never detritus)? */
 function questWants(name: string): boolean {
@@ -7702,14 +7703,15 @@ async function equipSwap(rawName: string, fromBox?: string) {
 /**
  * The words to call one of his things by, most specific first. The game knows a thing by its noun and its own
  * adjectives, not by everything shown: "burning", "lit", "open" are its state, and "bowl of onion soup" is a soup
- * ("eat soup"; "eat bowl of onion soup" is "Eat what?"). So: the whole name without its state, then its last two
- * words, then its noun (for "X of Y": Y's, then X's).
+ * ("eat soup"; "eat bowl of onion soup" is "Eat what?"). So: the whole name without its state, then its noun with
+ * and without its adjective (itemwords.ts itemNoun), then its last two words and last word (for "X of Y": Y's, then X's).
  */
-const PORTION = /^(?:bits?|patch(?:es)?|tufts?|clumps?|clusters?|blades?|twigs?|shreds?|flakes?|scraps?|drops?|dabs?|pairs?|sets?|bundles?|bunches?|piles?|heaps?|coils?|lengths?|bolts?|bales?|bowls?|cups?|mugs?|glass(?:es)?|goblets?|tankards?|pints?|flasks?|bottles?|jugs?|vials?|plates?|platters?|slices?|pieces?|chunks?|loa(?:f|ves)|handfuls?|bunch(?:es)?|sprigs?|bags?|sacks?|pouch(?:es)?|portions?|helpings?|skins?|kegs?|barrels?|jars?|pots?|baskets?|strips?|hunks?|wedges?|sticks?|rolls?|bars?|pinch(?:es)?|cans?)$/;
+const PORTION = PORTION_WORDS; // (itemwords.ts)
 function itemWords(name: string): string[] {
   const n = oneOfItem(name.replace(/\s*\(.*?\)\s*$/, '')).toLowerCase().replace(/^(?:an?|the|some)\s+/, '')
     .replace(/\b(?:burning|lit|unlit|open|opened|closed|empty|full|lighted|extinguished)\s+/g, '').trim();
-  const out: string[] = [n];
+  // (then its noun, with and without the adjective before it: "helm with two short straight orange horns" is "helm")
+  const out: string[] = [n, itemNounAdj(n), itemNoun(n)];
   const last = (s: string, k: number) => s.split(' ').slice(-k).join(' ');
   const of = /^(.+?) of (?:the |an? )?(.+)$/.exec(n);
   // "X of Y": a portion or vessel of something is known by what's in it ("bowl of onion soup": soup); anything
