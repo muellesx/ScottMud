@@ -6261,15 +6261,17 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
   if (!text) return;
   // (only a description of it: "This is a garlic bulb…", or one naming what it is. A reply that went astray, "You start
   // to search." or a smell in the room, isn't saved as what the herb is)
-  { const head = herbKey(name).split(/\s+/).pop()!, br = bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name)?.toLowerCase();
+  // (its own bracket first: two look-alikes share a short name, each with its own)
+  { const head = herbKey(name).split(/\s+/).pop()!, br = (bracketName(name) ?? bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name))?.toLowerCase();
     const low = text.toLowerCase();
     if (BUSY.test(text) || /^You (?:start to search|search everywhere|find)\b/.test(text) || !(/^(?:This|These|It)\b/.test(text) || low.includes(head) || (br && low.includes(br)))) return;
     // (one he can identify is described by its true name: a description naming none of it is another herb's, which
     // the word sent also fitted)
     if (br && !low.includes(br) && !low.includes(br.split(/\s+/).pop()!)) return; }
   const boxed = (supplies.data.containers?.qarraba?.contents ?? []).some(h => herbKey(h.name) === herbKey(name!));
-  const r = readHerb(text, bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name), { listed: boxed, short: herbKey(name) });
-  const key = herbKey(name), was = supplies.data.herbInfo?.[key];
+  const r = readHerb(text, bracketName(name) ?? bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name), { listed: boxed, short: herbKey(name) });
+  const listed = held.find(h => herbKey(h) === herbKey(name!) && (!bracketName(name!) || bracketName(h) === bracketName(name!))) ?? name;
+  const key = herbInfoKey(listed, r.trueName), was = supplies.data.herbInfo?.[key];
   if (was?.told && !r.identified) return; // (what someone who knows told him outranks his own "you don't know")
   (supplies.data.herbInfo ??= {})[key] = { ...r, rev: supplies.data.herbalismRev ?? 0, at: new Date().toISOString() };
   supplies.touch();
@@ -6302,7 +6304,7 @@ function spellCasts(s: Spell): number { return Math.min(Infinity, ...s.component
 function isSpellComponent(name: string): boolean {
   const sp = supplies?.data.spells;
   if (!sp) return false;
-  const tn = supplies!.data.herbInfo?.[herbKey(name)]?.trueName;
+  const tn = herbInfoOf(name)?.trueName ?? bracketName(name);
   return Object.values(sp).some(s => s.components.some(c => !COIN_COMP.test(c) && isComponent(c, name, tn)));
 }
 /** What the game said to "spells" or to a spell's help, typed or ScottMud's own. */
@@ -7235,7 +7237,7 @@ function unidentifiedHerbs(): { name: string; loose: boolean }[] {
   const sp = supplies;
   if (!sp) return [];
   const info = sp.data.herbInfo ?? {};
-  const not = (n: string) => !bracketName(n) && !info[herbKey(n)]?.identified;
+  const not = (n: string) => !bracketName(n) && !info[herbInfoKey(n)]?.identified;
   const inBox = (sp.data.containers?.qarraba?.contents ?? []).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && not(h.name)).map(h => ({ name: h.name, loose: false }));
   return [...inBox, ...sp.looseHerbs().filter(h => not(h.name)).map(h => ({ name: h.name, loose: true }))];
 }
@@ -7356,8 +7358,8 @@ async function identifyHerb(rawName: string, loose: boolean) {
     if (r.name) {
       const text = r.text ?? '';
       const read = readHerb(text || `This is ${r.name}.`, r.name);
-      const was = sp.data.herbInfo?.[key];
-      (sp.data.herbInfo ??= {})[key] = { ...read, text: text || was?.text || '', identified: true, trueName: r.name, rev: sp.data.herbalismRev ?? 0, at: new Date().toISOString(), told: who };
+      const ik = herbInfoKey(key, r.name), was = sp.data.herbInfo?.[ik];
+      (sp.data.herbInfo ??= {})[ik] = { ...read, text: text || was?.text || '', identified: true, trueName: r.name, rev: sp.data.herbalismRev ?? 0, at: new Date().toISOString(), told: who };
       sp.touch();
       output.system(`Identified: the ${key} is ${/^[aeiou]/.test(r.name) ? 'an' : 'a'} ${r.name}${read.why ? ` — "${read.why}"` : ''}.`);
       herbFlashAt.set(key, Date.now());
@@ -7428,7 +7430,7 @@ function statHerb(rawName: string): string | null {
   const key = herbKey(rawName);
   const seen = (supplies?.data.herbUses?.[key] ?? []).flatMap(u => u.effects).find(e => e.kind === 'stat' || e.kind === 'stat-loss');
   if (seen) return seen.detail ?? 'a stat';
-  const i = supplies?.data.herbInfo?.[key];
+  const i = herbInfoOf(rawName);
   return i?.identified ? herbStat(i.text) : null;
 }
 const readingWords = (s: StatKey, r: { level: number; fifth?: number }) => r.fifth === undefined ? LADDERS[s][r.level] : `${ADVANCE[r.fifth]} ${LADDERS[s][r.level + 1]}`;
@@ -7527,6 +7529,22 @@ function herbalismImproved() {
   supplies.touch();
   herbCheckSoon();
 }
+/**
+ * Where what's known of a herb is kept (Supplies herbInfo): by how it looks, its short name; but two herbs can look
+ * the same, "little black berry" being both [black raspberry] and [blackberry] in the qarraba (std/herb.c: different
+ * herbs, never one stack). The one the short name's entry isn't (its true name another's) is kept as
+ * "<short>#<true name>". `trueName`: the name it's known by, when the listing's brackets don't give it.
+ */
+function herbInfoKey(name: string, trueName?: string): string {
+  const key = herbKey(name), br = (trueName ?? bracketName(name))?.toLowerCase();
+  const all = supplies?.data.herbInfo ?? {};
+  if (!br) return key;
+  if (all[`${key}#${br}`]) return `${key}#${br}`;
+  const base = all[key];
+  return !base || !base.trueName || base.trueName.toLowerCase() === br ? key : `${key}#${br}`;
+}
+/** What's known of this herb, the one its listing names (herbInfoKey). */
+function herbInfoOf(name: string) { return supplies?.data.herbInfo?.[herbInfoKey(name)]; }
 /** Herbs held with nothing known, or not identified at an older herbalism, or that the qarraba now names. */
 function herbsDue(): { name: string; loose: boolean }[] {
   if (!supplies) return [];
@@ -7534,7 +7552,7 @@ function herbsDue(): { name: string; loose: boolean }[] {
   // (in the qarraba, its listing says whether it's identified: a bracket with a name the examine hasn't given yet is due,
   // and one without a bracket counts as unidentified whatever an older reading of its description took it for)
   const due = (n: string, boxed = false) => {
-    const i = info[herbKey(n)], br = bracketName(n)?.toLowerCase();
+    const i = info[herbInfoKey(n)], br = bracketName(n)?.toLowerCase();
     if (!i) return true;
     if (i.told && !br) return false; // (named by someone who knows: his own look would only say he doesn't)
     if (br) return i.trueName !== br || !i.text.toLowerCase().includes(br.split(/\s+/).pop()!);
@@ -7622,11 +7640,15 @@ function renderHerbs() {
   const boxedUnid = new Set(inBox.filter(h => !bracketName(h.name)).map(h => herbKey(h.name)));
   // (each identified one read again by the rules as they are now: a name or use misread when it was filed is put right;
   // a name the herbalist gave, or the qarraba's brackets, stands)
-  const brackets = new Map(inBox.map(h => [herbKey(h.name), bracketName(h.name)] as const));
+  // (the listing's name for an entry: "<short>#<true name>" is that one; a short name the listing gives one bracket
+  // for, that one; with two (look-alikes) the entry keeps its own)
+  const brackets = new Map<string, Set<string>>();
+  for (const h of inBox) { const b = bracketName(h.name)?.toLowerCase(); if (b) (brackets.get(herbKey(h.name)) ?? brackets.set(herbKey(h.name), new Set()).get(herbKey(h.name))!).add(b); }
+  const listedName = (k: string) => k.includes('#') ? k.split('#')[1] : brackets.get(k)?.size === 1 ? [...brackets.get(k)!][0] : undefined;
   const reread = (k: string, v: (typeof stored)[string]): (typeof stored)[string] => {
     if (!v.identified || !v.text) return v;
-    const re = readHerb(v.text, v.told ? v.trueName : brackets.get(k));
-    return { ...v, use: re.use === 'unknown' ? v.use : re.use, why: re.why ?? v.why, trueName: v.told ? v.trueName : brackets.get(k) ?? re.trueName ?? v.trueName };
+    const re = readHerb(v.text, v.told ? v.trueName : listedName(k));
+    return { ...v, use: re.use === 'unknown' ? v.use : re.use, why: re.why ?? v.why, trueName: v.told ? v.trueName : listedName(k) ?? re.trueName ?? v.trueName };
   };
   const info: typeof stored = Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, boxedUnid.has(k) && v.identified && !v.told ? { ...v, identified: false, trueName: undefined, use: 'unknown' as HerbUse, why: undefined } : reread(k, v)]));
   const ladders = herbLadders();
@@ -7642,14 +7664,15 @@ function renderHerbs() {
     if (k.includes('mana')) return 'mana';
     if (k.some(x => x === 'stat' || x === 'resist')) return 'enhancing';
     // (read again from its description: entries filed before healing was split say only "healing")
-    const i = info[herbKey(name)];
+    const i = info[herbInfoKey(name)];
     if (i?.identified) return i.use;
     return i ? i.use : bracketName(name) ? 'other' : 'unknown';
   };
   const row = (name: string, count: number, note?: string, usable = true) => {
     const r = document.createElement('button'); r.type = 'button'; r.className = 'herb-row'; r.disabled = herbBusy || !connected; r.dataset.herb = herbKey(name); herbFlashOn(r, [herbKey(name)]);
-    const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', hi = info[key];
-    const trueName = hi?.trueName ?? bracketName(name);
+    const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', hi = info[herbInfoKey(name)];
+    // (the listing's bracket is the game's own word on which herb this is: before anything filed)
+    const trueName = bracketName(name)?.toLowerCase() ?? hi?.trueName;
     const flag = supplies!.data.herbNoEffect?.includes(key) ? ' (last time it did nothing eaten)' : '';
     r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}${hi?.told ? `: named by the ${hi.told}` : ''}\n\n${hi ? hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '') : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
     if (usable) { r.onclick = () => void useHerb(name, loose); r.oncontextmenu = ev => herbMenu(ev, name); }
@@ -7679,12 +7702,14 @@ function renderHerbs() {
   // (two stacks of one name in the qarraba: herbs of two makers that look alike (std/herb.c: a heap merges only with
   // one of the same file and herb name, MASTER + "_" + herb_name). Each kept apart, lettered in the listing's order)
   const sameName = new Map<string, number>();
-  for (const h of inBox) sameName.set(herbKey(h.name), (sameName.get(herbKey(h.name)) ?? 0) + 1);
+  // (stacks the listing names apart, [black raspberry] and [blackberry] little black berry, are simply two herbs)
+  const lk = (n: string) => `${herbKey(n)}|${bracketName(n)?.toLowerCase() ?? ''}`;
+  for (const h of inBox) sameName.set(lk(h.name), (sameName.get(lk(h.name)) ?? 0) + 1);
   const seenName = new Map<string, number>();
   const boxRow = (h: { name: string; count: number }) => {
-    const k = herbKey(h.name), n = sameName.get(k) ?? 1;
+    const k = herbKey(h.name), n = sameName.get(lk(h.name)) ?? 1;
     if (n < 2) return row(h.name, h.count);
-    const i = seenName.get(k) ?? 0; seenName.set(k, i + 1);
+    const i = seenName.get(lk(h.name)) ?? 0; seenName.set(lk(h.name), i + 1);
     const x = row(h.name, h.count, `look-alike ${String.fromCharCode(65 + i)}`);
     lookAlike(x.el, k, n);
     return x;
