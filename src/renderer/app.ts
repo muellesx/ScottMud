@@ -312,6 +312,11 @@ let quests: QuestBook;
 /** Scar growing (stats, training, items…): blocked quests get flagged to be looked at again. */
 let growth: GrowthWatch | undefined;
 let supplies: Supplies | undefined;
+// (herb state read by panels that draw while this file is still loading: up here, see renderSpells)
+let herbRun: { zone?: string; visited: Set<string>; stop: boolean; found: number; searched: number } | null = null;
+let wantedCache: { at: number; map: Map<string, string[]> } | null = null;
+const nearSpotCache = new Map<string, { at: number; near: { room: Room; path: string[] } | undefined }>();
+const COMPONENT_LOW = 3;
 /** A herb-panel redraw the spells asked for, waiting for the next tick (see renderSpells). */
 let herbsFromSpells = 0;
 /** Herbs/Components categories folded away by a click on their heading: kept between sessions. (Up here: the panels
@@ -5980,7 +5985,7 @@ function renderHerbCooldown() {
 /** The ways a herb is taken (std/herb.c: "eat" unless the herb sets its own ingest verb), with the panel's icon for each. */
 const HERB_VERBS: Record<string, string> = { eat: '🌿', apply: '🩹', chew: '🦷', smoke: '💨', inhale: '👃', drink: '💧' };
 /** A herb's name as the game takes it: "[green onion] little green onion" is the little green onion. */
-const herbKey = (name: string) => name.replace(/^\[[^\]]*\]\s*/, '').trim().toLowerCase();
+function herbKey(name: string): string { return name.replace(/^\[[^\]]*\]\s*/, '').trim().toLowerCase(); }
 /**
  * The word to name a herb by in a command: its true name once he can identify it (std/herb.c parse_command_id_list
  * adds it; "exa rushwash" seen working through the closed qarraba), which no other herb shares, unlike "red berry"
@@ -6254,7 +6259,7 @@ function spellStock(comp: string): SpellStock[] {
   return out;
 }
 /** How many times he could cast it with what he has (Infinity when it takes nothing). */
-const spellCasts = (s: Spell) => Math.min(Infinity, ...s.components.map(c => spellStock(c).reduce((t, x) => t + x.count, 0)));
+function spellCasts(s: Spell): number { return Math.min(Infinity, ...s.components.map(c => spellStock(c).reduce((t, x) => t + x.count, 0))); }
 /** Whether a thing is a component of one of his spells (then it's shown under the spell, not with herbs or gems). Coins stay money. */
 function isSpellComponent(name: string): boolean {
   const sp = supplies?.data.spells;
@@ -6892,9 +6897,8 @@ function herbSearchLine(raw: string) {
 // ---- a herb run: ScottMud walks the herb spots of this zone worth searching, nearest first (a herb he's short of
 // for a spell before the rest), searches each while the odds hold, and goes on until none is left. Stops for a fight,
 // a refused step, or a click on its button.
-let herbRun: { zone?: string; visited: Set<string>; stop: boolean; found: number; searched: number } | null = null;
 /** Worth searching now: a herb spot not searched out (a middling herb at least a 1-in-4 chance), not dangerous. */
-const herbRunWorth = (r: Room) => r.herbs?.spot === 'spot' && !r.dangerous && (() => { const o = herbOdds(r); return o ? o.at(5) >= 0.25 : mapper.herbState(r).state !== 'spent'; })();
+function herbRunWorth(r: Room): boolean { if (r.herbs?.spot !== 'spot' || r.dangerous) return false; const o = herbOdds(r); return o ? o.at(5) >= 0.25 : mapper.herbState(r).state !== 'spent'; }
 /** Waits for something, checking every 300 ms: whether it came before the time ran out. */
 const waitFor = (cond: () => boolean, ms: number) => new Promise<boolean>(res => { const t0 = Date.now(); const iv = window.setInterval(() => { if (cond() || Date.now() - t0 > ms) { window.clearInterval(iv); res(cond()); } }, 300); });
 async function startHerbRun() {
@@ -6935,12 +6939,9 @@ async function startHerbRun() {
   }
 }
 /** The nearest herb spot for a component, from where he stands (the map's search walks every room): a few seconds. */
-const nearSpotCache = new Map<string, { at: number; near: { room: Room; path: string[] } | undefined }>();
 /** A spell's component counts as short while he has fewer than this many of it. */
-const COMPONENT_LOW = 3;
 /** The herbs he's short of for a spell, by what a find calls them ("frosty red berry"): herb → the spells. Kept a
  *  couple of seconds (the map asks for every room it draws). */
-let wantedCache: { at: number; map: Map<string, string[]> } | null = null;
 function wantedHerbs(): Map<string, string[]> {
   if (wantedCache && Date.now() - wantedCache.at < 2000) return wantedCache.map;
   const out = new Map<string, string[]>();
@@ -6957,7 +6958,7 @@ function wantedHerbs(): Map<string, string[]> {
   return out;
 }
 /** Herbs found in this room that he's short of for a spell. */
-const wantedHere = (r: Room) => Object.keys(r.herbs?.found ?? {}).filter(n => wantedHerbs().has(n));
+function wantedHere(r: Room): string[] { return Object.keys(r.herbs?.found ?? {}).filter(n => wantedHerbs().has(n)); }
 /**
  * His chance of finding a herb here with the next search (herbFindChance, mechanics.ts): his herbalism, his wisdom
  * and intelligence (the middle of what's known), and the room's count of searches since it last reset (none after
@@ -6973,7 +6974,7 @@ function herbOdds(r: Room): { count: number; at: (difficulty: number) => number 
   return { count, at: d => herbFindChance({ skill, wis, int, searched: count, difficulty: d }) };
 }
 /** The name to search for one herb by: its true name once identified, else what it looks like. */
-const herbSearchName = (found: string) => (supplies?.data.herbInfo?.[herbKey(found)]?.trueName ?? found).toLowerCase();
+function herbSearchName(found: string): string { return (supplies?.data.herbInfo?.[herbKey(found)]?.trueName ?? found).toLowerCase(); }
 /** A one-word command that turned out to search for herbs (the game's alias for it): known from then on. */
 function learnHerbAlias(cmd: string) {
   const c = cmd.trim().toLowerCase();
@@ -7213,9 +7214,9 @@ function priceShort(cc: number): string {
   return out.join(' ') || '<1c';
 }
 /** What an herb fetched last at an herbalist, for one, or undefined. */
-const herbPrice = (name: string) => supplies?.data.herbPrices?.[herbKey(name)];
+function herbPrice(name: string) { return supplies?.data.herbPrices?.[herbKey(name)]; }
 /** Whether he marked this herb sellable. */
-const isSellable = (name: string) => !!supplies?.data.herbSellable?.includes(herbKey(name));
+function isSellable(name: string): boolean { return !!supplies?.data.herbSellable?.includes(herbKey(name)); }
 /** The herbs he marked sellable that he has now, in the qarraba or loose. */
 function sellableStacks(): string[] {
   const sp = supplies;
