@@ -327,7 +327,9 @@ const LOOKISH = /^(?:l|look|glance|exa|examine|x|i|inv|inventory|who|stats|score
 /** The game not understanding a command at all ("What?", "Read what?"): it did nothing. */
 const NOT_UNDERSTOOD = /^(?:What ?\?|[A-Z][a-z]+(?: [a-z]+)? what\?)$/;
 /** Commands after which Scar may well end up elsewhere without them being a way there (fleeing a fight, following). */
-const NOT_PORTAL = /^(?:bt|buy ticket|kill|k|attack|assist|bs|backstab|spar|follow|team|join|lead|wimpy|flee|stop|quit|sneak|hide)\b/i;
+// (a fight's commands, and taking things: Scar elsewhere just after one fled in panic, or was moved by something else.
+// "cast cheiropoto" became an exit when he panicked mid-fight, Scar's log of 2026-12-20)
+const NOT_PORTAL = /^(?:bt|buy ticket|kill|k|attack|assist|bs|backstab|spar|follow|team|join|lead|wimpy|flee|stop|quit|sneak|hide|cast|c|afocus|eat|drink|quaff|apply|chew|smoke|inhale|wield|unwield|wear|remove|get|take|drop|put|give|sell|buy|light|extinguish|cut)\b/i;
 const RECOVER_WINDOW = 10_000; // a room arriving this long after a "refused" move can still be attributed to it
 
 /** Doing something to the room that may open a way ("pull leather-bound book", "push wall", "say mellon"). */
@@ -905,6 +907,13 @@ export class Mapper {
    * Take out portals a command was wrongly taken for, everywhere (the character's name typed at the login prompt, then
    * Scar appearing where he logs in, looked like one). Returns how many rooms had it.
    */
+  /** Portals that are a command never taking him anywhere (NOT_PORTAL), learnt before it said so: removed. How many. */
+  dropFalsePortals(): number {
+    const cmds = new Set(Object.values(this.data.rooms).flatMap(r => r.portals ?? []).filter(c => NOT_PORTAL.test(c)));
+    let n = 0;
+    for (const c of cmds) n += this.dropPortal(c);
+    return n;
+  }
   dropPortal(cmd: string): number {
     const c = cmd.trim().toLowerCase();
     let n = 0;

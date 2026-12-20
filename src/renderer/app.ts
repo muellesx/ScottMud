@@ -498,6 +498,8 @@ function processLine(raw: string, isPrompt: boolean) {
   // filter takes goes there instead of the main console (consoles.ts).
   // (panic back to nothing, std/combat/cbase.c cb_add_panic: every few rounds of a fight, and the Panic bar shows it)
   const calm = !isPrompt && /^(?:>\s*)*You feel calm again\.\s*$/.test(plain);
+  // (he panicked and ran, cmd/live and std/combat/cbase.c run_away: where he ends up is no portal of the last command)
+  if (!isPrompt && /^(?:>\s*)*(?:Your legs run away with you!|You panic!|You flee\b)/.test(plain)) mapper.forgetAct();
   if (!gagged && !trig.gag && !calm) {
     const miss = !isPrompt && isMissLine(plain), cls = [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined;
     const t0 = plain.replace(/^(?:>\s*)+/, '').trim();
@@ -9086,6 +9088,8 @@ async function main() {
   const saved = (await mud.loadMap()) as MapData | null;
   mapper = new Mapper(saved && saved.version === 1 ? saved : emptyMap(), settings.mapper, mapChanged);
   if (REPLAY) mapper.noUndo = true;
+  // (a fight's command once taken for a way somewhere, when he fled just after: gone)
+  { const n = mapper.dropFalsePortals(); if (n) output.system(`Map: ${n} exit${n === 1 ? '' : 's'} learnt from a command that never moves him (a cast, a kill…: he fled just after) removed.`); }
   transcriber = new Transcriber(() => settings.mapper.promptRegex, e => mud.appendTranscript(e), e => { search.invalidate(); renderRoom(); dossierFromReply(e); });
   transcriber.load(await mud.loadTranscripts().catch(() => []));
   { const f = await mud.loadStore('roomfixed').catch(() => null) as typeof roomFixed | null; if (f && typeof f === 'object') roomFixed = f; else backfillSightings(transcriber.entries); }
