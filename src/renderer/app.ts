@@ -98,7 +98,7 @@ window.setInterval(() => keepImbued(), 30_000); // (what he already carries, too
 /** Each imbued thing he has in hand and isn't kept yet: kept now (the game's keep: no shop takes it), once a minute at most each. */
 const imbuedKeepAsked = new Map<string, number>();
 function keepImbued() {
-  if (!connected || !supplies) return;
+  if (!connected || !inGame || !supplies) return;
   for (const n of (supplies.data.carried ?? []).map(c => c.name)) {
     if (!isImbued(n) || supplies.isKept(n) || Date.now() - (imbuedKeepAsked.get(n) ?? 0) < 60_000) continue;
     imbuedKeepAsked.set(n, Date.now());
@@ -189,6 +189,53 @@ const $ = <T extends HTMLElement>(id: string) => byId<T>(id);
 
 let settings: Settings;
 let connected = false;
+/**
+ * Whether he's in the game (past the name and password, and done recovering what he had): ScottMud's own commands
+ * wait until then. At the name prompt a command is taken for a name ("We have no player by the name Spells"), and
+ * one sent while the login recovers his things ("You recover …", about 40 lines over several seconds) reads an
+ * inventory that's still filling. True on a reload while connected; false from a fresh connection until
+ * "You finally recover …" (or, with nothing to recover, a moment after "Welcome to Genesis.").
+ */
+let inGame = true, recovering = false, loginT: number | undefined;
+const heldSends: string[] = [];
+function nowInGame() {
+  window.clearTimeout(loginT);
+  if (inGame) return;
+  inGame = true; recovering = false;
+  for (const c of heldSends.splice(0)) claudeSend(c);
+  nextQuiet();
+  void reequip();
+}
+/** What he wore and wielded as the last session ended (read as a new connection opens, before the login's inventory). */
+let equipAtLogin: { name: string; wield: boolean }[] = [];
+/**
+ * Back in the game: what he wore and wielded last time, on again (the login recovers it into his hands, not onto
+ * him). "wear all" when everything he'd wear is what he wore (one command); otherwise each by name; then the weapon.
+ */
+async function reequip() {
+  const was = equipAtLogin.splice(0);
+  if (!was.length || !supplies || REPLAY) return;
+  await new Promise<string>(res => quietly('i', res));
+  const carried = supplies.data.carried ?? [];
+  const onNow = new Set(carried.filter(c => /^(?:worn|wielded)$/i.test(c.category)).map(c => c.name));
+  const wear = was.filter(w => !w.wield && !onNow.has(w.name) && carried.some(c => c.name === w.name));
+  const wield = was.filter(w => w.wield && !onNow.has(w.name) && carried.some(c => c.name === w.name));
+  if (!wear.length && !wield.length) return;
+  const step = (c: string) => new Promise<string>(res => quietly(c, res, true));
+  const wearable = carried.filter(c => !/^(?:worn|wielded)$/i.test(c.category) && (!!equipment?.find(c.name)?.slot || /^clothes$/i.test(c.category))).map(c => c.name);
+  const others = wearable.filter(n => !wear.some(w => w.name === n));
+  if (wear.length && !others.length) await step('wear all');
+  else for (const w of wear) await itemCmd(step, x => `wear ${x}`, oneOfItem(w.name));
+  for (const w of wield) await itemCmd(step, x => `wield ${x}`, oneOfItem(w.name));
+  await step('i');
+  output.system(`Back in the game: ${[...wear.map(w => w.name), ...wield.map(w => w.name)].length} things worn and wielded again, as he had them.`);
+}
+function loginLine(t: string) {
+  if (inGame) return;
+  if (/^Preparing to recover\b/i.test(t)) { recovering = true; window.clearTimeout(loginT); loginT = window.setTimeout(nowInGame, 60_000); return; }
+  if (/^You finally recover\b|^You recover nothing\b/i.test(t)) { window.clearTimeout(loginT); loginT = window.setTimeout(nowInGame, 800); return; }
+  if (!recovering && /^(?:Welcome to Genesis\.|Last logout at\b|Last login at\b|Reconnected\b|You are reconnected|Welcome back)/i.test(t)) { window.clearTimeout(loginT); loginT = window.setTimeout(nowInGame, 2500); }
+}
 let serverEchoes = false; // password mode
 const ansi = new AnsiParser();
 const output = new Output($('output'), $('tail'));
@@ -207,7 +254,7 @@ const HEALTH_SELF = /^You are physically (.+?) and mentally (.+?)\.?$/;
 let selfHealthAt = 0;
 let selfHealthT = 0;
 function askScarHealth() {
-  if (!connected || REPLAY) return;
+  if (!connected || !inGame || REPLAY) return;
   // (asked a moment ago: this one goes when it can)
   const wait = 1500 - (Date.now() - selfHealthAt);
   if (wait > 0) { window.clearTimeout(selfHealthT); selfHealthT = window.setTimeout(askScarHealth, wait); return; }
@@ -454,7 +501,7 @@ function processLine(raw: string, isPrompt: boolean) {
   { const h = HEALTH_SELF.exec(plain.replace(/^(?:>\s*)+/, '').trim()); if (h && scarHealth.confirm(h[1])) { vitals.feedGmcp({ health: h[1].trim().toLowerCase() }); if (encounter.active) encounterView?.render(); } }
   // (the game's own line wrapping is off: every event comes on one line)
   if (!isPrompt && /^(?:>\s*)*You killed\b/.test(plain)) window.setTimeout(() => xpStatsCheck(true), 1500);
-  if (!isPrompt) { const rk = supplies?.recoveredLine(plain); if (rk?.length) rekeepSoon(rk); }
+  if (!isPrompt) { loginLine(plain.replace(/^(?:>\s*)+/, '').trim()); const rk = supplies?.recoveredLine(plain); if (rk?.length) rekeepSoon(rk); }
   if (!isPrompt) { overheard(plain); contentsEvent(plain); if (supplies?.onItemEvent(plain)) window.setTimeout(keepImbued, 400); }
   // a skill standing in the way here, in reply to a command just sent: the room is due another look once Scar trains it
   if (!isPrompt && mapper.current && Date.now() - mapper.lastCommandAt < 6000) {
@@ -517,6 +564,7 @@ let recountTimer: number | undefined;
 /** Send a command of ScottMud's own upkeep (the lamp, eating, checks): shown as Claude's, since it acts for Scar; the map doesn't treat it as a move. */
 function claudeSend(cmd: string) {
   if (!connected || REPLAY) return; // (a replay: the commands are the session's own, never new ones)
+  if (!inGame) { if (!heldSends.includes(cmd)) heldSends.push(cmd); return; } // (sent once he's in: loginLine)
   if (lampLast.cmd === cmd && Date.now() - lampLast.at < 2500) return; // once is enough
   lampLast = { cmd, at: Date.now() };
   output.echo(`[Claude] ${cmd}`);
@@ -1221,6 +1269,8 @@ function nextQuiet() {
   // disconnected: each one still waiting is answered with nothing, so whoever waits on it isn't left hanging
   if (q && !connected) { quiet = null; for (const x of [q, ...quietQueue.splice(0)]) { try { x.done(''); } catch (e) { console.warn(e); } } return; }
   if (!q) { quiet = null; return; }
+  // (logging in: held until he's in the game, sent by nowInGame)
+  if (q.cmd && !inGame) { quietQueue.unshift(q); quiet = null; return; }
   // (searching: held until the search is over, so it isn't answered "busy")
   if (q.cmd && Date.now() < searchingUntil) { quietQueue.unshift(q); window.setTimeout(nextQuiet, 500); return; }
   // a mark in the queue (no command): everything before it has had its reply
@@ -2183,6 +2233,8 @@ async function stashHerbs(force = false): Promise<{ stashed: string[]; reply?: s
   herbStashAt = Date.now();
   await act('open qarraba');
   const reply = await act('put herbs in qarraba');
+  // (loose spell components too, in the same opening: not a second round for them)
+  for (const c of looseComponents()) { componentStashTried.add(c.name); await itemCmd(act, w => `put ${c.count > 1 ? pluralWord(w) : w} in qarraba`, oneOfItem(c.name)); }
   await act('close qarraba');
   await act('qlist');
   await act('i');
@@ -3569,6 +3621,8 @@ function setStatus(isConnected: boolean, message: string) {
   // back in the game: Scar is where he really was, not where the offline walk left the map
   if (isConnected && !connected && offline.realId) { if (mapper.data.rooms[offline.realId]) mapper.data.currentId = offline.realId; offline.realId = null; localStorage.removeItem('offlineRealId'); mapView?.draw(); renderRoom(); }
   if (!isConnected && connected && Date.now() - quitAskedAt < 120_000) { quitAskedAt = 0; maintainAfterQuit = true; }
+  if (isConnected && !connected && !/still connected after reload/i.test(message)) { inGame = false; recovering = false; equipAtLogin = (supplies?.data.carried ?? []).filter(c => /^(?:worn|wielded)$/i.test(c.category)).map(c => ({ name: c.name, wield: /^wielded$/i.test(c.category) })); }
+  if (!isConnected) { inGame = false; heldSends.length = 0; window.clearTimeout(loginT); }
   connected = isConnected;
   $('status').textContent = message;
   window.setTimeout(renderClaudeControl, 0);
@@ -6222,12 +6276,27 @@ function spellHelpSoon() {
  */
 let componentStashT = 0;
 const componentStashTried = new Set<string>();
+/** Spell components he carries loose (not tried yet this session). */
+function looseComponents() {
+  return (supplies?.data.carried ?? []).filter(c => !/^(?:worn|wielded)$/i.test(c.category) && !HERB_BOX.test(c.name) && !componentStashTried.has(c.name) && isSpellComponent(c.name));
+}
+/**
+ * The plural the game takes for several ("put teeth in qarraba" moves all five; "put all orc tooth" is "Put what?",
+ * live 2026-12-20): the last word made plural.
+ */
+function pluralWord(w: string): string {
+  const ws = w.split(' '), last = ws.pop()!;
+  const irr: Record<string, string> = { tooth: 'teeth', foot: 'feet', leaf: 'leaves', mouse: 'mice', man: 'men', knife: 'knives', loaf: 'loaves', fungus: 'fungi', handful: 'handfuls' };
+  const p = irr[last] ?? (/[^aeiou]y$/.test(last) ? last.slice(0, -1) + 'ies' : /(?:s|x|z|ch|sh)$/.test(last) ? last + 'es' : last + 's');
+  return [...ws, p].join(' ');
+}
 function stashComponentsSoon() {
   window.clearTimeout(componentStashT);
   componentStashT = window.setTimeout(async () => {
     if (!supplies || !connected || REPLAY || !supplies.herbBox()) return;
-    const loose = (supplies.data.carried ?? []).filter(c => !/^(?:worn|wielded)$/i.test(c.category) && !HERB_BOX.test(c.name) && !componentStashTried.has(c.name) && isSpellComponent(c.name));
+    const loose = looseComponents();
     if (!loose.length) return;
+    if (supplies.looseHerbs().length) return; // (herbs to put away too: stashHerbs takes both in one opening)
     if (herbBusy || castBusy || sellingNow || encounter.active || walk.active || sizingUp || claudePanel?.running || Date.now() < searchingUntil) { stashComponentsSoon(); return; }
     herbBusy = true;
     const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
@@ -6235,7 +6304,7 @@ function stashComponentsSoon() {
       await step('open qarraba');
       for (const c of loose) {
         componentStashTried.add(c.name);
-        const r = await itemCmd(step, w => `put ${c.count > 1 ? 'all ' : ''}${w} in qarraba`, oneOfItem(c.name));
+        const r = await itemCmd(step, w => `put ${c.count > 1 ? pluralWord(w) : w} in qarraba`, oneOfItem(c.name));
         if (!/^\s*(?:>\s*)*You put\b/im.test(r)) output.system(`Couldn't put the ${oneOfItem(c.name)} in the qarraba: ${r.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`);
       }
       await step('close qarraba');
@@ -7049,7 +7118,7 @@ async function moveItem(rawName: string, from: string | null, to: string | null)
   const name = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, ''));
   const full = name.replace(/^(?:an?|the)\s+/i, '').toLowerCase();
   const noun = (box: string) => box.split(' ').pop()!;
-  const closed = (r: string) => /\bis closed\b/i.test(r);
+  const closed = (r: string) => /\bis closed\b|\bin a closed container\b/i.test(r); // ("Five orc teeth can't be put in a closed container.")
   // (a closed container: open, do it, close again)
   const inBox = async (box: string, make: (w: string) => string, done: RegExp) => {
     let r = await itemCmd(step, make, full);

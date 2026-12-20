@@ -320,3 +320,18 @@ test('food: a spell component (orc tooth, filed under Food by the game) is never
   s.data.food = [{ name: 'orc tooth', count: 1 }] as never;
   assert.equal(s.nextMeal(), null);
 });
+
+test('supplies: a thing seen to keep its keep over a login is not kept again', () => {
+  const s = new Supplies(null, () => {});
+  s.keepLine('Set keep protection on a terra cotta oil-lamp.');
+  s.keepLine('Set keep protection on a peculiar crude leather vest.');
+  // first login: both taken as not kept, to be kept again
+  assert.deepEqual(s.recoveredLine('You recover a terra cotta oil-lamp.'), ['terra cotta oil-lamp']);
+  assert.deepEqual(s.recoveredLine('You recover a peculiar crude leather vest.'), ['peculiar crude leather vest']);
+  s.keepLine('Already kept: a terra cotta oil-lamp.');
+  s.keepLine('Set keep protection on a peculiar crude leather vest.');
+  // the next: the lamp kept its keep, so it's left alone; the vest is kept again
+  assert.deepEqual(s.recoveredLine('You recover a terra cotta oil-lamp.'), []);
+  assert.deepEqual(s.recoveredLine('You recover a peculiar crude leather vest.'), ['peculiar crude leather vest']);
+  assert.ok(s.isKept('terra cotta oil-lamp'));
+});

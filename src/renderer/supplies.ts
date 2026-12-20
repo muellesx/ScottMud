@@ -98,6 +98,8 @@ export interface SupplyData {
   notKeepable?: string[];
   /** Items the game has shown aren't kept (an appraisal: "It could reject being sold by keep protecting it."). */
   notKept?: string[];
+  /** Things whose keep came back with them at login ("Already kept: a terra cotta oil-lamp." to the keep sent after "You recover a terra cotta oil-lamp."): not kept again. */
+  keepSurvives?: string[];
   /** What he has for good (autoloading things: the bone flute, the magic map): see permanent.ts. */
   permanent?: PermanentData;
   /**
@@ -564,7 +566,17 @@ export class Supplies {
     const t = line.trim();
     const names = (list: string) => list.replace(/\.$/, '').split(/,\s*|\s+and\s+/).map(x => oneOf(x.replace(/\s*\(.*?\)\s*$/, '')).name).filter(Boolean);
     let m = /^(?:Set keep protection on|Already kept:)\s*(.+?)\.?$/i.exec(t);
-    if (m) { this.setKept(names(m[1]), true); return true; }
+    if (m) {
+      const ns = names(m[1]);
+      // (the keep sent after a login's recovery: "already" means the thing keeps its keep; "set", that it doesn't)
+      const back = ns.filter(n => this.rekeepAsked.has(n));
+      if (back.length) {
+        const surv = new Set(this.data.keepSurvives ?? []);
+        for (const n of back) { this.rekeepAsked.delete(n); if (/^Already/i.test(t)) surv.add(n); else surv.delete(n); }
+        this.data.keepSurvives = [...surv];
+      }
+      this.setKept(ns, true); return true;
+    }
     m = /^(?:Removed|Remove) keep protection (?:from|on) (.+?)\.?$/i.exec(t);
     if (m) { this.setKept(names(m[1]), false); return true; }
     m = /^Not keepable:\s*(.+?)\.?$/i.exec(t);
@@ -577,12 +589,17 @@ export class Supplies {
    * its keep protection unless its own code saves it (genesis-mudlib lib/keep.c; std/weapon.c and std/armour.c
    * don't), so it's taken as not kept. Returns those that were kept before: to be kept again.
    */
+  private rekeepAsked = new Set<string>();
   recoveredLine(line: string): string[] {
     const m = /^You recover (.+?)\.?$/i.exec(line.replace(/^(?:>\s*)+/, '').trim());
     if (!m) return [];
     const names = m[1].split(/,\s*|\s+and\s+/).map(x => oneOf(x.replace(/\s*\(.*?\)\s*$/, '')).name).filter(Boolean);
-    const was = names.filter(n => this.isKept(n));
+    // (live, 2026-12-20: the lamp, flasks, qarraba, bottle and haversack all came back kept; what's been seen to keep
+    // its keep isn't asked again)
+    const surv = new Set(this.data.keepSurvives ?? []);
+    const was = names.filter(n => this.isKept(n) && !surv.has(n));
     if (was.length) this.setKept(was, false);
+    for (const n of was) this.rekeepAsked.add(n);
     return was;
   }
 
