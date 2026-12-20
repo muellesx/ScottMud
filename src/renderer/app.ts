@@ -2,7 +2,7 @@
 
 import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
-import { isPasserBy } from './passerby';
+import { isPasserBy, movedLine } from './passerby';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, type Spell } from './spells';
 import { effectOf, measured, type EffectKind } from './herbeffects';
@@ -4532,7 +4532,7 @@ function contentsEvent(plain: string) {
     const c = counted(now.parts.splice(i, 1)[0]);
     now.parts.unshift(someOf(c.n + 1, c.desc));
   };
-  let m: RegExpExecArray | null, changed = false;
+  let m: RegExpExecArray | null, changed = false, mv: ReturnType<typeof movedLine> = null;
   // things, not doings: "drops a rusty sword and two coins", never "drops to the ground and does a few pushups"
   const THINGS = /^(?:an?|the|some|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|many|\d+)\s+(?!(?:few|little|bit|moment|while|look|glance|step|breath|deep)\b)/i;
   const things = (s: string) => THINGS.test(s) && list(s).every(x => THINGS.test(x) && !/\b(?:then|and then|his|her|its|their)\b/i.test(x) && x.split(' ').length <= 8);
@@ -4542,6 +4542,11 @@ function contentsEvent(plain: string) {
   else if ((m = /^You (?:get|take|pick up) (.+?)\.?$/i.exec(t)) && !/\bfrom\b/i.test(m[1]) && !notAPickup(m[1])) { for (const x of list(m[1])) changed = remove(x) || changed; }
   else if ((m = /^(.+?) (?:drops|puts down) (.+?)\.?$/.exec(t)) && !/^You\b/.test(t) && things(m[2])) { for (const x of list(m[2])) add(x); changed = true; }
   else if ((m = /^(.+?) (?:picks up|gets|takes) (.+?)\.?$/.exec(t)) && !/^You\b/.test(t) && !/\bfrom\b/i.test(m[2]) && things(m[2])) { for (const x of list(m[2])) changed = remove(x) || changed; }
+  else if ((mv = movedLine(t)) && !(mv.dir === 'out' && remove(mv.who))) { // (any mob's own word for moving: std/living/move.c)
+    if (mv.dir === 'in') { add(mv.who); const d = counted(mv.who.replace(/^(?:the)\s+/i, 'a ')).desc; if (!(now.living ??= []).includes(d)) now.living.push(d); }
+    changed = true;
+  }
+  else if (mv?.dir === 'out') changed = true;
   else if ((m = /^(.+?) arrives(?:\s+(?:from|through|out of|by)\b.*)?\.?$/.exec(t)) && !/^You\b/.test(t)) { add(m[1]); const d = counted(m[1].replace(/^(?:the)\s+/i, 'a ')).desc; if (!(now.living ??= []).includes(d)) now.living.push(d); changed = true; }
   else if ((m = /^(.+?) (?:leaves|wanders|walks|runs|staggers|limps|crawls|slithers|flies|swims|climbs|sneaks|departs|disappears|vanishes|panics and flees|flees)(?:\s+(.+?))?\.?$/.exec(t)) && !/^You\b/.test(t) && (!m[2] || AWAY.test(m[2]))) changed = remove(m[1]);
   else if ((m = /^(?:You killed (.+?)|The (.+?) died)\.?$/.exec(t))) {
@@ -7928,7 +7933,8 @@ const roomPeople = new Map<string, string[]>();
  *  when one dies or leaves, one more when one arrives (so a bare "kill" moves on to the next). */
 const livingCount = new Map<string, Map<string, number>>();
 function livingMoved(line: string, roomId: string) {
-  const m = /^(?:The |An? )?(.+?) (died|leaves\b.*|arrives\b.*|flees\b.*|panics and flees\b.*)\.?$/i.exec(line);
+  const mv = movedLine(line);
+  const m = mv ? ([line, mv.who.replace(/^(?:The |An? )/, ''), mv.dir === 'in' ? 'arrives' : 'leaves'] as unknown as RegExpExecArray) : /^(?:The |An? )?(.+?) (died|leaves\b.*|arrives\b.*|flees\b.*|panics and flees\b.*)\.?$/i.exec(line);
   if (!m || /^You\b/.test(line)) return;
   const desc = counted(m[1]).desc;
   const n = livingCount.get(roomId) ?? new Map<string, number>();
