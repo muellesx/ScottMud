@@ -19,8 +19,8 @@ export interface ConsoleDef {
   size: number;
 }
 
-/** The first console: the combat mechanics, the top third, during fights. */
-export const DEFAULT_CONSOLES: ConsoleDef[] = [{ id: 'combat', name: 'Combat', combat: true, patterns: [], show: 'combat', size: 1 / 3 }];
+/** None but the main one to start with (a Combat console was tried, 2026-12-20, and taken away: everything in one). */
+export const DEFAULT_CONSOLES: ConsoleDef[] = [];
 
 /**
  * Combat lines that can be told from their text alone, as they come (a blow is marked only once the combat log has
@@ -72,6 +72,8 @@ export class Consoles {
 
   constructor(private host: HTMLElement, private anchor: HTMLElement, private main: Output, mainEl: HTMLElement) {
     try { this.defs = JSON.parse(localStorage.getItem('consoles') ?? 'null') as ConsoleDef[] ?? DEFAULT_CONSOLES; } catch { this.defs = DEFAULT_CONSOLES; }
+    // (the Combat console the first version put up by itself: gone)
+    if (this.defs.some(d => d.id === 'combat')) { this.defs = this.defs.filter(d => d.id !== 'combat'); this.save(); }
     this.build();
     window.setInterval(() => this.layout(), 1000);
     // (right-click the main console: a new console)
