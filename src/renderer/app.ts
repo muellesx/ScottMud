@@ -3979,17 +3979,12 @@ function copyClass(roomId: string, desc: string, k: number): number | null {
   const c = sizedHere.roomId === roomId ? sizedHere.copies.get(`${desc}#${k}`) : undefined;
   return classOf(c?.stats);
 }
-/** A kind whose copies have always been easy (five fights or more): not worth a size-up each time. */
-function alwaysEasy(n: import('./npcs').Npc): boolean {
-  const s = npcs?.spread(n);
-  return !!s && s.fights >= 5 && s.count[2] + s.count[3] + s.count[4] === 0;
-}
 let sizeUpT = 0, sizingUp = false;
 function sizeUpSoon() {
   if (REPLAY || !connected || !npcs) return;
   window.clearTimeout(sizeUpT);
-  // (only where he stops: never every room walked through; in grind mode, as soon as he's in)
-  sizeUpT = window.setTimeout(sizeUpRoom, grind.active ? 300 : 1500);
+  // (as soon as he's in: not on a walk through, sizeUpRoom)
+  sizeUpT = window.setTimeout(sizeUpRoom, 300);
 }
 function sizeUpRoom() {
   const roomId = mapper.current?.id;
@@ -4002,9 +3997,8 @@ function sizeUpRoom() {
   for (const [desc, of] of counts) {
     if (playerDesc(desc)) continue;
     const n = npcs.find(desc) ?? npcHere(desc, roomId);
-    // (in grind mode, every one here, in the background: shopkeepers, always-easy kinds and ones the Codex doesn't have
-    // yet too, so it has them all; one it doesn't have is examined first, which files it)
-    if (grind.active ? false : !n || npcs.classify(n).cls === 'npc' || alwaysEasy(n)) continue;
+    // (every one here, in the background, grinding or not: shopkeepers, always-easy kinds and ones the Codex doesn't
+    // have yet too, so it has them all; one it doesn't have is examined first, which files it)
     // (each copy asked about once while the room stays as it is: a reply about someone else isn't asked again and again)
     for (let k = 1; k <= Math.min(of, ORDINALS.length); k++) if (!sizedHere.copies.has(`${desc}#${k}`) && !sizedHere.tried.has(`${desc}#${k}`)) due.push({ desc, k, of, n });
   }
