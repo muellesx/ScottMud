@@ -5278,7 +5278,9 @@ function keepMenu(ev: MouseEvent, raw: string) {
 function hereCount(card: HTMLElement, n: number) {
   if (n <= 1) return;
   const b = document.createElement('span'); b.className = 'here-count'; b.textContent = `×${n}`;
-  card.append(b);
+  // (right after the picture, once the card is built: CSS lays it over the picture's bottom-right corner; a picture
+  // that arrives later takes the placeholder's place, so the badge stays beside it)
+  queueMicrotask(() => { const t = card.querySelector('.here-thumb'); if (t) t.after(b); else card.append(b); });
 }
 function isKeptItem(raw: string): boolean {
   if (!supplies) return false;

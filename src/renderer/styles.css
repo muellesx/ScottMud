@@ -1637,5 +1637,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .eq-star.lit { color: #e8c547; text-shadow: 0 0 3px rgba(232,197,71,0.45); }
 /* (an NPC's Danger in one line: smaller words, never wrapped) */
 .eq-stat.npc-danger .eq-stat-v { font-size: 15px; white-space: nowrap; padding-top: 4px; }
-/* (how many of a thing are in the room: a badge on the picture's corner) */
-.here-count { position: absolute; top: 2px; right: 4px; z-index: 2; font-size: 10px; font-weight: 700; line-height: 1; padding: 2px 4px; border-radius: 8px; background: rgba(20,18,15,0.88); color: #f0e2b0; border: 1px solid rgba(240,226,176,0.45); pointer-events: none; }
+/* (how many of a thing are in the room: a badge over the picture's bottom-right corner) */
+.here-object .here-count { margin-top: -21px; margin-bottom: 5px; transform: translateX(10px); }
+.here-count { position: relative; align-self: center; margin: -16px 0 0; transform: translateX(15px); z-index: 2; font-size: 10px; font-weight: 700; line-height: 1; padding: 2px 4px; border-radius: 8px; background: rgba(20,18,15,0.88); color: #f0e2b0; border: 1px solid rgba(240,226,176,0.45); pointer-events: none; }
