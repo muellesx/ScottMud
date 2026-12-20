@@ -1869,6 +1869,19 @@ async function cutTeeth() {
   if (!cut) return;
   output.system(`Teeth: cut ${cut} from the corpse (${have} now${have >= TEETH_KEEP ? ', enough' : ''}).`);
   for (const n of [...componentStashTried]) if (TOOTH.test(n)) componentStashTried.delete(n);
+  // (into the qarraba now, before the next fight: grinding, the next one starts at once, and the stash that waits for a
+  // quiet moment never got one; Scar's log of 2026-12-20 ends the session with four orc teeth loose). "put teeth"
+  // takes every loose tooth, of whatever kind, and none from the qarraba ("put teeth in qarraba": seven kroug teeth)
+  if (!herbBusy && !castBusy) {
+    herbBusy = true;
+    try {
+      await act('open qarraba');
+      const r = await act('put teeth in qarraba');
+      if (!/^\s*(?:>\s*)*You put\b/im.test(r)) await act('put tooth in qarraba');
+      await act('close qarraba');
+    } finally { herbBusy = false; }
+    await new Promise<string>(res => quietly('qlist', res));
+  }
   await new Promise<string>(res => quietly('i', res));
   stashComponentsSoon();
 }
@@ -6562,8 +6575,17 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
   // (each thing he has once, however many spells take it; and each component he has none of once)
   const have = new Map<string, { x: SpellStock; for: Set<string> }>();
   const none = new Set<string>();
+  // (a body part the spell takes, whatever it came from ("tooth": orc, kroug…; the spell's own word for it, "leftover"):
+  // all of them one row, its kinds in the tooltip)
+  const parts = new Map<string, { comp: string; for: Set<string>; stock: SpellStock[] }>();
   for (const s of spells) for (const c of s.components) {
     const stock = spellStock(c);
+    const kind = s.kinds && Object.entries(s.kinds).find(([k]) => c === k || c.endsWith(` ${k}`))?.[1];
+    if (kind === 'leftover' && stock.length) {
+      const g = parts.get(c) ?? parts.set(c, { comp: c, for: new Set(), stock }).get(c)!;
+      g.for.add(s.name);
+      continue;
+    }
     for (const [j, x] of stock.entries()) { const k = `${x.where}|${x.name}|${stock.slice(0, j).filter(y => y.where === x.where && y.name === x.name).length}`; (have.get(k) ?? have.set(k, { x, for: new Set() }).get(k)!).for.add(s.name); }
     if (!stock.length) none.add(c);
   }
@@ -6577,6 +6599,13 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
     const el = herbRow(x.name, x.count, note, (inJar || held) && herbs.has(x.name));
     el.title = `For ${forText(f)}.\n\n${el.title}`;
     rows.push({ sort: el.querySelector('.herb-name')?.firstChild?.textContent ?? x.name, el });
+  }
+  for (const g of parts.values()) {
+    const total = g.stock.reduce((a, x) => a + x.count, 0);
+    const label = pluralWord(g.comp);
+    const el = herbRow(label, total, undefined, false);
+    el.title = `${label[0].toUpperCase()}${label.slice(1)}: ${total} in all, for ${forText(g.for)}. Any kind does.\n\n${g.stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'loose (going into the qarraba)' : `in the ${x.where}`}`).join('\n')}`;
+    rows.push({ sort: label, el });
   }
   if (!rows.length) return [];
   const h = document.createElement('div'); h.className = `herb-group spell-group${shut ? ' shut' : ''}`; h.dataset.group = key;
