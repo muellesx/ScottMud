@@ -70,6 +70,8 @@ export class SkillBar {
       const c = document.createElement('div');
       c.className = 'skill-slot';
       c.dataset.i = `${i}`;
+      // (its information on the mouse: ScottMud's own tooltip reads data-tip, filled when the mouse comes over it)
+      c.addEventListener('mouseenter', () => this.tipFor(i));
       c.addEventListener('click', () => { const sk = this.at(i); if (sk && !sk.state().disabled) sk.use(); window.setTimeout(() => this.render(), 30); });
       c.addEventListener('contextmenu', ev => { ev.preventDefault(); this.menu(i, ev.clientX, ev.clientY); });
       c.addEventListener('dragstart', ev => { if (!this.slots[i]) { ev.preventDefault(); return; } this.dragFrom = i; ev.dataTransfer?.setData('text/x-skill-slot', `${i}`); c.classList.add('dragging'); });
@@ -103,12 +105,13 @@ export class SkillBar {
       const id = this.slots[i], sk = id ? all.get(id) : undefined;
       const st = sk?.state() ?? {};
       const sig = sk ? `${sk.id}|${sk.icon}|${st.disabled ? 1 : 0}|${st.active ? 1 : 0}|${st.fading ? 1 : 0}|${st.casting === undefined ? '' : st.casting.toFixed(2)}|${st.queued ? 1 : 0}|${st.cooldown ? `${st.cooldown.frac.toFixed(2)}:${st.cooldown.secs}` : ''}|${st.badge ?? ''}|${st.auto ? 1 : 0}` : id ? `missing:${id}` : '';
-      if (c.dataset.sig === sig) { if (sk) c.title = sk.tip(); return; }
+      if (c.dataset.sig === sig) { if (c.matches(':hover')) this.tipFor(i); return; }
       c.dataset.sig = sig;
       c.draggable = !!id;
       c.className = 'skill-slot';
       c.replaceChildren();
-      if (!sk) { if (id) { c.classList.add('missing'); c.title = `${id}: not known now (right-click to take it off)`; } else c.title = 'An empty slot: right-click to put a skill in it.'; return; }
+      if (!sk && id) c.classList.add('missing');
+      if (!sk) { c.dataset.tip = id ? `${id}: not known now (right-click to take it off)` : 'An empty slot: right-click to put a skill in it.'; return; }
       c.classList.toggle('disabled', !!st.disabled);
       c.classList.toggle('active', !!st.active);
       c.classList.toggle('fading', !!st.fading);
@@ -126,8 +129,18 @@ export class SkillBar {
         c.append(cd);
       }
       if (st.badge) { const b = document.createElement('span'); b.className = 'skill-badge'; b.textContent = st.badge; c.append(b); }
-      c.title = sk.tip();
+      if (c.matches(':hover')) this.tipFor(i);
     });
+  }
+
+  /** A slot's information, as LOTRO's tooltip had it: its name and kind, what it does, and its state now. */
+  private tipFor(i: number) {
+    const c = this.cells[i], sk = this.at(i);
+    if (!c) return;
+    if (!sk) { c.dataset.tip = this.slots[i] ? `${this.slots[i]}: not known now (right-click to take it off)` : 'An empty slot: right-click to put a skill in it.'; return; }
+    const st = sk.state();
+    const now = st.disabled ? 'Can\'t be used now.' : st.casting !== undefined ? 'Being cast.' : st.queued ? 'Queued: goes when the cast under way lands.' : st.cooldown ? `Cooling down${st.cooldown.secs !== null ? `: ready in ${st.cooldown.secs} s` : ''}.` : st.active ? (st.fading ? 'On, wearing off.' : 'On.') : '';
+    c.dataset.tip = `${sk.name}  ·  ${sk.group.replace(/s$/, '')}\n\n${sk.tip()}${now ? `\n\n${now}` : ''}\n\nDrag to move it; drag it off the grid to take it off; right-click for more.`;
   }
 
   private menu(i: number, x: number, y: number) {

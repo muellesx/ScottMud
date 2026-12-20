@@ -6819,7 +6819,7 @@ function replaceIfChanged(box: HTMLElement, rows: HTMLElement[]) {
 // ---- the Herbs and Spell Components panels' own tooltip. The browser's (a title) belongs to the element under the
 // pointer and closes when that element is drawn again, which these panels are as his things change, and doesn't open
 // on a row disabled while a herb is being used; this one follows whatever row is under the pointer.
-const TIP_AREA = '#herbs-body [data-tip], #spells-body [data-tip], #spell-bar [data-tip]';
+const TIP_AREA = '#herbs-body [data-tip], #spells-body [data-tip], #spell-bar [data-tip], #skill-grid [data-tip]';
 const panelTip = (() => { const d = document.createElement('div'); d.id = 'panel-tip'; d.hidden = true; document.body.append(d); return d; })();
 let tipAt = { x: 0, y: 0 }, tipT = 0;
 /** A row's title (and its parts') moved into data-tip, for the panels' own tooltip. */
