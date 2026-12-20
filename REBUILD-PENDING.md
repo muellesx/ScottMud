@@ -8,3 +8,4 @@ Last rebuild: 2026-12-19 (commit `abdf28a`, 101 sessions).
 
 | Date | Commit | What changed | What a rebuild would correct, and roughly how much |
 |---|---|---|---|
+| 2026-12-20 | `32bf50d` | Attack spells (hydrokine, cheiropoto) read as his blows, not foes' special moves | The two misfiled special moves are already dropped on load; a replay would add his few spell blows from past fights (a handful of casts) to their learnt damage. Small. |
