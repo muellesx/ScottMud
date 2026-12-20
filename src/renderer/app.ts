@@ -6562,8 +6562,9 @@ function allSkills(): Skill[] {
       state: () => {
         const n = spellCasts(sp), missing = sp.components.filter(c => !spellStock(c).length);
         const st: SkillState = {};
-        // (one for a fight in a fight, the others out of one: the rest wait)
-        st.disabled = !connected || isCombatSpell(sp) !== fighting || !!missing.length || (sp.prep === 'afocus' && focus === 'off');
+        // (one aimed at an enemy only in a fight; the rest, on himself or anyone, whenever: lithodermu's stone skin is
+        // most wanted in one)
+        st.disabled = !connected || (isCombatSpell(sp) && !fighting) || !!missing.length || (sp.prep === 'afocus' && focus === 'off');
         if (n !== Infinity) st.badge = `${n}`;
         if (casting?.spell === sp.name) st.casting = { start: casting.at, total: typicalMs(castTimes, sp.name, 4000) };
         if (queued?.name === sp.name) st.queued = true;
