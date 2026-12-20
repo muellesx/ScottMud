@@ -6208,6 +6208,12 @@ function renderSpells() {
 }
 let castBusy = false;
 /** The map's bar in a fight: a button for each combat spell, greyed out while one of its components is missing. */
+/** A spell's button face, from what it does (its line in "spells"). */
+function spellIcon(s: Spell): string {
+  const d = s.desc.toLowerCase();
+  const by: [RegExp, string][] = [[/\b(?:ice|icicles?|frost|freez|cold|snow)/, '❄️'], [/\b(?:fire|flames?|burn|blaze|scorch)/, '🔥'], [/\b(?:lightning|thunder|shock|spark)/, '⚡'], [/\b(?:water|wave|drown)/, '💧'], [/\b(?:stone|rock|earth|quake)/, '🪨'], [/\b(?:wind|air|gust|storm)/, '🌪️'], [/\b(?:illuminat|light|glow|shine)/, '💡'], [/\b(?:communicat|message|tell|speak|talk)/, '💬'], [/\b(?:shatter|break|smash)/, '💥'], [/\b(?:heal|cure|mend)/, '✚'], [/\b(?:poison|venom)/, '☠️'], [/\b(?:shield|protect|ward|armou?r)/, '🛡️'], [/\b(?:see|vision|detect|reveal|identify)/, '👁️'], [/\b(?:teleport|travel|summon)/, '🌀']];
+  return by.find(([re]) => re.test(d))?.[1] ?? '✨';
+}
 /**
  * The Spells panel, above Claude's: a button for each spell he knows that fits now: in a fight the ones aimed at an
  * enemy, out of one the rest.
@@ -6217,15 +6223,15 @@ function renderSpellBar() {
   if (!bar || !supplies) return;
   const fighting = encounter.active;
   const spells = Object.values(supplies.data.spells ?? {}).filter(s => isCombatSpell(s) === fighting).sort((a, b) => a.name.localeCompare(b.name));
-  const head = document.createElement('span'); head.className = 'spell-head'; head.textContent = fighting ? 'Combat spells' : 'Spells';
-  if (!spells.length) { const e = document.createElement('span'); e.className = 'spell-none'; e.textContent = Object.keys(supplies.data.spells ?? {}).length ? (fighting ? 'None for a fight.' : 'Only combat spells: they show in a fight.') : 'No spells known.'; bar.replaceChildren(head, e); return; }
-  bar.replaceChildren(head, ...spells.map(s => {
+  if (!spells.length) { const e = document.createElement('span'); e.className = 'spell-none'; e.textContent = Object.keys(supplies.data.spells ?? {}).length ? (fighting ? 'Nothing to cast in a fight.' : 'Nothing to cast out of a fight.') : 'Nothing known to cast.'; replaceIfChanged(bar, [e]); return; }
+  replaceIfChanged(bar, spells.map(s => {
     const n = spellCasts(s), missing = s.components.filter(c => !spellStock(c).length);
     const b = document.createElement('button'); b.type = 'button'; b.className = 'spell-btn';
     b.disabled = !!missing.length || !connected || castBusy;
-    b.append(s.name[0].toUpperCase() + s.name.slice(1));
-    if (n !== Infinity) { const k = document.createElement('span'); k.className = 'spell-n'; k.textContent = `${n}`; b.append(k); }
-    b.title = `${s.desc}${s.components.length ? `\nTakes ${s.components.join(' and ')}.` : ''}${missing.length ? `\nMissing: ${missing.join(', ')}.` : n !== Infinity ? `\nEnough for ${n} cast${n === 1 ? '' : 's'}.` : ''}`;
+    b.textContent = spellIcon(s);
+    // (how many casts his components allow, as a badge; none for a spell that takes nothing)
+    if (n !== Infinity) { const k = document.createElement('span'); k.className = `spell-n${n === 0 ? ' spell-n-none' : ''}`; k.textContent = `${n}`; b.append(k); }
+    b.title = `${s.name[0].toUpperCase()}${s.name.slice(1)}: ${s.desc}${s.components.length ? `\nTakes ${s.components.join(' and ')}.` : ''}${missing.length ? `\nMissing: ${missing.join(', ')}.` : n !== Infinity ? `\nEnough for ${n} cast${n === 1 ? '' : 's'}.` : ''}`;
     b.onclick = () => void castSpell(s);
     return b;
   }));
@@ -6340,7 +6346,7 @@ function replaceIfChanged(box: HTMLElement, rows: HTMLElement[]) {
 // ---- the Herbs and Spell Components panels' own tooltip. The browser's (a title) belongs to the element under the
 // pointer and closes when that element is drawn again, which these panels are as his things change, and doesn't open
 // on a row disabled while a herb is being used; this one follows whatever row is under the pointer.
-const TIP_AREA = '#herbs-body [data-tip], #spells-body [data-tip]';
+const TIP_AREA = '#herbs-body [data-tip], #spells-body [data-tip], #spell-bar [data-tip]';
 const panelTip = (() => { const d = document.createElement('div'); d.id = 'panel-tip'; d.hidden = true; document.body.append(d); return d; })();
 let tipAt = { x: 0, y: 0 }, tipT = 0;
 /** A row's title (and its parts') moved into data-tip, for the panels' own tooltip. */

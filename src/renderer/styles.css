@@ -61,11 +61,11 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
 #map-tools button[hidden] { display: none; }
 /* the Spells panel, above Claude's and as tall: the spells that fit now (in a fight, those aimed at an enemy) */
 #right > #spell-bar { flex: 0 0 auto; min-height: 52px; box-sizing: border-box; margin-top: 6px; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--panel); border-radius: 6px; }
-#spell-bar .spell-head { color: #a59f94; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; margin-right: 4px; }
-#spell-bar .spell-btn { padding: 6px 12px; font-weight: 600; border-radius: 6px; border: 1px solid #4d6a8f; background: #22324a; color: #cfe2ff; cursor: pointer; }
+#spell-bar .spell-btn { position: relative; width: 40px; height: 40px; padding: 0; font-size: 20px; line-height: 1; border-radius: 8px; border: 1px solid #4d6a8f; background: #22324a; color: #cfe2ff; cursor: pointer; }
 #spell-bar .spell-btn:hover:not(:disabled) { background: #2d4466; }
 #spell-bar .spell-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-#spell-bar .spell-btn .spell-n { margin-left: 6px; font-weight: 400; color: #9fb6d6; font-variant-numeric: tabular-nums; }
+#spell-bar .spell-btn .spell-n { position: absolute; top: -5px; right: -6px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: #3f6fb0; color: #fff; font: 600 10px/16px -apple-system, sans-serif; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--panel); }
+#spell-bar .spell-btn .spell-n-none { background: #8a3a32; }
 #spell-bar .spell-none { color: #8f8a80; font-size: 12px; }
 #room-picture-make.busy svg { animation: pic-pulse 1.2s ease-in-out infinite; }
 .check { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
