@@ -398,6 +398,8 @@ export class CombatLog {
 
   /** Whose blow the last line was, if it landed and did harm: his ('mine': a standard blow or his weapon's own words), or a foe's on him ('theirs': a standard blow, a special move, or what one did to him). For the output's colours. */
   lastKind: 'mine' | 'theirs' | null = null;
+  /** The foes seen in the last minute, by description ("wretched black-haired male orc"). */
+  liveFoes(now = Date.now()): string[] { return [...this.foes.entries()].filter(([, f]) => now - f.seen < 60_000).map(([d]) => d); }
   /** A line of game text. True when it was a blow in a fight. */
   line(raw: string, ctx: CombatContext, now = Date.now()): boolean {
     const l = raw.replace(/^(?:>\s*)+/, '').trim();

@@ -44,7 +44,19 @@ const COMBAT_TEXT: RegExp[] = [
   /\bfeel ready again to invoke\b/,
   /^You are already fighting\b/,
   /^You (?:stop|cease) fighting\b/,
+  // (Scar's log of 2026-12-20: the lines that stayed in the main console)
+  /^(?:Solidly anchored with|Overflowing with the nature of|Suffused with) the element of\b/,
+  /^You twirl your arms in a circular motion\b/,
+  /^You stomp your feet, sending surges\b/,
+  /^Flying past (?:him|her|it) at tremendous speeds\b/,
+  /, but your .+ protects you\.$/,
+  /^You are too stunned\b/,
+  /^You are now hunted by\b/,
+  /\breleases (?:his|her|its) grip on you\b/,
+  /^You turn to attack\b/,
 ];
+/** A fight's commands: attacking, casting, the guild's focus, fleeing and stopping. */
+const COMBAT_CMD = /^\s*(?:kill|k|attack|assist|cast|afocus|stop\s+(?:fight|fighting|afocus)|flee|wimpy|retreat)\b/i;
 export const isCombatText = (plain: string) => COMBAT_TEXT.some(re => re.test(plain));
 
 /** How long a fight's console stays up after its last combat line, so the killing blow can be read. */
@@ -123,6 +135,16 @@ export class Consoles {
     const el = this.main.takeRecent(plain);
     if (!el) return;
     p.out.adopt(el); p.lastAt = Date.now(); this.layout();
+  }
+
+  /** A command sent (by him, ScottMud or Claude): a fight's (kill, cast…) is echoed in the console that takes the
+   *  combat mechanics, and it comes up. Returns whether it took it. */
+  echo(text: string): boolean {
+    if (!COMBAT_CMD.test(text.replace(/^\[(?:ScottMud|Claude)\]\s*/, ''))) return false;
+    const p = this.panes.find(x => x.def.combat);
+    if (!p) return false;
+    p.out.echo(text); p.lastAt = Date.now(); this.layout();
+    return true;
   }
 
   /** Every console, the main one too: for things that apply to all (the replay's silence). */

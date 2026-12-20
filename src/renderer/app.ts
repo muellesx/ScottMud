@@ -250,6 +250,18 @@ output.onPerson = id => { openPop('players', 'players-dlg'); playersView?.reveal
 const consoles = new Consoles($('left'), $('output-wrap'), output, $('output'));
 // (the encounter is declared further down: read only once the file has loaded)
 consoles.inFight = () => { try { return encounter.active; } catch { return false; } };
+/** A command's echo: a fight's (kill, cast…) in the combat console, the rest in the main one. */
+function echoCmd(text: string) { if (!consoles.echo(text)) output.echo(text); }
+/**
+ * A line of the fight that names a foe it's fighting (a spell landing, its special move, "…releases his grip on
+ * you"): for the combat console. Not speech, nor a "compare stats" line (an appraisal during the fight).
+ */
+function foeLine(t: string): boolean {
+  if (!consoles.inFight()) return false;
+  if (/: |\b(?:says|shouts|asks|whispers|sings)\b/.test(t) || /\b(?:than|as) (?:you|the .+)\.$/.test(t)) return false;
+  const low = t.toLowerCase();
+  try { return !!combatLog?.liveFoes().some(d => low.includes(d)); } catch { return false; } // (before the combat log is made, while the file loads)
+}
 // (the encumbrance bar goes with what Scar carries, in the Inventory panel)
 // (the bars not in another panel go under the portrait, two to a row: health | mana, fatigue | panic, intox | food)
 $('stats-vitals').remove(); // (the old place for the progress bars: not used)
@@ -386,7 +398,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) { output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); consoles.moveRecent(e.line); } customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -487,7 +499,8 @@ function processLine(raw: string, isPrompt: boolean) {
   // filter takes goes there instead of the main console (consoles.ts).
   if (!gagged && !trig.gag) {
     const miss = !isPrompt && isMissLine(plain), cls = [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined;
-    const taken = !isPrompt && consoles.route(plain.replace(/^(?:>\s*)+/, '').trim(), o => o.append(segs, trig.highlight, cls), miss);
+    const t0 = plain.replace(/^(?:>\s*)+/, '').trim();
+    const taken = !isPrompt && consoles.route(t0, o => o.append(segs, trig.highlight, cls), miss || foeLine(t0));
     if (!taken && !miss) output.append(segs, trig.highlight, cls);
   }
   agent?.onLine(plain, isPrompt);
@@ -597,7 +610,7 @@ function claudeSend(cmd: string) {
   if (!inGame) { if (!heldSends.includes(cmd)) heldSends.push(cmd); return; } // (sent once he's in: loginLine)
   if (lampLast.cmd === cmd && Date.now() - lampLast.at < 2500) return; // once is enough
   lampLast = { cmd, at: Date.now() };
-  output.echo(`[Claude] ${cmd}`);
+  echoCmd(`[Claude] ${cmd}`);
   notePlay({ cmd });
   mapper.noteCommand(cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
   mud.send(cmd, false);
@@ -1312,7 +1325,7 @@ function nextQuiet() {
   mapper.noteCommand(q.cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
   finances?.onCommand(q.cmd);
   supplies?.onCommand(q.cmd); // (an "i" is read for the inventory, hidden or not)
-  if (q.mine) output.echo(`[Claude] ${q.cmd}`); else if (settings.echoCommands && !isCheckCmd(q.cmd) && !(statWatching && /^(?:meditate|rise)$/.test(q.cmd))) output.echo(`[ScottMud] ${q.cmd}`);
+  if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands && !isCheckCmd(q.cmd) && !(statWatching && /^(?:meditate|rise)$/.test(q.cmd))) echoCmd(`[ScottMud] ${q.cmd}`);
   mud.send(q.cmd, false);
 }
 function finishQuiet() {
@@ -2225,7 +2238,7 @@ async function drinkFromBottle(word: string) {
       bottleAlert(`couldn't drink from it (intox "${word}"): ${first || 'no reply'}`);
       return;
     }
-    output.system(`Drank from the bottle (sobered to "${word}"; keeping "${INTOX_LADDER[intoxTarget ?? 0]}"). ${first}`);
+    output.system(`Drank from the bottle (sobered to "${word}"; keeping "${INTOX_LADDER[intoxTarget ?? 0]}").`);
     // (how full it is: looked at every fourth swig; an empty one says so when he next drinks)
     swigsSinceLook++;
     if (swigsSinceLook >= 4) { swigsSinceLook = 0; await step('exa bottle'); }
@@ -2988,7 +3001,7 @@ function sendCommand(cmd: string, echo = true): number {
   for (const pre of serverEchoes ? [] : mapper.prereqFor(mapper.current, cmd)) {
     const pid = mapper.noteCommand(pre);
     if (pid >= 0) transcriber.sent(pid, pre, 'player', mapper.current, Object.keys(mapper.current?.exits ?? {}));
-    if (echo && settings.echoCommands) output.echo(pre);
+    if (echo && settings.echoCommands) echoCmd(pre);
     const sentAt = Date.now();
     mud.send(pre, false);
     // a search keeps him busy: the move goes once it's done (sooner, it's refused: "You are busy with other things")
@@ -3001,7 +3014,7 @@ function sendCommand(cmd: string, echo = true): number {
   const id = serverEchoes ? -1 : mapper.noteCommand(cmd);
   if (id >= 0) playerSent.set(id, mapper.current?.id ?? '');
   if (id >= 0) transcriber.sent(id, cmd, 'player', mapper.current, Object.keys(mapper.current?.exits ?? {}));
-  if (echo && settings.echoCommands && !serverEchoes) output.echo(cmd);
+  if (echo && settings.echoCommands && !serverEchoes) echoCmd(cmd);
   if (!serverEchoes) notePlay({ cmd });
   mud.send(cmd, serverEchoes);
   return id;
@@ -9721,7 +9734,7 @@ async function main() {
       if (buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer))) onPrompt();
       const id = mapper.noteCommand(cmd);
       transcriber.sent(id, cmd, 'claude', mapper.current, Object.keys(mapper.current?.exits ?? {}));
-      output.echo(cmd ? `[Claude] ${cmd}` : '[Claude] (next page)');
+      echoCmd(cmd ? `[Claude] ${cmd}` : '[Claude] (next page)');
       notePlay({ cmd });
       mud.send(cmd, false);
       return id;
