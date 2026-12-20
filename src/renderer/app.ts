@@ -1679,6 +1679,8 @@ function grindStart(roomId: string) {
   output.system(`Grind mode on at ${roomTitle(mapper.data.rooms[roomId])}: you fight, Claude attacks the next mob after each kill${lootMode ? ' and, when he\'s loaded, turns the Loot button into Sell (Loot is on: each kill is looted)' : ' (Loot is off: corpses are left, but for anything imbued, and no shop runs are offered)'}. The banner above the map (or /grind) ends it.`);
   renderGrindBanner();
   mapView?.draw();
+  if (focus !== 'on') window.setTimeout(() => refocus(), 500);
+  renderSpellBar();
 }
 /** The banner above the map while grinding: clicking it ends grind mode. */
 function renderGrindBanner() {
@@ -1926,6 +1928,8 @@ async function lootImbued() {
 function attackNext() {
   if (!grind.active || !connected || encounter.active || lootHeavy || claudeBusy() || claudePanel?.picking || askResolve) return;
   if (sellStage === 'waiting' || sellStage === 'selling' || sellStage === 'back') return; // (on the way to sell: no new fight)
+  // (no fight started unfocused when a spell needs focus: focusing first; the next attack comes when it takes)
+  if (needsFocus() && focus === 'off') { refocus(); return; }
   const here = mapper.current?.id;
   quietly('look', reply => {
     if (!grind.active || encounter.active || mapper.current?.id !== here) return;
@@ -6150,6 +6154,9 @@ function castRefusalLine(raw: string) {
 // renewed in a fight ("You are in the middle of combat! It would be unwise to try to focus while in combat."). So
 // it's renewed between fights: when it fades, and when a fight ends without it. Guild code: Scar's log of 2026-12-20.
 let focus: 'on' | 'fading' | 'off' | 'unknown' = 'unknown';
+// (his primary element: "You choose to focus your studies upon the element of Water." Water as Scar chose it on
+// 2026-12-20, before ScottMud read the line)
+const primaryElement = () => (localStorage.getItem('primaryElement') ?? 'water') as 'water' | 'fire' | 'earth' | 'air';
 let focusing = 0, focusOnAt = 0;
 const focusLasted: number[] = (() => { try { return JSON.parse(localStorage.getItem('focusLasted') ?? '[]') as number[]; } catch { return []; } })();
 /** Whether any spell he knows needs focus (learnt from a refusal, or read from its scroll). */
@@ -6164,7 +6171,9 @@ function focusLine(t: string) {
     setFocus('off');
     return;
   }
-  if (/You find yourself fully elementally focused/i.test(t)) { focusing = 0; focusOnAt = Date.now(); setFocus('on'); return; }
+  const el = /focus your studies upon the element of (\w+)|your primary element is (?:the element of )?(\w+)/i.exec(t);
+  if (el) { localStorage.setItem('primaryElement', (el[1] ?? el[2]).toLowerCase()); renderSpellBar(); return; }
+  if (/You find yourself fully elementally focused/i.test(t)) { focusing = 0; focusOnAt = Date.now(); setFocus('on'); if (grind.active) window.setTimeout(attackNext, 1500); return; }
   if (/You can sense yourself losing your elemental focus/i.test(t)) { setFocus('fading'); window.setTimeout(refocus, 500); return; }
   if (/your elemental focus dissipates/i.test(t)) {
     if (focusOnAt) { focusLasted.push(Math.round((Date.now() - focusOnAt) / 1000)); if (focusLasted.length > 20) focusLasted.shift(); localStorage.setItem('focusLasted', JSON.stringify(focusLasted)); focusOnAt = 0; }
@@ -6176,10 +6185,11 @@ function focusLine(t: string) {
 }
 function setFocus(f: typeof focus) { if (focus === f) return; focus = f; renderSpellBar(); }
 /** Out of a fight, focus not on: afocus (once at a time; given 30 s to take). */
-function refocus() {
+function refocus(manual = false) {
+  if (!manual && !grind.active) return; // (kept up by itself only in grind mode)
   if (!connected || !needsFocus() || focus === 'on' || encounter.active || Date.now() - focusing < 30_000) return;
   focusing = Date.now();
-  output.system(focus === 'fading' ? 'Elemental focus fading: renewing it (afocus).' : 'Not elementally focused: focusing (afocus) before the next fight.');
+  if (!manual) output.system(focus === 'fading' ? 'Elemental focus fading: renewing it (afocus).' : 'Not elementally focused: focusing (afocus) before the next fight.');
   sendCommand('afocus');
 }
 let spellsAsked = false, spellsT = 0;
@@ -6281,11 +6291,10 @@ function spellIcon(s: Spell): string {
   return by.find(([re]) => re.test(d))?.[1] ?? '✨';
 }
 /**
- * The Spells panel, above Claude's and as tall: a column for what anyone can use (none known yet), then one per
- * guild (by its help topic's first word: "academic cheiropoto" is the Academy's), each with what fits now (in a fight,
- * what's aimed at an enemy). A guild's column carries what it needs: the Academy's, Scar's elemental focus.
+ * The spell panels, above Claude's and as tall: Anyone's (his light, anything not a guild's) filling the row, then one
+ * per guild (by its help topic's first word: "academic cheiropoto" is the Academy's), as small as it can be, at the
+ * right, each with what fits now (in a fight, what's aimed at an enemy). The Academy's border is his elemental focus.
  */
-const GUILD_LABEL: Record<string, string> = { academic: 'Academy' };
 const guildOf = (s: Spell) => s.help?.split(/\s+/)[0]?.toLowerCase() ?? 'general';
 function renderSpellBar() {
   const bar = document.getElementById('spell-bar');
@@ -6293,27 +6302,28 @@ function renderSpellBar() {
   const fighting = encounter.active;
   const all = Object.values(supplies.data.spells ?? {});
   const fits = all.filter(s => isCombatSpell(s) === fighting).sort((a, b) => a.name.localeCompare(b.name));
-  const keys = [...new Set(all.map(guildOf))].sort((a, b) => Number(a !== 'general') - Number(b !== 'general') || a.localeCompare(b));
-  const cols: HTMLElement[] = [];
-  // (what anyone can use, leftmost: his light, while it has something to burn)
-  const anyone: HTMLElement[] = [];
-  const lamp = lampButton(); if (lamp) anyone.push(lamp);
-  if (!keys.includes('general') && anyone.length) keys.unshift('general');
-  for (const g of keys) {
+  const guilds = [...new Set(all.map(guildOf))].filter(g => g !== 'general').sort();
+  // (Anyone, always there and filling what's left: his light, and anything not a guild's; then each guild's, as small
+  // as it can be, to the right)
+  const anyone = document.createElement('div'); anyone.className = 'spell-col spell-col-general';
+  const lamp = lampButton();
+  anyone.append(...(lamp ? [lamp] : []), ...fits.filter(s => guildOf(s) === 'general').map(spellButton));
+  const cols: HTMLElement[] = [anyone];
+  for (const g of guilds) {
     const mine = fits.filter(s => guildOf(s) === g);
     const academy = g === 'academic' && needsFocus();
-    const extra = g === 'general' ? anyone : [];
-    if (!mine.length && !academy && !extra.length) continue;
+    if (!mine.length && !academy) continue;
     const col = document.createElement('div'); col.className = `spell-col spell-col-${g}`;
-    const head = document.createElement('div'); head.className = 'spell-col-head'; head.textContent = GUILD_LABEL[g] ?? (g === 'general' ? 'Anyone' : g[0].toUpperCase() + g.slice(1));
-    col.append(head);
-    const row = document.createElement('div'); row.className = 'spell-col-row';
-    if (academy) row.append(focusChip());
-    row.append(...extra, ...mine.map(spellButton));
-    col.append(row);
+    if (academy) {
+      // (its border is his element's, lit while focused, unlit when not; a click on it focuses him)
+      col.classList.add(`el-${primaryElement() ?? 'none'}`, `focus-${focus}`);
+      const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null;
+      col.title = `Elemental focus${primaryElement() ? ` (${primaryElement()})` : ''}: ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading' : focus === 'off' ? 'off' : 'not known yet'}.${avg !== null ? ` It has lasted about ${avg} min (${focusLasted.length} timed).` : ''}\n${grind.active ? 'Grind mode keeps him focused: renewed out of a fight, and no fight started without it.' : 'Kept up only in grind mode.'} It can't be renewed in a fight.\nClick: focus now.`;
+      col.onclick = ev => { if ((ev.target as Element).closest('.spell-btn') || encounter.active) return; focusing = 0; if (focus === 'on') focus = 'unknown'; refocus(true); };
+    }
+    col.append(...mine.map(spellButton));
     cols.push(col);
   }
-  if (!cols.length) { const e = document.createElement('span'); e.className = 'spell-none'; e.textContent = all.length ? (fighting ? 'Nothing to cast in a fight.' : 'Nothing to cast out of a fight.') : 'Nothing known to cast.'; replaceIfChanged(bar, [e]); return; }
   replaceIfChanged(bar, cols);
 }
 /**
@@ -6333,16 +6343,6 @@ function lampButton(): HTMLElement | null {
   b.disabled = !connected;
   b.onclick = () => void useItem(it.name, lit ? 'extinguish' : 'light');
   return b;
-}
-/** The Academy's focus, as a light: on (green), fading (amber), off (red), not known (grey). A click focuses him, out of a fight. */
-function focusChip(): HTMLElement {
-  const c = document.createElement('button'); c.type = 'button'; c.className = `focus-chip focus-${focus}`;
-  c.textContent = 'Focus';
-  const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null;
-  c.title = `Elemental focus: ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading: renewed as soon as he\'s out of a fight' : focus === 'off' ? 'off. It can\'t be renewed in a fight: ScottMud focuses him as the fight ends' : 'not known yet (it shows after afocus, or a cast)'}.${avg !== null ? `\nIt has lasted about ${avg} min (${focusLasted.length} timed).` : ''}\nCheiropoto needs it.\nClick: afocus now (not in a fight).`;
-  c.disabled = !connected || encounter.active;
-  c.onclick = () => { focusing = 0; if (focus === 'on') focus = 'unknown'; refocus(); };
-  return c;
 }
 /** A spell's button: its icon, a badge with the casts his components allow, and (a special) its state. */
 function spellButton(s: Spell): HTMLElement {

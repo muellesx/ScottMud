@@ -71,23 +71,24 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
 #spell-bar .spell-btn.spell-special.cooling { opacity: 0.4; }
 #spell-bar .spell-btn.spell-special.unfocused { border-color: #b4483d; box-shadow: 0 0 0 1px rgba(180, 72, 61, 0.6); opacity: 0.5; }
 #spell-bar .spell-btn.spell-special.fading { border-color: #d98a3d; box-shadow: 0 0 0 1px rgba(217, 138, 61, 0.6); }
-/* the Spells panel's columns: what anyone can use first, then a guild's each, with a hairline between */
-#spell-bar .spell-col { display: flex; flex-direction: column; gap: 2px; padding: 0 10px 0 0; }
-#spell-bar .spell-col + .spell-col { border-left: 1px solid var(--border); padding-left: 10px; }
-#spell-bar .spell-col-head { color: #8f8a80; font-size: 9.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; line-height: 1; }
-#spell-bar .spell-col-row { display: flex; align-items: center; gap: 6px; }
-#spell-bar .spell-col-row .spell-btn { width: 34px; height: 34px; font-size: 18px; }
-/* his light, a push button: warm and glowing while lit */
-#spell-bar .lamp-btn { filter: grayscale(0.85) brightness(0.8); }
-#spell-bar .lamp-btn.lit { filter: none; border-color: #d9a35b; background: #3a2c17; box-shadow: 0 0 8px rgba(240, 180, 70, 0.55); }
-/* the Academy's elemental focus: a light */
-#spell-bar .focus-chip { height: 22px; padding: 0 8px 0 18px; position: relative; border-radius: 11px; border: 1px solid var(--border); background: var(--panel-2); color: #cfc9bd; font: 600 11px/20px -apple-system, sans-serif; cursor: pointer; }
-#spell-bar .focus-chip::before { content: ''; position: absolute; left: 7px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: #77726a; }
-#spell-bar .focus-chip.focus-on::before { background: #5fc46a; box-shadow: 0 0 6px #5fc46a; }
-#spell-bar .focus-chip.focus-fading::before { background: #d98a3d; box-shadow: 0 0 6px #d98a3d; }
-#spell-bar .focus-chip.focus-off { color: #e8a49c; border-color: #8a3a32; }
-#spell-bar .focus-chip.focus-off::before { background: #e5483d; box-shadow: 0 0 6px #e5483d; }
-#spell-bar .focus-chip:disabled { cursor: default; }
+/* the spell panels: separate panels in a row; Anyone's fills what's left, a guild's is as small as it can be, at the right */
+#right > #spell-bar { background: transparent; padding: 0; gap: 6px; flex-wrap: nowrap; align-items: stretch; }
+#spell-bar .spell-col { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel); border-radius: 6px; min-height: 52px; box-sizing: border-box; }
+#spell-bar .spell-col-general { flex: 1 1 auto; }
+#spell-bar .spell-col:not(.spell-col-general) { flex: 0 0 auto; }
+#spell-bar .spell-col .spell-btn { width: 36px; height: 36px; font-size: 19px; }
+/* the Academy's: a border in his element, lit while focused, unlit when not (a click focuses him) */
+#spell-bar .spell-col-academic { --el-a: #1e6fa8; --el-b: #7fd4ff; --el-glow: rgba(90, 190, 255, 0.55); --el-dim-a: #24323c; --el-dim-b: #3a4a55;
+  border: 2px solid transparent; cursor: pointer;
+  background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(135deg, var(--el-dim-a), var(--el-dim-b), var(--el-dim-a)) border-box; }
+#spell-bar .spell-col-academic.el-fire { --el-a: #a8321e; --el-b: #ffb03f; --el-glow: rgba(255, 130, 50, 0.55); --el-dim-a: #3c2620; --el-dim-b: #55402e; }
+#spell-bar .spell-col-academic.el-earth { --el-a: #5e4a22; --el-b: #b8a050; --el-glow: rgba(190, 160, 80, 0.5); --el-dim-a: #2e2a20; --el-dim-b: #48422e; }
+#spell-bar .spell-col-academic.el-air { --el-a: #8fb4c8; --el-b: #f2fbff; --el-glow: rgba(220, 245, 255, 0.5); --el-dim-a: #33393d; --el-dim-b: #4c555a; }
+#spell-bar .spell-col-academic.focus-on, #spell-bar .spell-col-academic.focus-fading {
+  background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(135deg, var(--el-a), var(--el-b), var(--el-a)) border-box;
+  box-shadow: 0 0 10px var(--el-glow); cursor: default; }
+#spell-bar .spell-col-academic.focus-fading { animation: focus-fade 1.6s ease-in-out infinite; }
+@keyframes focus-fade { 50% { box-shadow: 0 0 2px var(--el-glow); filter: saturate(0.5); } }
 #spell-bar .spell-none { color: #8f8a80; font-size: 12px; }
 #room-picture-make.busy svg { animation: pic-pulse 1.2s ease-in-out infinite; }
 .check { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
