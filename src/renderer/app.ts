@@ -6851,20 +6851,20 @@ function herbSearchLine(raw: string) {
   if (!p.roomId) return;
   if (/^You search everywhere, but find no herbs\.$/.test(l)) {
     herbSearch = null; learnHerbAlias(p.cmd);
-    mapper.herbSearched(p.roomId, true); mapView?.draw();
+    mapper.herbSearched(p.roomId, true); mapView?.draw(); renderPad();
     return;
   }
   if (/^Your search reveals nothing special\.$/.test(l)) {
     herbSearch = null;
     // (only a search for herbs says the room has none: "search here" looks for hidden things)
-    if (p.herb) { mapper.herbSearched(p.roomId, false); mapView?.draw(); }
+    if (p.herb) { mapper.herbSearched(p.roomId, false); mapView?.draw(); renderPad(); }
     return;
   }
   const f = /^You find (?:an?|some|the) (.+?)(, but are unable to carry it with you)?!$/.exec(l);
   if (f && !/\band pick (?:it|them) up\b|\binside\b/.test(f[1]) && (p.herb || HERBY.test(f[1]))) {
     herbSearch = null; learnHerbAlias(p.cmd);
     const name = f[1].toLowerCase();
-    mapper.herbSearched(p.roomId, true, name); mapView?.draw();
+    mapper.herbSearched(p.roomId, true, name); mapView?.draw(); renderPad();
     output.system(`Herb spot: ${name} found here${f[2] ? ' (too much to carry: left on the ground)' : ''}.`);
     if (!f[2]) stashFoundHerb(name);
   }
@@ -8564,7 +8564,19 @@ function renderPad() {
     const mid = document.createElement('div'); mid.className = 'pad-mid';
     mid.append(btn('up', 'u', '▲', 'half'), btn('down', 'd', '▼', 'half'));
     return mid;
-  }));
+  }));  // (a room known to grow herbs: a search for them, under the pad, as if typed (herbSearchCommand reads it))
+  const hs = document.getElementById('room-herb-search') as HTMLButtonElement | null;
+  if (hs) {
+    const h = r?.herbs;
+    hs.hidden = h?.spot !== 'spot';
+    if (!hs.hidden && h) {
+      const found = Object.entries(h.found ?? {}).sort((a, b) => b[1].n - a[1].n).map(([n, f]) => `${n} (${f.n}×)`);
+      const ago = h.lastAt ? Math.round((Date.now() - Date.parse(h.lastAt)) / 60_000) : null;
+      hs.title = `Search here for herbs.\n${found.length ? `Found here: ${found.join(', ')}.` : 'Herbs grow here (none found yet).'}${ago !== null ? `\nLast searched ${ago < 1 ? 'just now' : `${ago} min ago`}.` : ''}`;
+      hs.disabled = !connected;
+      hs.onclick = () => { handleInput('search here for herbs'); focusGame(); };
+    }
+  }
 }
 function renderRoom() {
   if (REPLAY) return;

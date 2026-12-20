@@ -1214,7 +1214,8 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 /* the room panel two thirds wide, the direction pad (a number keypad's layout) the other third, square */
 #room-row { flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
 #room-row > #room-panel { flex: 2 1 0; min-width: 0; }
-#room-pad { flex: 0.75 1 0; min-width: 0; max-width: 26%; align-self: flex-start; aspect-ratio: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 4px; padding: 8px 10px 8px 4px; box-sizing: border-box; }
+#pad-col { flex: 0.75 1 0; min-width: 0; max-width: 26%; display: flex; flex-direction: column; align-self: flex-start; }
+#room-pad { width: 100%; align-self: stretch; aspect-ratio: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 4px; padding: 8px 10px 8px 4px; box-sizing: border-box; }
 #room-pad .pad-btn { min-width: 0; min-height: 0; padding: 0; font-size: 15px; line-height: 1; opacity: 0.35; }
 #room-pad .pad-btn.lit { opacity: 1; color: #fff; border-color: #c9a227; }
 #room-pad .pad-mid { display: grid; grid-template-rows: 1fr 1fr; gap: 3px; min-height: 0; }
@@ -1592,3 +1593,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .herbs-sell.can-sell { background: #6b5014; color: #fff2c8; border-color: #d9a93a; cursor: pointer; }
 .herbs-sell.can-sell:hover { background: #8a6818; }
 .herbs-sell:disabled:not(.can-sell) { opacity: 1; cursor: default; }
+
+/* under the direction pad, in a room known to grow herbs */
+#room-herb-search { margin: 0 10px 8px 4px; padding: 6px 4px; font-size: 12px; border-color: #4e7a3a; background: #1d2a17; color: #cfe8bf; }
+#room-herb-search:hover:not(:disabled) { background: #28391f; }
