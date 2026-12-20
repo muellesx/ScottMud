@@ -6959,7 +6959,18 @@ function flashHerb(name: string) {
   const key = herbKey(name);
   if (isSellable(name)) output.system(`💰 Something sellable: the ${key} (${sellableStacks().length} sellable stack${sellableStacks().length === 1 ? '' : 's'} now).`);
   const find = () => [...document.querySelectorAll<HTMLElement>('#herbs-body .herb-row')].find(e => e.dataset.herb === key)
-    ?? [...document.querySelectorAll<HTMLElement>('#spells-body .spell-comp')].find(e => (e.dataset.herbs ?? '').split('|').includes(key));
+    ?? [...document.querySelectorAll<HTMLElement>('#herbs-body .spell-comp')].find(e => (e.dataset.herbs ?? '').split('|').includes(key));
+  // (marked as just put away first, and drawn again: a folded category shows only such a row, so it wasn't there yet)
+  herbFlashAt.set(key, Date.now());
+  renderHerbs();
+  // (the card folded shut: its header flashes instead, gold for a sellable herb; it stays folded, as he left it)
+  const card = document.getElementById('herbs-card'), head = document.getElementById('herbs-head');
+  if (card?.classList.contains('folded') && head) {
+    const cls = isSellable(name) ? 'herb-flash-sell' : 'herb-flash';
+    head.classList.remove('herb-flash', 'herb-flash-sell'); void head.offsetWidth; head.classList.add(cls);
+    head.addEventListener('animationend', () => head.classList.remove(cls), { once: true });
+    return;
+  }
   const row = find();
   if (!row) return;
   // (out of sight in its panel, or the panel out of sight in the column: scrolled to first, the flash once it's there)
@@ -6970,7 +6981,7 @@ function flashHerb(name: string) {
     const b = p.getBoundingClientRect();
     if (r.top < b.top || r.bottom > b.bottom) hidden = true;
   }
-  if (hidden) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (hidden) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
   window.setTimeout(() => {
     herbFlashAt.set(key, Date.now());
     const r = find(); // (it may have been drawn again while scrolling)
