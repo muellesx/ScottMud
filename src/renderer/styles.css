@@ -1614,3 +1614,4 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 #character-head #char-vitals .vital-label, #food-head #food-bar .vital-label, .head-bar .vital-label, .pack-head .pack-amt { display: none; }
 /* (an NPC's class(es) beside its name in the Codex heading) */
 .pl-title .npc-head-class { margin-left: 10px; font-size: 12px; font-weight: 500; color: #a59f94; cursor: help; vertical-align: middle; }
+#herbs-body .herb-group-sellable { color: #d9b45a; }
