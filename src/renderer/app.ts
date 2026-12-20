@@ -1,7 +1,8 @@
 // Renderer entry: wires the telnet stream to output, triggers, mapper, vitals and UI.
 
 import './errtrap'; // (first of all: catches what stops startup)
-import { REPLAY, advanceTo, jumpTo } from './replayclock'; // (first: a replay's clock is in place before anything sets a timer)
+import { REPLAY, advanceTo, jumpTo } from './replayclock';
+import { Consoles } from './consoles'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
 import { isPasserBy, movedLine } from './passerby';
 import { SkillBar, type Skill, type SkillState } from './skillbar';
@@ -244,6 +245,10 @@ const output = new Output($('output'), $('tail'));
 const playerLinker = new PlayerLinker(() => players);
 output.linker = t => playerLinker.find(t);
 output.onPerson = id => { openPop('players', 'players-dlg'); playersView?.reveal(id); };
+/** The consoles above the main one (consoles.ts): lines their filters take move to them. */
+const consoles = new Consoles($('left'), $('output-wrap'), output, $('output'));
+// (the encounter is declared further down: read only once the file has loaded)
+consoles.inFight = () => { try { return encounter.active; } catch { return false; } };
 // (the encumbrance bar goes with what Scar carries, in the Inventory panel)
 // (the bars not in another panel go under the portrait, two to a row: health | mana, fatigue | panic, intox | food)
 $('stats-vitals').remove(); // (the old place for the progress bars: not used)
@@ -375,7 +380,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) { output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); consoles.moveRecent(e.line); } customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -472,7 +477,13 @@ function processLine(raw: string, isPrompt: boolean) {
   if (isPrompt) gameVerbs?.prompt(); else gameVerbs?.line(plain);
   const look = isPrompt && !plain.replace(/^(?:>\s*)+/, '').trim() ? undefined : lineLook(plain);
   // misses (the game's gagmisses is off so the combat log can count them): read, not shown
-  if (!gagged && !trig.gag && !(!isPrompt && isMissLine(plain))) output.append(segs, trig.highlight, [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined);
+  // misses: never in the main console; the combat console shows them when there is one. Any other line a console's
+  // filter takes goes there instead of the main console (consoles.ts).
+  if (!gagged && !trig.gag) {
+    const miss = !isPrompt && isMissLine(plain), cls = [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined;
+    const taken = !isPrompt && consoles.route(plain.replace(/^(?:>\s*)+/, '').trim(), o => o.append(segs, trig.highlight, cls), miss);
+    if (!taken && !miss) output.append(segs, trig.highlight, cls);
+  }
   agent?.onLine(plain, isPrompt);
   transcriber?.line(plain, isPrompt);
   mapper.feedLine(plain, isPrompt);
@@ -3713,7 +3724,7 @@ async function runReplay() {
   /** Where the time went (ms): the timers falling due, and each kind of event. In the report. */
   const spent: Record<string, number> = { timers: 0 };
   if (combatLog) combatLog.limitedNote = 'replayed from a session log: times between health readings are estimated';
-  output.silent = true; if (mapView) mapView.silent = true; // (nothing is shown or drawn: only the stores matter)
+  for (const o of consoles.all()) o.silent = true; if (mapView) mapView.silent = true; // (nothing is shown or drawn: only the stores matter)
   for (;;) {
     const s = await window.mud.replayNext();
     if (!s) break;

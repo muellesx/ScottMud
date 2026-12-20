@@ -218,5 +218,19 @@ export class Output {
     for (; n && i < 8; n = n.previousElementSibling, i++) if ((n.textContent ?? '').replace(/^(?:>\s*)+/, '').trim() === want) { n.classList.add(cls); return; }
   }
 
+  /** Take a recent line with this text out of this console (the newest of the last few), for another to show. */
+  takeRecent(text: string): HTMLElement | null {
+    const want = text.replace(/^(?:>\s*)+/, '').trim();
+    if (!want) return null;
+    let n = this.el.lastElementChild, i = 0;
+    for (; n && i < 8; n = n.previousElementSibling, i++) if ((n.textContent ?? '').replace(/^(?:>\s*)+/, '').trim() === want) { n.remove(); this.afterAppend(); return n as HTMLElement; }
+    return null;
+  }
+  /** Show a line taken from another console. */
+  adopt(el: HTMLElement) {
+    if (this.silent) return;
+    this.clearPartial(); this.el.append(el); this.trim(); this.afterAppend();
+  }
+
   clearSearch() { for (const h of this.searchHits) h.classList.remove('hit', 'hit-current'); this.searchHits = []; this.searchIdx = -1; }
 }
