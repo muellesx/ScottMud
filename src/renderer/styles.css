@@ -1126,15 +1126,15 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 #spells-card[hidden] { display: none; }
 #spells-head { padding: 6px 10px; font: 600 12px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; background: var(--panel-2); }
 #spells-body { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 8px; font: 12px -apple-system, sans-serif; overflow-y: auto; }
-#spells-body .spell-group { flex: 0 0 auto; display: flex; justify-content: space-between; gap: 8px; margin: 8px 2px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #7f9fe0; cursor: help; }
-#spells-body .spell-group:first-child { margin-top: 2px; }
-#spells-body .spell-group .spell-state { letter-spacing: 0; text-transform: none; font-weight: 500; }
-#spells-body .spell-group .spell-state.ok { color: #9fd38a; } #spells-body .spell-group .spell-state.short { color: #e5483d; }
-#spells-body .spell-comp { flex: 0 0 auto; display: flex; align-items: baseline; gap: 8px; padding: 2px 6px; }
-#spells-body .spell-comp-name { flex: 0 0 auto; color: var(--fg); }
-#spells-body .spell-comp-kind { color: #8f8a80; font-size: 11px; }
-#spells-body .spell-comp-have { flex: 1 1 auto; min-width: 0; text-align: right; color: #a59f94; overflow-wrap: anywhere; }
-#spells-body .spell-comp-have.none { color: #e5483d; }
+#spells-body .spell-group, #herbs-body .spell-group { flex: 0 0 auto; display: flex; justify-content: space-between; gap: 8px; margin: 8px 2px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #7f9fe0; cursor: help; }
+#spells-body .spell-group:first-child, #herbs-body .spell-group:first-child { margin-top: 2px; }
+#spells-body .spell-group .spell-state, #herbs-body .spell-group .spell-state { letter-spacing: 0; text-transform: none; font-weight: 500; }
+#spells-body .spell-group .spell-state.ok, #herbs-body .spell-group .spell-state.ok { color: #9fd38a; } #spells-body .spell-group .spell-state.short, #herbs-body .spell-group .spell-state.short { color: #e5483d; }
+#spells-body .spell-comp, #herbs-body .spell-comp { flex: 0 0 auto; display: flex; align-items: baseline; gap: 8px; padding: 2px 6px; }
+#spells-body .spell-comp-name, #herbs-body .spell-comp-name { flex: 0 0 auto; color: var(--fg); }
+#spells-body .spell-comp-kind, #herbs-body .spell-comp-kind { color: #8f8a80; font-size: 11px; }
+#spells-body .spell-comp-have, #herbs-body .spell-comp-have { flex: 1 1 auto; min-width: 0; text-align: right; color: #a59f94; overflow-wrap: anywhere; }
+#spells-body .spell-comp-have.none, #herbs-body .spell-comp-have.none { color: #e5483d; }
 #herbs-head { display: flex; align-items: center; justify-content: space-between; }
 #herbs-cool { font: 600 12px -apple-system, sans-serif; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 10px; }
 #herbs-cool[hidden] { display: none; }
@@ -1559,3 +1559,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 #skill-grid:not(.arranging) { background: transparent; border-color: transparent; box-shadow: none; }
 #skill-grid:not(.arranging) .skill-slot:not(:has(.skill-icon)) { background: transparent; border-color: transparent; box-shadow: none; }
 #skill-grid, #skill-grid .skill-slot { transition: background 120ms, border-color 120ms, box-shadow 120ms; }
+
+/* the Herbs/Components panel: a spell's category heading, folded like the herb categories */
+#herbs-body .spell-group { cursor: pointer; text-transform: none; letter-spacing: 0.02em; font-size: 11.5px; }
+#herbs-body .spell-group:hover { color: #fff; }

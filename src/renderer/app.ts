@@ -6455,13 +6455,24 @@ function renderSpells() {
   const box = document.getElementById('spells-body'), card = document.getElementById('spells-card');
   if (!box || !card || !supplies) return;
   spellsCheckSoon();
+  card.hidden = true; // (its spells are categories at the top of the Herbs/Components panel now: spellComponentRows)
+  box.replaceChildren();
+  renderHerbs();
+}
+/**
+ * The Herbs/Components panel's top: a category for each spell that takes components, with what it takes and where he
+ * has each (folded like the herb categories). A component that's also an herb with a benefit is listed here only:
+ * the spell trumps.
+ */
+function spellComponentRows(): HTMLElement[] {
+  if (!supplies) return [];
   const spells = Object.values(supplies.data.spells ?? {}).filter(s => s.components.length).sort((a, b) => Number(isCombatSpell(b)) - Number(isCombatSpell(a)) || a.name.localeCompare(b.name));
-  card.hidden = !spells.length;
   const out: HTMLElement[] = [];
   for (const s of spells) {
     const n = spellCasts(s);
-    const h = document.createElement('div'); h.className = 'spell-group';
-    const t = document.createElement('span'); t.textContent = `${s.name}${isCombatSpell(s) ? ' ⚔' : ''}`;
+    const key = `spell:${s.name}`, shut = herbGroupsShut.has(key);
+    const h = document.createElement('div'); h.className = `herb-group spell-group${shut ? ' shut' : ''}`; h.dataset.group = key;
+    const t = document.createElement('span'); t.textContent = `${shut ? '▸' : '▾'} ${spellIcon(s)} ${s.name[0].toUpperCase()}${s.name.slice(1)}`;
     const st = document.createElement('span'); st.className = `spell-state ${n > 0 ? 'ok' : 'short'}`; st.textContent = n > 0 ? `ready · ${n === Infinity ? '∞' : `×${n}`}` : 'missing a component';
     h.append(t, st);
     h.title = `${s.name}: ${s.desc}${s.type ? `\nType: ${s.type}` : ''}${s.target ? ` · Target: ${s.target}` : ''}\nTakes ${s.components.join(' and ')}: one of each per cast.${n > 0 && n !== Infinity ? ` Enough for ${n}.` : ''}`;
@@ -6477,10 +6488,10 @@ function renderSpells() {
       have.textContent = stock.length ? stock.map(x => `${x.count} × ${x.name.replace(/^\[[^\]]*\]\s*/, '')}${x.where === 'carried' ? '' : ` (${x.where})`}`).join(', ') : 'none';
       r.title = stock.length ? stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'carried' : x.where === 'gems' ? 'with his gems' : x.where === 'purse' ? 'in his purse' : `in the ${x.where}`}`).join('\n') : `He has no ${c}.`;
       r.append(nm, have);
-      out.push(r);
+      if (!shut) out.push(r);
     }
   }
-  replaceIfChanged(box, out);
+  return out;
 }
 let castBusy = false;
 /** The map's bar in a fight: a button for each combat spell, greyed out while one of its components is missing. */
@@ -7184,12 +7195,13 @@ function renderHerbs() {
   renderHerbCooldown();
   const box = document.getElementById('herbs-body'), card = document.getElementById('herbs-card');
   if (!box || !card || !supplies) return;
-  // (what a known spell takes is shown under its spell in Spell Components, not here)
+  // (what a known spell takes is under its spell, at the top, not among the herbs: the spell trumps)
   // (the qarraba holds body parts for spells too: only its herbs here, by its listing's Type)
   const inBox = (supplies.data.containers?.qarraba?.contents ?? []).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && !isSpellComponent(h.name));
   const loose = supplies.looseHerbs().filter(h => !isSpellComponent(h.name));
   const jar = supplies.herbBox();
-  card.hidden = !jar && !loose.length && !inBox.length;
+  const comps = spellComponentRows();
+  card.hidden = !jar && !loose.length && !inBox.length && !comps.length;
   renderSpells();
   if (herbsDue().some(h => herbTried.get(herbKey(h.name)) !== (supplies!.data.herbalismRev ?? 0))) herbCheckSoon();
   // (one in the qarraba listed without a bracketed true name isn't identified: the listing is the game's own word on it,
@@ -7238,8 +7250,8 @@ function renderHerbs() {
     return { el: r, use: useOf(name), sort: (trueName ?? key) };
   };
   const rows = [...inBox.map(h => row(h.name, h.count)), ...loose.map(h => row(h.name, h.count, 'loose'))];
-  if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? 'The qarraba is empty.' : 'No herbs.'; box.replaceChildren(e); return; }
-  const out: HTMLElement[] = [];
+  if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? 'No herbs in the qarraba.' : 'No herbs.'; replaceIfChanged(box, [...comps, e]); return; }
+  const out: HTMLElement[] = [...comps];
   for (const g of HERB_GROUPS) {
     const of = rows.filter(x => x.use === g.use).sort((a, b) => a.sort.localeCompare(b.sort));
     if (!of.length) continue;
