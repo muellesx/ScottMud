@@ -275,15 +275,15 @@ export class NpcsView {
     // at a tile's side: the top fifth five, the next four…; best first by `better`)
     const rf = this.d.rankFacts ?? this.d.facts;
     const ranked = rf ? N.all.map(x => ({ x, fx: x === n && f ? f : rf(x) })).filter(r => !!r.fx.xp && confidence(r.fx) >= RANK_SURE) : [];
-    const stars = (tile: HTMLElement, value: (x: Npc, fx: MobFacts) => number | null, what: string) => {
-      const vals = ranked.map(r => ({ x: r.x, v: value(r.x, r.fx) })).filter((r): r is { x: Npc; v: number } => r.v !== null).sort((a, b) => b.v - a.v);
+    // (five stars stacked up from the bottom of a tile, those it earns lit: its rank among `pool`, the top fifth all five)
+    const stars = (tile: HTMLElement, pool: { x: Npc; fx: MobFacts }[], value: (x: Npc, fx: MobFacts) => number | null, what: string, among: string) => {
+      const vals = pool.map(r => ({ x: r.x, v: value(r.x, r.fx) })).filter((r): r is { x: Npc; v: number } => r.v !== null).sort((a, b) => b.v - a.v);
       const i = vals.findIndex(r => r.x === n);
-      if (i < 0 || vals.length < 2) return;
-      const k = Math.max(1, Math.ceil(5 * (1 - i / vals.length)));
+      const k = i >= 0 && vals.length >= 2 ? Math.max(1, Math.ceil(5 * (1 - i / vals.length))) : 0;
       const col = el('div', 'eq-stars');
-      for (let j = 0; j < k; j++) col.append(el('span', 'eq-star', '★'));
+      for (let j = 0; j < 5; j++) col.append(el('span', `eq-star${j < k ? ' lit' : ''}`, '★'));
       tile.classList.add('eq-stat-starred'); tile.append(col);
-      tile.title += `\n\n${'★'.repeat(k)}: #${i + 1} of ${vals.length} mobs whose experience a kill is at least 70% sure, by ${what} (five stars: the top fifth).`;
+      tile.title += k ? `\n\n${'★'.repeat(k)}${'☆'.repeat(5 - k)}: #${i + 1} of ${vals.length} ${among}, by ${what} (five stars: the top fifth).` : `\n\n☆☆☆☆☆: not ranked (only ${among}).`;
     };
     const span = (r: { lo: number; hi: number }) => (Math.round(r.lo) === Math.round(r.hi) ? `${Math.round(r.lo)}` : `${Math.round(r.lo)}–${Math.round(r.hi)}`);
     const d = N.difficulty(n);
@@ -305,14 +305,15 @@ export class NpcsView {
       const kptTip = (what: string) => `Kill/Tick: how many kills of it move his "progress since you logged in" word up one step (${Math.round(STEP)} experience a step, std/player/stats_sec.c, below 1.1 million experience): ${what}. Fewer is better.\n\n`;
       const kt = m ? stat('Kill/Tick', kpt(m.xp), kptTip(`about ${kpt(m.xp)}, from the ${Math.round(m.xp)} experience a kill gives him`) + `The kill is worth about ${Math.round(m.raw)}; in brackets, what Scar gets of it after his brutality${f.tax?.pct ? ' and guild tax' : ''}. Combat experience a kill gives Scar: about ${Math.round(m.xp)} ±${Math.round(m.margin)}, measured (the kill itself is worth about ${Math.round(m.raw)} before his brutality takes its share). The game's "progress since you logged in" word goes up one step every ${Math.round(75000 / 19)} experience (std/player/stats_sec.c, below 1.1 million experience), and ${m.kills} kills of it fell between steps it took. Sessions recovering from a death are left out (that boost isn't known).\n\nMore steps, sharper: "stats reset", then kill only these and type "stats" now and then.${br}${tx}`, m.margin / m.xp <= 0.15 ? 'eq-stat-good' : m.margin / m.xp <= 0.35 ? 'eq-stat-mid' : 'eq-stat-low')
       : stat('Kill/Tick', f.xp.lo > 0 && kpt(f.xp.hi) !== kpt(f.xp.lo) ? `${kpt(f.xp.hi)}–${kpt(f.xp.lo)}` : kpt(f.xp.hi), kptTip(`${kpt(f.xp.hi)} to ${f.xp.lo > 0 ? kpt(f.xp.lo) : 'many'}, from the ${span(f.xp)} experience a kill is predicted to give him`) + `${f.brute ? 'What the kill is worth; in brackets, what Scar gets of it after his brutality. ' : ''}Combat experience killing it gives Scar (sys/global/formulas.c exp_on_kill, less his brutality's share${f.tax?.pct ? ' and his guild\'s tax' : ''}), predicted from its size and his: a wide guess until it is measured (the progress words, as kills of it go by).${br}${tx}`);
-      stars(kt, (_x, fx) => fx.xp ? (fx.xp.lo + fx.xp.hi) / 2 : null, 'the experience a kill gives Scar');
+      stars(kt, ranked, (_x, fx) => fx.xp ? (fx.xp.lo + fx.xp.hi) / 2 : null, 'the experience a kill gives Scar', 'mobs whose experience a kill is at least 70% sure');
       // the gold a corpse is worth (coins, and what shops offered for what it carried)
       const gold = (x: Npc) => N.lootPerCorpse(x, i => this.d.sellValue?.(i) ?? null, i => this.d.estimate?.(i) ?? null)?.cc ?? null;
       const per = N.lootPerCorpse(n, i => this.d.sellValue?.(i) ?? null, i => this.d.estimate?.(i) ?? null);
+      const looted = N.all.filter(x => (x.loot?.corpses ?? 0) > 0).map(x => ({ x, fx: f }));
       if (per) {
         const gc = per.cc / 144;
         const gt = stat('Gold/Kill', gc >= 10 ? `${Math.round(gc)}` : gc >= 1 ? gc.toFixed(1) : gc.toFixed(2), `Gold a kill: what a corpse of it is worth on average, coins and what shops offered for what it carried, from ${per.corpses} corpse${per.corpses === 1 ? '' : 's'} looted${per.estimated ? ` (${per.estimated} item${per.estimated === 1 ? '' : 's'} from appraised worth, no shop quote yet)` : ''}${per.unvalued ? ` (${per.unvalued} not valued yet, left out)` : ''}.`);
-        stars(gt, x => gold(x), 'the gold a corpse is worth');
+        stars(gt, looted, x => gold(x), 'the gold a corpse is worth', 'mobs looted');
       }
       // how sure that experience figure is, and only it (hit points and title don't count): right beside it
       const c = Math.round(100 * confidence(f));
