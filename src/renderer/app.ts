@@ -6767,6 +6767,11 @@ function startSkillBar() {
       const top = allSkills().filter(x => x.group === 'Spells' || x.group === 'Stances' || x.group === 'Items').map(x => x.id).slice(0, 15);
       return [...top, ...Array(15 - top.length).fill(''), 'mode:grind', 'mode:loot', 'mode:explore', 'job:hint', 'macro:sell', 'job:maintain', 'job:repaint', 'job:stop'].map(x => x || null) as string[];
     });
+  // (lithodermu, stone skin, put on the bar once at the player's asking, 2026-12-20: beside his other spells)
+  if (!localStorage.getItem('placed:lithodermu') && supplies?.data.spells?.lithodermu && !skillBar.has('spell:lithodermu')) {
+    skillBar.place('spell:lithodermu', 3);
+    localStorage.setItem('placed:lithodermu', '1');
+  }
   window.setInterval(() => skillBar?.render(), 250);
 }
 
