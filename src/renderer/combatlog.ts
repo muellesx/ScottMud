@@ -87,6 +87,8 @@ export interface CombatLogData {
   hitSamples?: Record<string, { c: Record<string, number>; rest: number }[]>;
   /** Foes' special moves: what each kind of foe does to Scar outside the standard blows, and how often. */
   specials?: Record<string, Record<string, number>>;
+  /** Lines (with {foe}) once read as his spell's blow or what it did: never a foe's special move. */
+  spellLines?: string[];
   /**
    * What each special move did to Scar, as the game said it on the next line ("You are lightly hurt.", "You are hit
    * hard.", "You have been poisoned!"): by foe, move, and word, how often. These come from the area's own code (not
@@ -242,12 +244,14 @@ export class CombatLog {
   constructor(raw: unknown, private changed: () => void = () => {}, private clock: () => string = () => new Date().toISOString()) {
     // (only a store of this version is read: there is no carrying older ones over)
     const d = (raw as Partial<CombatLogData> | null)?.version === 2 ? raw as Partial<CombatLogData> : null;
-    this.data = { version: 2, ...(d?.specialHurt ? { specialHurt: d.specialHurt } : {}), ...(d?.mySamples ? { mySamples: d.mySamples } : {}), fights: Array.isArray(d?.fights) ? d!.fights : [], hits: d?.hits ?? {}, ...(d?.hitSamples ? { hitSamples: d.hitSamples } : {}), specials: d?.specials ?? {}, foeArmour: d?.foeArmour ?? {}, traits: d?.traits ?? {} };
+    this.data = { version: 2, ...(d?.specialHurt ? { specialHurt: d.specialHurt } : {}), ...(d?.mySamples ? { mySamples: d.mySamples } : {}), ...(d?.spellLines ? { spellLines: d.spellLines } : {}), fights: Array.isArray(d?.fights) ? d!.fights : [], hits: d?.hits ?? {}, ...(d?.hitSamples ? { hitSamples: d.hitSamples } : {}), specials: d?.specials ?? {}, foeArmour: d?.foeArmour ?? {}, traits: d?.traits ?? {} };
     this.rolled = this.rollUp(Date.parse(this.clock()) || Date.now());
     // (lines that were filed as special moves but aren't: out, a failed dare kept as a trait)
     for (const [f, sp] of Object.entries(this.data.specials ?? {})) for (const [k, n] of Object.entries(sp)) if (NOT_SPECIAL.test(k)) { if (DARE.test(k)) { const t = ((this.data.traits ??= {})[f] ??= {}); t['lacks the discipline to attack'] = (t['lacks the discipline to attack'] ?? 0) + n; } delete sp[k]; }
     // (and what such a line was said to have done to him, and its place in his health readings' fit)
     for (const sh of Object.values(this.data.specialHurt ?? {})) for (const k of Object.keys(sh)) if (NOT_SPECIAL.test(k)) delete sh[k];
+    // (his spell's lines, filed as a foe's special move before they were known for his)
+    this.dropSpellLines();
     for (const smp of this.data.mySamples ?? []) for (const k of Object.keys(smp.c)) { const key = k.split('|')[1]; if (key && NOT_SPECIAL.test(key)) delete smp.c[k]; }
   }
   /** Set while fights are being rebuilt from session logs: what such a record can't know, kept on it (FightRecord.limited). */
@@ -283,6 +287,14 @@ export class CombatLog {
   private castPending: { spell: string; at: number } | null = null;
   private castLanded: { foe: string; at: number } | null = null;
   specialCast(spell: string | null, now = Date.now()) { this.castPending = spell ? { spell: spell.toLowerCase(), at: now } : null; }
+  private castEl: string | null = null;
+  private dropSpellLines() {
+    const own = new Set(this.data.spellLines ?? []);
+    if (!own.size) return;
+    for (const sp of Object.values(this.data.specials ?? {})) for (const k of Object.keys(sp)) if (own.has(k)) delete sp[k];
+    for (const sh of Object.values(this.data.specialHurt ?? {})) for (const k of Object.keys(sh)) if (own.has(k)) delete sh[k];
+  }
+  private ownLine(key: string) { const a = (this.data.spellLines ??= []); if (!a.includes(key)) { a.push(key); if (a.length > 300) a.shift(); this.dropSpellLines(); } }
   /** The last of his weapon's own blows read (taken by whoever reacts to it: the foe's health bar). */
   lastCustom: { foe: string; key: string } | null = null;
   /** How many health readings a weapon's own blow has been in (its damage is fitted from them). */
@@ -436,19 +448,30 @@ export class CombatLog {
     // the foe's health, and its death
     if ((m = /^The (.+?) (?:is|seems to be|looks) (.+?)\.$/.exec(l)) && HEALTH_LADDER.includes(m[2].toLowerCase())) { this.health(m[1].toLowerCase(), (HEALTH_LADDER.indexOf(m[2].toLowerCase()) + 0.5) / HEALTH_LADDER.length, now); return false; }
     if ((m = /^The (.+?) died\.$/.exec(l))) { this.health(m[1].toLowerCase(), 0, now); this.foes.delete(m[1].toLowerCase()); return false; }
-    // his special spell landing (before the foe's special moves: "…from your fingers … towards the kroug" is his)
+    // his spell landing (before the foe's special moves). A cast says first what it builds ("You close your eyes and
+    // focus on building up the mercurial energy within you.", "Solidly anchored with the element of earth, you draw
+    // upon its indomitable strength."): its element. Its blow is the first line after that does something to a foe,
+    // not a standard blow nor speech ("The ground beneath the orc rumbles…", "…hail stones that you direct towards the
+    // orc."; "You stomp your feet…" names no foe), and the lines just after that name the foe are what it did.
+    // Guild code, not mudlib: as Scar's log of 2026-12-20 has it.
     {
       const low = l.toLowerCase();
-      const live = () => [...this.foes.keys()].filter(d => now - this.foes.get(d)!.seen < 60_000).find(d => low.includes(d));
-      if (this.castLanded && now - this.castLanded.at < 3000 && low.includes(this.castLanded.foe) && !/\byou\b/i.test(l)) { this.castLanded = null; this.lastKind = 'mine'; return true; }
       const c = this.castPending;
-      if (c && now - c.at < 20_000 && /\b(?:you|your)\b/i.test(l) && /\b(?:towards?|at|into|upon|onto|over)\b/i.test(l)) {
+      const adj = /building up the (\w+) energy|with the (?:nature of the )?element of (\w+)/i.exec(l);
+      if (c && adj) { const a = (adj[1] ?? adj[2]).toLowerCase(); this.castEl = ({ mercurial: 'water', impregnable: 'earth', volatile: 'air', burning: 'fire' } as Record<string, string>)[a] ?? a; return false; }
+      const standard = IN_HIT.test(l) || IN_MISS.test(l) || IN_ABSORB.test(l) || /: |\b(?:shouts|says|asks|died|You killed|attacks you|flees|panics|arrives|leaves|tries to get|is fighting)\b/i.test(l);
+      const live = () => [...this.foes.keys()].filter(d => now - this.foes.get(d)!.seen < 60_000).find(d => low.includes(d));
+      const keyOf = (d: string) => l.replace(new RegExp(d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), '{foe}');
+      if (this.castLanded && now - this.castLanded.at < 3000 && !standard && low.includes(this.castLanded.foe)) { this.ownLine(keyOf(this.castLanded.foe)); this.lastKind = 'mine'; return true; }
+      if (c && now - c.at < 20_000 && !standard) {
         const foeDesc = live();
         if (foeDesc) {
           this.castPending = null;
-          const el = /\b(?:sand|earth|stone|rock|dust|pebbles?)\b/i.test(l) ? 'earth' : /\b(?:flames?|fire|sparks?|heat|burning)\b/i.test(l) ? 'fire' : /\b(?:water|ice|icicles?|frost|mist|rain)\b/i.test(l) ? 'water' : /\b(?:wind|air|gust|lightning|storm)\b/i.test(l) ? 'air' : 'other';
+          const el = this.castEl ?? 'other'; this.castEl = null;
           const gk = `${c.spell}: ${el}`;
-          const h = ((this.data.hits ??= {})[gk] ??= { gear: c.spell, n: 0, dmg: 0, samples: 0 }); h.n++; h.example = l.replace(new RegExp(foeDesc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), '{foe}');
+          const key = keyOf(foeDesc);
+          const h = ((this.data.hits ??= {})[gk] ??= { gear: c.spell, n: 0, dmg: 0, samples: 0 }); h.n++; h.example = key;
+          this.ownLine(key);
           this.lastCustom = { foe: foeDesc, key: gk };
           this.foe(foeDesc, now).custom.push(gk);
           this.lastAt = now;

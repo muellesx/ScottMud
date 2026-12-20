@@ -352,9 +352,38 @@ test('combatlog: his special spell (cheiropoto) is his blow, learnt by element; 
   assert.equal(c.blowSamples('cheiropoto: fire'), 1, 'a health reading after it: a sample');
   // a second cast, earth; refused casts never count
   c.specialCast('cheiropoto', t);
+  at('Solidly anchored with the element of earth, you draw upon its indomitable strength.');
   at(`You sweep your hands across your body in a flourish and cause the sand to rise up from the ground. With a quick flick, you send the shower of tiny particles towards the ${kroug}.`);
   assert.equal(c.data.hits!['cheiropoto: earth'].n, 1);
   c.specialCast(null, t);
   at(`You stab the ${kroug}'s body with your deadly steel broadsword.`);
   assert.equal(c.data.hits!['cheiropoto: earth'].n, 1);
+});
+
+test('combatlog: a spell whose blow names no foe (earth: "You stomp your feet…"); the foe\'s kick is never the spell', () => {
+  const c = new CombatLog(null);
+  const orc = 'watching small male orc';
+  let t = 2_000_000;
+  const at = (l: string) => { t += 1500; return c.line(l, ctx as never, t); };
+  at(`You stab the ${orc}'s body with your deadly steel broadsword.`);
+  c.specialCast('cheiropoto', t);
+  at('You close your eyes and focus on building up the impregnable energy within you.');
+  at(`The ${orc} strikes at your right arm with his left foot, but you easily dodge his attack.`);
+  at('You stomp your feet, sending surges of earthly elemental energy into the ground. The ground heaves and trembles, sending rumbling reverberations to all who are upon it.');
+  at(`The ground beneath the ${orc} rumbles and he tries to catch his footing, but he cannot maintain his balance and falls upon some sharp rocks, hurting his legs.`);
+  assert.equal(c.data.hits!['cheiropoto: earth']?.n, 1);
+  assert.equal(c.data.hits!['cheiropoto: other'], undefined);
+  // water: its follow-up has "you" in it, and is still his
+  c.specialCast('cheiropoto', t);
+  at('You close your eyes and focus on building up the mercurial energy within you.');
+  at(`The moisture in the air coalesces and freezes into small hail stones that you direct towards the ${orc}.`);
+  at(`A storm of hail stones cover the ${orc}'s body entirely and you see large chunks of his skin break apart with a sickening crackle.`);
+  assert.equal(c.lastKind, 'mine');
+  assert.equal(c.data.hits!['cheiropoto: water']?.n, 1);
+  assert.deepEqual(Object.keys(c.data.specials?.[orc] ?? {}), []);
+});
+
+test('combatlog: lines once read as his spell leave foes\' special moves on load', () => {
+  const c = new CombatLog({ version: 2, fights: [], hits: {}, specials: { npc313: { 'A storm of hail stones cover the {foe}\'s body entirely.': 2, 'The {foe} bites you.': 1 } }, spellLines: ['A storm of hail stones cover the {foe}\'s body entirely.'] });
+  assert.deepEqual(Object.keys(c.data.specials!.npc313), ['The {foe} bites you.']);
 });
