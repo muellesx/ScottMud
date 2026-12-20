@@ -491,16 +491,22 @@ function processLine(raw: string, isPrompt: boolean) {
   if (plain.trim() && !isPrompt) onShipLine(plain);
   if (playerWatcher) {
     const t = plain.replace(/^(?:>\s*)+/, '').trim();
-    const exitsLine = settings.mapper.exitsRegex.some(s => { try { return new RegExp(s).test(t); } catch { return false; } });
+    // (a room whose only way out is a door says so in a line of its own and has no "obvious exits" line: the Herb
+    // store, "There is an open wooden door leading north." Its contents follow it just the same)
+    const exitsLine = settings.mapper.exitsRegex.some(s => { try { return new RegExp(s).test(t); } catch { return false; } }) || DOOR_EXIT.test(t);
+    // (when the room last changed, as the lines saw it: at login the game sends the room's text before its room info)
+    if (mapper.current && mapper.current.id !== roomSeen.id) { roomSeen.id = mapper.current.id; roomSeen.at = Date.now(); }
     playerWatcher.line(plain, inRoomContents && !exitsLine, isPrompt);
     if (inRoomContents && !exitsLine && !isPrompt && npcs) for (const part of splitContents(t)) reappraiseNote(npcs.seen(part, mapper.current?.id));
     // the people in the room's contents ("A tall male human", never a player, who shows by name): each to be examined while describing it
     if (!isPrompt && !inRoomContents && mapper.current) livingMoved(t, mapper.current.id);
-    if (exitsLine && !isPrompt && mapper.current) { roomPeople.set(mapper.current.id, []); roomItems.set(mapper.current.id, []); contentsNow = { roomId: mapper.current.id, parts: [], lines: [] }; }
+    if (exitsLine && !isPrompt && mapper.current) { roomPeople.set(mapper.current.id, []); roomItems.set(mapper.current.id, []); contentsNow = { roomId: mapper.current.id, parts: [], lines: [], at: Date.now() }; }
     else if (inRoomContents && !isPrompt && contentsNow && mapper.current?.id === contentsNow.roomId && t && !NOT_CONTENTS.test(t)) { const ps = splitContents(t); contentsNow.parts.push(...ps); contentsNow.lines.push(ps); }
     if (isPrompt && inRoomContents && contentsNow) {
       // who's living: the game lists a room's things in one sentence, then its living in the next; with only one
       // line, it's whatever the Codex, a name or a creature word says is living
+      // (the room's info came after its text (at login): the contents were the new room's)
+      if (mapper.current && mapper.current.id !== contentsNow.roomId && roomSeen.at >= contentsNow.at) contentsNow.roomId = mapper.current.id;
       const cn = contentsNow, lines = cn.lines;
       const living = (lines.length >= 2 ? lines.slice(1).flat() : (lines[0] ?? []).filter(p => livingGuess(p, cn.roomId))).filter(p => !/\bcorpses?\b/i.test(p)).map(p => counted(p).desc);
       roomPeople.set(cn.roomId, [...new Set(living)]);
@@ -4397,7 +4403,11 @@ const NOT_CONTENTS = /^(?:You\b|Your\b|.+\b(?:is|are) (?:fighting|attacking) you
 /** What each room was last seen holding (the lines after its exits), kept across sessions: who and what is there. */
 /** (living: the descriptions of who's living there: the game's second line, or what arrived since) */
 let lastContents = new Map<string, { at: string; parts: string[]; living?: string[] }>();
-let contentsNow: { roomId: string; parts: string[]; lines: string[][] } | null = null;
+let contentsNow: { roomId: string; parts: string[]; lines: string[][]; at: number } | null = null;
+/** The room the lines last saw Scar in, and since when. */
+const roomSeen = { id: '', at: 0 };
+/** A door that is a room's only way out, in a line of its own ("There is an open wooden door leading north."). */
+const DOOR_EXIT = /^There (?:is|are) (?:an? |two |three )?[\w -]*?\b(?:doors?|gates?|hatch(?:es)?|trapdoors?|portals?) leading \w+(?: and \w+)?\.$/i;
 /** Creatures by kind (not "male"/"female": the game's things are called those too). */
 const CREATURE = /\b(?:grasshoppers?|midges?|insects?|beetles?|flies|fly|bees?|wasps?|hornets?|butterfl(?:y|ies)|moths?|mosquito(?:e?s)?|gnats?|crickets?|locusts?|dragonfl(?:y|ies)|ants|worms?|slugs?|snails?|frogs?|toads?|lizards?|rabbits?|squirrels?|mice|mouse|hares?|ducks?|geese|goose|swans?|chickens?|hens?|roosters?|pigs?|cows?|sheep|goats?|foxe?s?|badgers?|bats?|man|men|woman|women|boy|girl|child|children|lady|gentleman|human|humans|elf|elves|half-elf|dwarf|dwarves|hobbit|hobbits|gnome|gnomes|goblin|goblins|hobgoblin|orc|orcs|uruk|uruks|kobold|kobolds|troll|trolls|ogre|ogres|giant|giants|runts?|warriors?|guards?|soldiers?|knights?|wolf|wolves|rats?|spiders?|snakes?|bears?|dogs?|cats?|horses?|birds?|crows?|deer|boar|creature|beast|undead|skeleton|zombie|ghost|minotaur|troloby|trolobies|merchant|shopkeeper|innkeeper|sailor|captain|pirate|thug|beggar|citizen|priest|monk|wizard|mage|witch|wardens?|road-wardens?|sentr(?:y|ies)|sentinels?|rangers?|riders?|horsem[ae]n|traders?|peddlers?|pedlars?|farmers?|peasants?|villagers?|travell?ers?|hunters?|fisherm[ae]n|shepherds?|herdsm[ae]n|nuns?|thie(?:f|ves)|bandits?|brigands?|ruffians?|outlaws?|mercenar(?:y|ies)|militi(?:a|am[ae]n)|watchm[ae]n|townsfolk|townsm[ae]n|maidens?|squires?|nobles?|lords?|ladies|kings?|queens?|princes?|princess(?:es)?|servants?|maids?|cooks?|bakers?|butchers?|blacksmiths?|smiths?|tanners?|scouts?|patrols?|archers?|swordsm[ae]n|students?|apprentices?|teachers?|scholars?|healers?|clerics?|druids?|sorcerers?|necromancers?|warlocks?|youths?|elders?|old-timers?|drunks?|drunkards?|wolfhounds?|hounds?|lions?|tigers?|apes?|monkeys?|boars?|stags?|elks?|moose|bulls?|oxen|ponies|pony|mules?|donkeys?|eagles?|hawks?|owls?|ravens?|vultures?|gulls?|seagulls?|crabs?|fish|eels?|sharks?|scorpions?|dragons?|wyverns?|drakes?|wights?|wraiths?|spectres?|specters?|ghouls?|demons?|imps?|golems?|elementals?|gibberers?|draconians?|centaurs?|harpies|harpy|griffins?|gryphons?)\b/i;
 /** Someone living, with nothing but the room's one line to go on: known to the Codex, a name, or a creature word. */
