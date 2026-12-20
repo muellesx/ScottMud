@@ -74,6 +74,8 @@ export interface HerbUse {
   /** Scar's maximum hit points and mana then (estimates from his stats), to put a band in points. */
   maxHp?: number;
   maxMana?: number;
+  /** Taken in a fight: blows may have landed meanwhile, so the word's rise only bounds it from below. */
+  fight?: boolean;
   /** A resistance it gave ended ("You feel less resistant."): when. */
   resistEnded?: string;
 }
@@ -89,16 +91,22 @@ function band(word: string | undefined, ladder: string[]): [number, number] | nu
  * each use intersected (a healing herb's amount is fixed). A use that ended in the top word only bounds it from
  * below (it may have healed past the maximum). Null: no use with readable words.
  */
-export function restoreRange(uses: HerbUse[], vital: string, ladder: string[], maxOf?: (u: HerbUse) => number | undefined): { lo: number; hi: number; uses: number; points: boolean; clash: boolean } | null {
+export function restoreRange(uses: HerbUse[], vital: string, ladder: string[], maxOf?: (u: HerbUse) => number | undefined): { lo: number; hi: number; uses: number; points: boolean; clash: boolean; skipped: { full: number; worse: number } } | null {
   let lo = 0, hi = Infinity, n = 0, clash = false;
   const points = !!maxOf && uses.every(u => !!maxOf(u));
-  const mids: number[] = [];
+  const mids: number[] = [], skipped = { full: 0, worse: 0 };
   for (const u of uses) {
     const b = band(u.before[vital], ladder), a = band(u.after[vital], ladder);
     if (!b || !a) continue;
+    // (taken at full: what it gave was lost against his maximum, nothing to read. Worse after than before: something
+    // else (blows) outweighed it, nothing to read either)
+    if (u.before[vital] === ladder[ladder.length - 1]) { skipped.full++; continue; }
+    if (a[1] <= b[0]) { skipped.worse++; continue; }
     const m = points ? maxOf!(u)! : 1;
     const top = u.after[vital] === ladder[ladder.length - 1];
-    const ulo = Math.max(0, (a[0] - b[1]) * m), uhi = top ? Infinity : (a[1] - b[0]) * m;
+    // (it said it worked ("You feel healthier."): something, even within one word: lib/herb_support.c gives the
+    // herb's fixed strength. In a fight, blows may have eaten into the rise: a floor only)
+    const ulo = Math.max(points ? 1 : 0.001, (a[0] - b[1]) * m), uhi = top || u.fight ? Infinity : (a[1] - b[0]) * m;
     n++;
     mids.push((ulo + Math.min(uhi, ulo + m / ladder.length)) / 2);
     const nlo = Math.max(lo, ulo), nhi = Math.min(hi, uhi);
@@ -106,8 +114,8 @@ export function restoreRange(uses: HerbUse[], vital: string, ladder: string[], m
     else { lo = nlo; hi = nhi; }
   }
   if (!n) return null;
-  if (clash) { const mean = mids.reduce((x, y) => x + y, 0) / mids.length; return { lo: Math.min(...mids), hi: Math.max(...mids, mean), uses: n, points, clash }; }
-  return { lo, hi, uses: n, points, clash };
+  if (clash) { const mean = mids.reduce((x, y) => x + y, 0) / mids.length; return { lo: Math.min(...mids), hi: Math.max(...mids, mean), uses: n, points, clash, skipped }; }
+  return { lo, hi, uses: n, points, clash, skipped };
 }
 
 const VITAL_OF: Partial<Record<EffectKind, string>> = { heal: 'health', mana: 'mana', rest: 'fatigue' };
@@ -134,11 +142,12 @@ export function measured(uses: HerbUse[], ladders: Record<string, string[]>): { 
       const moved = of.some(u => (ladders[vital] ?? []).indexOf(u.after[vital]) > (ladders[vital] ?? []).indexOf(u.before[vital]));
       if (s.kind === 'heal' && r && !moved && of.every(u => u.before.health !== (ladders.health ?? [])[ladders.health.length - 1])) { parts.push('constitution up (or a heal too small to show)'); long.push(`"You feel healthier." ${s.n}× without the health word moving: a constitution boost (+1 to +3 for a while), or a heal smaller than one health word.`); continue; }
       const unit = r?.points ? ' hp' : '%';
-      const fmt = (x: number) => (r?.points ? `${Math.round(x)}` : `${Math.round(x * 100)}`);
-      const amount = !r ? 'by how much: not yet known (the words before or after weren\'t seen, or he was at full)' : r.hi === Infinity ? `at least ${fmt(r.lo)}${unit}` : `${fmt(r.lo)}–${fmt(r.hi)}${unit}`;
+      // (something, however little: a floor above 0 shows as at least 1)
+      const fmt = (x: number) => { const v = r?.points ? x : x * 100; return `${x > 0 ? Math.max(1, Math.round(v)) : 0}`; };
+      const amount = !r ? `(how much: not measured yet${of.length && of.every(u => u.before[vital] === (ladders[vital] ?? [])[(ladders[vital] ?? []).length - 1]) ? ': taken at full' : ''})` : r.hi === Infinity ? `at least ${fmt(r.lo)}${unit}` : `${fmt(r.lo)}–${fmt(r.hi)}${unit}`;
       const what = `${KIND_WORDS[s.kind]} ${amount}`.replace(' hp', vital === 'mana' ? ' mana' : ' hp');
       parts.push(what);
-      long.push(`${what}: from ${r?.uses ?? 0} use${r?.uses === 1 ? '' : 's'} with ${vital} words before and after${r?.clash ? " (they don't quite agree: his maximum is estimated from his stats; the spread is shown)" : '; each use narrows it (the amount is fixed: lib/herb_support.c)'}.`);
+      long.push(`${what}: from ${r?.uses ?? 0} use${r?.uses === 1 ? '' : 's'} with ${vital} words before and after${r?.clash ? " (they don't quite agree: his maximum is estimated from his stats; the spread is shown)" : '; each use narrows it (the amount is fixed: lib/herb_support.c)'}${r && (r.skipped.full || r.skipped.worse) ? `. Not counted: ${[r.skipped.full ? `${r.skipped.full} taken at full (lost against his maximum)` : '', r.skipped.worse ? `${r.skipped.worse} where he was worse after (blows landed meanwhile)` : ''].filter(Boolean).join(', ')}` : ''}.`);
       continue;
     }
     if (s.kind === 'stat' || s.kind === 'stat-loss') {

@@ -5972,13 +5972,13 @@ function herbMenu(ev: MouseEvent, rawName: string) {
  * just before. A use with no effect line (refused, too soon) is dropped. A resistance's end ("You feel less
  * resistant.") goes on the oldest use whose resistance hasn't ended, for how long it lasted.
  */
-let herbUsePending: { name: string; key: string; verb: string; at: number; before: Record<string, string>; lines: string[]; effects: { kind: EffectKind; detail?: string }[]; timer: number } | null = null;
+let herbUsePending: { name: string; key: string; verb: string; at: number; fight?: boolean; before: Record<string, string>; lines: string[]; effects: { kind: EffectKind; detail?: string }[]; timer: number } | null = null;
 function herbUseStart(name: string, verb: string) {
   if (REPLAY || !supplies) return;
   const key = herbKey(name);
   if (herbUsePending?.key === key && Date.now() - herbUsePending.at < 1500) return; // (the panel's, seen again as a command)
   if (herbUsePending) { window.clearTimeout(herbUsePending.timer); herbUseEnd(); }
-  herbUsePending = { name, key, verb, at: Date.now(), before: vitals.words(), lines: [], effects: [], timer: window.setTimeout(herbUseEnd, 3000) };
+  herbUsePending = { name, key, verb, at: Date.now(), fight: encounter.active, before: vitals.words(), lines: [], effects: [], timer: window.setTimeout(herbUseEnd, 3000) };
 }
 function herbEffectLine(raw: string) {
   if (REPLAY || !supplies) return;
@@ -6006,7 +6006,7 @@ function herbUseEnd() {
   herbUsePending = null;
   if (!p || !supplies || !p.effects.length) return;
   const int = statBounds('intelligence');
-  const use = { at: new Date(p.at).toISOString(), verb: p.verb, effects: p.effects, lines: p.lines, before: p.before, after: vitals.words(), maxHp: scarMaxHp() ?? undefined, maxMana: int ? (maxMana(int.lo) + maxMana(int.hi)) / 2 : undefined };
+  const use = { at: new Date(p.at).toISOString(), verb: p.verb, effects: p.effects, lines: p.lines, before: p.before, after: vitals.words(), ...(encounter.active || p.fight ? { fight: true } : {}), maxHp: scarMaxHp() ?? undefined, maxMana: int ? (maxMana(int.lo) + maxMana(int.hi)) / 2 : undefined };
   const list = ((supplies.data.herbUses ??= {})[p.key] ??= []);
   list.push(use);
   if (list.length > 40) list.shift();
