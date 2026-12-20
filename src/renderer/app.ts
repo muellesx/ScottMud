@@ -7556,6 +7556,8 @@ function renderHerbs() {
   const meas = (name: string) => measured(supplies!.data.herbUses?.[herbKey(name)] ?? [], ladders);
   // (what using it showed outranks what its description's words suggest)
   const useOf = (name: string): HerbUse => {
+    const told = supplies!.data.herbTold?.[herbKey(name)];
+    if (told) return told.use;
     const k = meas(name)?.kinds ?? [];
     if (k.some(x => x === 'poisoned' || x === 'harm' || x === 'mana-loss' || x === 'tire' || x === 'stat-loss')) return 'poison';
     if (k.includes('heal')) return 'healing';
@@ -7581,6 +7583,8 @@ function renderHerbs() {
     if (trueName) { const sh = document.createElement('span'); sh.className = 'herb-short'; sh.textContent = ` ${key}`; n.append(sh); }
     mid.append(n);
     if (hi?.why) { const w = document.createElement('span'); w.className = 'herb-why'; w.textContent = hi.why; mid.append(w); }
+    // (what he said it does: before what was measured)
+    { const told = supplies!.data.herbTold?.[key]; if (told) { const w = document.createElement('span'); w.className = 'herb-meas herb-told'; w.textContent = told.text; mid.append(w); r.title += `\n\nYou said: ${told.text}.`; } }
     const ms = meas(name);
     const st = statTestsText(key);
     if (st) r.title += `\n\nStat tests (meditating before and after):\n${st}`;
@@ -9140,6 +9144,10 @@ async function main() {
       ((sp.data.herbUses ??= {})[key] ??= []).push({ at: '2026-12-20T07:40:00.000Z', verb: 'eat', effects: [{ kind: 'other', detail: 'Your skin starts to glow a bright white color!' }], lines: ['Your skin starts to glow a bright white color!'], before: {}, after: {} });
       sp.touch();
     } }
+  // (skunk berries: a heal over time, as the player told it on 2026-12-20; eating them the game says only "You gag." and
+  // "Your stomach feels a bit queasy.", the healing comes after)
+  { const sp = supplies, key = herbKey('handful of small purple berries');
+    if (sp && !sp.data.herbTold?.[key]) { (sp.data.herbTold ??= {})[key] = { use: 'healing', text: 'heals over time', at: '2026-12-20T20:00:00.000Z' }; sp.touch(); } }
   // (the herbalist named the black green-spotted mushroom three times, on 2026-12-19 and 12-20, in a wording ScottMud
   // didn't read then: filed from her words, once)
   { const sp = supplies, key = herbKey('black green-spotted mushroom');

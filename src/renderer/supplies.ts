@@ -123,6 +123,9 @@ export interface SupplyData {
   herbSellable?: string[];
   /** What an herb fetched at an herbalist, by key: coppers for one, how many were sold then, and when. */
   herbPrices?: Record<string, { each: number; n: number; at: string }>;
+  /** What an herb does as the player said it (he knows it from play, the game's words don't say): by key, its panel
+   *  category and the words shown. Outranks what's read from its description or measured. */
+  herbTold?: Record<string, { use: import('./herbs').HerbUse; text: string; at: string }>;
   /** What examining each herb said (herbs.ts), by its short name: identified or not, and what it's for. */
   herbInfo?: Record<string, import('./herbs').HerbInfo>;
   /** Each use of each herb (herbeffects.ts): what it said and the vital words before and after, the last 40. */
