@@ -1153,7 +1153,7 @@ export class MapView {
       // a herb spot (searching it for herbs works here): a green dot in the bottom-left corner
       if (r.herbs?.spot === 'spot') { const hs = this.mapper.herbState(r).state; ctx.save(); ctx.fillStyle = hs === 'spent' ? '#e5483d' : hs === 'picked' ? '#e0a030' : '#3fbf4f'; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(2.2, s * 0.13), 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore(); }
       // (a way to another zone, a ship's berth or gangway: the anchor among the room's icons)
-      if (isCur) this.markerAt = { x: p.x, y: p.y, rad: Math.max(5, s * 0.34), alpha: ctx.globalAlpha }; // drawn on its own layer, on top
+      if (isCur) this.markerAt = { x: p.x, y: p.y, rad: Math.max(4, s * 0.24), alpha: ctx.globalAlpha }; // drawn on its own layer, on top
     }
     ctx.globalAlpha = 1;
 
