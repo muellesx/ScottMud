@@ -389,3 +389,24 @@ test('combatlog: lines once read as his spell leave foes\' special moves on load
   const c = new CombatLog({ version: 2, fights: [], hits: {}, specials: { npc313: { 'A storm of hail stones cover the {foe}\'s body entirely.': 2, 'The {foe} bites you.': 1 } }, spellLines: ['A storm of hail stones cover the {foe}\'s body entirely.'] });
   assert.deepEqual(Object.keys(c.data.specials!.npc313), ['The {foe} bites you.']);
 });
+
+test('combatlog: the foe striking him mid-cast is never the spell; hydrokine is water by its opening line', () => {
+  const c = new CombatLog(null);
+  const orc = 'dangerous hairy orc';
+  let t = 3_000_000;
+  const at = (l: string) => { t += 1500; return c.line(l, ctx as never, t); };
+  at(`You stab the ${orc}'s body with your deadly steel broadsword.`);
+  c.specialCast('hydrokine', t);
+  at('You summon your inner reserves of power and focus your mind on utilizing the element of water.');
+  at(`The ${orc} slashes you with its claws!`);
+  at(`White and blue energies swirl around your outstretched palm and form into brilliantly white sharp icicles. You push them towards the ${orc}.`);
+  at(`The ${orc} turns his body to try and dodge the many ice shards hurtling towards him, but he is unable to keep them from skewering his left arm.`);
+  assert.equal(c.data.hits!['hydrokine: water']?.n, 1);
+  assert.match(c.data.hits!['hydrokine: water']!.example!, /icicles/);
+  assert.equal(c.data.hits!['hydrokine: other'], undefined);
+  // the other opening names no element, but its moisture is water's
+  c.specialCast('hydrokine', t);
+  at('You hold out your palm with the fingers pointed away from you and focus on gathering the power of the moisture in the air.');
+  at(`Ice begins to form at your fingertips and gradually grows into large icicles. You direct them towards the ${orc}.`);
+  assert.equal(c.data.hits!['hydrokine: water']?.n, 2);
+});
