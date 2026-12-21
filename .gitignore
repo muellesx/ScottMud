@@ -2,3 +2,5 @@ node_modules/
 dist/
 dist-test/
 dist-replay/
+dist-preview/
+/now.png

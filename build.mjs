@@ -10,7 +10,7 @@ if (tests) {
   await build({ entryPoints: entries, outdir: 'dist-test', bundle: true, platform: 'node', format: 'esm', outExtension: { '.js': '.mjs' }, logLevel: 'warning' });
 } else {
   // (--replay builds into a folder of its own: a ScottMud that's running goes on using dist as it is: REPLAY.md)
-  const dist = process.argv.includes('--replay') ? 'dist-replay' : 'dist';
+  const dist = process.argv.includes('--replay') ? 'dist-replay' : process.argv.includes('--preview') ? 'dist-preview' : 'dist'; // (--preview: a build of its own too, for `npm run preview`)
   mkdirSync(dist, { recursive: true });
   const common = { bundle: true, sourcemap: true, logLevel: 'info' };
   await build({ ...common, entryPoints: ['src/main/main.ts'], outfile: `${dist}/main.js`, platform: 'node', format: 'cjs', external: ['electron'] });

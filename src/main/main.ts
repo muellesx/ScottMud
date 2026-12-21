@@ -18,6 +18,10 @@ let win: BrowserWindow | null = null;
 
 // A replay (`electron . --replay`, see REPLAY.md and replay.ts): no game, nothing written to the data folder.
 const REPLAY = process.argv.includes('--replay');
+// A preview (`npm run preview`): a second ScottMud beside the one being played, for looking at the window's layout. It
+// has a data folder of its own (a copy), a control socket of its own, and nothing that reaches outside: it never
+// connects to the game, sends it nothing, paints no pictures, runs no Claude.
+const PREVIEW = process.argv.includes('--preview');
 const argOf = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 let replay: Replay | null = null;
 /** The data folder (in a replay: fixed before Electron's own files are pointed elsewhere, so a running ScottMud isn't disturbed). */
@@ -156,6 +160,7 @@ function createWindow() {
     title: `${APP_NAME} — Genesis`,
     backgroundColor: '#101317',
     ...(REPLAY ? { show: false } : {}),
+    ...(PREVIEW ? { width: 1680, height: 1000, x: 40, y: 40, title: `${APP_NAME} — PREVIEW (not connected to the game)`, show: !process.argv.includes('--preview-hidden') } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, ...(REPLAY ? { backgroundThrottling: false } : {}) },
   });
   if (was?.maximized) win.maximize();
@@ -310,27 +315,40 @@ if (REPLAY) {
   app.setPath('userData', path.join(out, 'electron')); // (Electron's own files: away from a ScottMud that may be running)
   process.stdout.write(`replay: ${replay.total} sessions from ${path.join(realDataDir, 'logs')}\nreplay: writing to ${out}\n`);
 }
+if (PREVIEW) {
+  const dir = path.resolve(argOf('preview-data') ?? path.join(app.getPath('home'), 'ScottMud', 'preview', 'data'));
+  fs.mkdirSync(dir, { recursive: true });
+  app.setPath('userData', dir);
+  process.env.SCOTTMUD_SOCKET = path.join(dir, 'control.sock'); // (never the played ScottMud's socket)
+}
 app.whenReady().then(() => {
   if (replay) { replayIpc(replay); createWindow(); return; }
+  if (PREVIEW) {
+    // (nothing reaches the game or Claude from a preview)
+    for (const ch of ['connect', 'disconnect', 'send', 'sendGmcp', 'resize', 'logNote', 'claude-run', 'claude-stop']) ipcMain.on(ch, () => {});
+  } else {
   ipcMain.on('connect', (_e, host: string, port: number) => conn.connect(host, port));
   ipcMain.on('disconnect', () => conn.disconnect());
   ipcMain.on('send', (_e, line: string, secret: boolean) => conn.send(line, !!secret));
   ipcMain.on('sendGmcp', (_e, pkg: string, data: unknown) => conn.sendGmcp(pkg, data));
   ipcMain.on('resize', (_e, cols: number, rows: number) => conn.resize(cols, rows));
-  ipcMain.on('openLogs', () => { fs.mkdirSync(logsDir(), { recursive: true }); shell.openPath(logsDir()); });
   ipcMain.on('logNote', (_e, t: string) => conn.note(t));
   ipcMain.on('claude-run', (_e, prompt: string, sessionId: string | null) => claude.run(String(prompt), sessionId ? String(sessionId) : null));
   ipcMain.on('claude-stop', () => claude.stop());
+  }
+  ipcMain.on('openLogs', () => { fs.mkdirSync(logsDir(), { recursive: true }); shell.openPath(logsDir()); });
   ipcMain.on('replay-session', () => replaySession());
   const gemini = new Gemini(dataDir);
   ipcMain.handle('autologin-status', () => autoLogin.status());
-  ipcMain.handle('autologin-set', (_e, on: boolean) => autoLogin.set(!!on));
-  ipcMain.handle('gemini-has-key', () => gemini.hasKey());
-  ipcMain.handle('gemini-set-key', (_e, key: string | null) => gemini.setKey(key ? String(key) : null));
+  ipcMain.handle('autologin-set', (_e, on: boolean) => PREVIEW ? autoLogin.status() : autoLogin.set(!!on));
+  ipcMain.handle('gemini-has-key', () => PREVIEW ? false : gemini.hasKey());
+  ipcMain.handle('gemini-set-key', (_e, key: string | null) => { if (!PREVIEW) gemini.setKey(key ? String(key) : null); });
   ipcMain.handle('image-load', (_e, roomId: string) => gemini.load(String(roomId)));
-  ipcMain.handle('image-delete', (_e, roomId: string) => gemini.remove(String(roomId)));
+  ipcMain.handle('image-delete', (_e, roomId: string) => PREVIEW ? undefined : gemini.remove(String(roomId)));
   ipcMain.handle('image-list', () => gemini.list());
-  ipcMain.handle('image-share', (_e, roomId: string, fromRoomId: string) => gemini.share(String(roomId), String(fromRoomId)));
+  ipcMain.handle('image-share', (_e, roomId: string, fromRoomId: string) => PREVIEW ? undefined : gemini.share(String(roomId), String(fromRoomId)));
+  if (PREVIEW) { const no = { ok: false, error: 'No pictures are made in a preview.' }; for (const ch of ['image-generate', 'image-batch-create', 'image-batch-get']) ipcMain.handle(ch, () => no); }
+  else {
   ipcMain.handle('image-generate', async (_e, roomId: string, prompt: string, model: string, aspect?: string, refs?: string[], imageSize?: string) => {
     try { return { ok: true, ...(await gemini.generate(String(roomId), String(prompt), model ? String(model) : undefined, aspect ? String(aspect) : undefined, Array.isArray(refs) ? refs.map(String) : undefined, imageSize ? String(imageSize) : undefined)) }; }
     catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }; }
@@ -343,6 +361,7 @@ app.whenReady().then(() => {
     try { return { ok: true, ...(await gemini.batchGet(String(name), Array.isArray(keys) ? keys.map(String) : [])) }; }
     catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }; }
   });
+  }
   ipcMain.handle('loadSettings', () => loadSettings());
   ipcMain.handle('saveSettings', (_e, s: Settings) => writeJsonAtomic(settingsFile(), s));
   ipcMain.handle('loadMap', () => readJson(mapFile()));
