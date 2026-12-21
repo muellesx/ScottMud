@@ -4593,16 +4593,18 @@ function contentsEvent(plain: string) {
   const remove = (what: string) => {
     const i = now.parts.findIndex(p => same(p, what));
     if (i < 0) return false;
-    const c = counted(now.parts[i]);
-    if (c.n > 1) now.parts[i] = someOf(c.n - 1, c.desc); else now.parts.splice(i, 1);
+    // (as many as the line names: "You get three suits of polished copper ringmail" takes three, not one)
+    const c = counted(now.parts[i]), k = Math.max(1, counted(what).n);
+    if (c.n > k) now.parts[i] = someOf(c.n - k, c.desc); else now.parts.splice(i, 1);
     return true;
   };
   const add = (what: string) => {
     const i = now.parts.findIndex(p => same(p, what));
     // (the room's contents are a stack: what arrived last is listed first)
-    if (i < 0) { now.parts.unshift(someOf(1, counted(what.replace(/^(?:the)\s+/i, 'a ')).desc)); return; }
+    const k = Math.max(1, counted(what).n);
+    if (i < 0) { now.parts.unshift(someOf(k, counted(what.replace(/^(?:the)\s+/i, 'a ')).desc)); return; }
     const c = counted(now.parts.splice(i, 1)[0]);
-    now.parts.unshift(someOf(c.n + 1, c.desc));
+    now.parts.unshift(someOf(c.n + k, c.desc));
   };
   let m: RegExpExecArray | null, changed = false, mv: ReturnType<typeof movedLine> = null;
   // things, not doings: "drops a rusty sword and two coins", never "drops to the ground and does a few pushups"
@@ -4766,14 +4768,20 @@ async function lootAll() {
   try {
     const ord = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
     for (let i = 0; i < Math.min(l.corpses, ord.length); i++) grab(await act(l.corpses === 1 ? 'get all from corpse' : `get all from ${ord[i]} corpse`));
-    if (l.items.length) {
-      const r = await act('get all');
-      grab(r);
-      // (a corpse can be carried, std/corpse.c, so "get all" may lift one: put back down)
-      if (/You (?:get|take|pick up)\b[^\n]*\bcorpses?\b/i.test(r)) { await act('drop corpses'); for (let i = took.length - 1; i >= 0; i--) took[i] = took[i].replace(/,?\s*(?:and\s+)?(?:an?|the|\w+)\s+corpses? of [^,]+/gi, '').trim(); }
-    }
+    // (one "get all" takes only what fits in his hands: then the pack's filled, and again while more comes; "Nothing
+    // taken." or a round with nothing got ends it)
     const pc = supplies?.packCommands();
-    if (pc && took.length) await act(pc.fill);
+    for (let round = 0; round < 8; round++) {
+      const before = round === 0 ? 0 : took.length; // (the first round packs what the corpses gave too)
+      if (l.items.length) {
+        const r = await act('get all');
+        grab(r);
+        // (a corpse can be carried, std/corpse.c, so "get all" may lift one: put back down)
+        if (/You (?:get|take|pick up)\b[^\n]*\bcorpses?\b/i.test(r)) await act('drop corpses');
+      }
+      if (pc && took.length > before) await act(pc.fill);
+      if (!l.items.length || took.length === before) break;
+    }
     output.system(took.length ? `Loot all: took ${took.join('; ')}${pc ? ', and filled the pack' : ''}.` : 'Loot all: nothing could be taken.');
   } finally { lootingAll = false; renderLootAll(); }
   await new Promise<string>(res => quietly('i', res));

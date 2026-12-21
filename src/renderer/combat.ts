@@ -255,12 +255,12 @@ export class Encounter {
   }
 }
 
-const COUNT: Record<string, number> = { a: 1, an: 1, one: 1, the: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const COUNT: Record<string, number> = { a: 1, an: 1, one: 1, the: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 /** "two thin male orcs" -> 2 × "thin male orc"; "a meager male kobold" -> 1 × "meager male kobold". */
 export function counted(text: string): { n: number; desc: string } {
   const t = text.trim().toLowerCase().replace(/[.!]+$/, '');
   const m = /^(\w+)\s+(.+)$/.exec(t);
-  const n = m ? COUNT[m[1]] : undefined;
+  const n = m ? COUNT[m[1]] ?? (/^\d+$/.test(m[1]) ? Number(m[1]) : undefined) : undefined; // ("17 lambent moonstones": the game's figures past twelve)
   if (!m || !n) return { n: 1, desc: the(t) };
   if (n === 1) return { n: 1, desc: m[2] };
   const w = m[2].split(' ');
