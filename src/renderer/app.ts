@@ -4495,6 +4495,7 @@ type FixedNote = { hours: string[]; manual?: 'fixed' | 'loose' };
 let roomFixed: Record<string, Record<string, FixedNote>> = {};
 let fixedTimer: number | undefined;
 const saveFixed = () => { window.clearTimeout(fixedTimer); fixedTimer = window.setTimeout(() => mud.saveStore('roomfixed', roomFixed), 2000); };
+const GEAR_WORD = /\b(?:armou?r|mail|ringmail|chainmail|platemail|helm|helmet|cap|shield|buckler|greaves|bracers|gauntlets?|gloves|boots|cloak|robe|vest|tunic|shirt|leggings|breastplate|sword|broadsword|longsword|shortsword|scimitar|sabre|saber|dagger|knife|stiletto|axe|handaxe|hatchet|mace|morningstar|flail|club|hammer|warhammer|maul|spear|halberd|glaive|partisan|pike|trident|staff|quarterstaff|quarterstaves|polearm|bow|crossbow|whip|ring|amulet|necklace)s?\b/i;
 const NEVER_LOOT = /\b(?:signs?|posters?|board|noticeboard|bulletin board|statues?|column|pillar|tent|ship|boat|barque|vessel|trawler|clipper|galleon|ferry|raft|fountain|altar|orb|bin|well|bench|counter|plaque|monument|shrine|cart|wagon|stall|anvil|forge|furnace|cauldron|hooks?|rack|shelf|shelves|table|tables|chairs?|stool|throne|bed|chest of drawers|wardrobe|cabinet|barrel|barrels|crates|lamp-post|lamppost|totem|obelisk|gate|door|ladder|rope|mailbox|machine|map|tapestry|banner|painting)\b/i;
 function fixedKey(part: string) { return counted(part).desc.toLowerCase(); }
 function noteSightings(roomId: string, parts: string[], at: string) {
@@ -4518,7 +4519,10 @@ function isFixed(roomId: string, part: string): boolean {
   const head = k.replace(/\s+of\s+.*$/, '');
   // (someone living not filed yet: "A skillful experienced goblin", by the room's own line for the living, or its kind)
   if (lastContents.get(roomId)?.living?.includes(k) || CREATURE.test(head)) return false;
-  if (equipment?.find(oneOfItem(k))?.readings.length) return false; // (Scar has held one: loot)
+  if (equipment?.find(oneOfItem(k))) return false; // (a thing the Codex knows, worn, wielded or carried by anyone: loot)
+  // (weapons and armour lie about where he fights, left behind kill after kill: seen there hour after hour, they're
+  // still loot, never part of the room, 2026-12-20 on Mount Kyrus)
+  if (GEAR_WORD.test(head)) return false;
   if (NEVER_LOOT.test(head)) return true;
   if ((f?.hours.length ?? 0) >= 2) return true;
   const r = mapper.data.rooms[roomId];
