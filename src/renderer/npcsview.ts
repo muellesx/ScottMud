@@ -5,7 +5,7 @@
 
 import { TITLES, TITLE_LEVELS, titleFor } from './character';
 import type { Npcs, Npc } from './npcs';
-import { withoutState, RANK_LABELS, spreadText } from './npcs';
+import { withoutState, RANK_LABELS, spreadText, classOf, className, type StatBands } from './npcs';
 import type { Person } from './players';
 
 export interface NpcsViewDeps {
@@ -32,6 +32,8 @@ export interface NpcsViewDeps {
   facts?: (n: Npc) => MobFacts;
   /** The few facts ranking every mob needs (size, experience, hit points): quicker than facts. */
   rankFacts?: (n: Npc) => MobFacts;
+  /** One copy's own stats, as sized up where it was met (by the description it was opened from), if it was. */
+  copyStats?: (desc: string) => StatBands | null;
 }
 
 /** A mob's head: its size, what a kill is worth, what the fights showed, what it fights with. */
@@ -369,6 +371,20 @@ export class NpcsView {
     if (!n) return;
     this.selected = n.id;
     this.detail.append(el('h3', 'pl-title', N.label(n)));
+    // the class it belongs to: its kind and place (a mob's name says both; one of many from the same code goes by its
+    // template), and, for the very copy it was opened from, the level that one was made at
+    {
+      const key = N.kindKey(n), cls = key !== n.id ? N.kindLabel(key) : N.label(n);
+      const home = N.home(n);
+      const asDesc = this.shownAs?.id === n.id ? this.shownAs.desc : undefined;
+      const st = asDesc ? this.d.copyStats?.(asDesc) : null;
+      const lvl = st ? classOf(st) : null;
+      const line = el('div', 'npc-class-line');
+      line.append(el('span', 'npc-class-l', 'Class'), el('span', 'npc-class-v', cls.includes(',') || !home ? cls : `${cls}, ${home.name}`));
+      if (lvl !== null) line.append(el('span', 'npc-class-lvl', `this one: ${className(lvl)}`));
+      line.title = `The class: ${key !== n.id ? 'the code many of its kind are made from' : 'its examine (the made-up words aside)'}, in its territory${home ? ` (${home.name})` : ''}. The same code met in another area is another class, with numbers of its own.${lvl !== null ? `\n\nThis one (${asDesc}) was sized up as a ${className(lvl)}: copies of a class can be made at different levels, each compared on its own.` : asDesc ? `\n\nThis one (${asDesc}) hasn't been sized up: "compare stats with" it to see its level.` : ''}`;
+      this.detail.append(line);
+    }
     if (n.title) this.detail.append(el('div', 'pl-introduced', n.title));
     this.head(N, n);
     if (n.sells?.length) this.detail.append(el('div', 'pl-facts', `Sells: ${n.sells.join(', ')}`));

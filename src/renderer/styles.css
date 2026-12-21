@@ -1658,3 +1658,8 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 /* (a right-click menu's submenu: Move to ▸, beside its item) */
 .inv-menu.inv-submenu { position: fixed; }
 .inv-menu.inv-submenu[hidden] { display: none; }
+/* the NPC card: the class it belongs to, under its name */
+.npc-class-line { display: flex; gap: 8px; align-items: baseline; margin: -4px 0 8px; font-size: 12px; cursor: help; }
+.npc-class-l { color: #7f7a71; text-transform: uppercase; letter-spacing: 0.05em; font-size: 10px; }
+.npc-class-v { color: #e6dcc6; font-weight: 600; }
+.npc-class-lvl { color: #c9a45a; }

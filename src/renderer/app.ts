@@ -9696,7 +9696,7 @@ async function main() {
   playersView = new PlayersView($('players-dlg-body'), { players: () => players,
     roomName: id => { const r = mapper.data.rooms[id]; return r ? roomTitle(r) : undefined; }, showRoom: showRoomOnMap,
     picture: p => herePic(playerPicKey(p)) });
-  const npcDeps: import('./npcsview').NpcsViewDeps = { npcs: () => npcs!, facts: n => mobFacts(n), rankFacts: n => mobRankFacts(n),
+  const npcDeps: import('./npcsview').NpcsViewDeps = { npcs: () => npcs!, facts: n => mobFacts(n), rankFacts: n => mobRankFacts(n), copyStats: d => foeRank.get(d)?.stats ?? null,
     unexamined: () => players.all.filter(p => p.status !== 'player' && p.status !== 'npc' && !p.looks.length).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
     roomName: id => { const r = mapper.data.rooms[id]; return r ? roomTitle(r) : undefined; }, showRoom: showRoomOnMap,
     showPerson: id => { openPop('players', 'players-dlg'); playersView?.reveal(id); },
