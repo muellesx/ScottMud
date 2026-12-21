@@ -4738,6 +4738,21 @@ function renderLootAll() {
   b.disabled = !connected || lootingAll || encounter.active;
   b.onclick = () => void lootAll();
 }
+/** The Sell button (under Loot all): shown while anything's in his pack; the same sale as /sell. */
+function renderSellBtn() {
+  const b = document.getElementById('room-sell') as HTMLButtonElement | null;
+  if (!b) return;
+  const pack = supplies?.data.pack?.name;
+  const inPack = (pack ? supplies?.data.containers?.[pack]?.contents : null) ?? [];
+  const n = inPack.reduce((a, c) => a + (c.count || 1), 0);
+  b.hidden = !n && !sellingNow;
+  if (b.hidden) return;
+  const shop = isShop(mapper.current?.id);
+  b.textContent = sellingNow ? '🪙 Selling…' : `🪙 Sell (${n})`;
+  b.title = `${n} thing${n === 1 ? '' : 's'} in the ${pack}: ${inPack.map(c => (c.count > 1 ? `${c.count} × ${c.name}` : c.name)).join(', ')}.\n${shop ? 'Sold here, as /sell does.' : 'As /sell does: Claude takes him to a shop first.'}`;
+  b.disabled = !connected || sellingNow || encounter.active;
+  b.onclick = () => void sellRun();
+}
 /**
  * Everything here taken: each corpse emptied in turn ("get all from first corpse", "…second corpse": get takes from
  * the first container a word names, cmd/live/things.c), then "get all" for what lies on the floor, then the pack filled.
@@ -6867,7 +6882,7 @@ function startSkillBar() {
     localStorage.setItem('placed:lithodermu', '1');
   }
   window.setInterval(() => skillBar?.render(), 250);
-  window.setInterval(renderLootAll, 1000); // (Loot all: lit again when a fight ends, gone when the room's emptied)
+  window.setInterval(() => { renderLootAll(); renderSellBtn(); }, 1000); // (Loot all: lit again when a fight ends, gone when the room's emptied)
 }
 
 /**
