@@ -775,7 +775,10 @@ export class Agent {
       const scenery = isScenery(line, this.d.mapper().current?.desc);
       const hit = scenery ? undefined : content ? EVENT_RES.find(r => r.test(line.trim())) : this.stopRes.find(r => r.test(line));
       const npcReply = !!this.talk && Date.now() < this.talk.until && isConversationReply(line, this.talk.target);
-      if (hit && !npcReply) {
+      // (a room's set greeting to whoever walks through, not someone turning to him: "As you pass the gate, the wise
+      // magical male human tells you:" at Gelan's gate, every time, 2026-12-20)
+      const passing = /^(?:>\s*)*(?:As|When|While) you (?:pass|enter|walk|step|arrive|come|go)\b/i.test(line.trim());
+      if (hit && !npcReply && !passing) {
         if (this.waiting) this.waiting.stopLine = line;
         this.pause(`the game said "${line.trim().slice(0, 120)}".`);
       }
