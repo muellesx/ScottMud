@@ -6740,6 +6740,8 @@ function pluralWord(w: string): string {
   if (of) return `${pluralWord(w.slice(0, of.index))}${w.slice(of.index)}`;
   const ws = w.split(' '), last = ws.pop()!;
   const irr: Record<string, string> = { tooth: 'teeth', foot: 'feet', leaf: 'leaves', mouse: 'mice', man: 'men', knife: 'knives', loaf: 'loaves', fungus: 'fungi', handful: 'handfuls' };
+  // (a word that's plural already stays: "green leaves" isn't "green leaveses", 2026-12-21's herb sale)
+  if (Object.values(irr).includes(last) || /(?:[^sui]s|ies|ves)$/.test(last) && !/(?:ss|us|is)$/.test(last)) return w;
   const p = irr[last] ?? (/[^aeiou]y$/.test(last) ? last.slice(0, -1) + 'ies' : /(?:s|x|z|ch|sh)$/.test(last) ? last + 'es' : last + 's');
   return [...ws, p].join(' ');
 }
@@ -7528,12 +7530,29 @@ async function sellOneStack(step: (cmd: string) => Promise<string>, rawName: str
   const key = herbKey(rawName), many = (w: string) => count > 1 ? pluralWord(w) : w;
   const first = (t: string) => t.split('\n').map(x => x.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' ');
   {
+    // (the words to ask for it by: its own name first when it's identified, std/herb.c parse_command_id_list, which no
+    // other herb answers to; then its description's, less and less of it)
+    const br = bracketName(rawName)?.toLowerCase() ?? herbInfoOf(rawName)?.trueName?.toLowerCase();
+    const words = [...new Set([...(br ? [br, br.split(' ').pop()!] : []), ...itemWords(oneOfItem(key))].map(many))];
+    // (what the game handed over is this herb: "You get a handful of small purple berries" isn't the purplish flowers)
+    const norm = (x: string) => x.toLowerCase().replace(/^(?:an?|the|\w+)\s+(?=\S+\s)/, m0 => (/^(?:an?|the|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|many|several|\d+)\s+$/.test(m0) ? '' : m0)).replace(/\b(?:an?|the)\s+/g, '').replace(/ies\b/g, 'y').replace(/ves\b/g, 'f').replace(/(?<!s)s\b/g, '').replace(/\s+/g, ' ').trim();
+    const isIt = (t: string) => { const g = /You (?:get|take) (.+?) from your\b/i.exec(t)?.[1]; return !!g && norm(g) === norm(key); };
+    let word = words[0];
     if (!loose) {
       if (!open) { await step('open qarraba'); open = true; }
-      const g = await itemCmd(step, w => `get ${many(w)} from qarraba`, oneOfItem(key));
-      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${key} out of the qarraba: ${first(g) || 'no reply'}`); return open; }
+      let g = '', ok = false;
+      for (const w of words) {
+        g = await step(`get ${w} from qarraba`);
+        if (NOT_UNDERSTOOD.test(g)) continue;
+        if (isIt(g)) { ok = true; word = w; break; }
+        // (another herb came out: back in, by the words the game used for it, and the next word tried)
+        const other = /You (?:get|take) (.+?) from your\b/i.exec(g)?.[1];
+        if (other) await itemCmd(step, x => `put ${counted(other).n > 1 ? pluralWord(x) : x} in qarraba`, oneOfItem(counted(other).desc));
+      }
+      if (!ok) { output.system(`Couldn't take the ${key} out of the qarraba: ${first(g) || 'no reply'}`); return open; }
     }
-    const r = await itemCmd(step, w => `sell ${many(w)}`, oneOfItem(key));
+    let r = await step(`sell ${word}`);
+    if (NOT_UNDERSTOOD.test(r) || /^\s*(?:>\s*)*Can't find\b/im.test(r)) for (const w of words) { if (w === word) continue; r = await step(`sell ${w}`); if (!NOT_UNDERSTOOD.test(r) && !/^\s*(?:>\s*)*Can't find\b/im.test(r)) { word = w; break; } }
     const sold = /\b(?:You sold|You got|gives you)\b/i.test(r);
     output.system(sold ? `Sold the ${key}: ${first(r)}` : `The ${key} didn't sell: ${first(r) || 'no reply'}`);
     if (sold && mapper.current && !mapper.current.herbShop) { mapper.current.herbShop = true; mapChanged(); }
@@ -7552,7 +7571,7 @@ async function sellOneStack(step: (cmd: string) => Promise<string>, rawName: str
       if (loose) sp.data.carried = (sp.data.carried ?? []).filter(c => c.name !== rawName);
       sp.touch(); renderHerbs(); // (still busy: the qarraba is closed and listed at the end)
     }
-    if (!loose && !soldAll) await itemCmd(step, w => `put ${many(w)} in qarraba`, oneOfItem(key));
+    if (!loose && !soldAll) { const p = await step(`put ${word} in qarraba`); if (NOT_UNDERSTOOD.test(p)) await itemCmd(step, w => `put ${many(w)} in qarraba`, oneOfItem(key)); }
   }
   return open;
 }
