@@ -6777,7 +6777,9 @@ function stashComponentsSoon() {
   }, 3000);
 }
 /** The Spell Components panel: each spell with components, what it takes, and where he has each. */
-function renderSpells() {
+/** The spells' state drawn (the spell bar); the herb panel redrawn after, unless it's the herb panel asking (`herbs`
+ *  false: each redrawing the other on the next tick had them redraw forever, a 0 ms loop that hung the replay). */
+function renderSpells(herbs = true) {
   stashComponentsSoon();
   renderSpellBar();
   const box = document.getElementById('spells-body'), card = document.getElementById('spells-card');
@@ -6787,7 +6789,7 @@ function renderSpells() {
   box.replaceChildren();
   // (on the next tick, not now: panels render while this file is still loading, and the herb panel reads state
   // declared further down; read before its line, that throws and stops the rest of startup)
-  if (!herbsFromSpells) herbsFromSpells = window.setTimeout(() => { herbsFromSpells = 0; renderHerbs(); }, 0);
+  if (herbs && !herbsFromSpells) herbsFromSpells = window.setTimeout(() => { herbsFromSpells = 0; renderHerbs(); }, 0);
 }
 /**
  * The Herbs/Components panel's top: one "Spell Components" category holding everything his spells take, each drawn
@@ -7881,7 +7883,7 @@ function renderHerbs() {
   const jar = supplies.herbBox();
   card.hidden = !jar && !loose.length && !inBox.length && !Object.values(supplies.data.spells ?? {}).some(s => s.components.length);
   renderSellableBadge();
-  renderSpells();
+  renderSpells(false);
   if (herbsDue().some(h => herbTried.get(herbKey(h.name)) !== (supplies!.data.herbalismRev ?? 0))) herbCheckSoon();
   // (one in the qarraba listed without a bracketed true name isn't identified: the listing is the game's own word on it,
   // and outranks a reading of its description that took "This is a very large berry" for a name)
