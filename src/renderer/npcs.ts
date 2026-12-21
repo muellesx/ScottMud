@@ -483,11 +483,12 @@ export class Npcs {
     // examine one of the few it picks from at random (kept as a variant, so it's known again by either). The whole
     // outfit the same: one weapon in common isn't kinship. The Sarn Ford camp's orcs share a gear pool
     // (curved scimitars, dented knives) across eight kinds, a leader among them, and one shared weapon had filed
-    // all eight as one, 191 fights (2026-12-21)
+    // all eight as one, 191 fights (2026-12-21). Nor are the same made-up words: the game reuses its adjectives across
+    // kinds ("ferocious black-eyed male orc" was a fur-covered orc one day and a scarred one another)
     if (desc && GENERATED.test(desc) && room) {
       const gear = possessionsIn(lastText), outfit = [...gear].sort().join('\n');
       const kin = this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(desc)) && this.inArea(n, room)
-        && (n.descs.includes(desc) || (gear.length >= 1 && n.looks.some(l => [...l.possessions].sort().join('\n') === outfit))));
+        && gear.length >= 1 && n.looks.some(l => [...l.possessions].sort().join('\n') === outfit));
       if (kin) { if (body && !this.bodies(kin).includes(body)) (kin.variants ??= []).push(body); return kin; }
     }
     if (body.split(' ').length >= 6) {

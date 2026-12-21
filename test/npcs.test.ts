@@ -268,3 +268,12 @@ test('npcs: one weapon in common is not kinship: the camp\'s kinds of orc stay a
   assert.ok(a && b);
   assert.notEqual(a, b);
 });
+
+test('npcs: the same made-up words on a different examine, different gear: another kind', () => {
+  const N = new Npcs(null);
+  N.zoneOf = () => 'z382';
+  const a = N.examined('ferocious black-eyed male orc', 'The orc has a big, bleeding scar on his right arm, cleaved by an axe.\nHe seems to be feeling very well.\nHe is wielding a curved orc sword in his right hand.', 'camp')!;
+  const b = N.examined('ferocious black-eyed male orc', 'This is an monstrously large orc leader.\nHe seems to be feeling very well.\nHe is wielding a strong spear in both hands.', 'camp')!;
+  assert.ok(a && b);
+  assert.notEqual(a, b);
+});
