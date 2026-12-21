@@ -547,6 +547,7 @@ export class MapView {
     return { ox: w / 2 - this.anchor.x * this.cell + this.offset.x, oy: h / 2 - this.anchor.y * this.cell + this.offset.y };
   }
   private anchor = { x: 0, y: 0 };
+  private lastRoom: string | null = null;
 
   /** Rooms on this level whose squares touch the selection box. */
   /**
@@ -772,6 +773,8 @@ export class MapView {
   /** Set in a replay (REPLAY.md): nothing is drawn. */
   silent = false;
   drawNow() {
+    // (Scar moved: the map comes back to him, however it was panned, leveled or turned to another area)
+    { const cur = this.mapper.current; if (cur && cur.id !== this.lastRoom) { if (this.lastRoom !== null) { this.follow = true; this.viewZ = null; this.viewZone = null; } this.lastRoom = cur.id; } }
     if (this.silent) return;
     this.markerAt = null;
     this.drawMap();
