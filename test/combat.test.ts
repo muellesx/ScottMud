@@ -166,3 +166,10 @@ test('encounter: a blow named for its foe ("The attack from the X strikes you…
   e.onLine('The attack from the malevolent bloody orc strikes you, but the impact seems to be deadened so that it does not hurt you as much as it should have.');
   assert.deepEqual(e.list.map(f => f.desc), ['wicked yellow-eyed orc', 'malevolent bloody orc'], 'one not yet listed joins under its own name');
 });
+
+test('encounter: a special move that hurts ("charges you headlong and hurts you slightly") is its foe, not a foe named for the move', () => {
+  const e = new Encounter();
+  e.onLine('You attack the testy broad male orc.');
+  e.onLine('The testy broad male orc charges you headlong and hurts you slightly.');
+  assert.deepEqual(e.list.map(f => f.desc), ['testy broad male orc']);
+});

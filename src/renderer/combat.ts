@@ -61,7 +61,9 @@ export const attacker = (d: string) => d.replace(/^(?:attack|blow|strike|swing|c
 export const YOU_ATTACK = /^You attack ([^,.!]+?)(?:,.*)?[.!]?$/; // ("You attack the small legion guard, while a small legion guard is also fighting you.")
 /** A mob joining in, or hitting you: on the list if it isn't yet. */
 export const ATTACKS_YOU = /^(?:The |An? )?([a-z][\w' -]{2,60}?) attacks you!?$/;
-export const HITS_YOU = /^The ([a-z][\w' -]{2,60}?) (?:hits?|hurts?|kicks?|bites?|claws?|stabs?|slashes|smashes|strikes?|wounds?|tackles?|punches?|misses|swings? at) you\b/;
+// (a foe's name never holds " you": "The testy broad male orc charges you headlong and hurts you slightly." is the orc's,
+// not a foe called "testy broad male orc charges you headlong and", 2026-12-21)
+export const HITS_YOU = /^The ((?:(?! you\b)[a-z\w' -]){3,61}?) (?:hits?|hurts?|kicks?|bites?|claws?|stabs?|slashes|smashes|strikes?|wounds?|tackles?|punches?|misses|swings? at) you\b/;
 export const YOU_KILLED = /^You killed (.+?)\.?$/;
 export const IT_DIED = /^The (.+?) died\.?$/;
 export const SCAR_GONE = /^You (?:flee|panic and flee|die|are dead)\b/i;
