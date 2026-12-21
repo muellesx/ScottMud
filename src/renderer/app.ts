@@ -4734,14 +4734,13 @@ function renderLootAll() {
   if (b.hidden) return;
   const what = [l.corpses ? `${l.corpses} corpse${l.corpses === 1 ? '' : 's'}` : '', ...l.items.map(i => (i.n > 1 ? `${i.n} × ${i.desc}` : i.desc))].filter(Boolean);
   b.textContent = lootingAll ? '💰 Looting…' : '💰 Loot all';
-  b.title = `Take everything here and pack it: ${what.join(', ')}.\n${l.corpses ? 'Each corpse emptied ("get all from corpse"), ' : ''}${l.items.length ? 'what lies on the floor picked up, ' : ''}${supplies?.packCommands() ? `then "${supplies.packCommands()!.fill}"` : 'kept in hand (no pack known)'}.`;
+  b.title = `Take everything here and pack it: ${what.join(', ')}.\n${l.corpses ? 'Each corpse emptied ("get all from corpse"), ' : ''}${l.items.length ? '"get all" for what lies on the floor, ' : ''}${supplies?.packCommands() ? `then "${supplies.packCommands()!.fill}"` : 'kept in hand (no pack known)'}.`;
   b.disabled = !connected || lootingAll || encounter.active;
   b.onclick = () => void lootAll();
 }
 /**
  * Everything here taken: each corpse emptied in turn ("get all from first corpse", "…second corpse": get takes from
- * the first container a word names, cmd/live/things.c), what lies on the floor picked up one by one (not "get all",
- * which would try the corpses too), then the pack filled.
+ * the first container a word names, cmd/live/things.c), then "get all" for what lies on the floor, then the pack filled.
  */
 async function lootAll() {
   if (lootingAll || !connected) return;
@@ -4752,10 +4751,11 @@ async function lootAll() {
   try {
     const ord = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
     for (let i = 0; i < Math.min(l.corpses, ord.length); i++) grab(await act(l.corpses === 1 ? 'get all from corpse' : `get all from ${ord[i]} corpse`));
-    for (const it of l.items) {
-      if (isCoins(it.desc)) { grab(await act('get coins')); continue; }
-      const name = oneOfItem(it.desc);
-      for (let k = 0; k < Math.min(it.n, 10); k++) { const r = await itemCmd(act, w => `get ${w}`, name); grab(r); if (!/You (?:get|take|pick up)\b/i.test(r)) break; }
+    if (l.items.length) {
+      const r = await act('get all');
+      grab(r);
+      // (a corpse can be carried, std/corpse.c, so "get all" may lift one: put back down)
+      if (/You (?:get|take|pick up)\b[^\n]*\bcorpses?\b/i.test(r)) { await act('drop corpses'); for (let i = took.length - 1; i >= 0; i--) took[i] = took[i].replace(/,?\s*(?:and\s+)?(?:an?|the|\w+)\s+corpses? of [^,]+/gi, '').trim(); }
     }
     const pc = supplies?.packCommands();
     if (pc && took.length) await act(pc.fill);
