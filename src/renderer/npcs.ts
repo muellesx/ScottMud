@@ -519,7 +519,7 @@ export class Npcs {
   }
 
   /** The entry an NPC belongs to: the same name, the same description, or the same kind with the same unchanging text. */
-  private match(desc: string | null, body: string, name?: string, room?: string, lastText = ''): Npc | undefined {
+  private match(desc: string | null, body: string, name?: string, room?: string, lastText = '', guessed = false): Npc | undefined {
     if (name) { const byName = this.all.find(n => n.name?.toLowerCase() === name.toLowerCase()); if (byName) return byName; }
     // a mob the game dresses in made-up words: those words say nothing (the game reuses them on every kind it makes),
     // its examine does. The same examine (its made-up words aside) in its territory is the same class; anything else
@@ -536,7 +536,7 @@ export class Npcs {
       if (best) {
         // (and one filed apart under the same words and outfit in the same place: one class after all, its examine
         // picked at random; see the variants below)
-        const twin = this.all.find(n => n !== best!.n && !n.name && n.descs.includes(desc!) && this.inTerritory(n, room) && sameOutfit(n, lastText));
+        const twin = guessed ? undefined : this.all.find(n => n !== best!.n && !n.name && n.descs.includes(desc!) && this.inTerritory(n, room) && sameOutfit(n, lastText));
         return twin ? this.merge(twin.firstSeen < best.n.firstSeen ? best.n.id : twin.id, twin.firstSeen < best.n.firstSeen ? twin.id : best.n.id) : best.n;
       }
     }
@@ -546,7 +546,7 @@ export class Npcs {
     // Both are needed. The Sarn Ford camp's kinds all carry the same orc sword, and each kind its own fixed words
     // ("nasty male orc" always the one that "really looks nasty", "injured male orc" the one with the bleeding scar):
     // the sword alone had filed four kinds as one, 173 fights (2026-12-21)
-    if (desc && GENERATED.test(desc) && room) {
+    if (desc && !guessed && GENERATED.test(desc) && room) {
       const gear = possessionsIn(lastText), outfit = [...gear].sort().join('\n');
       const kin = this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.includes(desc) && this.inTerritory(n, room)
         && gear.length >= 1 && n.looks.some(l => [...l.possessions].sort().join('\n') === outfit));
@@ -599,7 +599,9 @@ export class Npcs {
    * An examine of someone or something living. Not a player (one examine tells): into the compendium,
    * a new entry only when nothing known matches. Returns the entry, or null (a player, or not living).
    */
-  examined(target: string, reply: string, roomId?: string, zone?: string): Npc | null {
+  /** `guessed`: the words it was examined by are only a guess at which one it was ("exa enemy" while several fight
+   *  him, the examine not saying): used for its kind, never kept as its words or taken as evidence. */
+  examined(target: string, reply: string, roomId?: string, zone?: string, guessed = false): Npc | null {
     // what came before the prompt is an earlier command's ("Yes, yes.": "kill" on the foe already being fought,
     // cmd/live/social.c), arriving late: the examine starts after it
     let lines = reply.split('\n').map(l => l.trimEnd()).filter(l => l.trim());
@@ -614,7 +616,7 @@ export class Npcs {
     const body = bodyOf(text);
     // a named NPC introduces itself in the examine: "Thror the shopkeeper, male dwarf."
     const named = /^([A-Z][a-z']+)\b[^\n]*,\s*(?:male|female) [\w-]+\.?$/m.exec(text);
-    let n = this.match(desc, body, named?.[1], roomId, text);
+    let n = this.match(desc, body, named?.[1], roomId, text, guessed);
     if (!n) {
       if (!desc && body.split(' ').length < 6) return null; // nothing to know it again by
       const race = raceIn(text), g = genderIn(text);
@@ -626,7 +628,7 @@ export class Npcs {
     const own = ownerIn(text);
     if (own) { n.owner = own.owner; if (own.name && !n.name) n.name = own.name; if (own.title && !n.title) n.title = own.title; }
     noteSells(n, text);
-    if (desc && !n.descs.includes(desc)) { n.descs.push(desc); if (n.descs.length > 20) n.descs.shift(); }
+    if (desc && !guessed && !n.descs.includes(desc)) { n.descs.push(desc); if (n.descs.length > 20) n.descs.shift(); }
     // what was waiting for this examine: its introduction, Claude's write-ups of it
     const entry = n;
     const intro = this.data.pendingIntros?.find(x => (desc && x.desc === desc) || (entry.name && x.name === entry.name));

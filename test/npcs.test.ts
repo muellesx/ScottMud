@@ -339,3 +339,19 @@ test('npcs: filed apart, then the same words seen on the other examine: merged i
   assert.equal(N.all.length, 1, 'the same words on both: one class after all');
   assert.equal(c.id, a.id);
 });
+
+test('npcs: words only guessed (exa enemy among several foes) are no evidence: two kinds stay two', () => {
+  const N = new Npcs(null);
+  N.zoneOf = () => 'z382';
+  const sword = '\nHe seems to be feeling very well.\nHe is wielding a curved orc sword in his right hand.';
+  const nastyT = 'Orcs are known to be not nice, but this one really looks nasty.' + sword;
+  const hurtT = 'The orc has a big, bleeding scar on his right arm. It seems he has been in a fight recently.' + sword;
+  const nasty = N.examined('nasty male orc', nastyT, 'sarn')!;
+  const hurt = N.examined('injured male orc', hurtT, 'sarn')!;
+  // the focus was the nasty one, the examine showed the injured one
+  const x = N.examined('nasty male orc', hurtT, 'sarn', undefined, true)!;
+  assert.equal(x.id, hurt.id);
+  assert.equal(N.all.length, 2);
+  assert.ok(!hurt.descs.includes('nasty male orc'));
+  assert.notEqual(nasty.id, hurt.id);
+});

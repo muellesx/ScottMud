@@ -4194,11 +4194,13 @@ function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
     ?? (/^\w{1,4}$/.test(cmd.trim()) && !/^(?:l|look|i|inv|n|s|e|w|ne|nw|se|sw|u|d|v|h|who|sc|score)$/i.test(cmd.trim()) && looksLiving(reply) ? [cmd, examinedDesc(reply) ?? encounter.focus?.desc ?? cmd.trim()] : null);
   if (!exa) return;
   // "exa enemy": the one Scar is fighting
-  if (/^enemy$/i.test(exa[1].trim())) { const d = examinedDesc(reply) ?? encounter.focus?.desc; if (!d) return; exa[1] = d; }
+  // (the examine not saying which: the focus's words, a guess while several fight him, used for its kind only)
+  let guessed = false;
+  if (/^enemy$/i.test(exa[1].trim())) { const said = examinedDesc(reply); const d = said ?? encounter.focus?.desc; if (!d) return; guessed = !said && encounter.list.length > 1; exa[1] = d; }
   // examining Scar's own backpack: how it's used (its commands)
   if (supplies?.data.pack && PACK.test(exa[1]) && reply.trim()) { supplies.packExamined(reply); return; }
   const zone = roomId ? mapper.data.rooms[roomId]?.zone : undefined;
-  const n = npcs.examined(exa[1], reply, roomId, zone);
+  const n = npcs.examined(exa[1], reply, roomId, zone, guessed);
   if (!n) return;
   lastExamined = { id: n.id, roomId, at: Date.now() };
   npcs.assignTemplate(n, placeName(roomId), roomId ? npcs.territoryOf?.(roomId)?.key : undefined);
@@ -4221,7 +4223,7 @@ function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
   const nearOnes = said ? people.filter(d => fitsWord(d) && near(d)) : [];
   const inRoom = byOrd ?? people.find(d => [...word.split(/\s+/), ...(said ? said.split(' ') : [])].every(w => d.split(' ').includes(w))) ?? (nearOnes.length === 1 ? nearOnes[0] : undefined);
   const asked = encounter.list.find(f => foeWord(f) === short)?.desc ?? inRoom ?? (ord ? '' : short); // ("exa stunted kobold" for the stunted male kobold; never "third dwarf")
-  if ((!said || inRoom) && asked.split(' ').length >= 2 && !n.descs.includes(asked)) { n.descs.push(asked); npcsChanged(); } // (the room's "serene swarthy male dwarf" for the examine's "serene swarthy dwarf")
+  if (!guessed && (!said || inRoom) && asked.split(' ').length >= 2 && !n.descs.includes(asked)) { n.descs.push(asked); npcsChanged(); } // (the room's "serene swarthy male dwarf" for the examine's "serene swarthy dwarf")
   reappraiseNote(n);
   for (const d of n.descs) { const p = players.find(d); if (p && p.status !== 'player' && p.status !== 'npc') players.update(p.id, { status: 'npc' }, 'claude'); }
 }
