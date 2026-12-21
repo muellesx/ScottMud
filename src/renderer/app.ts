@@ -12,7 +12,7 @@ import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './he
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, type Spell } from './spells';
 import { effectOf, herbOwnLine, measured, COOLDOWN_READY, type EffectKind } from './herbeffects';
 import { withSofterRetry } from './imagesafety';
-import { Finances, coinsShort, worth, worthWords, type Denom } from './finances';
+import { Finances, coinsShort, goldUp, worth, worthWords, type Denom } from './finances';
 import { Character } from './character';
 import { GameVerbs } from './gamecmds';
 import { Stats, STAT_KEYS, STAT_SHORT, BAR_TOP, LEVELS, rangeOf, readMeditation, isMeditationLine, statChange, LADDERS, ADVANCE, type StatScale, type StatKey } from './stats';
@@ -5842,16 +5842,17 @@ function renderFinances() {
   if (Object.keys(myGems).length) rows.push(['Gems', gemList(myGems), '', `Carried.\n${gemTip(myGems)}`]);
   // coins that aren't money: a sybarun coin (Sybarus's token of a deed done; opens its gates), arena coins
   for (const [n, k] of Object.entries(f.tokens ?? {})) rows.push([titleCase(n.replace(/ coin$/, '')), `${k} ${k === 1 ? 'coin' : 'coins'}`, '', n === 'sybarun coin' ? 'A token granted by Sybarus for a deed well done: it opens the restricted parts of Sybarus. Not money.' : 'A token, not money.']);
-  const gemsCc = gt.carried + gt.banked;
-  const approx = !(exact && f.bank) || gt.appraised || gt.unknown.length > 0;
-  rows.push(['Total', `${approx ? '≈ ' : ''}${worthWords(worth(h.coins) + (f.bank ? worth(f.bank.coins) : 0) + gemsCc)}`, '', gemsCc || gt.unknown.length ? `Coins${gemsCc ? ` and gems (${worthWords(gemsCc)})` : ''}.${gt.unknown.length ? ` Not counted, worth not known yet: ${gt.unknown.join(', ')}.` : ''}${gt.appraised ? ' Gem values are Scar\'s appraisals.' : ''}` : '', 'fin-total']);
-  box.replaceChildren(...rows.flatMap(([label, value, , tip, cls]) => {
-    const a = document.createElement('div'); a.className = `fin-label${cls ? ` ${cls}` : ''}`; a.textContent = label;
-    const b = document.createElement('div'); b.className = `fin-value${cls ? ` ${cls}` : ''}`; b.textContent = value;
-    if (tip) a.title = b.title = tip;
-    const out: HTMLElement[] = [a, b];
-    return out;
+  void gt;
+  // (on the control bar, at its right end: the bank and what he carries, each in platinum and gold, rounded up to
+  // the gold; the full sums, his gems and tokens, in its tooltip)
+  const short: [string, string][] = [['Bank', f.bank ? goldUp(worth(f.bank.coins)) : '?'], ['Carried', `${exact ? '' : '≈'}${goldUp(worth(h.coins))}`]];
+  box.replaceChildren(...short.flatMap(([label, value]) => {
+    const a = document.createElement('div'); a.className = 'fin-label'; a.textContent = label;
+    const b = document.createElement('div'); b.className = 'fin-value'; b.textContent = value;
+    return [a, b];
   }));
+  const money = document.getElementById('money');
+  if (money) money.title = rows.map(([label, value, , tip]) => `${label}: ${value}${tip ? `\n   ${tip.replace(/\n/g, '\n   ')}` : ''}`).join('\n');
 }
 
 /** Scar's portrait: one picture, painted only when the player asks (it costs), never again once it exists. */
@@ -8430,7 +8431,6 @@ const PANEL_GROUPS: PanelGroup[] = [
   { key: 'herbs', label: 'Herbs', icon: '🌿', tip: 'Herbs and spell components', owns: c => c.id === 'herbs-card' || c.id === 'spells-card' },
   { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests of this area', owns: c => c.id === 'quests-card' },
   { key: 'stats', label: 'Stats', icon: '📊', tip: 'Stats and experience', owns: c => c.id === 'stats-card' },
-  { key: 'finances', label: 'Finances', icon: '🪙', tip: 'Finances: coins carried and banked', owns: c => c.id === 'finances-card' },
   { key: 'claude', label: 'Claude', icon: '✳️', tip: 'Claude: what it is doing and has said', owns: c => c.id === 'claude-card' },
 ];
 let gamePanels: GamePanels | null = null;

@@ -66,6 +66,12 @@ export function worthWords(cc: number): string {
   return out.length ? out.join(', ') : 'nothing';
 }
 
+/** A worth in platinum and gold, rounded up to the gold: "13p 7g" (12 gold a platinum; any silver or copper makes one gold more). */
+export function goldUp(cc: number): string {
+  const g = Math.ceil(cc / VALUE.gold), p = Math.floor(g / 12), r = g % 12;
+  return p ? `${p}p${r ? ` ${r}g` : ''}` : `${r}g`;
+}
+
 const TRUST = /^The gnome says: You have placed the following money in our trust:/i;
 const TRUST_LINE = /^\s*(\d+)\s+(platinum|gold|silver|copper) coins?\s*$/i;
 const CLOSED = /\bno longer have any coins in our trust\b/i;
