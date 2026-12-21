@@ -35,7 +35,8 @@ import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
 import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
-import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, judgeCompare, counted } from './combat';
+import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted } from './combat';
+import { Team, type Mate } from './team';
 import { EncounterView, healthFill, manaBar, vitalBar } from './encounterview';
 import { LOOTED, DEPOSITED, parseLoot, coinWords } from './loot';
 import { XpMeter } from './xpmeter';
@@ -356,6 +357,11 @@ let quests: QuestBook;
 /** Scar growing (stats, training, items…): blocked quests get flagged to be looked at again. */
 let growth: GrowthWatch | undefined;
 let supplies: Supplies | undefined;
+/** His team (GMCP char.team): each teammate's health and whom they fight (team.ts). Up here: the GMCP handler and the
+ *  fight's lines reach it before the rest of the file has run. */
+const team = new Team();
+/** Joining a teammate's fight by himself (assist): on unless the player turned it off. */
+let autoAssist = localStorage.getItem('autoAssist') !== 'off';
 /** Rooms' territories, as the NPC Codex reads them (npcs.territoryOf): forgotten whenever the map changes. (Up here: the map
  *  can change while this file is still loading.) */
 const territories = new Map<string, { key: string; name: string; sec?: string } | undefined>();
@@ -879,6 +885,37 @@ function finishCompare() {
   if (next) void foePicture(next); // the next foe to size up (one compare at a time)
 }
 
+// ---- teaming: a teammate's fight, joined (cmd/live/social.c assist: "assist <them>" attacks whom they attack, in the
+// same room; "You are already fighting the X." when he is). Health of the team asked quietly while one fights
+// (cmd/live/state.c health team: their words, one line each), at most every 6 s.
+let assistAt = 0, teamHealthAt = 0;
+/** The word to name a teammate by in a command: their name, or their description's first word and noun. */
+function mateWord(m: Mate): string { const w = m.name.replace(/^(?:an?|the)\s+/i, '').split(' '); return /^[A-Z]/.test(m.name) && !/^(?:A|An|The)\s/.test(m.name) ? m.name.toLowerCase() : w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]; }
+/** Join the teammate's fight: he attacks whom they're attacking. */
+function assistMate(m: Mate, typed = false) {
+  if (!connected || REPLAY) return;
+  assistAt = Date.now();
+  if (typed) sendCommand(`assist ${mateWord(m)}`);
+  else { output.system(`Team: assisting ${m.name} (${m.target}). Turn auto-assist off in the encounter screen.`); sendCommand(`assist ${mateWord(m)}`); }
+}
+/** A teammate started on a foe while he stands idle: join in, by himself, unless that's turned off or he's busy. */
+function assistSoon() {
+  if (!autoAssist || !connected || REPLAY || encounter.active || walk.active || claudePanel?.running || Date.now() - assistAt < 4000) return;
+  const h = vitalWord('health'), fill = h ? vitalFill('health', h) : null;
+  if (fill !== null && fill < 0.3) return; // (too hurt to wade in: he decides)
+  const m = team.fighting()[0];
+  if (m) window.setTimeout(() => { if (!encounter.active && team.fighting().includes(m)) assistMate(m); }, 600);
+}
+let teamFightKey = '';
+window.setInterval(() => {
+  // (a teammate's fight gone quiet: off the screen)
+  const k = team.fighting().map(m => `${m.name}|${m.target}`).join(',');
+  if (k !== teamFightKey) { teamFightKey = k; encounterView?.render(); }
+  if (!connected || REPLAY || !team.fighting().length || Date.now() - teamHealthAt < 6000) return;
+  teamHealthAt = Date.now();
+  quietly('health team', reply => { let ch = false; for (const l of reply.split('\n')) ch = team.line(l) || ch; if (ch) encounterView?.render(); });
+}, 2000);
+
 /** A combat line: the aggro list, and after a blow on a foe, how it's holding up. */
 function encounterLine(line: string) {
   const t = line.replace(/^(?:>\s*)+/, '').trim();
@@ -893,7 +930,9 @@ function encounterLine(line: string) {
   }
   // the compare reply: what comes back in the moment after asking, other than the fight's own blows
   if (compareAsk && !compareAsk.closed && t && !YOU_HIT.test(t) && !/^(?:You (?:attack|killed|feel)|The [\w' -]+ (?:attacks|died|hits|misses))\b/.test(t)) compareAsk.lines.push(t);
-  const attacked = YOU_ATTACK.exec(t);
+  const attacked = YOU_ATTACK.exec(t) ?? YOU_ASSIST.exec(t);
+  // a teammate's health, their foe, a foe of theirs dying: the encounter's team rows, and maybe his assist
+  if (team.line(t)) { encounterView?.render(); assistSoon(); }
   // it attacked Scar (he didn't start it): a mob that attacks on sight
   const atk = /^(?:The |An? )?([a-z][\w' -]{2,60}?) attacks you!?$/.exec(t);
   if (atk && npcs && !encounter.list.some(f => f.desc === atk[1].toLowerCase())) { const n = npcs.find(atk[1]) ?? npcHere(atk[1], mapper.current?.id); if (n) npcs.markAggressive(n.id); }
@@ -3883,6 +3922,7 @@ function onGmcp(pkg: string, data: unknown) {
   gmcpLatest.set(pkg, data);
   const p = pkg.toLowerCase();
   // only the vitals get bars; Char.Status (strength, wisdom, race, mail…) is still kept for Claude
+  if (p === 'char.team') { team.gmcp(data); encounterView?.render(); }
   if (p === 'char.vitals') {
     { const h = (data as Record<string, unknown>)?.health; if (typeof h === 'string') { scarHealth.confirm(h); combatLog?.myHealth(h, Date.now(), scarRegenPct()); } }
     vitals.feedGmcp(data);
@@ -9849,7 +9889,26 @@ async function main() {
   mapView.onTravel = r => { travelMode = null; travelTo(r); };
   mapView.wantedHerbs = r => wantedHere(r).map(n => `${n} (short of it for ${wantedHerbs().get(n)!.join(', ')})`);
   mapView.scarMarker = scarMarker;
+  // (pictures for the team rows, loaded once each: Scar's portrait, a teammate's, the foe a teammate fights)
+  const teamPics = new Map<string, string | null>();
+  const teamPic = (key: string): string | null => {
+    if (teamPics.has(key)) return teamPics.get(key)!;
+    teamPics.set(key, null);
+    void herePic(key).then(url => { if (url) { teamPics.set(key, url); encounterView?.render(); } });
+    return null;
+  };
   encounterView = new EncounterView($('map-wrap'), encounter, {
+    portrait: () => teamPic(portraitKey()),
+    team: () => team.mates.map(m => {
+      const p = players?.find(m.name);
+      const foe = team.fighting().includes(m) ? m.target! : null;
+      const mine = !!foe && encounter.focus?.desc === foe;
+      const fk = `mob:${foe}`;
+      return { name: m.name, leader: m.leader, portrait: p ? teamPic(playerPicKey(p)) : null, word: m.word, fill: m.fill,
+        foe: foe ? { label: npcHere(foe, mapper.current?.id)?.name ?? foe, picture: foePics.get(fk) ?? teamPic(fk), mine } : null };
+    }),
+    assist: i => { const m = team.mates[i]; if (m) assistMate(m, true); },
+    autoAssist: () => team.active ? { on: autoAssist, toggle: () => { autoAssist = !autoAssist; localStorage.setItem('autoAssist', autoAssist ? 'on' : 'off'); output.system(`Team: auto-assist ${autoAssist ? 'on: Scar joins a teammate\'s fight by himself when idle' : 'off: click a teammate\'s foe to join them'}.`); encounterView?.render(); } } : null,
     picture: f => foePics.get(foeKey(f)) ?? null,
     label: f => foeNpc(f)?.name ?? f.desc,
     painting: f => foePainting.has(foeKey(f)),

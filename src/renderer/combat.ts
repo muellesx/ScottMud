@@ -58,6 +58,8 @@ const the = (s: string) => s.trim().replace(/^(?:the|an?)\s+/i, '').replace(/[.!
  */
 export const attacker = (d: string) => d.replace(/^(?:attack|blow|strike|swing|charge|assault|hit)s? (?:from|of|by) (?:the |an? )?/i, '');
 
+/** Joining a teammate's fight (cmd/live/social.c assist): "You assist Drorik and attack the savage big orc." */
+export const YOU_ASSIST = /^You assist .+? and attack ([^,.!]+?)[.!]?$/;
 export const YOU_ATTACK = /^You attack ([^,.!]+?)(?:,.*)?[.!]?$/; // ("You attack the small legion guard, while a small legion guard is also fighting you.")
 /** A mob joining in, or hitting you: on the list if it isn't yet. */
 export const ATTACKS_YOU = /^(?:The |An? )?([a-z][\w' -]{2,60}?) attacks you!?$/;
@@ -136,6 +138,7 @@ export class Encounter {
     if (!l) return false;
     let m: RegExpExecArray | null;
     if ((m = YOU_ATTACK.exec(l))) return this.attack(m[1]);
+    if ((m = YOU_ASSIST.exec(l))) return this.attack(m[1]);
     if ((m = IN_COMBAT_WITH.exec(l))) {
       // what the game says Scar is fighting: that one has his focus; the others named are on the list too
       let changed = false;

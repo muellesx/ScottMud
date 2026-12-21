@@ -4,6 +4,10 @@
 // square portrait; below it, the other foes in aggro order, small, each with its own bar (scrolling if
 // there are many). A foe's portrait is painted by Gemini the first time Scar fights it, then kept.
 //
+// In a team (LOTRO's party frames): Scar's round portrait beside his bars, each teammate under him with their own
+// portrait and health bar (their health is all the game shows him of them), and beside each, a round portrait of the
+// foe they fight: a click on it joins that fight ("assist <them>").
+//
 // The ✕ closes the screen (the fight goes on; nothing is sent to the game); while the fight lasts, a
 // button on the map brings it back.
 
@@ -41,6 +45,25 @@ export interface EncounterDeps {
   go?(dir: string): void;
   /** The screen was shown or hidden (the map's toolbar goes while it's up). */
   shown?(visible: boolean): void;
+  /** Scar's portrait (data URL), or null while there is none. */
+  portrait?(): string | null;
+  /** His teammates, the leader first: their portrait, health, and the foe each fights (null: none seen). */
+  team?(): TeamRow[];
+  /** Join the fight of the teammate at this row (assist them). */
+  assist?(i: number): void;
+  /** Whether he joins a teammate's fight by himself, and the switch. */
+  autoAssist?(): { on: boolean; toggle(): void } | null;
+}
+
+export interface TeamRow {
+  name: string;
+  leader: boolean;
+  portrait: string | null;
+  /** Their health in the game's words and how full (0-1), if asked. */
+  word?: string;
+  fill?: number;
+  /** The foe they fight: what to call it, its picture, and whether it's the one Scar is fighting too. */
+  foe?: { label: string; picture: string | null; mine: boolean } | null;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -168,18 +191,61 @@ export class EncounterView {
     return box;
   }
 
+  /** A round portrait (Scar's, a teammate's, a foe's), or its initial while there's no picture. */
+  private round(url: string | null, label: string, cls: string): HTMLElement {
+    if (url) { const i = el('img', `enc-round ${cls}`); i.src = url; i.alt = label; return i; }
+    return el('div', `enc-round enc-round-ph ${cls}`, (label.replace(/^(?:an?|the)\s+/i, '')[0] ?? '?').toUpperCase());
+  }
+
+  /** His teammates, under his bars: portrait, name, health; and the foe each fights, a click to join them. */
+  private teamRows(rows: TeamRow[]): HTMLElement {
+    const box = el('div', 'enc-team');
+    rows.forEach((r, i) => {
+      const row = el('div', 'enc-mate');
+      const who = this.round(r.portrait, r.name, 'enc-mate-pic');
+      who.title = `${r.name}${r.leader ? ' (leader)' : ''}`;
+      const mid = el('div', 'enc-mate-mid');
+      mid.append(el('div', 'enc-mate-name', `${r.leader ? '★ ' : ''}${r.name}`));
+      const b = el('div', 'enc-mate-bar');
+      const h = r.fill ?? 1;
+      b.append(...healthFill(h, h, 'left', 'enc-top-fill'), el('span', 'enc-word', r.word ?? '…'));
+      b.title = r.word ? `${r.name}: ${r.word} (the game's word, from "health team")` : `${r.name}'s health isn't known yet: it's asked while they fight`;
+      mid.append(b);
+      row.append(who, mid);
+      if (r.foe) {
+        const foe = this.round(r.foe.picture, r.foe.label, `enc-mate-foe${r.foe.mine ? ' mine' : ''}`);
+        foe.title = r.foe.mine ? `${r.name} and Scar are both fighting the ${r.foe.label}` : `${r.name} is fighting the ${r.foe.label}. Click to join them (assist ${r.name}).`;
+        if (!r.foe.mine && this.d.assist) { foe.classList.add('go'); foe.addEventListener('click', () => this.d.assist!(i)); }
+        row.append(foe);
+      }
+      box.append(row);
+    });
+    const auto = this.d.autoAssist?.();
+    if (auto) {
+      const t = el('button', `enc-auto${auto.on ? ' on' : ''}`, `Auto-assist: ${auto.on ? 'on' : 'off'}`);
+      t.title = auto.on ? 'When a teammate starts a fight and Scar is idle, he joins it (assist). Click to turn this off.' : 'Scar joins a teammate\'s fight only when you click their foe. Click to have him join by himself.';
+      t.onclick = () => auto.toggle();
+      box.append(t);
+    }
+    return box;
+  }
+
   render() {
     const list = this.enc.list;
-    if (!list.length) this.closed = false; // the fight is over: the next one shows again
-    const visible = !!list.length && !this.closed;
+    const rows = this.d.team?.() ?? [];
+    // (a teammate's fight shows too, Scar not in it yet: their foe to click)
+    const teamFight = rows.some(r => r.foe);
+    if (!list.length && !teamFight) this.closed = false; // the fight is over: the next one shows again
+    const visible = (!!list.length || teamFight) && !this.closed;
     this.box.hidden = !visible;
-    this.reopen.hidden = !list.length || !this.closed;
+    this.reopen.hidden = (!list.length && !teamFight) || !this.closed;
     this.d.shown?.(visible);
     this.box.replaceChildren();
     if (!visible) return;
     const bg = this.d.backdrop?.();
     this.box.style.backgroundImage = bg ? `linear-gradient(rgba(10, 6, 6, 0.55), rgba(10, 6, 6, 0.75)), url("${bg}")` : '';
     const [focus, ...rest] = list;
+    const portrait = this.d.portrait?.() ?? null;
 
     const close = el('button', 'enc-close', '✕');
     close.title = 'Close the encounter screen (the fight goes on; the map shows a button to bring it back)';
@@ -193,8 +259,20 @@ export class EncounterView {
     if (mana) scarSide.append(manaBar(mana.fill, mana.word));
     const tired = this.d.fatigue?.();
     if (tired) scarSide.append(vitalBar(tired.fill, tired.word, '#e0a526', tired.tip));
-    top.append(scarSide, el('div', 'enc-vs', 'vs'), this.topBar(this.d.label(focus), focus.gauge?.shown ?? focus.health, focus.word, 'right', focus.gauge?.est));
+    // (in a team: his round portrait beside his bars, his teammates under him)
+    let left: HTMLElement = scarSide;
+    if (rows.length) {
+      const col = el('div', 'enc-party');
+      const me = el('div', 'enc-me');
+      me.append(this.round(portrait, 'Scar', 'enc-me-pic'), scarSide);
+      col.append(me, this.teamRows(rows));
+      left = col;
+    }
+    top.append(left);
+    if (focus) top.append(el('div', 'enc-vs', 'vs'), this.topBar(this.d.label(focus), focus.gauge?.shown ?? focus.health, focus.word, 'right', focus.gauge?.est));
+    else top.append(el('div', 'enc-top-side right enc-idle', 'Not fighting: click a teammate\'s foe to join them'));
 
+    if (!focus) { this.box.append(close, top); return; }
     const main = el('div', 'enc-main');
     // the portrait, with what a kill of it is worth on average in its upper right corner
     const frame = el('div', 'enc-frame');

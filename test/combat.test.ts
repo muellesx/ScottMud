@@ -173,3 +173,9 @@ test('encounter: a special move that hurts ("charges you headlong and hurts you 
   e.onLine('The testy broad male orc charges you headlong and hurts you slightly.');
   assert.deepEqual(e.list.map(f => f.desc), ['testy broad male orc']);
 });
+
+test('encounter: assisting a teammate is attacking their foe', () => {
+  const e = new Encounter();
+  e.onLine('You assist Drorik and attack the savage big orc.');
+  assert.deepEqual(e.list.map(f => f.desc), ['savage big orc']);
+});
