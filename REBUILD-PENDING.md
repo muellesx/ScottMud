@@ -9,3 +9,4 @@ Last rebuild: 2026-12-21 (commit `a569cb5`, 116 sessions).
 | Date | Commit | What changed | What a rebuild would correct, and roughly how much |
 |---|---|---|---|
 | 2026-12-21 | `a8b78d5` | Unexamined foes in made-up words matched only by exact words in their territory (npcHere, fileCompare) | 18 Sarn Ford orc fights filed under the Bree camp class (npc-codex.json, fights.json) move to the Sarn Ford classes; rebuild offered, deferred |
+| 2026-12-21 | `99c6317` | "You assist X and attack the Y." counts as Scar attacking Y | Fights joined by assist (about 15 on 2026-12-21, teamed with Drorik) start at the assist, not at the first blow traded: their kill times shorten a little (fights.json) |
