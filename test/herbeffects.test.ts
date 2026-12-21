@@ -46,6 +46,7 @@ test('herbeffects: grades by share of his maximum', () => {
 test("herbeffects: an herb's own effect line is kept in its words", () => {
   assert.equal(herbOwnLine('Your skin starts to glow a bright white color!'), true);
   assert.equal(herbOwnLine('You eat a glowing yellow mushroom.'), false);
+  assert.equal(herbOwnLine('You feel ready to consume another herb.'), false); // (std/player.c cooldown_expired_hook)
   assert.equal(herbOwnLine('You close the qarraba.'), false);
   assert.equal(herbOwnLine('The goblin leaves north.'), false);
   assert.equal(herbOwnLine('You pass the gates.'), false);

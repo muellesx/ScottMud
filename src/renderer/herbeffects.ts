@@ -61,8 +61,13 @@ const LINES: [RegExp, EffectKind, string?][] = [
  * effect (std/herb.c special_effect, written by the herb's coder: the glowshroom's "Your skin starts to glow a bright
  * white color!"). Not the taking itself, nor a command's usual reply.
  */
+/** A cooldown running out (std/player.c cooldown_expired_hook): "You feel ready to consume another herb.", and to rifle
+ *  through someone's belongings, or steal, again. It comes some while after an herb is taken: never the herb's effect. */
+export const COOLDOWN_READY = /^You feel ready to (?:consume another herb|rifle through someone's belongings again|steal something again)\.?$/i;
+
 export function herbOwnLine(line: string): boolean {
   if (!/^(?:You|Your)\b/.test(line)) return false;
+  if (COOLDOWN_READY.test(line.trim())) return false;
   // (his guild's spell coming ready again: "You sense the power of the elements stirring within you and feel ready again
   // to invoke the powers of cheiropoto.", on paramol 2026-12-20)
   if (/\bfeel ready again to invoke\b|^You sense the power of the elements\b/i.test(line)) return false;

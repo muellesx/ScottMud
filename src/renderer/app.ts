@@ -10,7 +10,7 @@ import { isPasserBy, movedLine } from './passerby';
 import { SkillBar, type Skill, type SkillState } from './skillbar';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, type Spell } from './spells';
-import { effectOf, herbOwnLine, measured, type EffectKind } from './herbeffects';
+import { effectOf, herbOwnLine, measured, COOLDOWN_READY, type EffectKind } from './herbeffects';
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, worth, worthWords, type Denom } from './finances';
 import { Character } from './character';
@@ -9539,6 +9539,15 @@ async function main() {
     };
     supplies.touch();
   }
+  // (the herb cooldown's end, "You feel ready to consume another herb." (std/player.c cooldown_expired_hook), filed as
+  // an herb's own effect before herbOwnLine knew it: taken out of the uses kept)
+  { const sp = supplies; let n = 0;
+    for (const u of Object.values(sp?.data.herbUses ?? {}).flat()) {
+      const e = u.effects.filter(x => !(x.kind === 'other' && x.detail && COOLDOWN_READY.test(x.detail.trim())));
+      const l = u.lines.filter(x => !COOLDOWN_READY.test(x.trim()));
+      if (e.length !== u.effects.length || l.length !== u.lines.length) { n++; u.effects = e; u.lines = l; }
+    }
+    if (sp && n) sp.touch(); }
   // (the glowshroom Scar ate on 2026-12-20, before its own effect lines were kept: "Your skin starts to glow a bright
   // white color!", from the session log of 07:10; the log gives no exact time)
   { const sp = supplies, key = herbKey('glowing yellow mushroom'), uses = sp?.data.herbUses?.[key];
