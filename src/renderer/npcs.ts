@@ -479,12 +479,15 @@ export class Npcs {
   private match(desc: string | null, body: string, name?: string, room?: string, lastText = ''): Npc | undefined {
     if (name) { const byName = this.all.find(n => n.name?.toLowerCase() === name.toLowerCase()); if (byName) return byName; }
     if (desc) { const same = this.all.find(n => n.descs.includes(desc) && (!GENERATED.test(desc) || !room || this.inArea(n, room))); if (same && (!body || !same.body || this.bodies(same).some(b => similar(b, body) >= 0.6))) return same; }
-    // a made-up mob of a kind already met in this area, with the same name or the same gear on: the same code, its
-    // examine one of the few it picks from at random (kept as a variant, so it's known again by either)
+    // a made-up mob of a kind already met in this area, with the same name or the same outfit on: the same code, its
+    // examine one of the few it picks from at random (kept as a variant, so it's known again by either). The whole
+    // outfit the same: one weapon in common isn't kinship. The Sarn Ford camp's orcs share a gear pool
+    // (curved scimitars, dented knives) across eight kinds, a leader among them, and one shared weapon had filed
+    // all eight as one, 191 fights (2026-12-21)
     if (desc && GENERATED.test(desc) && room) {
-      const gear = possessionsIn(lastText);
+      const gear = possessionsIn(lastText), outfit = [...gear].sort().join('\n');
       const kin = this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(desc)) && this.inArea(n, room)
-        && (n.descs.includes(desc) || n.looks.some(l => l.possessions.some(p => gear.includes(p)))));
+        && (n.descs.includes(desc) || (gear.length >= 1 && n.looks.some(l => [...l.possessions].sort().join('\n') === outfit))));
       if (kin) { if (body && !this.bodies(kin).includes(body)) (kin.variants ??= []).push(body); return kin; }
     }
     if (body.split(' ').length >= 6) {

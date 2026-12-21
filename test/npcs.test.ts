@@ -257,3 +257,14 @@ test('npcs: copies made at different levels are classes apart, each compared aga
   assert.ok(N.difficulty(o, hi.cls)!.level >= 2, 'the adventurer copy is not');
   assert.equal(classOf(foeStats(big, scar)), hi.cls, 'a fresh reading picks its class');
 });
+
+test('npcs: one weapon in common is not kinship: the camp\'s kinds of orc stay apart', () => {
+  const N = new Npcs(null);
+  N.zoneOf = () => 'z382';
+  const fur = 'The desperate squinty-eyed male orc is covered with patches of dirty brown fur that poke through its clothing.\nHe seems to be feeling very well.\nHe is wearing a studded leather vest and a pair of padded bracers.\nHe is wielding a curved scimitar in his right hand.';
+  const leader = 'This is an monstrously large orc leader.\nHe seems to be feeling very well.\nHe is wielding a curved scimitar in his right hand.';
+  const a = N.examined('desperate squinty-eyed male orc', fur, 'camp')!;
+  const b = N.examined('huge black-eyed male orc', leader, 'camp')!;
+  assert.ok(a && b);
+  assert.notEqual(a, b);
+});
