@@ -322,7 +322,9 @@ export class RoomPictures {
     make.disabled = busy || !r.desc.trim() && r.name.length <= 80;
     (this.$('room-picture-del') as HTMLButtonElement).hidden = !url || busy;
     make.hidden = !(this.hasKey || busy || this.errors.has(id));
-    this.$('room-picture-actions').hidden = !url || busy; // (just Delete now: New picture is on the map's toolbar)
+    // (the lower right of the picture: New picture, and Delete when there is one; with no picture, the paint button alone, larger)
+    this.$('room-picture-actions').hidden = make.hidden && (!url || busy);
+    this.$('room-picture-actions').classList.toggle('no-pic', !url);
     const status = this.$('room-picture-status');
     status.textContent = busy ? 'Gemini is painting this room (usually 10–30 s). You can keep playing.' : this.errors.get(id) ?? '';
     status.classList.toggle('error', !busy && this.errors.has(id));

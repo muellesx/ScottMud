@@ -161,3 +161,12 @@
 #money #finances-body { padding: 0; display: grid; grid-template-columns: auto auto; gap: 3px 10px; font: 12px -apple-system, sans-serif; }
 #money .fin-label { color: #a59f94; }
 #money .fin-value { text-align: right; color: #f2d77a; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* the lower right of the picture: paint it (a room with no picture: larger, plain to see), or delete it */
+#room-pane #room-picture-actions { display: flex; gap: 4px; align-items: center; }
+#room-pane #room-picture-actions[hidden] { display: none; }
+#room-picture-actions > button { width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: rgba(8,10,13,0.6); border: 1px solid rgba(255,255,255,0.18); color: #e8dcc0; }
+#room-picture-actions > button[hidden] { display: none; }
+#room-picture-actions.no-pic > #room-picture-make { width: 44px; height: 44px; border-radius: 50%; border: 2px solid #c9a227; background: rgba(30,24,14,0.85); color: #ffd84a; box-shadow: 0 2px 10px rgba(0,0,0,0.7); }
+#room-picture-actions.no-pic > #room-picture-make svg { width: 22px; height: 22px; }
+#room-picture-actions > #room-picture-make.busy { animation: effect-fade 1.6s ease-in-out infinite; }
