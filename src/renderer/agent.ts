@@ -857,7 +857,7 @@ export class Agent {
         const curDue = cur && this.d.stale ? this.d.stale(cur) : [];
         return {
           zone: m.zoneTitle(m.zoneOf()),
-          here: cur ? { status: exploreStatus(cur), untested_exits: untestedExits(cur), ...(curDue.length ? { due_another_look: curDue, first: 'This room is due another look: refresh it before walking anywhere.' } : {}) } : undefined,
+          here: cur ? { status: exploreStatus(cur), untested_exits: untestedExits(cur), ...(!cur.herbs && this.d.mapper().zone(cur.zone)?.kind !== 'ship' ? { herbs: 'not searched yet: search here for herbs (room routine step 7a)' } : {}), ...(curDue.length ? { due_another_look: curDue, first: 'This room is due another look: refresh it before walking anywhere.' } : {}) } : undefined,
           rooms: all.map(n => isNew(n.room)
             ? { id: n.room.id, name: n.room.name, status: exploreStatus(n.room), untested_exits: untestedExits(n.room).length || undefined, steps: n.path.length, path: describePath(n.path) }
             : { id: n.room.id, name: n.room.name, status: 'due another look', why: this.d.stale!(n.room), previous_write_up: n.room.summary?.slice(0, 600), steps: n.path.length, path: describePath(n.path) }),
