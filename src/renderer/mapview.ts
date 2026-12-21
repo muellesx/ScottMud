@@ -27,7 +27,11 @@ function herbTip(r: Room, m: Mapper, wanted: (r: Room) => string[] = () => []): 
   const f = Object.entries(h.found ?? {}).sort((a, b) => b[1].n - a[1].n);
   const st = m.herbState(r);
   const at = st.until ? new Date(st.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-  const now = st.state === 'spent' ? `\n   Searched out: worth searching again about ${at}` : st.state === 'picked' ? '\n   One found: a second may still be there' : '';
+  // (the last search found something when a herb's last find is that search)
+  const lastFound = !!h.lastAt && Object.values(h.found ?? {}).some(x => x.last === h.lastAt);
+  const now = st.state === 'spent' ? `\n   Searched out: worth searching again about ${at}`
+    : st.state === 'picked' ? (lastFound ? '\n   One found: one more may still be there' : '\n   Searched twice, nothing found: one more try may still work')
+    : st.state === 'missed' ? '\n   Searched once, nothing found: worth another try' : '';
   const want = wanted(r);
   return `${want.map(w => `\n🎯 ${w}`).join('')}\n● Herb spot${f.length ? `: ${f.map(([n, x]) => `${n}${x.n > 1 ? ` ×${x.n}` : ''}`).join(', ')}` : ' (nothing found here yet)'}${now}`;
 }
@@ -1153,8 +1157,9 @@ export class MapView {
       if (has('up')) { ctx.beginPath(); ctx.moveTo(p.x, p.y - s * 0.35); ctx.lineTo(p.x - s * 0.22, p.y - s * 0.05); ctx.lineTo(p.x + s * 0.22, p.y - s * 0.05); ctx.fill(); }
       if (has('down')) { ctx.beginPath(); ctx.moveTo(p.x, p.y + s * 0.35); ctx.lineTo(p.x - s * 0.22, p.y + s * 0.05); ctx.lineTo(p.x + s * 0.22, p.y + s * 0.05); ctx.fill(); }
       if (Object.keys(r.exits).some(e => !dirVector(e) && !r.transit?.[e] && !r.implied?.[e])) { ctx.beginPath(); ctx.arc(p.x + s * 0.32, p.y - s * 0.32, Math.max(2, s * 0.12), 0, Math.PI * 2); ctx.fill(); }
-      // a herb spot (searching it for herbs works here): a green dot in the bottom-left corner
-      if (r.herbs?.spot === 'spot') { const hs = this.mapper.herbState(r).state; ctx.save(); ctx.fillStyle = hs === 'spent' ? '#e5483d' : hs === 'picked' ? '#e0a030' : '#3fbf4f'; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(2.2, s * 0.13), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      // a herb spot (searching it for herbs works here): a dot in the bottom-left corner, green fresh, amber searched
+      // since it last grew back (a find or a miss), red searched out
+      if (r.herbs?.spot === 'spot') { const hs = this.mapper.herbState(r).state; ctx.save(); ctx.fillStyle = hs === 'spent' ? '#e5483d' : hs === 'picked' || hs === 'missed' ? '#e0a030' : '#3fbf4f'; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(2.2, s * 0.13), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         // (a herb he's short of for a spell grows here: a gold ring round the dot)
         if (this.wantedHerbs(r).length) { ctx.strokeStyle = '#ffd24a'; ctx.lineWidth = Math.max(1.5, s * 0.05); ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(4, s * 0.21), 0, Math.PI * 2); ctx.stroke(); }
         ctx.restore(); }

@@ -2325,16 +2325,17 @@ export class Mapper {
   herbWait(): number { return Math.min(3 * 3600_000, this.data.herbResetSeen ?? Infinity); }
   /**
    * Whether a herb spot is worth searching now (std/room/description.c: each search adds searched² × 5 against him):
-   * 'fresh'; 'picked', one find made (a penalty of 20: a second can still come); 'spent', searched out (two finds,
-   * or a find and a miss: 45 and up), until the wait is over. With when it's fresh again.
+   * 'fresh'; 'missed', searched once and nothing found (a penalty of 5: still worth another try); 'picked', one find
+   * made or two misses (a penalty of 20: one more can still come); 'spent', searched out (two finds, or a find and a
+   * miss: 45 and up), until the wait is over. With when it's fresh again.
    */
-  herbState(r: Room, now = Date.now()): { state: 'fresh' | 'picked' | 'spent'; until?: number } {
+  herbState(r: Room, now = Date.now()): { state: 'fresh' | 'missed' | 'picked' | 'spent'; until?: number } {
     const h = r.herbs;
     if (!h || h.spot !== 'spot' || !h.lastAt) return { state: 'fresh' };
     const until = Date.parse(h.lastAt) + this.herbWait();
     if (now >= until) return { state: 'fresh' };
     const c = h.count ?? 0;
-    return c >= 3 ? { state: 'spent', until } : c === 2 ? { state: 'picked', until } : { state: 'fresh' };
+    return c >= 3 ? { state: 'spent', until } : c === 2 ? { state: 'picked', until } : c === 1 ? { state: 'missed', until } : { state: 'fresh' };
   }
 
   setDangerous(ids: string[], on: boolean): number {
