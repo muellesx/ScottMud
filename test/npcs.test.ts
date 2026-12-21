@@ -146,8 +146,8 @@ test('npcs: a made-up mob whose examine is one of a few random texts is one kind
   const camp = 'This is probably one of the most worthless creatures ever put upon this world.\nShe seems to be feeling very well.\nShe is wielding a dented orc knife.';
   const sarn = N.examined('grim female orc', camp, 'sarn')!;
   const a = N.examined('grumpy male orc', evil, 'emnet1')!;
-  const b = N.examined('savage male orc', big, 'emnet2')!;
-  assert.equal(b, a, 'the other random text, same gear, same area: the same kind');
+  const b = N.examined('grumpy male orc', big, 'emnet2')!;
+  assert.equal(b, a, 'the other random text on the same words, same gear, same area: the same kind');
   assert.notEqual(a, sarn);
   assert.ok(a.variants?.includes('a big and strong orc'), 'the stray "Yes, yes." before the prompt is not part of it');
   // the camp's words met in the Emnet: the Emnet's orcs, not the camp's
@@ -316,4 +316,26 @@ test('npcs: the same made-up words on another examine in the same camp are anoth
   const a = N.examined('ferocious black-eyed male orc', FUR('ferocious black-eyed'), 'r1')!;
   const b = N.examined('ferocious black-eyed male orc', 'He is a ferocious black-eyed male orc.\nThis is an monstrously large orc leader, scarred by a hundred battles and feared by every orc in the camp.\nHe seems to be feeling very well.\nHe is wielding a strong spear in both hands.', 'r2')!;
   assert.notEqual(b.id, a.id);
+});
+
+test('npcs: one weapon in common and fixed words of their own: two kinds of the same camp', () => {
+  const N = new Npcs(null);
+  N.zoneOf = () => 'z382';
+  const nasty = N.examined('nasty male orc', 'Orcs are known to be not nice, but this one really looks nasty.\nHe seems to be feeling very well.\nHe is wielding a curved orc sword in his right hand.', 'sarn')!;
+  const hurt = N.examined('injured male orc', 'The orc has a big, bleeding scar on his right arm. It seems he has been in a fight recently.\nHe seems to be feeling very well.\nHe is wielding a curved orc sword in his right hand.', 'sarn')!;
+  assert.notEqual(hurt, nasty);
+});
+
+test('npcs: filed apart, then the same words seen on the other examine: merged into one', () => {
+  const N = new Npcs(null);
+  N.zoneOf = () => 'z11';
+  const gear = '\nHe seems to be feeling very well.\nHe is wearing a dirty studded leather armour.';
+  const evil = 'A most evil creature. He is big and strong, and he looks at you with death in his eyes.' + gear;
+  const big = 'A big and strong orc, with arms like tree trunks and a jaw like an anvil.' + gear;
+  const a = N.examined('grumpy male orc', evil, 'e1')!;
+  const b = N.examined('savage male orc', big, 'e1')!;
+  assert.notEqual(a.id, b.id, 'no evidence yet: two');
+  const c = N.examined('savage male orc', evil, 'e1')!;
+  assert.equal(N.all.length, 1, 'the same words on both: one class after all');
+  assert.equal(c.id, a.id);
 });

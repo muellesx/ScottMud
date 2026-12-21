@@ -187,6 +187,11 @@ export const GENERATED = /^(?:[a-z'-]+ ){1,2}(?:male|female) [a-z-]+$/;
 const nounOf = (d: string) => d.split(' ').pop() ?? '';
 /** An examine with the made-up words taken out ("the wretched black-haired male orc is covered…" -> "the male orc is
  *  covered…"): what every mob of a class shares, the words the game picked for this one aside. */
+/** Has it been seen in the outfit this examine shows (one piece at least)? */
+function sameOutfit(n: Npc, text: string): boolean {
+  const gear = possessionsIn(text), outfit = [...gear].sort().join('\n');
+  return gear.length >= 1 && n.looks.some(l => [...l.possessions].sort().join('\n') === outfit);
+}
 export const mobSig = (body: string) => body.replace(/\b(?:[a-z'-]+ ){1,2}(male|female) /g, '$1 ');
 
 /**
@@ -528,18 +533,22 @@ export class Npcs {
         const s = Math.max(0, ...this.bodies(n).map(b => similar(mobSig(b), sig)));
         if (s >= 0.9 && (!best || s > best.s)) best = { n, s };
       }
-      if (best) return best.n;
+      if (best) {
+        // (and one filed apart under the same words and outfit in the same place: one class after all, its examine
+        // picked at random; see the variants below)
+        const twin = this.all.find(n => n !== best!.n && !n.name && n.descs.includes(desc!) && this.inTerritory(n, room) && sameOutfit(n, lastText));
+        return twin ? this.merge(twin.firstSeen < best.n.firstSeen ? best.n.id : twin.id, twin.firstSeen < best.n.firstSeen ? twin.id : best.n.id) : best.n;
+      }
     }
     if (desc && (!made || !room)) { const same = this.all.find(n => n.descs.includes(desc)); if (same && (!body || !same.body || this.bodies(same).some(b => similar(b, body) >= 0.6))) return same; }
-    // a made-up mob of a kind already met in this area, with the same name or the same outfit on: the same code, its
-    // examine one of the few it picks from at random (kept as a variant, so it's known again by either). The whole
-    // outfit the same: one weapon in common isn't kinship. The Sarn Ford camp's orcs share a gear pool
-    // (curved scimitars, dented knives) across eight kinds, a leader among them, and one shared weapon had filed
-    // all eight as one, 191 fights (2026-12-21). Nor are the same made-up words: the game reuses its adjectives across
-    // kinds ("ferocious black-eyed male orc" was a fur-covered orc one day and a scarred one another)
+    // another examine on the same made-up words and the same outfit, in the same place: the same code, its examine one
+    // of the few it picks from at random (kept as a variant, so it's known again by either: the West Emnet's orcs).
+    // Both are needed. The Sarn Ford camp's kinds all carry the same orc sword, and each kind its own fixed words
+    // ("nasty male orc" always the one that "really looks nasty", "injured male orc" the one with the bleeding scar):
+    // the sword alone had filed four kinds as one, 173 fights (2026-12-21)
     if (desc && GENERATED.test(desc) && room) {
       const gear = possessionsIn(lastText), outfit = [...gear].sort().join('\n');
-      const kin = this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(desc)) && this.inTerritory(n, room)
+      const kin = this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.includes(desc) && this.inTerritory(n, room)
         && gear.length >= 1 && n.looks.some(l => [...l.possessions].sort().join('\n') === outfit));
       if (kin) { if (body && !this.bodies(kin).includes(body)) (kin.variants ??= []).push(body); return kin; }
     }
