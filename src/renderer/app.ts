@@ -1,5 +1,6 @@
 // Renderer entry: wires the telnet stream to output, triggers, mapper, vitals and UI.
 
+import { Effects } from './effects';
 import './errtrap'; // (first of all: catches what stops startup)
 import { REPLAY, advanceTo, jumpTo } from './replayclock';
 import { Consoles } from './consoles';
@@ -288,6 +289,13 @@ vitals.gauge = key => (key === 'health' && scarHealth.word ? scarHealth.bar : nu
 vitals.skip.add('health'); vitals.skip.add('mana'); vitals.skip.add('fatigue'); // (mana under it, then fatigue)
 vitals.skip.add('panic'); // (not shown)
 vitals.skip.add('intoxication'); // (a meter up the bottle's side on the doll: bottleCell)
+/** What's on him for a while (stone skin…): effects.ts. Up here: the map's health box draws them. */
+const effects = new Effects();
+effects.onChange = (id, on) => {
+  renderMapHealth();
+  const d = effects.def(id);
+  if (!on && d) { const ty = effects.typical(id); output.system(`${d.name} has worn off${ty ? ` (it lasts about ${Math.round(ty / 60_000)} min)` : ''}.`); }
+};
 vitals.onRender = renderMapHealth;
 /** Scar's health bar on the map (as in an encounter): green what's left, yellow what blows have taken since the game's last word. */
 function renderMapHealth() {
@@ -303,8 +311,30 @@ function renderMapHealth() {
   bar.append(...healthFill(g.shown, g.est, 'left', 'enc-top-fill'), w);
   box.title = `Health: ${word}${g.est < g.shown ? `\nYellow: about ${Math.round((g.shown - g.est) * 100)}% of his hit points taken by blows since, by what they said (a "health" confirms it once that's enough to change the word)` : ''}`;
   const mw = vitals.words().mana, fw = vitals.words().fatigue;
-  box.replaceChildren(name, bar, ...(mw ? [manaBar(vitalFill('mana', mw) ?? 0.5, mw)] : []), ...(fw ? [fatigueBar(fw)] : []));
+  box.replaceChildren(name, bar, ...(mw ? [manaBar(vitalFill('mana', mw) ?? 0.5, mw)] : []), ...(fw ? [fatigueBar(fw)] : []), ...effectIcons());
   renderFoodHead();
+}
+/** His active effects, a row of small icons under his bars: each with what's left of it as a dial, dimmed and
+ *  pulsing once the game warns it's fading. */
+function effectIcons(): HTMLElement[] {
+  const ids = effects.active();
+  if (!ids.length) return [];
+  const row = document.createElement('div'); row.className = 'effect-row';
+  const mins = (ms: number) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
+  for (const id of ids) {
+    const d = effects.def(id)!, st = effects.on.get(id)!;
+    const el = document.createElement('div'); el.className = `effect-icon${st.fading ? ' fading' : ''}`;
+    const left = effects.left(id), ty = effects.typical(id);
+    if (left !== null && ty) el.style.setProperty('--left', String(Math.max(0, Math.min(1, left / ty))));
+    else el.classList.add('no-dial');
+    const ic = document.createElement('span'); ic.textContent = d.icon; el.append(ic);
+    el.title = [`${d.name}${st.fading ? ' (fading)' : ''}`, d.what,
+      st.fromStart ? `On for ${mins(Date.now() - st.since)}.` : 'Seen on him ("exa me"); when it began isn\'t known.',
+      left !== null ? `About ${mins(left)} left (it has lasted about ${mins(ty!)}, ${effects.timesMeasured(id)} timed).` : ty ? '' : 'How long it lasts isn\'t known yet: learnt the first time its start and end are both seen.',
+      st.fading ? 'The game has warned it\'s fading.' : ''].filter(Boolean).join('\n');
+    row.append(el);
+  }
+  return [row];
 }
 /** His fatigue bar, under mana (on the map and in an encounter): full = rested, with what rest would take in its tooltip. */
 function fatigueBar(word: string): HTMLElement {
@@ -397,7 +427,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); effectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -1152,6 +1182,7 @@ function fightNow(): import('./combatlog').FightNow {
     dark: mapper?.seenDark ? true : mapper?.current ? false : undefined,
     intox: ix ?? undefined,
     recovering: xpMeter?.recovering ?? undefined,
+    effects: effects.active().length ? effects.active() : undefined, // (stone skin… on as it began: effects.ts)
   };
 }
 const scarStatsNow = (): StatBands => Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }]));
@@ -1206,6 +1237,21 @@ function equipmentChanged() {
  * minutes: never while he's left alone).
  */
 let lastTypedAt = 0;
+/** A game line for the active effects (effects.ts); and "exa me", typed or ScottMud's own, read whole for them: its
+ *  lines from "…presenting yourself as:" until the game stops answering. */
+let selfLook: { lines: string[]; t: number } | null = null;
+function effectLine(line: string) {
+  effects.line(line);
+  const t = line.replace(/^(?:>\s*)+/, '').trim();
+  if (/^You are (?:an? )?.+, presenting yourself as:$/i.test(t)) { selfLook = { lines: [], t: 0 }; }
+  if (!selfLook) return;
+  selfLook.lines.push(t);
+  window.clearTimeout(selfLook.t);
+  selfLook.t = window.setTimeout(() => { const s = selfLook; selfLook = null; if (s) effects.selfExamined(s.lines); }, 700);
+  if (selfLook.lines.length > 40) { window.clearTimeout(selfLook.t); effects.selfExamined(selfLook.lines); selfLook = null; }
+}
+// (the dial under his bars runs down: redrawn now and then while anything's on)
+window.setInterval(() => { if (effects.active().length) renderMapHealth(); }, 15_000);
 function selfExamDue(force = false) {
   if (!connected || Date.now() < replayingUntil) return;
   const last = Number(localStorage.getItem('selfExamAt') ?? 0);
@@ -3841,6 +3887,7 @@ function onGmcp(pkg: string, data: unknown) {
     if (typeof pg === 'string') xpMeter?.progress(pg);
   } else if (p === 'char.login') {
     lastLoginAt = Date.now();
+    effects.loggedIn(); // (nothing from before the login is known to be on: the look at himself that follows says)
     // (a new login: his focus from before isn't known to be there)
     if (focus !== 'unknown') { focusOnAt = 0; setFocus('unknown'); }
     // (the name typed at the login prompt, then Scar where he logs in: not a portal; and any it was taken for, gone)

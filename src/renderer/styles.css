@@ -1647,3 +1647,11 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 /* (Stop Claude: at the right of his bar while he works) */
 #claude-stop-inline { flex: 0 0 auto; margin-left: auto; padding: 3px 10px; font-size: 12px; border-color: #8a3a3a; background: #3a1616; color: #f0c4c4; }
 #claude-stop-inline:hover { background: #4e1c1c; }
+/* (active effects under his bars on the map: a small icon each, what's left of it a dial round its edge) */
+.effect-row { display: flex; gap: 4px; margin-top: 4px; }
+.effect-icon { --left: 1; position: relative; width: 24px; height: 24px; border-radius: 5px; display: flex; align-items: center; justify-content: center; font-size: 14px; line-height: 1; background: rgba(18,16,14,0.82); border: 1px solid rgba(232,197,71,0.55); box-shadow: 0 1px 3px rgba(0,0,0,0.5); cursor: default; }
+.effect-icon::before { content: ''; position: absolute; inset: -1px; border-radius: 5px; padding: 2px; background: conic-gradient(#e8c547 calc(var(--left) * 360deg), transparent 0); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; }
+.effect-icon.no-dial::before { display: none; }
+.effect-icon > span { position: relative; z-index: 1; }
+.effect-icon.fading { border-color: rgba(220,120,60,0.8); animation: effect-fade 1.6s ease-in-out infinite; }
+@keyframes effect-fade { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }

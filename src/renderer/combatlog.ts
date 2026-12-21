@@ -32,6 +32,8 @@ export interface FightContext {
   skill?: number; defence?: number; parry?: number;
   load?: number; fatigue?: number;
   dark?: boolean; intox?: number; recovering?: boolean;
+  /** The effects on him as it began ("lithodermu": stone skin), effects.ts. */
+  effects?: string[];
 }
 /** His state now, as the app knows it: a FightContext, with the skill looked up for the weapon in hand. */
 export type FightNow = Omit<FightContext, 'skill'> & { skill?: (weapon: string) => number | undefined };
@@ -375,7 +377,7 @@ export class CombatLog {
    */
   rollUp(now = Date.now()): number {
     const cut = now - ROLL_DAYS * 86400000;
-    const sig = (r: FightRecord) => { const c = r.ctx ?? {}; return [r.at.slice(0, 10), r.dir, r.gear, r.foe, c.str, c.dex, c.skill, c.defence, c.parry, c.load === undefined ? '' : Math.round(c.load * 4), c.fatigue === undefined ? '' : Math.round(c.fatigue * 4), c.dark ? 1 : 0, c.recovering ? 1 : 0, c.intox === undefined ? '' : Math.round(c.intox * 4), r.misses ? 1 : 0, r.limited ?? ''].join('|'); };
+    const sig = (r: FightRecord) => { const c = r.ctx ?? {}; return [r.at.slice(0, 10), r.dir, r.gear, r.foe, c.str, c.dex, c.skill, c.defence, c.parry, c.load === undefined ? '' : Math.round(c.load * 4), c.fatigue === undefined ? '' : Math.round(c.fatigue * 4), c.dark ? 1 : 0, c.recovering ? 1 : 0, c.intox === undefined ? '' : Math.round(c.intox * 4), r.misses ? 1 : 0, r.limited ?? '', (c.effects ?? []).join('+')].join('|'); }; // (fights under an effect, stone skin…, kept apart from the rest)
     const kept: FightRecord[] = [], by = new Map<string, FightRecord>();
     let merged = 0;
     for (const r of this.data.fights) {
