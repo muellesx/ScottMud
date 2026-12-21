@@ -68,6 +68,11 @@ export const COOLDOWN_READY = /^You feel ready to (?:consume another herb|rifle 
 export function herbOwnLine(line: string): boolean {
   if (!/^(?:You|Your)\b/.test(line)) return false;
   if (COOLDOWN_READY.test(line.trim())) return false;
+  // (a fight going on: his blows and misses on a foe, "You swing at the evil bloody orc's left arm with your deadly
+  // steel broadsword, but he dodges your attack."; his panic wearing off, "You feel calm again." (std/combat/cbase.c);
+  // and the reply to "health", "You are physically feeling well and mentally in full vigour.")
+  if (/\bwith your\b|\bthe [\w' -]+'s\b|^You (?:swing|thrust|jab|slash|cut|stab|hack|bash|crush|pierce|kick|punch|hit|strike|smash|bludgeon|tear|bite|claw)s? (?:at )?the\b/i.test(line)) return false;
+  if (/^You feel calm again\.?$|^You are physically\b/i.test(line)) return false;
   // (his guild's spell coming ready again: "You sense the power of the elements stirring within you and feel ready again
   // to invoke the powers of cheiropoto.", on paramol 2026-12-20)
   if (/\bfeel ready again to invoke\b|^You sense the power of the elements\b/i.test(line)) return false;

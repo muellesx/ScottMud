@@ -9547,12 +9547,13 @@ async function main() {
     };
     supplies.touch();
   }
-  // (the herb cooldown's end, "You feel ready to consume another herb." (std/player.c cooldown_expired_hook), filed as
-  // an herb's own effect before herbOwnLine knew it: taken out of the uses kept)
+  // (lines filed as an herb's own effect before herbOwnLine knew them for something else: the herb cooldown's end, a blow
+  // in a fight, a step, his panic wearing off: taken out of the uses kept)
   { const sp = supplies; let n = 0;
     for (const u of Object.values(sp?.data.herbUses ?? {}).flat()) {
-      const e = u.effects.filter(x => !(x.kind === 'other' && x.detail && COOLDOWN_READY.test(x.detail.trim())));
-      const l = u.lines.filter(x => !COOLDOWN_READY.test(x.trim()));
+      const stray = new Set(u.effects.filter(x => x.kind === 'other' && x.detail && !herbOwnLine(x.detail.trim())).map(x => x.detail!));
+      const e = u.effects.filter(x => !(x.kind === 'other' && x.detail && stray.has(x.detail)));
+      const l = u.lines.filter(x => !stray.has(x) && !COOLDOWN_READY.test(x.trim()));
       if (e.length !== u.effects.length || l.length !== u.lines.length) { n++; u.effects = e; u.lines = l; }
     }
     if (sp && n) sp.touch(); }

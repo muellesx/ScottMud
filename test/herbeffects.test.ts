@@ -47,6 +47,10 @@ test("herbeffects: an herb's own effect line is kept in its words", () => {
   assert.equal(herbOwnLine('Your skin starts to glow a bright white color!'), true);
   assert.equal(herbOwnLine('You eat a glowing yellow mushroom.'), false);
   assert.equal(herbOwnLine('You feel ready to consume another herb.'), false); // (std/player.c cooldown_expired_hook)
+  for (const l of ["You swing at the slight furious male kroug's body with your deadly steel broadsword, but he easily dodges your attack.", 'You feel calm again.', 'You are physically feeling well and mentally in full vigour.', 'You pass the gates.', 'You swim across the river.', 'You sense the power of the elements stirring within you and feel ready again to invoke the powers of cheiropoto.'])
+    assert.equal(herbOwnLine(l), false, l);
+  // (an herb's own reaction, right after its taste line: kept)
+  for (const l of ['You grimace painfully.', 'You gag.', 'Your stomach feels a bit queasy.', 'You feel better.']) assert.equal(herbOwnLine(l), true, l);
   assert.equal(herbOwnLine('You close the qarraba.'), false);
   assert.equal(herbOwnLine('The goblin leaves north.'), false);
   assert.equal(herbOwnLine('You pass the gates.'), false);
