@@ -150,7 +150,9 @@ test('npcs: a made-up mob whose examine is one of a few random texts is one kind
   assert.equal(b, a, 'the other random text on the same words, same gear, same area: the same kind');
   assert.notEqual(a, sarn);
   assert.ok(a.variants?.includes('a big and strong orc'), 'the stray "Yes, yes." before the prompt is not part of it');
-  // the camp's words met in the Emnet: the Emnet's orcs, not the camp's
+  // the camp's words met in the Emnet: never the camp's; the Emnet's own class once it's known to wear new words each time
+  assert.equal(N.find('grim female orc', 'emnet1'), undefined, 'seen under one set of words only: no telling yet');
+  N.examined('savage male orc', evil, 'emnet1'); N.examined('brutal male orc', evil, 'emnet2');
   assert.equal(N.find('grim female orc', 'emnet1'), a);
   assert.equal(N.find('grim female orc', 'sarn'), sarn);
   assert.equal(N.find('grim female orc'), sarn, 'nowhere to tell by: as before');

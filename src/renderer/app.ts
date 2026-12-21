@@ -4171,8 +4171,12 @@ function fileCompare(reply: string, roomId: string | undefined, justExamined?: i
   const fits = (x: import('./npcs').Npc) => !!full && x.descs.some(d => full.split(' ').filter(w => w !== 'male' && w !== 'female').every(w => d.split(' ').includes(w)));
   const n = (full ? npcs.find(full) : undefined) ?? justExamined ?? (full && roomId ? npcs.all.find(x => x.places.some(p => p.roomId === roomId) && fits(x)) : undefined) ?? (!full && typed ? npcHere(typed, roomId) : undefined);
   if (!n) return;
-  if (full && full.split(' ').length >= 2 && !n.descs.includes(full)) n.descs.push(full); // (the room's name for it)
-  npcs.appraised(n.id, reply, roomId);
+  // (the room's name for it; but not words of the game's making on a mob found only by being the one just examined:
+  // the reading may name another of the foes, and its words aren't this one's evidence)
+  const byWords = !!full && npcs.find(full) === n;
+  const other = !!full && GENERATED.test(full) && !byWords && !n.descs.includes(full); // (a reading of another foe)
+  if (full && full.split(' ').length >= 2 && !n.descs.includes(full) && !other) n.descs.push(full);
+  if (!other) npcs.appraised(n.id, reply, roomId);
   if (full) rankFoe(full, reply);
   npcsChanged();
   renderHere();

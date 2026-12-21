@@ -509,7 +509,13 @@ export class Npcs {
       const here = c.find(n => this.inTerritory(n, roomId));
       if (here) return here;
     }
-    if (local) return this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(k)) && this.inTerritory(n, roomId));
+    // words not met before: the place's class of that race, if it has only one and that one is known to wear new words
+    // each time it's made (seen under three or more). A camp whose kinds each have fixed words of their own ("nasty",
+    // "injured" male orc) has an unknown one in its unknown words: none, until it's examined (its fights then follow)
+    if (local) {
+      const c = this.all.filter(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(k)) && this.inTerritory(n, roomId));
+      return c.length === 1 && c[0].descs.length >= 3 ? c[0] : undefined;
+    }
     return undefined;
   }
   search(q: string): Npc[] {
@@ -550,7 +556,8 @@ export class Npcs {
       const gear = possessionsIn(lastText), outfit = [...gear].sort().join('\n');
       const kin = this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.includes(desc) && this.inTerritory(n, room)
         && gear.length >= 1 && n.looks.some(l => [...l.possessions].sort().join('\n') === outfit));
-      if (kin) { if (body && !this.bodies(kin).includes(body)) (kin.variants ??= []).push(body); return kin; }
+      // (both texts kept as variants: its body follows its latest look, and the first text would be lost with it)
+      if (kin) { for (const b of [kin.body, body]) if (b && !(kin.variants ??= []).includes(b)) kin.variants.push(b); return kin; }
     }
     if (!made && body.split(' ').length >= 6) {
       const kind = desc ? kindOf(desc) : (() => { const r = raceIn(lastText), g = genderIn(lastText); return r ? (g ? `${g} ${r}` : r) : ''; })();
