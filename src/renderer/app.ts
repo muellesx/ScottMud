@@ -6859,7 +6859,6 @@ function allSkills(): Skill[] {
     out.push({ id: 'job:hint', name: 'Hint', icon: '💡', group: 'Claude', tip: () => (document.getElementById('cc-hint')?.title ?? 'A hint'), state: () => ({ casting: job === 'hint' ? { start: 0, total: null } : undefined, disabled: job === 'hint' }), use: () => click('cc-hint') });
     out.push({ id: 'job:maintain', name: 'Maintain', icon: '🔧', group: 'Claude', tip: () => (document.getElementById('cc-maintain')?.title || 'Maintenance: offline only'), state: () => ({ disabled: connected || (!!job && job !== 'maintain'), active: job === 'maintain' }), use: () => click('cc-maintain') });
     out.push({ id: 'job:repaint', name: 'Repaint', icon: '🎨', group: 'Claude', tip: () => (document.getElementById('cc-repaint')?.title || 'Repaint: offline only'), state: () => ({ disabled: connected || !!(document.getElementById('cc-repaint') as HTMLButtonElement | null)?.disabled }), use: () => click('cc-repaint') });
-    out.push({ id: 'job:stop', name: 'Stop Claude', icon: '⏹️', group: 'Claude', tip: () => 'Stop Claude, or clear what it has armed.', state: () => ({ active: !!job }), use: () => click('claude-stop') });
   }
   // macros
   for (const m of macros) out.push({ id: m.id, name: m.name, icon: m.icon, group: 'Macros', tip: () => `${m.name} (a macro): ${m.cmds.join(' ; ')}`, state: () => ({ disabled: !connected && m.cmds.some(c => !c.startsWith('/')) }), use: () => void runMacro(m),
@@ -6868,13 +6867,15 @@ function allSkills(): Skill[] {
 }
 let skillBar: SkillBar | null = null;
 function startSkillBar() {
+  // (Stop Claude is no skill now: a button at the right of Claude's bar, while he works. Taken off the bar it was on)
+  try { const sl = JSON.parse(localStorage.getItem('skillSlots') ?? 'null') as (string | null)[] | null; if (Array.isArray(sl) && sl.includes('job:stop')) localStorage.setItem('skillSlots', JSON.stringify(sl.map(x => (x === 'job:stop' ? null : x)))); } catch { /* */ } 
   const box = document.getElementById('skill-grid');
   if (!box || skillBar || REPLAY) return;
   skillBar = new SkillBar(box, allSkills, slot => [{ label: '➕ New macro…', run: () => editMacro(undefined, slot) }],
     () => {
       // (the top row: his spells, his stance, his lamp; the bottom: modes, Claude's jobs, the Sell macro)
       const top = allSkills().filter(x => x.group === 'Spells' || x.group === 'Stances' || x.group === 'Items').map(x => x.id).slice(0, 15);
-      return [...top, ...Array(15 - top.length).fill(''), 'mode:grind', 'mode:loot', 'mode:explore', 'job:hint', 'macro:sell', 'job:maintain', 'job:repaint', 'job:stop'].map(x => x || null) as string[];
+      return [...top, ...Array(15 - top.length).fill(''), 'mode:grind', 'mode:loot', 'mode:explore', 'job:hint', 'macro:sell', 'job:maintain', 'job:repaint'].map(x => x || null) as string[];
     });
   // (lithodermu, stone skin, put on the bar once at the player's asking, 2026-12-20: beside his other spells)
   if (!localStorage.getItem('placed:lithodermu') && supplies?.data.spells?.lithodermu && !skillBar.has('spell:lithodermu')) {
@@ -6882,7 +6883,16 @@ function startSkillBar() {
     localStorage.setItem('placed:lithodermu', '1');
   }
   window.setInterval(() => skillBar?.render(), 250);
-  window.setInterval(() => { renderLootAll(); renderSellBtn(); }, 1000); // (Loot all: lit again when a fight ends, gone when the room's emptied)
+  window.setInterval(() => { renderLootAll(); renderSellBtn(); }, 1000);
+  // (Stop, at the right of Claude's bar: there while Claude works)
+  { const row = document.getElementById('claude-input-row');
+    if (row && !document.getElementById('claude-stop-inline')) {
+      const b = document.createElement('button'); b.id = 'claude-stop-inline'; b.type = 'button'; b.textContent = '⏹ Stop'; b.title = 'Stop Claude.'; b.hidden = true;
+      // (as ⌥-click: a paused Claude is stopped, not resumed)
+      b.onclick = () => document.getElementById('claude-stop')?.dispatchEvent(new MouseEvent('click', { altKey: true, bubbles: true }));
+      row.append(b);
+      window.setInterval(() => { b.hidden = !claudePanel?.running; if (!b.hidden) row.append(b); }, 300);
+    } } // (Loot all: lit again when a fight ends, gone when the room's emptied)
 }
 
 /**
