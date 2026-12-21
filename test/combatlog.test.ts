@@ -307,12 +307,13 @@ test('a weapon\'s own words for a blow the armour stopped: an absorbed blow on t
   assert.deepEqual(log.data.foeArmour?.['orcish warrior']?.body, { 'thick iron breastplate': 3 });
 });
 
-test('combatlog: speech, emotes, the room\'s "is fighting you", blocks and letting go are not special moves', () => {
+test('combatlog: speech, emotes, the room\'s "is fighting you", blocks, letting go and a blow his stoneskin softened are not special moves', () => {
   const wrong = [
     'A {foe} is fighting you.', 'A muscular ugly male orc and two {foe}s are fighting you.',
     'The {foe} says to you: I will kill you!', 'The {foe} mumbles: Me pulps you now!', 'The {foe} shoves you away from the door shouting: Not think so!',
     'The {foe} growls menacingly at you.', 'The {foe} looks at you suspiciously.',
     'The {foe} dodges into you as you try to flee!!', 'An {foe} steps in front of you as you head toward the stairs and smiles grotesquely.', 'The {foe} releases his grip on you.',
+    'The attack from the {foe} strikes you, but the impact seems to be deadened so that it does not hurt you as much as it should have.',
   ];
   const right = ['The {foe} rushes at you!', 'The {foe} slashes you with its claws!', 'The {foe} grabs hold of your leg and hinders your movement.', 'The {foe} jumps at you with wide open fangs, but just scratches you.'];
   const c = new CombatLog({ version: 2, fights: [], hits: {}, specials: { orc: Object.fromEntries([...wrong, ...right].map(k => [k, 1])) }, specialHurt: { orc: { [wrong[0]]: { hurt: 1 } } }, mySamples: [{ c: { [`orc|${wrong[2]}|`]: 1, [`orc|${right[0]}|`]: 1 }, rest: 5 }] } as never);

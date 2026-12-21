@@ -51,6 +51,12 @@ export function judgeCompare(text: string): Foe['size'] | undefined {
 }
 
 const the = (s: string) => s.trim().replace(/^(?:the|an?)\s+/i, '').replace(/[.!]+$/, '').toLowerCase();
+/**
+ * Who a blow came from, when the line names the blow rather than the foe: "The attack from the wicked yellow-eyed orc
+ * strikes you, but the impact seems to be deadened…" (his stoneskin taking a hit, 2026-12-21) is the orc's, not a foe
+ * called "attack from the wicked yellow-eyed orc".
+ */
+export const attacker = (d: string) => d.replace(/^(?:attack|blow|strike|swing|charge|assault|hit)s? (?:from|of|by) (?:the |an? )?/i, '');
 
 export const YOU_ATTACK = /^You attack ([^,.!]+?)(?:,.*)?[.!]?$/; // ("You attack the small legion guard, while a small legion guard is also fighting you.")
 /** A mob joining in, or hitting you: on the list if it isn't yet. */
@@ -169,7 +175,7 @@ export class Encounter {
     if ((m = ATTACKS_YOU.exec(l))) {
       // "The thin male orc attacks you!": one not yet announced under that description is this one; if all have, it's another
       this.lastAt = Date.now();
-      const d = the(m[1]);
+      const d = attacker(the(m[1]));
       const quiet = this.list.find(f => f.desc === d && !f.announced);
       if (quiet) { quiet.announced = true; quiet.active = Date.now(); return false; }
       this.add(d, true);
@@ -179,9 +185,10 @@ export class Encounter {
     }
     if ((m = HITS_YOU.exec(l)) || (m = FIGHTING_YOU.exec(l)) || (this.list.length && (m = BLOWS_YOU.exec(l)))) {
       this.lastAt = Date.now();
-      const had = this.find(m[1]);
+      const who = attacker(m[1]);
+      const had = this.find(who);
       if (had) { had.active = Date.now(); return false; }
-      this.add(m[1]);
+      this.add(who);
       this.refocus();
       this.changed();
       return true;

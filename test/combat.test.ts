@@ -157,3 +157,12 @@ test('counted: the plural on the head noun, "of" phrases too', async () => {
   assert.deepEqual(counted('two corpses of orcish runts'), { n: 2, desc: 'corpse of an orcish runt' });
   assert.deepEqual(counted('a corpse of an orcish runt'), { n: 1, desc: 'corpse of an orcish runt' });
 });
+
+test('encounter: a blow named for its foe ("The attack from the X strikes you…", stoneskin) is that foe, not another', () => {
+  const e = new Encounter();
+  e.onLine('You attack the wicked yellow-eyed orc.');
+  e.onLine('The attack from the wicked yellow-eyed orc strikes you, but the impact seems to be deadened so that it does not hurt you as much as it should have.');
+  assert.deepEqual(e.list.map(f => f.desc), ['wicked yellow-eyed orc']);
+  e.onLine('The attack from the malevolent bloody orc strikes you, but the impact seems to be deadened so that it does not hurt you as much as it should have.');
+  assert.deepEqual(e.list.map(f => f.desc), ['wicked yellow-eyed orc', 'malevolent bloody orc'], 'one not yet listed joins under its own name');
+});

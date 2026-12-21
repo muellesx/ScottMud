@@ -213,6 +213,9 @@ const NOT_SPECIAL = new RegExp([
   String.raw`\bas you (?:try|attempt|head|leave|go)\b|\breleases (?:his|her|its|their) grip\b`,
   // something of his sent at the foe, a spell of his: "Energetic sparks fly from your fingers … towards the {foe}"
   String.raw`\byour\b.*\btowards? (?:the )?(?:\{foe\}|[\w' -]+?)\.?$`,
+  // its ordinary blow softened by his stoneskin: "The attack from the {foe} strikes you, but the impact seems to be
+  // deadened so that it does not hurt you as much as it should have." (2026-12-21)
+  String.raw`\bthe impact seems to be deadened\b`,
 ].join('|'), 'i');
 /** A foe that didn't dare attack him (it lacks the discipline: cmd/live/social.c). */
 const DARE = /looks at you as if ready to attack, though you see fear/i;
