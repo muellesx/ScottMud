@@ -4169,7 +4169,7 @@ function fileCompare(reply: string, roomId: string | undefined, justExamined?: i
   const full = (/^The (.+?) (?:is|are|seems?) .*\bthan you\b/im.exec(reply) ?? /\bthan the (.+?)\.?$/im.exec(reply))?.[1]?.toLowerCase();
   if (playerDesc(full)) return; // (a player's strength isn't an NPC's reading)
   const fits = (x: import('./npcs').Npc) => !!full && x.descs.some(d => full.split(' ').filter(w => w !== 'male' && w !== 'female').every(w => d.split(' ').includes(w)));
-  const n = (full ? npcs.find(full) : undefined) ?? justExamined ?? (full && roomId ? npcs.all.find(x => x.places.some(p => p.roomId === roomId) && fits(x)) : undefined) ?? (!full && typed ? npcHere(typed, roomId) : undefined);
+  const n = (full ? npcs.find(full) : undefined) ?? justExamined ?? (full && roomId && !GENERATED.test(full) ? npcs.all.find(x => x.places.some(p => p.roomId === roomId) && fits(x)) : undefined) ?? (!full && typed ? npcHere(typed, roomId) : undefined);
   if (!n) return;
   // (the room's name for it; but not words of the game's making on a mob found only by being the one just examined:
   // the reading may name another of the foes, and its words aren't this one's evidence)
@@ -4266,11 +4266,13 @@ function npcsChanged() {
 
 /** The NPC in this room the words name ("impressive human", "goblin", its name). */
 function npcHere(words: string, roomId: string | undefined) {
+  // (made-up words, "ugly male orc": those exact words in this territory, or the territory's one class known to wear
+  // new words each time (npcs.find). Never words contained in another's: "ugly male orc" isn't the Bree camp's
+  // "grumpy ugly male orc", and a camp next door is another class)
+  if (GENERATED.test(words.toLowerCase().trim())) return npcs!.all.find(x => x.name?.toLowerCase() === words.toLowerCase()) ?? npcs!.find(words, roomId);
   const w = words.toLowerCase().split(/\s+/).filter(Boolean);
   const fits = (x: import('./npcs').Npc) => x.name?.toLowerCase() === words.toLowerCase() || x.descs.some(d => w.every(t => d.split(' ').includes(t))) || (!!x.called && w.every(t => x.called!.includes(t)));
-  // (made-up words, "grim female orc": only this area's; the same words elsewhere are another mob)
-  const anywhere = GENERATED.test(words.toLowerCase().trim()) ? (x: import('./npcs').Npc) => npcs!.inArea(x, roomId) : () => true;
-  return npcs!.all.find(x => x.places.some(p => p.roomId === roomId) && fits(x)) ?? npcs!.all.find(x => fits(x) && anywhere(x));
+  return npcs!.all.find(x => x.places.some(p => p.roomId === roomId) && fits(x)) ?? npcs!.all.find(fits);
 }
 
 /** Seen again after Scar's appraise enemy improved: say once that it's worth sizing up again. */
