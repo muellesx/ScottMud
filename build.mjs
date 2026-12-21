@@ -19,5 +19,6 @@ if (tests) {
   await build({ ...common, entryPoints: ['src/mcp/server.ts'], outfile: `${dist}/mcp.js`, platform: 'node', format: 'cjs', sourcemap: false });
   cpSync('src/renderer/index.html', `${dist}/index.html`);
   cpSync('src/renderer/styles.css', `${dist}/styles.css`);
+  cpSync('src/renderer/ui2.css', `${dist}/ui2.css`);
   cpSync('src/main/claude-system.md', `${dist}/claude-system.md`);
 }

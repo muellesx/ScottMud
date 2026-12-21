@@ -37,6 +37,7 @@ import { Conversations, Lore } from './conversations';
 import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
 import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted } from './combat';
 import { Team, type Mate } from './team';
+import { GamePanels, type PanelGroup } from './panels';
 import { EncounterView, healthFill, manaBar, vitalBar } from './encounterview';
 import { LOOTED, DEPOSITED, parseLoot, coinWords } from './loot';
 import { XpMeter } from './xpmeter';
@@ -379,8 +380,6 @@ let finances: Finances | undefined;
 let financesSaveTimer: number | undefined;
 /** Columns Genesis lays its text out for, and the least width the game output gets for them (see fitColumns). */
 const GAME_COLUMNS = 80;
-/** The page's edges and the two dividers between the columns, in pixels (see #layout, #character, #divider in styles.css). */
-const EDGES = 6 + 6 + 6 + 6;
 let leftMin = 0;
 let fitColumns: () => void = () => {};
 let gameVerbs: GameVerbs | undefined;
@@ -5932,6 +5931,8 @@ function renderCharacter() {
   void herePic(portraitKey()).then(url => {
     // his portrait, once painted, is the whole panel's background (behind the doll and his titles), not a tile in it
     const card = document.getElementById('scar-card');
+    // (and round, in the game panel's upper left corner, beside his bars)
+    { const hp = document.getElementById('hud-portrait'); if (hp) { hp.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : ''; hp.textContent = url ? '' : 'S'; } }
     card?.classList.toggle('scar-has-bg', !!url);
     // (a portrait in his gear: his whole figure stands at the left of it, so the panel shows it from its left edge)
     card?.classList.toggle('scar-bg-full', !!url && !!localStorage.getItem(gearPromptKey()));
@@ -8419,136 +8420,35 @@ window.setInterval(renderUnsortedMark, 3000);
 // (the grabbing hand: only while a drag is under way, from its start to its end)
 document.addEventListener('dragstart', () => document.body.classList.add('is-dragging'), true);
 for (const ev of ['dragend', 'drop']) document.addEventListener(ev, () => document.body.classList.remove('is-dragging'), true);
-// ---- the right side's panels, rearranged by dragging a title bar (the order remembered)
-const PANEL_DRAG = 'application/x-scottmud-panel';
-const panelKey = (card: HTMLElement) => card.dataset.panel ?? card.id;
-let draggingPanel: HTMLElement | null = null;
-/** The panels in the order last arranged; a panel not in it (a new container's) stays after the one it follows now. */
-function applyPanelOrder() {
-  const col = document.getElementById('character');
-  if (!col) return;
-  let saved: string[] = [];
-  try { saved = JSON.parse(localStorage.getItem('panelOrder') ?? '[]'); } catch { /* none */ }
-  if (!saved.length) return;
-  const cards = [...col.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('side-card'));
-  let lastRank = -1;
-  const ranked = cards.map((c, i) => { const r = saved.indexOf(panelKey(c)); const rank = r >= 0 ? r : lastRank + 0.001 * (i + 1); if (r >= 0) lastRank = r; return { c, rank }; });
-  const sorted = [...ranked].sort((a, b) => a.rank - b.rank).map(x => x.c);
-  if (sorted.every((c, i) => c === cards[i])) return;
-  for (const c of sorted) col.append(c);
-}
-function savePanelOrder() {
-  const col = document.getElementById('character');
-  if (!col) return;
-  localStorage.setItem('panelOrder', JSON.stringify([...col.children].filter(c => c.classList.contains('side-card')).map(c => panelKey(c as HTMLElement))));
-}
-/** Drag a panel by its title bar; dropped on another panel, it goes above or below it (whichever half it's over). */
-function wirePanelDrag(card: HTMLElement, head: HTMLElement) {
-  // (Finances is fixed at the bottom: not dragged, and nothing dropped below it)
-  const pinned = card.id === 'finances-card';
-  head.draggable = !pinned;
-  head.addEventListener('dragstart', e => {
-    if ((e.target as HTMLElement) !== head && (e.target as HTMLElement).closest('[draggable="true"]') !== head) return; // (an item's own drag)
-    draggingPanel = card;
-    e.dataTransfer?.setData(PANEL_DRAG, panelKey(card));
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-    card.classList.add('panel-dragging');
-  });
-  head.addEventListener('dragend', () => { card.classList.remove('panel-dragging'); draggingPanel = null; document.querySelectorAll('.panel-drop-above, .panel-drop-below').forEach(x => x.classList.remove('panel-drop-above', 'panel-drop-below')); });
-  const above = (e: DragEvent) => { const r = card.getBoundingClientRect(); return e.clientY < r.top + Math.min(r.height / 2, 40); };
-  card.addEventListener('dragover', e => {
-    if (!e.dataTransfer?.types.includes(PANEL_DRAG) || !draggingPanel || draggingPanel === card) return;
-    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
-    const up = pinned || above(e);
-    card.classList.toggle('panel-drop-above', up); card.classList.toggle('panel-drop-below', !up);
-  });
-  card.addEventListener('dragleave', e => { if (!card.contains(e.relatedTarget as Node | null)) card.classList.remove('panel-drop-above', 'panel-drop-below'); });
-  card.addEventListener('drop', e => {
-    if (!e.dataTransfer?.types.includes(PANEL_DRAG) || !draggingPanel || draggingPanel === card) return;
-    e.preventDefault();
-    card.classList.remove('panel-drop-above', 'panel-drop-below');
-    // (the inventory may have been drawn again mid-drag, its container panels made anew: the panel moved is the one on the
-    // page now with the dragged one's key, never the old one held, which would be put back as a second copy)
-    const col = document.getElementById('character');
-    const key = e.dataTransfer.getData(PANEL_DRAG) || panelKey(draggingPanel);
-    const live = (k: string) => col ? [...col.children].find((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('side-card') && panelKey(c) === k) : undefined;
-    const moving = live(key), target = card.isConnected ? card : live(panelKey(card));
-    if (!moving || !target || moving === target) return;
-    if (pinned || above(e)) target.before(moving); else target.after(moving);
-    savePanelOrder();
-  });
-}
-/**
- * Every panel down the right side folds by a click on its title bar (remembered); a fold shows only the title. Each
- * title bar has minimize / restore / maximize buttons too: minimized is folded; maximized, the panel takes the whole
- * column and the others are put away until it's restored (remembered: localStorage 'panelMax').
- */
-function panelState(card: HTMLElement): 'min' | 'normal' | 'max' {
-  return card.classList.contains('maxed') ? 'max' : card.classList.contains('folded') ? 'min' : 'normal';
-}
-function setPanelState(card: HTMLElement, st: 'min' | 'normal' | 'max') {
-  const col = document.getElementById('character');
-  const key = card.dataset.panel ?? card.id;
-  if (st === 'max') {
-    col?.querySelectorAll<HTMLElement>(':scope > .side-card.maxed').forEach(c => c.classList.remove('maxed'));
-    card.classList.add('maxed'); card.classList.remove('folded');
-    localStorage.setItem('panelMax', key); localStorage.setItem(`fold:${key}`, '0');
-  } else {
-    if (card.classList.contains('maxed')) localStorage.removeItem('panelMax');
-    card.classList.remove('maxed');
-    card.classList.toggle('folded', st === 'min');
-    localStorage.setItem(`fold:${key}`, st === 'min' ? '1' : '0');
-  }
-  col?.classList.toggle('has-maxed', !!col.querySelector(':scope > .side-card.maxed'));
-  col?.querySelectorAll<HTMLElement>(':scope > .side-card').forEach(panelButtons);
-  window.requestAnimationFrame(layoutScarCard);
-}
-/** A panel's title-bar buttons, for the state it's in: the two it can go to. */
-function panelButtons(card: HTMLElement) {
-  const head = card.firstElementChild as HTMLElement | null;
-  if (!head) return;
-  let box = head.querySelector<HTMLElement>(':scope > .panel-wins');
-  if (!box) { box = document.createElement('span'); box.className = 'panel-wins'; head.append(box); }
-  const st = panelState(card);
-  const want: ['min' | 'normal' | 'max', string, string][] = ([['min', '–', 'Minimize'], ['normal', '❐', 'Restore'], ['max', '□', 'Maximize']] as ['min' | 'normal' | 'max', string, string][]).filter(([s]) => s !== st && !(s === 'max' && card.id === 'finances-card'));
-  const sig = want.map(w => w[0]).join(',');
-  if (box.dataset.sig === sig) return;
-  box.dataset.sig = sig;
-  box.replaceChildren(...want.map(([s, face, tip]) => {
-    const b = document.createElement('button'); b.type = 'button'; b.className = `panel-win panel-win-${s}`; b.textContent = face; b.title = tip;
-    b.onclick = ev => { ev.stopPropagation(); setPanelState(card, s); };
-    return b;
-  }));
-}
+// ---- the game panel's windows (panels.ts): each of these panels opens from its button on the control bar, onto the
+// room's picture, where the player moves and sizes it; open panels, their places and sizes are remembered.
+const PANEL_GROUPS: PanelGroup[] = [
+  { key: 'character', label: 'Character', icon: '🧍', tip: 'Character: what Scar wears and wields, his weapon and armour (also a click on his portrait)', owns: c => c.id === 'scar-card' },
+  { key: 'inventory', label: 'Inventory', icon: '🎒', tip: 'Inventory: what Scar carries loose', owns: c => c.id === 'inventory-card' },
+  { key: 'backpack', label: 'Backpack', icon: '👝', tip: 'Backpack: what is in the containers Scar carries', owns: c => c.classList.contains('pack-card') },
+  { key: 'food', label: 'Food', icon: '🍖', tip: 'Food and drink', owns: c => c.id === 'food-card' },
+  { key: 'herbs', label: 'Herbs', icon: '🌿', tip: 'Herbs and spell components', owns: c => c.id === 'herbs-card' || c.id === 'spells-card' },
+  { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests of this area', owns: c => c.id === 'quests-card' },
+  { key: 'stats', label: 'Stats', icon: '📊', tip: 'Stats and experience', owns: c => c.id === 'stats-card' },
+  { key: 'finances', label: 'Finances', icon: '🪙', tip: 'Finances: coins carried and banked', owns: c => c.id === 'finances-card' },
+  { key: 'claude', label: 'Claude', icon: '✳️', tip: 'Claude: what it is doing and has said', owns: c => c.id === 'claude-card' },
+];
+let gamePanels: GamePanels | null = null;
 function initPanelFolding() {
-  applyPanelOrder();
-  const maxKey = localStorage.getItem('panelMax') === 'finances-card' ? null : localStorage.getItem('panelMax');
-  document.querySelectorAll<HTMLElement>('#character > .side-card').forEach(card => {
-    const head = card.firstElementChild as HTMLElement | null;
-    if (!head) return;
-    const key = card.dataset.panel ?? card.id;
-    card.classList.toggle('folded', localStorage.getItem(`fold:${key}`) === '1' && maxKey !== key);
-    card.classList.toggle('maxed', maxKey === key);
-    panelButtons(card);
-    if (head.dataset.foldWired) return;
-    head.dataset.foldWired = '1';
-    head.classList.add('fold-head');
-    wirePanelDrag(card, head);
-    head.addEventListener('click', e => {
-      if ((e.target as HTMLElement).closest('button, a, input, select')) return; // (its own buttons still work)
-      setPanelState(card, panelState(card) === 'min' ? 'normal' : 'min');
-    });
-  });
-  const col = document.getElementById('character');
-  col?.classList.toggle('has-maxed', !!col.querySelector(':scope > .side-card.maxed'));
+  const layer = document.getElementById('character'), bar = document.getElementById('panel-buttons');
+  if (!layer || !bar) return;
+  if (!gamePanels) {
+    gamePanels = new GamePanels(layer, bar, PANEL_GROUPS);
+    gamePanels.onChange = card => { if (!card || card.id === 'scar-card') window.requestAnimationFrame(layoutScarCard); mapView?.draw(); };
+    document.getElementById('hud-portrait')?.addEventListener('click', () => gamePanels?.toggle('character'));
+  } else gamePanels.adoptAll();
 }
 window.setTimeout(initPanelFolding, 0); // (at start too: the inventory may have nothing to draw yet)
 /**
- * The Character panel is the one flexible panel: every other is as tall as what's in it, and Character takes the rest
- * of the column. The doll always comes first: as big as the panel's width allows, and only once it has that does the
- * picture get room, richest first: the portrait full width over his titles ("large"), a small portrait beside them
- * ("normal"), his titles alone ("compact"), nothing but the doll and the weapon and AC boxes ("mini"), where the doll
- * shrinks to what's left. Squeezed past its smallest, the panels that hold things give way.
+ * The Character panel lays itself out by the room it has. The doll always comes first: as big as the panel's width
+ * allows, and only once it has that does the picture get room, richest first: the portrait full width over his titles
+ * ("large"), a small portrait beside them ("normal"), his titles alone ("compact"), nothing but the doll and the
+ * weapon and AC boxes ("mini"), where the doll shrinks to what's left. Never sized by hand, it's as tall as "normal".
  */
 const SCAR_MODES = ['large', 'normal', 'compact', 'mini'] as const;
 type ScarMode = typeof SCAR_MODES[number];
@@ -8561,78 +8461,29 @@ function setScarMode(body: HTMLElement, mode: ScarMode) {
 function layoutScarCard() {
   if (scarLayoutBusy) return;
   const card = document.getElementById('scar-card'), body = document.getElementById('scar-body'), doll = document.getElementById('paper-doll');
-  if (!card || !body || !doll || card.classList.contains('folded')) { fitSideFiller(); return; }
+  if (!card || !body || !doll || !card.classList.contains('open')) return;
   scarLayoutBusy = true;
-  const filler = document.getElementById('side-filler');
   try {
-    // (measured with it taking the column's leftover space, the filler out of the way: then it goes back to hugging what's in it)
-    if (filler && !filler.hidden) filler.hidden = true;
-    card.classList.add('scar-measuring');
     const head = (card.firstElementChild as HTMLElement).getBoundingClientRect().height;
-    const room = card.clientHeight - head; // (its share of the column: it grows from nothing, so what's in it never sets this)
-    card.classList.remove('scar-measuring');
+    const sized = card.classList.contains('sized');
+    const room = card.clientHeight - head;
     const cs = getComputedStyle(body);
     const w = body.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    const full = Math.round(Math.min(w / DOLL_ASPECT, DOLL_MAX)); // (the doll at its biggest: compact, and never wider than the panel)
+    const full = Math.round(Math.min(w / DOLL_ASPECT, DOLL_MAX)); // (the doll at its biggest, and never wider than the panel)
     const was = SCAR_MODES.find(m => body.classList.contains(`scar-${m}`));
-    // each layout tried, richest first, with the doll at its biggest: the first that fits (a little give for the one
-    // it's in, so it doesn't flicker); failing all, the doll takes what's left
     body.style.setProperty('--doll-h', `${full}px`);
-    let pick: ScarMode = 'mini';
-    for (const m of SCAR_MODES) {
+    let pick: ScarMode = sized ? 'mini' : 'normal';
+    if (sized) for (const m of SCAR_MODES) {
       setScarMode(body, m);
       if (m === 'mini' || body.scrollHeight <= room + (m === was ? 6 : -6)) { pick = m; break; }
     }
     setScarMode(body, pick);
-    let h = full;
-    if (pick === 'mini') {
+    if (sized && pick === 'mini') {
       const over = body.scrollHeight - room;
-      h = Math.max(DOLL_MIN, full - Math.max(0, over));
-      body.style.setProperty('--doll-h', `${h}px`);
+      body.style.setProperty('--doll-h', `${Math.max(DOLL_MIN, full - Math.max(0, over))}px`);
     }
-    // (at its smallest it keeps the doll and the boxes: below that, the other panels give way)
-    card.style.minHeight = pick === 'mini' && h === DOLL_MIN ? `${head + body.scrollHeight}px` : '';
-  } finally {
-    card.classList.remove('scar-measuring');
-    fitSideFiller();
-    scarLayoutBusy = false;
-  }
+  } finally { scarLayoutBusy = false; }
 }
-/** The empty panel at the bottom of the column: there only when the panels, each as tall as what's in it, leave room. */
-function fitSideFiller() {
-  const col = document.getElementById('character');
-  if (!col) return;
-  let filler = document.getElementById('side-filler');
-  if (!filler) { filler = document.createElement('div'); filler.id = 'side-filler'; filler.setAttribute('aria-hidden', 'true'); }
-  // (Finances always last, the empty space just above it, whatever panels were added or moved)
-  const fin = document.getElementById('finances-card');
-  if (fin && fin.parentElement === col && col.lastElementChild !== fin) col.append(fin);
-  if (fin && fin.parentElement === col) { if (fin.previousElementSibling !== filler) fin.before(filler); }
-  else if (col.lastElementChild !== filler) col.append(filler);
-  if (filler.hidden) filler.hidden = false;
-  // (with no room left it has no height at all: hidden then, so it doesn't add a gap either)
-  if (filler.getBoundingClientRect().height < 2) filler.hidden = true;
-}
-/** The last panel showing in the column sits at the bottom (a class on it), whatever's hidden, folded or moved. */
-function markBottomPanel() {
-  const col = document.getElementById('character');
-  if (!col) return;
-  const shown = [...col.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('side-card') && !c.hidden);
-  const last = shown.at(-1);
-  for (const c of shown) if (c !== last && c.classList.contains('pin-bottom')) c.classList.remove('pin-bottom');
-  if (last && !last.classList.contains('pin-bottom')) last.classList.add('pin-bottom');
-}
-// (panels added, moved, shown or hidden: the whole column watched, panels made later included)
-{ const col = document.getElementById('character'); if (col) {
-  // (a title bar drawn again (the Character panel's, with his title) loses its buttons: put back)
-  const relayout = () => { markBottomPanel(); col.querySelectorAll<HTMLElement>(':scope > .side-card').forEach(c => { if (!c.firstElementChild?.querySelector(':scope > .panel-wins')) panelButtons(c); }); window.requestAnimationFrame(layoutScarCard); };
-  // (the bottom filler showing, hiding or going last is the layout's own doing: not a reason to lay out again)
-  const isFiller = (n: Node) => n instanceof HTMLElement && n.id === 'side-filler';
-  new MutationObserver(recs => { if (recs.some(r => !isFiller(r.target) && !(r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isFiller)))) relayout(); })
-    .observe(col, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
-  { const ro = new ResizeObserver(() => window.requestAnimationFrame(layoutScarCard)); ro.observe(col); const sc = document.getElementById('scar-card'); if (sc) ro.observe(sc); }
-  relayout();
-} }
 let inventoryTimer = 0;
 /** The Food panel shows once the game has said how full he is, or he has food. */
 function renderFoodHead() {
@@ -9425,68 +9276,19 @@ function setupLayout() {
       if (name === 'quests') questView?.render();
     };
   }
-  const characterCol = $('character');
   const leftCol = $('left');
-  const savedLeft = Number(localStorage.getItem('leftWidth'));
   fitColumns = () => {
-    // the game output: its own width (its divider, remembered), never under the 80 columns Genesis lays its
-    // text out for (help pages, the who list, tables; genesis-mudlib's help is written to 80). The map
-    // column takes the rest beside the Inventory column; neither divider moves the other's columns.
+    // the game output: exactly the 80 columns Genesis lays its text out for (help pages, the who list, tables;
+    // genesis-mudlib's help is written to 80), and no wider. The game panel takes all the rest.
     leftMin = output.widthFor(GAME_COLUMNS);
-    leftCol.style.minWidth = `${leftMin}px`;
-    const want = Math.max(leftMin, leftCol.getBoundingClientRect().width || savedLeft || leftMin);
-    const room = window.innerWidth - EDGES; // (the page's edge and the two dividers)
-    let cw = characterCol.getBoundingClientRect().width;
-    // too little room: the map column first (down to 240), then the output (down to its least), then Inventory
-    const lw = Math.max(leftMin, Math.min(want, room - cw - 240));
-    leftCol.style.width = `${lw}px`;
-    if (room - lw - cw < 240) { cw = Math.max(180, room - lw - 240); characterCol.style.width = `${cw}px`; }
+    leftCol.style.width = `${leftMin}px`;
   };
-  if (savedLeft > 0) leftCol.style.width = `${savedLeft}px`;
   fitColumns();
-  $('divider').addEventListener('mousedown', e => {
-    e.preventDefault();
-    const move = (m: MouseEvent) => {
-      const most = window.innerWidth - EDGES - characterCol.getBoundingClientRect().width - 240;
-      leftCol.style.width = `${Math.max(leftMin, Math.min(most, m.clientX - leftCol.getBoundingClientRect().left))}px`;
-    };
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); localStorage.setItem('leftWidth', String(Math.round(leftCol.getBoundingClientRect().width))); sendSize(); mapView?.draw(); };
-    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
-  });
-  // The Inventory panel: sized on its own (its divider), remembered
-  const character = $('character');
-  const savedChar = Number(localStorage.getItem('characterWidth'));
-  if (savedChar > 0) character.style.width = `${savedChar}px`;
-  $('divider2').addEventListener('mousedown', e => {
-    e.preventDefault();
-    const move = (m: MouseEvent) => { character.style.width = `${Math.max(180, Math.min(window.innerWidth - EDGES - leftCol.getBoundingClientRect().width - 240, window.innerWidth - m.clientX))}px`; };
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); localStorage.setItem('characterWidth', String(Math.round(character.getBoundingClientRect().width))); sendSize(); mapView?.draw(); };
-    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
-  });
-  // The right bar: map on top, the room in the middle, Claude below. Both splits are draggable and remembered.
-  const splitter = (handle: string, pane: string, key: string, min: number, maxShare: number) => {
-    const el = $(pane);
-    const saved = Number(localStorage.getItem(key));
-    if (saved > 0) el.style.flex = `0 0 ${Math.max(min, Math.min(saved, window.innerHeight * maxShare))}px`;
-    $(handle).addEventListener('mousedown', e => {
-      e.preventDefault();
-      const top = el.getBoundingClientRect().top;
-      const bottom = $('right').getBoundingClientRect().bottom;
-      const move = (m: MouseEvent) => {
-        const h = Math.max(min, Math.min(bottom - top - 140, m.clientY - top)); // (always leave room for the room below)
-        el.style.flex = `0 0 ${h}px`;
-        if (pane === 'map-wrap') mapView?.draw();
-      };
-      const up = () => {
-        window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
-        localStorage.setItem(key, String(Math.round(el.getBoundingClientRect().height)));
-      };
-      window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
-    });
-  };
-  splitter('map-split', 'map-wrap', 'mapSplit', 120, 0.55);
-  // (Claude is in the game window now: the room takes the rest of the right bar)
-  $('room-pane').style.flex = '1 1 auto';
+  // the minimap: its corner button opens the whole map, with its tools, over the picture (and shrinks it back)
+  { const mini = $('mini'), btn = $('mini-expand');
+    const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.textContent = on ? '⤡' : '⤢'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => mapView?.draw()); };
+    btn.onclick = e => { e.stopPropagation(); set(!mini.classList.contains('expanded')); };
+    if (localStorage.getItem('miniExpanded') === '1') set(true); }
   let resizeTimer: number | undefined;
   window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { fitColumns(); sendSize(); }, 200); });
 }
@@ -9809,7 +9611,8 @@ async function main() {
   libraryView.render();
   { const a = await mud.loadStore('artstyles').catch(() => null) as { zones?: Record<string, ArtStyle> } | null; if (a?.zones) artStyles = { zones: a.zones }; }
   pictures = new RoomPictures({ mud, release: picUrlDone, settings: () => settings.pictures, shown: shownRoom, notice: t => output.system(t), rooms: () => Object.values(mapper.data.rooms),
-    background: img => { if (!mapView) return; mapView.background = img; mapView.draw(); },
+    // (the room's picture fills the game panel, behind everything on it: the map, small in its corner, isn't drawn over it)
+    background: () => { mapView?.draw(); },
     room: id => mapper.data.rooms[id], prepare: img => mapView?.prepareBackground(img),
     facing: r => (mapper.current?.id !== r.id ? undefined : walkMode.on && walkMode.heading ? walkMode.heading : entry.roomId === r.id ? entry.facing : undefined),
     // a map area's own guide, else its zone's (its anchor only from its own)
@@ -9832,6 +9635,7 @@ async function main() {
   questView = new QuestView({ ...cx, book: () => quests, showRoom: showRoomOnMap, roomExists: id => !!mapper.data.rooms[id], extras: questExtras, guide: requestHint, baseline: (kind, what) => growth?.baseline(kind, what) });
   renderConnections();
   mapView = new MapView($<HTMLCanvasElement>('map'), mapper, $('map-tooltip'));
+  mapView.onPicture = true; // (the minimap, on the room's picture)
   mapView.onSelect = () => renderRoom();
   mapView.staleWhy = r => roomStale(r);
   // rooms where drinks can be bought (refreshed now and then: menus and write-ups come in as you explore)
@@ -9897,8 +9701,7 @@ async function main() {
     void herePic(key).then(url => { if (url) { teamPics.set(key, url); encounterView?.render(); } });
     return null;
   };
-  encounterView = new EncounterView($('map-wrap'), encounter, {
-    portrait: () => teamPic(portraitKey()),
+  encounterView = new EncounterView($('hud-fight'), encounter, {
     team: () => team.mates.map(m => {
       const p = players?.find(m.name);
       const foe = team.fighting().includes(m) ? m.target! : null;
@@ -9921,28 +9724,9 @@ async function main() {
       const per = n && npcs ? npcs.lootPerCorpse(n, i => equipment?.sellValue(i) ?? null, i => equipment?.estimatedSellValue(i) ?? null) : null;
       return per ? { cc: per.cc, partial: per.unvalued > 0, estimated: per.estimated > 0 } : null;
     },
-    backdrop: () => { const img = document.getElementById('room-picture-img') as HTMLImageElement | null; return img && !img.hidden && img.src ? img.src : null; },
-    scar: () => {
-      // Scar's health word (from the game's vitals; failing that, what the Health bar above the input says)
-      const w = vitalWord('health') ?? /^Health: (.+)$/.exec(document.querySelector<HTMLElement>('#scar-vitals .vital')?.title ?? '')?.[1];
-      if (!w || /not heard/.test(w)) return null;
-      return scarHealth.word ? { fill: scarHealth.shown, est: scarHealth.est, word: w } : { fill: vitalFill('health', w) ?? 0.5, word: w };
-    },
-    mana: () => { const w = vitalWord('mana'); return w ? { fill: vitalFill('mana', w) ?? 0.5, word: w } : null; },
-    fatigue: () => { const w = vitalWord('fatigue'); return w ? { fill: vitalFill('fatigue', w) ?? 0.5, word: w, tip: ['Fatigue: ' + w, vitalTip('fatigue', w)].filter(Boolean).join('\n') } : null; },
-    exits: () => {
-      const r = mapper.current;
-      if (!r) return null;
-      const order = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'up', 'down'];
-      return Object.entries(r.exits)
-        .filter(([d]) => !(r.removed ?? []).includes(d))
-        .map(([d, to]) => ({ dir: r.implied?.[d] ?? d, cmd: d, to: to ? (mapper.data.rooms[to] ? roomTitle(mapper.data.rooms[to]) : null) : null, barred: r.blocked?.[d] }))
-        .sort((a, b) => (order.indexOf(a.dir) + 1 || 99) - (order.indexOf(b.dir) + 1 || 99))
-            },
-    go: dir => { sendCommand(dir); },
     // (the map's toolbar stays, at its size, with nothing in it yet: the map's tools don't apply to the fight)
     shown: visible => { if (!visible) { casting = null; queued = null; } renderSpellBar(); if (visible) window.setTimeout(autoSpecials, 500); else { window.setTimeout(refocus, 1500); } if (!visible) for (const k of specialReady.keys()) if (specialReady.get(k) === false && !castWatch) specialReady.delete(k); },
-  });
+  }, $('hud-team'));
   // the marker follows what Claude is doing: redraw when it changes
   let lastMarker = '';
   window.setInterval(() => {

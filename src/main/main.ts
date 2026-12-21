@@ -290,6 +290,8 @@ function startControlServer() {
       })().then(resolve, reject);
       return;
     }
+    // (a preview only: game text and GMCP fed to the window as if the game had sent them, to see a fight or a team drawn)
+    if (PREVIEW && method === '__feed') { for (const ev of ((params as { events?: TelnetEvent[] })?.events ?? [])) win.webContents.send('telnet', ev); resolve({ ok: true }); return; }
     if (method === '__eval') { win.webContents.executeJavaScript(String((params as { js?: string })?.js ?? '')).then(resolve, reject); return; }
     const id = nextAgentId++;
     const timer = setTimeout(() => { agentPending.delete(id); reject(new Error('ScottMud did not answer in time.')); }, 170_000);

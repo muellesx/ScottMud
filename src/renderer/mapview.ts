@@ -61,6 +61,8 @@ export class MapView {
   showStatus = true;
   /** The shown room's picture, painted behind the map (dimmed so rooms and links stay readable). */
   background: HTMLImageElement | null = null;
+  /** Drawn over the room's picture (the minimap on the game panel): its ground is a see-through shade, not solid. */
+  onPicture = false;
   private hover: string | null = null;
 
   /** Why a room gets a dot (a quest tie-in, something of peculiar interest), or null for no dot. */
@@ -837,7 +839,8 @@ export class MapView {
     const css = getComputedStyle(document.documentElement);
     const colors = new Map<string, string>();
     const col = (n: string) => { let c = colors.get(n); if (c === undefined) { c = css.getPropertyValue(n).trim(); colors.set(n, c); } return c; };
-    ctx.fillStyle = col('--map-bg'); ctx.fillRect(0, 0, w, h);
+    if (this.onPicture) { ctx.clearRect(0, 0, w, h); ctx.fillStyle = 'rgba(10, 12, 16, 0.5)'; ctx.fillRect(0, 0, w, h); }
+    else { ctx.fillStyle = col('--map-bg'); ctx.fillRect(0, 0, w, h); }
     const bg = this.background && this.background.complete && this.background.naturalWidth ? this.background : null;
     const { ox, oy } = this.origin();
     const z = this.z;
