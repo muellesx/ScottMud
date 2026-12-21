@@ -84,7 +84,7 @@ test('npcs: comparing stats is kept with Scar\'s appraise skill then; a lesson m
 });
 
 test('npcs: only examined NPCs are kept in the Codex', () => {
-  const N = new Npcs({ version: 3, next: 3, npcs: [
+  const N = new Npcs({ version: 4, next: 3, npcs: [
     { id: 'npc1', kind: 'crier', descs: ['town crier'], looks: [], places: [], fights: [], talk: [], firstSeen: '', lastSeen: '' },
     { id: 'npc2', kind: 'goblin', descs: ['foul goblin'], looks: [{ at: '', text: 'He is a foul goblin.', possessions: [] }], places: [], fights: [], talk: [], firstSeen: '', lastSeen: '' },
   ] });
@@ -158,7 +158,7 @@ test('npcs: a made-up mob whose examine is one of a few random texts is one kind
 
 test('areas are by map distance: the same words far off on the same map are another kind of mob', () => {
   const body = 'This orc is a filthy brute.';
-  const N = new Npcs({ version: 3, next: 2, npcs: [
+  const N = new Npcs({ version: 4, next: 2, npcs: [
     { id: 'npc1', kind: 'orc', descs: ['dark-skinned male orc'], body, looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [{ roomId: 'emnet', first: '2026-12-01T00:00:00Z', last: '2026-12-01T00:00:00Z' }], firstSeen: '2026-12-01T00:00:00Z', lastSeen: '2026-12-01T00:00:00Z' },
   ] } as never, () => {});
   const pos: Record<string, { zone: string; x: number; y: number; z: number }> = {
@@ -177,7 +177,7 @@ test('areas are by map distance: the same words far off on the same map are anot
 });
 
 test('kinds: what fights are filed under is the template for one of many, else the entry', () => {
-  const N = new Npcs({ version: 3, next: 3, templates: { t1: { id: 't1', key: 'k', name: 'Fort Sybarus Dwarf Guard', kind: 'dwarf', lines: [], firstSeen: '2026-12-01T00:00:00Z' } }, npcs: [
+  const N = new Npcs({ version: 4, next: 3, templates: { t1: { id: 't1', key: 'k', name: 'Fort Sybarus Dwarf Guard', kind: 'dwarf', lines: [], firstSeen: '2026-12-01T00:00:00Z' } }, npcs: [
     { id: 'npc1', kind: 'dwarf', descs: ['calm limping male dwarf'], body: 'a', template: 't1', looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [], firstSeen: '', lastSeen: '' },
     { id: 'npc2', kind: 'dwarf', descs: ['mean short-legged male dwarf'], body: 'b', template: 't1', looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [], firstSeen: '', lastSeen: '' },
     { id: 'npc3', kind: 'human', descs: ['old shopkeeper'], body: 'c', looks: [{ at: '', text: 'It stands here.', possessions: [] }], fights: [], talk: [], places: [], firstSeen: '', lastSeen: '' },
@@ -276,4 +276,44 @@ test('npcs: the same made-up words on a different examine, different gear: anoth
   const b = N.examined('ferocious black-eyed male orc', 'This is an monstrously large orc leader.\nHe seems to be feeling very well.\nHe is wielding a strong spear in both hands.', 'camp')!;
   assert.ok(a && b);
   assert.notEqual(a, b);
+});
+
+// territories: r1, r2 in the Bree orc camp (section s1); r3 on the road next to it (section s2, touching s1);
+// r9 in the Sarn Ford camp (section s9, touching neither)
+function territorial() {
+  const N = new Npcs(null);
+  N.zoneOf = () => 'z1';
+  const T: Record<string, { key: string; name: string; sec: string }> = {
+    r1: { key: 'area:a1', name: 'Bree orc camp', sec: 's1' }, r2: { key: 'area:a1', name: 'Bree orc camp', sec: 's1' },
+    r3: { key: 'stretch:x', name: 'Orc road', sec: 's2' }, r9: { key: 'area:a9', name: 'Sarn Ford', sec: 's9' },
+  };
+  N.territoryOf = id => T[id];
+  N.sectionsTouch = (a, b) => a === b || [a, b].sort().join() === 's1,s2';
+  return N;
+}
+const FUR = (adj: string) => `The ${adj} male orc is covered with patches of dark fur, and his tusks are yellow and long.\nHe seems to be feeling very well.\nHe is wielding a curved scimitar in his right hand.`;
+
+test('npcs: a class of mob is its examine and its place: the same examine in another area is another class', () => {
+  const N = territorial();
+  const a = N.examined('grumpy powerful male orc', FUR('grumpy powerful'), 'r1')!;
+  const b = N.examined('wretched black-haired male orc', FUR('wretched black-haired'), 'r2')!;
+  assert.equal(a.id, b.id, 'its made-up words differ, its examine and place are the same: one class');
+  const c = N.examined('grumpy powerful male orc', FUR('grumpy powerful'), 'r9')!;
+  assert.notEqual(c.id, a.id, 'the same code in another area: another class');
+  assert.equal(N.label(a), 'Orc, Bree orc camp');
+  assert.equal(N.label(c), 'Orc, Sarn Ford');
+});
+
+test('npcs: a roamer met over the border of the section it wanders is the same class', () => {
+  const N = territorial();
+  const a = N.examined('grumpy powerful male orc', FUR('grumpy powerful'), 'r1')!;
+  const b = N.examined('rabid black-eyed male orc', FUR('rabid black-eyed'), 'r3')!;
+  assert.equal(b.id, a.id);
+});
+
+test('npcs: the same made-up words on another examine in the same camp are another class', () => {
+  const N = territorial();
+  const a = N.examined('ferocious black-eyed male orc', FUR('ferocious black-eyed'), 'r1')!;
+  const b = N.examined('ferocious black-eyed male orc', 'He is a ferocious black-eyed male orc.\nThis is an monstrously large orc leader, scarred by a hundred battles and feared by every orc in the camp.\nHe seems to be feeling very well.\nHe is wielding a strong spear in both hands.', 'r2')!;
+  assert.notEqual(b.id, a.id);
 });

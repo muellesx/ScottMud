@@ -2,6 +2,7 @@
 // builds a graph with grid coordinates and finds paths. No DOM code here.
 
 import type { MapperConfig } from '../shared/types';
+import { sectionId, sectionTitle } from '../shared/mapsection';
 
 export interface Room {
   /** Genesis's own grid place (room.info x, y), where the area gives one: which way one room lies from another. */
@@ -33,8 +34,10 @@ export interface Room {
    * action that takes you where the move leads; used whenever that move is refused.
    */
   fallback?: Record<string, string[]>;
-  /** The area of its zone it's part of ("Orc camp"): an id in MapData.areas. (Room.area is GMCP's own word.) */
+  /** The area of its zone it's part of ("Orc camp"): an id in MapData.areas. */
   areaId?: string;
+  /** The game's own map section it's on (shared/mapsection.ts): none for a room on no game map. */
+  sec?: string;
   /**
    * Things here that a skill stood in the way of ("You can't make out the runes", "too steep to climb"):
    * the skill, Scar's training count in it then, and the game's words. When he has trained it since,
@@ -201,6 +204,10 @@ export interface MapData {
   shipsCleanV1?: boolean;
   /** Portals that were never portals (a look taken for one, a plain compass exit flagged) cleaned out: once. */
   portalsCleanV1?: boolean;
+  /** The game's map sections met (shared/mapsection.ts), with the name their art gives, where it gives one. */
+  sections?: Record<string, { title?: string }>;
+  /** Rooms' sections read back from the session logs: once. */
+  sectionsV1?: boolean;
   /** Blank GMCP rooms that are only on the way somewhere (a spell's in-between: Cadu's statues send "TDK1O0", then nothing), and the room they turned out to lead to. */
   voids?: Record<string, string>;
 }
@@ -211,7 +218,12 @@ export interface Stretch { id: string; zone: string; rooms: string[] }
 export const STRETCH_MAX = 60;
 
 /** A named part of a zone: a village, a camp, a stretch of forest. Its rooms say they're in it (Room.areaId). */
-export interface Area { id: string; name: string; zone: string; note?: string }
+export interface Area {
+  id: string; name: string; zone: string; note?: string;
+  /** Made by ScottMud from one of the game's map sections (that section's id), named as best it could: Claude or the
+   *  player names it properly (renaming it makes it a real one). */
+  provisional?: string;
+}
 
 export const emptyMap = (): MapData => ({ version: 1, rooms: {}, currentId: null, nextId: 1, zones: {}, nextZone: 1 });
 
@@ -275,9 +287,9 @@ export function parseExitList(list: string): string[] {
 /** A step on Genesis's grid (x east, y south) as its compass direction. */
 const OPP8: Record<string, string> = { north: 'south', south: 'north', east: 'west', west: 'east', northeast: 'southwest', southwest: 'northeast', northwest: 'southeast', southeast: 'northwest' };
 const COMPASS8 = new Set(['north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest']);
-/** Which way a place on the game's grid lies from a room (same area only: each area has its own grid). */
-function gridDir(from: { gxy?: [number, number]; area?: string }, to: [number, number], toArea?: string): string | undefined {
-  if (!from.gxy || (from.area && toArea && from.area !== toArea)) return undefined;
+/** Which way a place on the game's grid lies from a room (same map section only: each section has its own grid). */
+function gridDir(from: { gxy?: [number, number]; sec?: string }, to: [number, number], toSec?: string): string | undefined {
+  if (!from.gxy || from.sec !== toSec) return undefined;
   const dx = to[0] - from.gxy[0], dy = to[1] - from.gxy[1];
   if (!dx && !dy) return undefined;
   return GRID_DIRS[`${Math.sign(dx)},${Math.sign(dy)}`];
@@ -294,6 +306,8 @@ export interface SeenRoom {
   coords?: [number, number, number];
   /** Genesis's own grid place for it, where the area gives one (room.info "x", "y": y grows southward). */
   gxy?: [number, number];
+  /** The game's map section it's on (the last room.map's), when it gives a grid place. */
+  sec?: string;
 }
 
 /** A command sent to the MUD, waiting for its response (which ends at the next prompt). */
@@ -811,6 +825,17 @@ export class Mapper {
   }
 
   /** Handle GMCP Room.Info (field names vary between MUDs; we accept the common ones). */
+  /** The game's map section Scar is on: the art room.map sent last (std/player/getmsg_sec.c gmcp_room_map). */
+  private curSec?: string;
+  gmcpRoomMap(info: Record<string, unknown>) {
+    if (typeof info.map !== 'string' || !info.map.trim()) return;
+    this.curSec = sectionId(info.map);
+    const t = sectionTitle(info.map);
+    const known = (this.data.sections ??= {})[this.curSec];
+    if (!known) this.data.sections[this.curSec] = t ? { title: t } : {};
+    else if (t && !known.title) known.title = t;
+  }
+
   gmcpRoomInfo(info: Record<string, unknown>) {
     const id = info.num ?? info.id ?? info.vnum ?? info.identifier ?? info.hash;
     if (id !== undefined) this.lastGmcpId = 'g' + String(id);
@@ -845,7 +870,7 @@ export class Mapper {
       gmcpExits: exits,
       area: info.area !== undefined ? String(info.area) : info.zone !== undefined ? String(info.zone) : undefined,
       coords,
-      ...(typeof info.x === 'number' && typeof info.y === 'number' ? { gxy: [info.x, info.y] as [number, number] } : {}),
+      ...(typeof info.x === 'number' && typeof info.y === 'number' ? { gxy: [info.x, info.y] as [number, number], ...(this.curSec ? { sec: this.curSec } : {}) } : {}),
     }, att.dir, att.p);
     const r = this.data.rooms['g' + String(id)];
     if (blank && r && !r.desc) r.blank = true;
@@ -945,7 +970,7 @@ export class Mapper {
       const already = Object.entries(from.exits).find(([, v]) => v && v === fa.toId)?.[0];
       // (Genesis's own grid, where the area has one: the way the new room lies from the old, if that's an exit)
       const a = from.gxy, b = fa.seen.gxy;
-      const byGrid = a && b ? GRID_DIRS[`${Math.sign(b[0] - a[0])},${Math.sign(b[1] - a[1])}`] : undefined;
+      const byGrid = a && b && from.sec === fa.seen.sec ? GRID_DIRS[`${Math.sign(b[0] - a[0])},${Math.sign(b[1] - a[1])}`] : undefined;
       if (already) dir = already;
       else if (byGrid && byGrid in from.exits) dir = byGrid;
       else {
@@ -975,7 +1000,7 @@ export class Mapper {
       for (const [d, t] of Object.entries(r.exits)) {
         const to = t ? rooms[t] : undefined;
         if (!to?.gxy || !COMPASS8.has(d) || to.id === r.id) continue;
-        const g = gridDir(r, to.gxy, to.area);
+        const g = gridDir(r, to.gxy, to.sec);
         // (the grid's way, confirmed by the map: the room back links to this one the opposite way. Each area has its
         // own grid, and a link across two of them can't be judged)
         if (!g || g === d || !(g in r.exits) || to.exits[OPP8[g]] !== r.id) continue;
@@ -1112,6 +1137,93 @@ export class Mapper {
     for (const a of Object.values(areas)) { const m = count.get(a.id); if (m) a.zone = [...m.entries()].sort((x, y) => y[1] - x[1])[0][0]; }
     for (const r of Object.values(this.data.rooms)) if (r.areaId && (!areas[r.areaId] || areas[r.areaId].zone !== r.zone)) delete r.areaId;
   }
+  // ---- the game's map sections (shared/mapsection.ts): what areas start from, and where mobs are told apart
+
+  /** Sections for the rooms met before they were kept, read back from the session logs: once. */
+  backfillSections(found: { rooms: Record<string, string>; titles: Record<string, string> }): number {
+    let n = 0;
+    for (const [id, sec] of Object.entries(found.rooms)) { const r = this.data.rooms[id]; if (r && !r.sec) { r.sec = sec; n++; } }
+    const secs = (this.data.sections ??= {});
+    for (const id of new Set(Object.values(found.rooms))) secs[id] ??= {};
+    for (const [id, t] of Object.entries(found.titles)) { secs[id] ??= {}; secs[id].title ??= t; }
+    this.data.sectionsV1 = true;
+    this.secAdj = null;
+    this.onChange();
+    return n;
+  }
+  private secAdj: Map<string, Set<string>> | null = null;
+  /** Do two sections meet: a room of one with a way straight into a room of the other (or are they the same)? */
+  sectionsTouch(a: string | undefined, b: string | undefined): boolean {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (!this.secAdj) {
+      const adj = new Map<string, Set<string>>();
+      for (const r of Object.values(this.data.rooms)) {
+        if (!r.sec) continue;
+        for (const t of Object.values(r.exits)) {
+          const o = t ? this.data.rooms[t] : undefined;
+          if (!o?.sec || o.sec === r.sec) continue;
+          (adj.get(r.sec) ?? adj.set(r.sec, new Set()).get(r.sec)!).add(o.sec);
+          (adj.get(o.sec) ?? adj.set(o.sec, new Set()).get(o.sec)!).add(r.sec);
+        }
+      }
+      this.secAdj = adj;
+    }
+    return !!this.secAdj.get(a)?.has(b);
+  }
+  /** A room newly known to be on a section: it may join that section's area (see areasFromSections). */
+  private sectionGained(r: Room) {
+    this.secAdj = null;
+    const sec = r.sec;
+    if (sec) queueMicrotask(() => this.areasFromSections(sec)); // (after the room is filed)
+  }
+  /**
+   * Areas from the game's sections, for rooms in none (not those left out on purpose, nor any the player placed):
+   * a section whose other rooms on this map are all in one area brings them into it; a section none of whose rooms
+   * is in an area becomes a provisional area of its own (two rooms or more), named from its art's banner or else
+   * its rooms' commonest name, to be named properly by Claude or the player. A section split between areas is left
+   * alone (its border was drawn by hand). Buildings and caves (sub-maps) take their area from their door, and ships
+   * have none: both left out. Returns how many rooms were put in an area.
+   */
+  areasFromSections(only?: string): number {
+    const groups = new Map<string, Room[]>();
+    for (const r of Object.values(this.data.rooms)) {
+      if (!r.sec || !r.zone || (only && r.sec !== only)) continue;
+      const k = `${r.sec}|${r.zone}`;
+      (groups.get(k) ?? groups.set(k, []).get(k)!).push(r);
+    }
+    let n = 0;
+    for (const [k, rs] of groups) {
+      const [sec, zone] = k.split('|');
+      const kind = this.zone(zone)?.kind;
+      if (kind === 'interior' || kind === 'ship') continue;
+      const free = rs.filter(r => !r.areaId && !r.noArea && !r.areaByPlayer);
+      if (!free.length) continue;
+      const ids = new Set(rs.map(r => r.areaId).filter((x): x is string => !!x && !!this.data.areas?.[x]));
+      let areaId: string | undefined;
+      if (ids.size === 1) areaId = [...ids][0];
+      else if (ids.size === 0 && rs.length >= 2) {
+        const title = this.data.sections?.[sec]?.title;
+        const count = new Map<string, number>();
+        for (const r of rs) { const nm = r.name.replace(/\.$/, '').trim(); if (nm) count.set(nm, (count.get(nm) ?? 0) + 1); }
+        let name = title ?? [...count.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? 'Unnamed place';
+        if (!title) name = name.replace(/^(?:a|an|the)\s+/i, '').split(/,| in the | in | of the | near /)[0].trim().slice(0, 40);
+        name = name[0].toUpperCase() + name.slice(1);
+        const taken = new Set(this.areasIn(zone).map(a => a.name.toLowerCase()));
+        let unique = name;
+        for (let i = 2; taken.has(unique.toLowerCase()); i++) unique = `${name} (${i})`;
+        this.data.areas ??= {};
+        areaId = `a${this.data.nextArea ?? 1}`;
+        this.data.nextArea = (this.data.nextArea ?? 1) + 1;
+        this.data.areas[areaId] = { id: areaId, name: unique, zone, provisional: sec };
+      }
+      if (!areaId) continue;
+      for (const r of free) { r.areaId = areaId; n++; }
+    }
+    if (n) { this.subAreaCache = null; this.stretchCache = null; this.onChange(); }
+    return n;
+  }
+
   areaRooms(id: string): Room[] { return Object.values(this.data.rooms).filter(r => r.areaId === id); }
 
   /** A new area of a zone (or the one of that name it has already). */
@@ -1154,7 +1266,7 @@ export class Mapper {
     const a = this.area(id);
     if (!a) throw new Error(`No area "${id}".`);
     this.snapshot();
-    if (name.trim()) a.name = name.trim();
+    if (name.trim()) { a.name = name.trim(); delete a.provisional; }
     if (note !== undefined) { if (note) a.note = note; else delete a.note; }
     this.onChange();
   }
@@ -2061,6 +2173,7 @@ export class Mapper {
     if (target.explored && !target.explored.desc && target.desc) target.explored.desc = target.desc;
     if (seen.area) target.area = seen.area;
     if (seen.gxy) target.gxy = seen.gxy;
+    if (seen.sec && target.sec !== seen.sec) { target.sec = seen.sec; this.sectionGained(target); }
     if (darkSeen) target.dark = true;
     target.visits++;
 

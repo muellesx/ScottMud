@@ -185,6 +185,9 @@ export interface Npc {
  *  "jaw-gnashing slovenly male goblin"). The same words turn up on unrelated mobs in other domains. */
 export const GENERATED = /^(?:[a-z'-]+ ){1,2}(?:male|female) [a-z-]+$/;
 const nounOf = (d: string) => d.split(' ').pop() ?? '';
+/** An examine with the made-up words taken out ("the wretched black-haired male orc is covered…" -> "the male orc is
+ *  covered…"): what every mob of a class shares, the words the game picked for this one aside. */
+export const mobSig = (body: string) => body.replace(/\b(?:[a-z'-]+ ){1,2}(male|female) /g, '$1 ');
 
 /**
  * A template: many NPCs made from the same code, each dressed in random adjectives and features ("a calm limping
@@ -209,8 +212,8 @@ export interface NpcTemplate {
 }
 
 export interface NpcData {
-  /** 2: areas by map distance, kinds apart from entries. (Older stores aren't read: the Codex is rebuilt from the session logs.) */
-  version: 3; npcs: Npc[]; next: number;
+  /** 4: a class of mob is its examine and its territory (area, stretch, game map section), its made-up words no evidence. (Older stores aren't read: the Codex is rebuilt from the session logs.) */
+  version: 4; npcs: Npc[]; next: number;
   /** Scar's appraise enemy skill: its level, and a count that goes up with every lesson (older appraisals are then due again). */
   appraise?: { level: string; rev: number };
   templates?: Record<string, NpcTemplate>;
@@ -368,6 +371,40 @@ export class Npcs {
    * off on the same map). Each new place widens where it's known, so one that roams is followed as it's met.
    * Without positions, the same map; with nothing to tell by, yes.
    */
+  /**
+   * A room's territory (set by the app): its area, else the stretch of road it's on, else the game's own map section
+   * it's on, with that section (key: what tells territories apart; name: what a mob of it is called after).
+   */
+  territoryOf?: (roomId: string) => { key: string; name: string; sec?: string } | undefined;
+  /** Do two of the game's map sections meet (set by the app)? A roamer crosses from one into the next. */
+  sectionsTouch?: (a: string | undefined, b: string | undefined) => boolean;
+  /**
+   * The same territory as this room: one of its places is in the same area (or stretch, or game map section) or on a
+   * section that meets this room's, where a roamer would have crossed over. A class of mob belongs to its place: the
+   * same code in another area is another class ("Orc, Bree orc camp" and "Orc, Sarn Ford" are two, whatever their
+   * examines share), while the same code met over the border it wanders is the same one. Without territories, as
+   * inArea.
+   */
+  inTerritory(n: Npc, roomId: string | undefined): boolean {
+    if (!roomId || !n.places.length) return true;
+    const here = this.territoryOf?.(roomId);
+    if (!here) return this.inArea(n, roomId);
+    let placed = false;
+    for (const p of n.places) {
+      const t = this.territoryOf!(p.roomId);
+      if (!t) continue;
+      placed = true;
+      if (t.key === here.key || (here.sec && t.sec && this.sectionsTouch?.(t.sec, here.sec))) return true;
+    }
+    return placed ? false : this.inArea(n, roomId);
+  }
+  /** Where a mob lives: the territory most of its places are in. */
+  home(n: Npc): { key: string; name: string } | undefined {
+    if (!this.territoryOf) return undefined;
+    const count = new Map<string, { t: { key: string; name: string }; n: number }>();
+    for (const p of n.places) { const t = this.territoryOf(p.roomId); if (t) { const c = count.get(t.key) ?? { t, n: 0 }; c.n++; count.set(t.key, c); } }
+    return [...count.values()].sort((a, b) => b.n - a.n)[0]?.t;
+  }
   inArea(n: Npc, roomId: string | undefined): boolean {
     if (!roomId || !n.places.length) return true;
     const here = this.posOf?.(roomId);
@@ -405,8 +442,8 @@ export class Npcs {
   dropped = 0;
   constructor(raw: unknown, private notify: () => void = () => {}) {
     // (only a store of this version is read: there is no carrying older ones over)
-    const d = (raw as Partial<NpcData> | null)?.version === 3 ? raw as Partial<NpcData> : null;
-    this.data = { version: 3, npcs: Array.isArray(d?.npcs) ? d!.npcs : [], next: Number(d?.next) || 1, appraise: d?.appraise, ...(d?.scar ? { scar: d.scar } : {}), ...(d?.templates ? { templates: d.templates, nextTemplate: d.nextTemplate } : {}), ...(d?.lootBatch ? { lootBatch: d.lootBatch } : {}), ...(d?.pendingIntros ? { pendingIntros: d.pendingIntros } : {}), ...(d?.pendingFindings ? { pendingFindings: d.pendingFindings } : {}) };
+    const d = (raw as Partial<NpcData> | null)?.version === 4 ? raw as Partial<NpcData> : null;
+    this.data = { version: 4, npcs: Array.isArray(d?.npcs) ? d!.npcs : [], next: Number(d?.next) || 1, appraise: d?.appraise, ...(d?.scar ? { scar: d.scar } : {}), ...(d?.templates ? { templates: d.templates, nextTemplate: d.nextTemplate } : {}), ...(d?.lootBatch ? { lootBatch: d.lootBatch } : {}), ...(d?.pendingIntros ? { pendingIntros: d.pendingIntros } : {}), ...(d?.pendingFindings ? { pendingFindings: d.pendingFindings } : {}) };
     this.tidy();
     // only examined NPCs are in the Codex: an entry no examine ever filled (from a write-up or an introduction alone) goes
     const before = this.data.npcs.length;
@@ -439,7 +476,8 @@ export class Npcs {
   label(n: Npc): string {
     if (n.name) return n.name;
     // a mob the game dresses in random adjectives ("pathetic male kobold", "squallid male kobold"…): its kind, "Kobold"
-    if (n.descs.length && n.descs.every(d => playerLike(d))) { const noun = (n.kind || kindOf(n.descs[0])).split(' ').pop()!; return noun[0].toUpperCase() + noun.slice(1); }
+    // (a class of mob is its kind and its place: "Orc, Bree orc camp")
+    if (n.descs.length && n.descs.every(d => playerLike(d))) { const noun = (n.kind || kindOf(n.descs[0])).split(' ').pop()!; const h = this.home(n); return `${noun[0].toUpperCase() + noun.slice(1)}${h ? `, ${h.name}` : ''}`; }
     if (n.descs[0]) return n.descs[0];
     // examined by a plain word ("human") with a written-out description: that word and the start of it
     const gist = n.body.split(' ').slice(0, 6).join(' ');
@@ -463,10 +501,10 @@ export class Npcs {
       const c = this.all.filter(fits);
       if (!c.length) continue;
       if (!local) return c[0];
-      const here = c.find(n => this.inArea(n, roomId));
+      const here = c.find(n => this.inTerritory(n, roomId));
       if (here) return here;
     }
-    if (local) return this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(k)) && this.inArea(n, roomId));
+    if (local) return this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(k)) && this.inTerritory(n, roomId));
     return undefined;
   }
   search(q: string): Npc[] {
@@ -478,7 +516,21 @@ export class Npcs {
   /** The entry an NPC belongs to: the same name, the same description, or the same kind with the same unchanging text. */
   private match(desc: string | null, body: string, name?: string, room?: string, lastText = ''): Npc | undefined {
     if (name) { const byName = this.all.find(n => n.name?.toLowerCase() === name.toLowerCase()); if (byName) return byName; }
-    if (desc) { const same = this.all.find(n => n.descs.includes(desc) && (!GENERATED.test(desc) || !room || this.inArea(n, room))); if (same && (!body || !same.body || this.bodies(same).some(b => similar(b, body) >= 0.6))) return same; }
+    // a mob the game dresses in made-up words: those words say nothing (the game reuses them on every kind it makes),
+    // its examine does. The same examine (its made-up words aside) in its territory is the same class; anything else
+    // isn't, whatever words it wears
+    const made = !!desc && GENERATED.test(desc) && !name;
+    if (made && room && body.split(' ').length >= 6) {
+      const sig = mobSig(body);
+      let best: { n: Npc; s: number } | null = null;
+      for (const n of this.all) {
+        if (n.name || !n.descs.length || !n.descs.every(d => GENERATED.test(d)) || !n.descs.some(d => nounOf(d) === nounOf(desc!)) || !this.inTerritory(n, room)) continue;
+        const s = Math.max(0, ...this.bodies(n).map(b => similar(mobSig(b), sig)));
+        if (s >= 0.9 && (!best || s > best.s)) best = { n, s };
+      }
+      if (best) return best.n;
+    }
+    if (desc && (!made || !room)) { const same = this.all.find(n => n.descs.includes(desc)); if (same && (!body || !same.body || this.bodies(same).some(b => similar(b, body) >= 0.6))) return same; }
     // a made-up mob of a kind already met in this area, with the same name or the same outfit on: the same code, its
     // examine one of the few it picks from at random (kept as a variant, so it's known again by either). The whole
     // outfit the same: one weapon in common isn't kinship. The Sarn Ford camp's orcs share a gear pool
@@ -487,11 +539,11 @@ export class Npcs {
     // kinds ("ferocious black-eyed male orc" was a fur-covered orc one day and a scarred one another)
     if (desc && GENERATED.test(desc) && room) {
       const gear = possessionsIn(lastText), outfit = [...gear].sort().join('\n');
-      const kin = this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(desc)) && this.inArea(n, room)
+      const kin = this.all.find(n => !n.name && n.descs.length && n.descs.every(d => GENERATED.test(d)) && n.descs.some(d => nounOf(d) === nounOf(desc)) && this.inTerritory(n, room)
         && gear.length >= 1 && n.looks.some(l => [...l.possessions].sort().join('\n') === outfit));
       if (kin) { if (body && !this.bodies(kin).includes(body)) (kin.variants ??= []).push(body); return kin; }
     }
-    if (body.split(' ').length >= 6) {
+    if (!made && body.split(' ').length >= 6) {
       const kind = desc ? kindOf(desc) : (() => { const r = raceIn(lastText), g = genderIn(lastText); return r ? (g ? `${g} ${r}` : r) : ''; })();
       let best: { n: Npc; s: number } | null = null;
       // (one of many made from the same template, but an individual: its own eyes, beard, hair, scars. Look-alike
@@ -937,7 +989,12 @@ export class Npcs {
       // merge: another entry that's the same NPC
       if (n.name || n.body.split(' ').length < 6) continue;
       const mine = n.looks.at(-1) ? features(n.looks.at(-1)!.text) : '';
-      const twin = this.all.find(o => o !== n && !o.name && o.kind === n.kind && (o.descs.some(d => n.descs.includes(d)) || similar(o.body, n.body) >= 0.95) && (clean(o), similar(o.body, n.body) >= 0.9)
+      // (mobs in made-up words: the words are no evidence, the examine and the place are: see match)
+      const mob = (x: Npc) => x.descs.length > 0 && x.descs.every(d => GENERATED.test(d));
+      const twin = this.all.find(o => o !== n && !o.name && o.kind === n.kind
+        && (mob(n) && mob(o)
+          ? (clean(o), similar(mobSig(o.body), mobSig(n.body)) >= 0.9) && n.places.some(p => this.inTerritory(o, p.roomId))
+          : (o.descs.some(d => n.descs.includes(d)) || similar(o.body, n.body) >= 0.95) && (clean(o), similar(o.body, n.body) >= 0.9))
         && (!mine || !o.looks.length || o.looks.some(l => { const f = features(l.text); return !f || f === mine; })));
       if (twin) {
         const [keep, gone] = twin.firstSeen <= n.firstSeen ? [twin, n] : [n, twin];
@@ -975,14 +1032,15 @@ export class Npcs {
    * gives a short description ("He is a calm limping dwarf.") and shares lines worth having with its kind (a role,
    * "a typical specimen of…"). `place`: where it was met (the area, else the zone), for its name.
    */
-  templateFor(text: string, place?: string): NpcTemplate | undefined {
+  templateFor(text: string, place?: string, territory?: string): NpcTemplate | undefined {
     const desc = examinedDesc(text);
     if (!desc) return undefined;
     const lines = templateLines(text);
     if (!lines.length || lines.join(' ').split(' ').length < 6) return undefined;
     const g = genderIn(text);
     const gender = g === 'male' || g === 'female' ? g : undefined;
-    const key = `${gender ?? ''}|${lines.map(l => norm(l)).join('|')}`;
+    // (the same code in another territory is another kind: its own place, its own numbers)
+    const key = `${territory ? `${territory}#` : ''}${gender ?? ''}|${lines.map(l => norm(l)).join('|')}`;
     const T = this.templates;
     const have = Object.values(T).find(t => t.key === key);
     if (have) return have;
@@ -1012,10 +1070,10 @@ export class Npcs {
   }
 
   /** Put an NPC with its template (from its latest examine). */
-  assignTemplate(n: Npc, place?: string): NpcTemplate | undefined {
+  assignTemplate(n: Npc, place?: string, territory?: string): NpcTemplate | undefined {
     const look = n.looks.at(-1);
     if (!look) return undefined;
-    const t = this.templateFor(look.text, place);
+    const t = this.templateFor(look.text, place, territory);
     if (t && n.template !== t.id) { const was = this.kindKey(n); n.template = t.id; this.notify(); if (was !== t.id) this.onKindChanged(was, t.id); }
     return t;
   }

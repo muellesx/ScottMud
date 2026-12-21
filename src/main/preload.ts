@@ -11,6 +11,7 @@ const api: ClientApi = {
   loadSettings: () => ipcRenderer.invoke('loadSettings') as Promise<Settings>,
   saveSettings: s => ipcRenderer.invoke('saveSettings', s),
   loadMap: () => ipcRenderer.invoke('loadMap'),
+  sectionsFromLogs: () => ipcRenderer.invoke('sectionsFromLogs'),
   saveMap: d => ipcRenderer.invoke('saveMap', d),
   loadTranscripts: () => ipcRenderer.invoke('loadTranscripts'),
   loadStore: name => ipcRenderer.invoke('loadStore', name),

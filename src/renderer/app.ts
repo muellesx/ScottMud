@@ -356,6 +356,9 @@ let quests: QuestBook;
 /** Scar growing (stats, training, items…): blocked quests get flagged to be looked at again. */
 let growth: GrowthWatch | undefined;
 let supplies: Supplies | undefined;
+/** Rooms' territories, as the NPC Codex reads them (npcs.territoryOf): forgotten whenever the map changes. (Up here: the map
+ *  can change while this file is still loading.) */
+const territories = new Map<string, { key: string; name: string; sec?: string } | undefined>();
 // (herb state read by panels that draw while this file is still loading: up here, see renderSpells)
 let herbRun: { zone?: string; visited: Set<string>; stop: boolean; found: number; searched: number } | null = null;
 let wantedCache: { at: number; map: Map<string, string[]> } | null = null;
@@ -3919,6 +3922,7 @@ function onGmcp(pkg: string, data: unknown) {
       if (up.length || down.length) renderHere();
     }
   }
+  else if (p === 'room.map' && data && typeof data === 'object') mapper.gmcpRoomMap(data as Record<string, unknown>);
   else if (p === 'room.info' && data && typeof data === 'object') mapper.gmcpRoomInfo(data as Record<string, unknown>);
 }
 
@@ -3926,6 +3930,7 @@ function onGmcp(pkg: string, data: unknown) {
 let saveTimer: number | undefined;
 let lastCurrent: string | null | undefined;
 function mapChanged() {
+  territories.clear();
   search?.invalidate();
   renderQuestPanel();
   correlator?.invalidate();
@@ -4196,7 +4201,7 @@ function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
   const n = npcs.examined(exa[1], reply, roomId, zone);
   if (!n) return;
   lastExamined = { id: n.id, roomId, at: Date.now() };
-  npcs.assignTemplate(n, placeName(roomId));
+  npcs.assignTemplate(n, placeName(roomId), roomId ? npcs.territoryOf?.(roomId)?.key : undefined);
   if (!/^enemy$/i.test(exa[1].trim()) && /^(?:exa|examine|x|look at|l at)\s/i.test(cmd.trim())) npcs.learnWords(n.id, exa[1].replace(/^(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)\s+/i, ''), true); // (not the "third" of "third dwarf") // (the game took that word for it)
   // examined by a description of its own ("stunted male kobold") whose reply doesn't say it: that's one of its looks too
   const said = examinedDesc(reply);
@@ -9457,6 +9462,10 @@ async function main() {
   mapper.inFight = () => { try { return encounter.active; } catch { return false; } };
   // (a fight's command once taken for a way somewhere, when he fled just after: gone)
   { const n = mapper.fixGridLinks(); if (n) output.system(`Map: ${n} link${n === 1 ? '' : 's'} filed under the wrong way out (commands sent faster than the game answered) put right by the game's grid.`); }
+  // (the game's own map sections: read back from the logs once, then the rooms in no area put in their section's)
+  if (!mapper.data.sectionsV1) { const n = mapper.backfillSections(await mud.sectionsFromLogs().catch(() => ({ rooms: {}, titles: {} }))); if (n) output.system(`Map: ${n} rooms placed on the game's own map sections, read back from your session logs.`); }
+  { const before = Object.values(mapper.data.areas ?? {}).filter(a => a.provisional).length; const n = mapper.areasFromSections(); const made = Object.values(mapper.data.areas ?? {}).filter(a => a.provisional).length - before;
+    if (n) output.system(`Map: ${n} rooms put in areas by the game's own map sections${made ? `, ${made} of them new areas named as best ScottMud could (Claude names them properly as it explores; rename any yourself)` : ''}.`); }
   { const n = mapper.dropFalsePortals(); if (n) output.system(`Map: ${n} exit${n === 1 ? '' : 's'} learnt from a command that never moves him (a cast, a kill…: he fled just after) removed.`); }
   transcriber = new Transcriber(() => settings.mapper.promptRegex, e => mud.appendTranscript(e), e => { search.invalidate(); renderRoom(); dossierFromReply(e); });
   transcriber.load(await mud.loadTranscripts().catch(() => []));
@@ -9588,6 +9597,23 @@ async function main() {
   // a sub-map counts as the map it's in: an NPC's area is the land (or ship) map its rooms are on
   npcs.zoneOf = id => { let z = mapper.zone(mapper.data.rooms[id]?.zone); for (let i = 0; z?.kind === 'interior' && z.parent && i < 20; i++) z = mapper.zone(z.parent); return z?.id; };
   npcs.hereNow = () => mapper.current?.id;
+  // a room's territory: its area, else its stretch of road, else the game's map section, else its map (what a class of
+  // mob belongs to and is named after: "Orc, Bree orc camp"). Kept until the map next changes
+  npcs.territoryOf = id => {
+    if (territories.has(id)) return territories.get(id);
+    const r = mapper.data.rooms[id];
+    let t: { key: string; name: string; sec?: string } | undefined;
+    if (r) {
+      const a = mapper.areaOf(r), st = a ? undefined : mapper.stretchOf(r.id);
+      t = a ? { key: `area:${a.id}`, name: a.name, sec: r.sec }
+        : st ? { key: `stretch:${st.id}`, name: mapper.stretchName(st), sec: r.sec }
+        : r.sec ? { key: `sec:${r.sec}`, name: mapper.data.sections?.[r.sec]?.title ?? mapper.zoneTitle(r.zone ?? ''), sec: r.sec }
+        : r.zone ? { key: `zone:${r.zone}`, name: mapper.zoneTitle(r.zone) } : undefined;
+    }
+    territories.set(id, t);
+    return t;
+  };
+  npcs.sectionsTouch = (a, b) => mapper.sectionsTouch(a, b);
   // where a room is: its land (or ship) map and its tile there; a sub-map's rooms stand at the sub-map's tile
   npcs.posOf = id => {
     const r = mapper.data.rooms[id];
@@ -9615,7 +9641,7 @@ async function main() {
   npcs.reconcile();
   combatLog?.resolveFoes(desc => { const n = npcs!.find(desc); return n ? npcs!.kindKey(n) : undefined; });
   // every NPC examined before templates: with its template (from its latest examine), named after where it was met
-  for (const n of npcs.all) if (!n.template && n.looks.length) npcs.assignTemplate(n, placeName(n.looks.at(-1)!.roomId ?? n.places.at(-1)?.roomId));
+  for (const n of npcs.all) if (!n.template && n.looks.length) { const rid = n.looks.at(-1)!.roomId ?? n.places.at(-1)?.roomId; npcs.assignTemplate(n, placeName(rid), rid ? npcs.territoryOf?.(rid)?.key : undefined); }
   // (a template ScottMud named after a whole zone, "Avenir Dwarf Guard", where its rooms name a place, "Fort Sybarus": renamed. Never one you named.)
   for (const t of Object.values(npcs.templates)) {
     if (t.named || !t.place) continue;

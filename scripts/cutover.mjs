@@ -42,7 +42,7 @@ if (!dir || !fs.existsSync(path.join(dir, 'replay-report.json'))) stop(`No finis
 const report = json(path.join(dir, 'replay-report.json'));
 if (report.failed?.length || report.summary?.failed?.length) stop(`The replay in ${dir} had failed sessions (see its replay-report.json). Nothing was changed.`);
 for (const n of MEASURED) { const f = path.join(dir, `${n}.json`); if (!fs.existsSync(f) || fs.statSync(f).size < 20) stop(`The replay in ${dir} has no ${n}.json. Nothing was changed.`); json(f); }
-if (json(path.join(dir, 'fights.json')).version !== 2 || json(path.join(dir, 'npc-codex.json')).version !== 3) stop('The replay\'s stores are not of the version this code reads. Nothing was changed.');
+if (json(path.join(dir, 'fights.json')).version !== 2 || json(path.join(dir, 'npc-codex.json')).version !== 4) stop('The replay\'s stores are not of the version this code reads. Nothing was changed.');
 say(`replay ${dir}: ${report.sessions} sessions, ${report.events} events`);
 
 // already done?

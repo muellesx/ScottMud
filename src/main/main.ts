@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import { TelnetParser, Negotiator, TextStream, escapeIac } from './telnet';
 import { DEFAULT_SETTINGS, Settings, TelnetEvent, migrateAgent } from '../shared/types';
 import { controlSocketPath, serveControl } from '../shared/control';
+import { sectionId, sectionTitle } from '../shared/mapsection';
 import { ClaudeRunner } from './claude';
 import { Gemini } from './gemini';
 
@@ -345,6 +346,7 @@ app.whenReady().then(() => {
   ipcMain.handle('loadSettings', () => loadSettings());
   ipcMain.handle('saveSettings', (_e, s: Settings) => writeJsonAtomic(settingsFile(), s));
   ipcMain.handle('loadMap', () => readJson(mapFile()));
+  ipcMain.handle('sectionsFromLogs', () => sectionsFromLogs());
   ipcMain.handle('saveMap', (_e, d: unknown) => writeJsonAtomic(mapFile(), d));
   ipcMain.handle('loadTranscripts', () => loadTranscripts());
   // Named JSON stores in the data folder (quests.json, …). New stores need no change here.
@@ -383,6 +385,7 @@ function replayIpc(r: Replay) {
   ipcMain.handle('loadSettings', () => loadSettings());
   ipcMain.handle('saveSettings', () => {});
   ipcMain.handle('loadMap', () => readJson(mapFile()));
+  ipcMain.handle('sectionsFromLogs', () => sectionsFromLogs());
   ipcMain.handle('saveMap', () => {});
   ipcMain.handle('loadTranscripts', () => []);
   ipcMain.handle('loadStore', (_e, name: string) => r.load(String(name)));
@@ -399,6 +402,35 @@ function replayIpc(r: Replay) {
     setTimeout(() => app.exit(r.report.failed.length ? 1 : 0), 200);
   });
   win?.webContents.on('console-message', () => {});
+}
+
+/** Each room's game map section, from the session logs' GMCP: a room giving an x, y is on the section whose art
+ *  room.map sent last (std/room/description.c sends the art before the room's info). For the map's rooms met before
+ *  ScottMud kept sections. */
+function sectionsFromLogs(): { rooms: Record<string, string>; titles: Record<string, string> } {
+  const rooms: Record<string, string> = {}, titles: Record<string, string> = {};
+  let files: string[] = [];
+  try { files = fs.readdirSync(logsDir()).filter(f => f.endsWith('.gmcp.log')).sort(); } catch { return { rooms, titles }; }
+  for (const f of files) {
+    let cur: string | undefined;
+    let text = '';
+    try { text = fs.readFileSync(path.join(logsDir(), f), 'utf8'); } catch { continue; }
+    for (const line of text.split('\n')) {
+      const a = line.indexOf(' '), b = a < 0 ? -1 : line.indexOf(' ', a + 1);
+      if (b < 0) continue;
+      const pkg = line.slice(a + 1, b);
+      if (pkg !== 'room.map' && pkg !== 'room.info') continue;
+      let j: Record<string, unknown>;
+      try { j = JSON.parse(line.slice(b + 1)) as Record<string, unknown>; } catch { continue; }
+      if (pkg === 'room.map') {
+        if (typeof j.map !== 'string') continue;
+        cur = sectionId(j.map);
+        const t = sectionTitle(j.map);
+        if (t) titles[cur] = t;
+      } else if (cur && typeof j.x === 'number' && j.id !== undefined) rooms['g' + String(j.id)] = cur;
+    }
+  }
+  return { rooms, titles };
 }
 
 app.on('window-all-closed', () => { claude.stop(); conn.disconnect(); app.quit(); });

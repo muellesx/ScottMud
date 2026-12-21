@@ -358,6 +358,8 @@ export interface ClientApi {
   loadSettings(): Promise<Settings>;
   saveSettings(s: Settings): Promise<void>;
   loadMap(): Promise<unknown | null>;
+  /** Each room's game map section, read back from the session logs' GMCP (shared/mapsection.ts), and the sections' names. */
+  sectionsFromLogs(): Promise<{ rooms: Record<string, string>; titles: Record<string, string> }>;
   saveMap(data: unknown): Promise<void>;
   loadTranscripts(): Promise<TranscriptEntry[]>;
   /** A named JSON file in the data folder (e.g. "quests"); null if it doesn't exist yet. */
