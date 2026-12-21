@@ -34,3 +34,19 @@ test('kept over a reload', () => {
   const b = new Effects(st, () => 200);
   assert.deepEqual(b.active(), ['lithodermu']);
 });
+
+test('elemental focus: on, fading, off; "already focused" says on; a refusal for want of it, off', () => {
+  let now = 0;
+  const e = new Effects(mem(), () => now);
+  e.line('You find yourself fully elementally focused. You can now channel the elemental energies with ease.');
+  assert.deepEqual(e.active(), ['afocus']);
+  now += 600_000;
+  e.line('You can sense yourself losing your elemental focus.');
+  e.line('You feel a sense of loss as your elemental focus dissipates.');
+  assert.deepEqual(e.active(), []);
+  assert.equal(e.typical('afocus'), 600_000);
+  e.line('You are already elementally focused!');
+  assert.deepEqual(e.active(), ['afocus']);
+  e.line('In order to cast cheiropoto, you have to be elementally focused.');
+  assert.deepEqual(e.active(), []);
+});

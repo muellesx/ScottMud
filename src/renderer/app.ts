@@ -291,6 +291,8 @@ vitals.skip.add('panic'); // (not shown)
 vitals.skip.add('intoxication'); // (a meter up the bottle's side on the doll: bottleCell)
 /** What's on him for a while (stone skin…): effects.ts. Up here: the map's health box draws them. */
 const effects = new Effects();
+// (elemental focus's lengths, timed before it was an effect: focusLasted)
+try { effects.seedLasted('afocus', JSON.parse(localStorage.getItem('focusLasted') ?? '[]') as number[]); } catch { /* none */ }
 effects.onChange = (id, on) => {
   renderMapHealth();
   const d = effects.def(id);
@@ -6660,6 +6662,8 @@ let focus = 'unknown' as FocusState;
 // (his primary element: "You choose to focus your studies upon the element of Water." Water as Scar chose it on
 // 2026-12-20, before ScottMud read the line)
 const primaryElement = () => (localStorage.getItem('primaryElement') ?? 'water') as 'water' | 'fire' | 'earth' | 'air';
+// (focus is an effect too, effects.ts: its icon under his bars, fights recording it; one already on when it became one, taken as on)
+if ((focus === 'on' || focus === 'fading') && !effects.on.has('afocus')) effects.assume('afocus');
 let focusing = 0, focusOnAt = (() => { try { return (JSON.parse(localStorage.getItem('focusState') ?? 'null') as { onAt?: number } | null)?.onAt ?? 0; } catch { return 0; } })();
 const focusLasted: number[] = (() => { try { return JSON.parse(localStorage.getItem('focusLasted') ?? '[]') as number[]; } catch { return []; } })();
 /** Whether any spell he knows needs focus (learnt from a refusal, or read from its scroll). */

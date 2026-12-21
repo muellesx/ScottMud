@@ -26,6 +26,10 @@ export interface EffectDef {
   end: RegExp[];
   /** The line "exa me" shows while it's on. */
   self?: RegExp;
+  /** Lines saying it's on, though it didn't start just now ("You are already elementally focused!"). */
+  confirm?: RegExp[];
+  /** Lines saying it's not on ("…you have to be elementally focused."). */
+  denied?: RegExp[];
 }
 
 export const EFFECTS: EffectDef[] = [
@@ -37,6 +41,18 @@ export const EFFECTS: EffectDef[] = [
     fading: [/^You feel the earthly elemental energy slowly begin to seep out of your skin\b/i],
     end: [/^Your skin gradually transforms back to normal, losing the hardness it possessed while under the effect of lithodermu\b/i],
     self: /^Your skin is infused with earth energies and is as hard as a rock\.?$/i,
+  },
+  {
+    // elemental focus: the guild's afocus. "You calm yourself and prepare to focus yourself elementally." … "You find
+    // yourself fully elementally focused." It fades ("You can sense yourself losing your elemental focus.") and ends
+    // ("You feel a sense of loss as your elemental focus dissipates."); "exa me" doesn't show it. Scar's logs, 2026-12-20.
+    id: 'afocus', name: 'Elemental focus', icon: '🧘', spell: 'afocus',
+    what: 'Elementally focused (afocus): the guild\'s spells that need it can be cast (cheiropoto).',
+    start: [/^You find yourself fully elementally focused\b/i],
+    fading: [/^You can sense yourself losing your elemental focus\b/i],
+    end: [/\byour elemental focus dissipates\b/i],
+    confirm: [/^You are already elementally focused\b/i],
+    denied: [/^In order to cast \w+, you have to be elementally focused\b/i],
   },
 ];
 
@@ -75,6 +91,8 @@ export class Effects {
     if (!t) return null;
     for (const d of EFFECTS) {
       if (d.end.some(r => r.test(t))) { this.off(d.id, true); return d.id; }
+      if (d.denied?.some(r => r.test(t))) { this.off(d.id, false); return d.id; }
+      if (d.confirm?.some(r => r.test(t))) { const st = this.on.get(d.id); if (st) st.seenAt = this.now(); else { this.on.set(d.id, { since: this.now(), seenAt: this.now(), fromStart: false }); this.onChange(d.id, true); } this.save(); return d.id; }
       if (d.fading?.some(r => r.test(t))) { const st = this.on.get(d.id) ?? { since: this.now(), fromStart: false }; st.fading = this.now(); this.on.set(d.id, st); this.save(); this.onChange(d.id, true); return d.id; }
       if (d.start.some(r => r.test(t))) {
         const st = this.on.get(d.id);
@@ -100,6 +118,10 @@ export class Effects {
     }
   }
 
+  /** Known to be on by other means (an older record of it): on, its start not known. */
+  assume(id: string) { if (this.on.has(id) || !EFFECTS.some(d => d.id === id)) return; this.on.set(id, { since: this.now(), fromStart: false }); this.save(); this.onChange(id, true); }
+  /** Durations measured elsewhere before this module kept them (seconds): taken when it has none of its own. */
+  seedLasted(id: string, secs: number[]) { if (!this.lasted[id]?.length && secs.length) { this.lasted[id] = secs.slice(-12); this.store.setItem(LASTED, JSON.stringify(this.lasted)); } }
   /** A new login: nothing from before is known to be on still. */
   loggedIn() { for (const id of [...this.on.keys()]) this.off(id, false); }
 
