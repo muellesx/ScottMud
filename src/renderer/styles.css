@@ -1655,3 +1655,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 .effect-icon > span { position: relative; z-index: 1; }
 .effect-icon.fading { border-color: rgba(220,120,60,0.8); animation: effect-fade 1.6s ease-in-out infinite; }
 @keyframes effect-fade { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+/* (a right-click menu's submenu: Move to ▸, beside its item) */
+.inv-menu.inv-submenu { position: fixed; }
+.inv-menu.inv-submenu[hidden] { display: none; }

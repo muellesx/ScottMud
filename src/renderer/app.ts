@@ -6340,11 +6340,50 @@ function herbMenu(ev: MouseEvent, rawName: string) {
     };
     m.append(b);
   }
-  m.style.left = `${Math.min(ev.clientX, window.innerWidth - 170)}px`; m.style.top = `${Math.min(ev.clientY, window.innerHeight - 220)}px`;
+  // Move to ▸ a category of the panel, whatever its description or uses say (kept as the player's word on it)
+  {
+    const sep = document.createElement('div'); sep.className = 'inv-menu-sep'; m.append(sep);
+    const told = herbToldOf(rawName);
+    const mv = document.createElement('button'); mv.type = 'button'; mv.className = 'inv-menu-sub'; mv.textContent = '📂 Move to ▸';
+    const sub = document.createElement('div'); sub.className = 'inv-menu inv-submenu'; sub.hidden = true;
+    const item = (label: string, on: boolean, run: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = `${on ? '✓ ' : ''}${label}`; b.onclick = () => { m.remove(); run(); supplies?.touch(); renderHerbs(); }; sub.append(b); };
+    for (const g of HERB_GROUPS) {
+      if (g.use === 'unknown') continue;
+      item(g.label, !isSellable(rawName) && told?.use === g.use, () => {
+        if (isSellable(rawName)) toggleSellable(rawName);
+        const k = herbInfoKey(rawName), was = herbToldOf(rawName);
+        (supplies!.data.herbTold ??= {})[k] = { use: g.use, text: was?.text ?? '', at: new Date().toISOString() };
+        output.system(`The ${name} is under ${g.label} now (your word on it).`);
+      });
+    }
+    item('Sellable', isSellable(rawName), () => { if (!isSellable(rawName)) toggleSellable(rawName); });
+    if (told || isSellable(rawName)) {
+      const s2 = document.createElement('div'); s2.className = 'inv-menu-sep'; sub.append(s2);
+      item('↺ Where ScottMud would put it', false, () => {
+        if (isSellable(rawName)) toggleSellable(rawName);
+        const t = supplies!.data.herbTold;
+        if (t) { delete t[herbInfoKey(rawName)]; delete t[herbKey(rawName)]; }
+        output.system(`The ${name}: back where its description and uses put it.`);
+      });
+    }
+    const show = () => {
+      sub.hidden = false;
+      const r = mv.getBoundingClientRect(), w = sub.offsetWidth || 170;
+      sub.style.left = `${r.right + w > window.innerWidth ? r.left - w - 2 : r.right + 2}px`;
+      sub.style.top = `${Math.min(r.top - 3, window.innerHeight - sub.offsetHeight - 8)}px`;
+    };
+    mv.onmouseenter = show; mv.onclick = show;
+    for (const b of [...m.querySelectorAll('button')]) if (b !== mv) b.addEventListener('mouseenter', () => { sub.hidden = true; });
+    m.append(mv);
+    m.append(sub);
+  }
+  m.style.left = `${Math.min(ev.clientX, window.innerWidth - 170)}px`; m.style.top = `${Math.min(ev.clientY, window.innerHeight - 260)}px`;
   document.body.append(m);
   const away = (e: Event) => { if (!m.contains(e.target as Node)) { m.remove(); window.removeEventListener('mousedown', away, true); } };
   window.addEventListener('mousedown', away, true);
 }
+/** The player's word on which category a herb goes in (or what it does): by the herb, else by how it looks. */
+function herbToldOf(name: string) { const t = supplies?.data.herbTold; return t?.[herbInfoKey(name)] ?? t?.[herbKey(name)]; }
 /**
  * The Herbs panel, under the inventory: what's in the qarraba (from its "qlist") and any herbs carried loose, a line
  * each with its count. Each line is a button: a click takes one and eats it (or its chosen verb); right-click chooses the verb.
@@ -7842,7 +7881,7 @@ function renderHerbs() {
   const meas = (name: string) => measured(supplies!.data.herbUses?.[herbKey(name)] ?? [], ladders);
   // (what using it showed outranks what its description's words suggest)
   const useOf = (name: string): HerbUse => {
-    const told = supplies!.data.herbTold?.[herbKey(name)];
+    const told = herbToldOf(name);
     if (told) return told.use;
     const k = meas(name)?.kinds ?? [];
     if (k.some(x => x === 'poisoned' || x === 'harm' || x === 'mana-loss' || x === 'tire' || x === 'stat-loss')) return 'poison';
@@ -7871,7 +7910,7 @@ function renderHerbs() {
     mid.append(n);
     if (hi?.why) { const w = document.createElement('span'); w.className = 'herb-why'; w.textContent = hi.why; mid.append(w); }
     // (what he said it does: before what was measured)
-    { const told = supplies!.data.herbTold?.[key]; if (told) { const w = document.createElement('span'); w.className = 'herb-meas herb-told'; w.textContent = told.text; mid.append(w); r.title += `\n\nYou said: ${told.text}.`; } }
+    { const told = herbToldOf(name); if (told?.text) { const w = document.createElement('span'); w.className = 'herb-meas herb-told'; w.textContent = told.text; mid.append(w); r.title += `\n\nYou said: ${told.text}.`; } }
     const ms = meas(name);
     const st = statTestsText(key);
     if (st) r.title += `\n\nStat tests (meditating before and after):\n${st}`;
