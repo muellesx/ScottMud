@@ -2323,6 +2323,9 @@ async function stashHerbs(force = false): Promise<{ stashed: string[]; reply?: s
   const loose = sp.looseHerbs();
   if (!loose.length) return { stashed: [] };
   if (!force && (encounter.active || Date.now() - herbStashAt < 20_000)) return null;
+  // (a spell being cast holds the component taken out for it: put back before it's done, the cast fails, "You need
+  // both an onyx shard and a chicory herb to utilize the power of lithodermu.", 2026-12-21. Later, then)
+  if (castBusy || castingNow()) { window.setTimeout(() => void stashHerbs(force), 4000); return null; }
   herbStashAt = Date.now();
   await act('open qarraba');
   const reply = await act('put herbs in qarraba');
@@ -6542,7 +6545,7 @@ function castRefusalLine(raw: string) {
     return;
   }
   // (refused outright: no cast is going on)
-  if (/^In order to cast \w+, you have to be|^You do not feel ready yet to call upon/i.test(t) && casting) casting = null;
+  if (/^In order to cast \w+, you have to be|^You do not feel ready yet to call upon|^You need both\b.*\bto utilize the power of/i.test(t) && casting) casting = null;
   const ready = /feel ready again to invoke the powers of (\w+)/i.exec(t);
   if (ready) {
     const name = ready[1].toLowerCase(), at = specialCastAt.get(name);
@@ -6661,7 +6664,7 @@ function stashComponentsSoon() {
     const loose = looseComponents();
     if (!loose.length) return;
     if (supplies.looseHerbs().length) return; // (herbs to put away too: stashHerbs takes both in one opening)
-    if (herbBusy || castBusy || sellingNow || encounter.active || walk.active || sizingUp || claudePanel?.running || Date.now() < searchingUntil) { stashComponentsSoon(); return; }
+    if (herbBusy || castBusy || castingNow() || sellingNow || encounter.active || walk.active || sizingUp || claudePanel?.running || Date.now() < searchingUntil) { stashComponentsSoon(); return; }
     herbBusy = true;
     const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
     try {
