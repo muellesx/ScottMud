@@ -82,6 +82,13 @@ export function herbOwnLine(line: string): boolean {
     && !/^What\?|^Your (?:qarraba|backpack|pack|sack)\b/i.test(line);
 }
 
+/**
+ * An herb's reaction rather than an effect: an emote it makes him do (cmd/std/soul_cmd.c: "You gag.", "You grimace
+ * painfully."), how it sits in his stomach or tastes, or a vague "You feel better." that no vital word bears out. Kept
+ * with the use, left out of what the herb does.
+ */
+export const HERB_REACTION = /^You (?:gag|grimace|wince|cough|choke|sneeze|shiver|shudder|gasp|retch|burp|hiccup|splutter|sputter|spit|sigh|smile|grin|frown|blink|lick|smack|swallow hard)\b|^Your (?:stomach|mouth|tongue|throat|lips|eyes water)\b|^You feel (?:better|a bit (?:better|queasy|sick)|queasy|nauseous)\.?$|\btaste\b/i;
+
 /** A game line read as an herb's effect, or null. */
 export function effectOf(line: string): { kind: EffectKind; detail?: string } | null {
   const l = line.trim();
@@ -168,7 +175,7 @@ export function span(ms: number): string { const s = Math.round(ms / 1000); retu
 export function measured(uses: HerbUse[], ladders: Record<string, string[]>): { kinds: EffectKind[]; short: string; long: string[] } | null {
   if (!uses.length) return null;
   const seen = new Map<string, { kind: EffectKind; detail?: string; n: number }>();
-  for (const u of uses) for (const e of u.effects) { if (e.kind === 'resist-end') continue; if (e.kind === 'other' && e.detail && !herbOwnLine(e.detail)) continue; // (one filed before the rule below grew: a walking line, say)
+  for (const u of uses) for (const e of u.effects) { if (e.kind === 'resist-end') continue; if (e.kind === 'other' && e.detail && (!herbOwnLine(e.detail) || HERB_REACTION.test(e.detail.trim()))) continue; // (one filed before the rule below grew: a walking line, say; and its reactions, which aren't what it does)
     const k = `${e.kind}|${e.detail ?? ''}`; const s = seen.get(k) ?? { ...e, n: 0 }; s.n++; seen.set(k, s); }
   const parts: string[] = [], long: string[] = [];
   // ("You feel healthier." is also a constitution boost's line: a heal only when the health word moved up at least once)

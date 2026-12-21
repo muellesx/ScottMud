@@ -6465,7 +6465,7 @@ function herbUseEnd() {
   if (list.length > 40) list.shift();
   supplies.touch();
   const m = measured(list, herbLadders());
-  if (m) output.system(`Herb ${p.key}: ${m.short}.`);
+  if (m?.short) output.system(`Herb ${p.key}: ${m.short}.`);
   renderHerbs();
 }
 const herbLadders = () => ({ health: vitalLadder('health'), mana: vitalLadder('mana'), fatigue: vitalLadder('fatigue') });
@@ -7967,7 +7967,7 @@ function renderHerbs() {
     if (st) r.title += `\n\nStat tests (meditating before and after):\n${st}`;
     const lasts = herbLasts(key);
     if (lasts) r.title += `\nIts raise ${lasts.text}.`;
-    if (ms) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = herbLasts(key) ? ms.short.replace(/for up to 10 min/, `for ${herbLasts(key)!.text.replace(/^lasted (.+?) \(min:s\).*/, '$1 min')}`) : ms.short; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
+    if (ms?.short) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = herbLasts(key) ? ms.short.replace(/for up to 10 min/, `for ${herbLasts(key)!.text.replace(/^lasted (.+?) \(min:s\).*/, '$1 min')}`) : ms.short; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
     const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
     const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
     { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }

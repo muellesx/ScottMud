@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { effectOf, herbOwnLine, restoreRange, measured, type HerbUse, gradeSpan } from '../src/renderer/herbeffects';
+import { effectOf, herbOwnLine, restoreRange, measured, HERB_REACTION, type HerbUse, gradeSpan } from '../src/renderer/herbeffects';
 
 const L = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9']; // ten bands of 10%
 const use = (b: string, a: string, maxHp = 200): HerbUse => ({ at: '2026-12-19T10:00:00Z', verb: 'eat', effects: [{ kind: 'heal' }], lines: ['You feel healthier.'], before: { health: b }, after: { health: a }, maxHp });
@@ -58,4 +58,12 @@ test("herbeffects: an herb's own effect line is kept in its words", () => {
   assert.equal(herbOwnLine('You swim across the river.'), false);
   const u: HerbUse = { at: '2026-12-20T07:40:00Z', verb: 'eat', effects: [{ kind: 'other', detail: 'Your skin starts to glow a bright white color!' }], lines: [], before: {}, after: {} };
   assert.equal(measured([u], {})?.short, '“Your skin starts to glow a bright white color!”');
+});
+
+test("herbeffects: an herb's reactions (an emote, its taste) aren't listed as what it does; its own effect is", () => {
+  for (const l of ['You grimace painfully.', 'You gag.', 'Your stomach feels a bit queasy.', 'You feel better.']) assert.ok(HERB_REACTION.test(l), l);
+  assert.ok(!HERB_REACTION.test('Your skin starts to glow a bright white color!'));
+  const use = (d: string): HerbUse => ({ at: '2026-12-21T00:00:00Z', verb: 'eat', effects: [{ kind: 'other', detail: d }], lines: [d], before: {}, after: {} });
+  assert.equal(measured([use('You gag.'), use('Your stomach feels a bit queasy.')], {})?.short, '');
+  assert.match(measured([use('Your skin starts to glow a bright white color!')], {})!.short, /glow/);
 });
