@@ -6183,6 +6183,14 @@ function herbCommand(cmd: string) {
   }, 2500) };
 }
 function herbCooldownLine(t: string) {
+  // the game's own word that the cooldown is over (std/player.c cooldown_expired_hook): ready now, and the cooldown is
+  // the time since the last herb (when that's one this timer saw: not one from before a reload long ago)
+  if (/^You feel ready to consume another herb\.$/.test(t)) {
+    const since = Date.now() - herbLastAt;
+    if (herbLastAt && since > 5_000 && since < 180_000 && Math.abs(since - herbCooldownMs) >= 2_000) setHerbCooldown(since, 'the game said the cooldown was over');
+    if (herbReadyAt > Date.now()) setHerbReady(Date.now());
+    return;
+  }
   if (!herbPending) return;
   if (/\bis too much for you\.$|^What\?$|^You find no\b|^(?:Eat|Apply|Chew|Smoke|Inhale|Drink) what\?$/i.test(t)) {
     window.clearTimeout(herbPending.timer);
@@ -6196,7 +6204,7 @@ function herbCooldownLine(t: string) {
   }
 }
 function setHerbReady(at: number) { herbReadyAt = at; localStorage.setItem('herbReadyAt', String(at)); renderHerbCooldown(); }
-/** The header's countdown: "Next herb 0:42" while it runs, "Herb ready" after (nothing until a herb has been taken). */
+/** The header's countdown: the time left, "0:42", while it runs, "ready" after (nothing until a herb has been taken). */
 function renderHerbCooldown() {
   const el = document.getElementById('herbs-cool');
   if (!el) return;
@@ -6205,7 +6213,7 @@ function renderHerbCooldown() {
   const left = Math.ceil((herbReadyAt - Date.now()) / 1000);
   el.hidden = false;
   el.classList.toggle('cooling', left > 0); el.classList.toggle('ready', left <= 0);
-  el.textContent = left > 0 ? 'pending' : 'ready';
+  el.textContent = left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'ready';
   el.title = `Herb cooldown: ${herbCooldownMs / 1000} seconds after each herb (learnt from play). ${left > 0 ? `Next herb in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}; one taken before this runs out is refused ("…is too much for you").` : 'It has run out.'}`;
   if (left > 0) herbCoolTimer = window.setTimeout(renderHerbCooldown, 1000 - (Date.now() % 1000) + 5);
 }
