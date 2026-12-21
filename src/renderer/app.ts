@@ -2364,16 +2364,19 @@ function herbLine(line: string) {
   bottleLine(t);
   searchLine(t);
   herbCooldownLine(t);
-  if (/^Herbs\s*:/.test(t) && supplies?.herbBox()) window.setTimeout(() => void stashHerbs(), 1500);
+  if (/^Herbs\s*:/.test(t) && supplies?.herbBox() && !inHerbShop()) window.setTimeout(() => void stashHerbs(), 1500);
   else if (/\b(?:into|from) (?:your |the )?(?:open |closed )?qarraba\b/i.test(t)) qlistSoon();
 }
+/** Standing in a herbalist's shop (the room's herbShop, learnt from its herbalist's listing or a sale): herbs are left
+ *  loose there, out of the qarraba, for sorting through. Asked for (Claude, a sale) they still go in. */
+function inHerbShop(): boolean { return !!mapper.current?.herbShop; }
 /** Loose herbs into the qarraba (open, put, close, list). True when there was anything to put in. */
 async function stashHerbs(force = false): Promise<{ stashed: string[]; reply?: string } | null> {
   const sp = supplies;
   if (!sp || !connected || !sp.herbBox()) return null;
   const loose = sp.looseHerbs();
   if (!loose.length) return { stashed: [] };
-  if (!force && (encounter.active || Date.now() - herbStashAt < 20_000)) return null;
+  if (!force && (encounter.active || inHerbShop() || Date.now() - herbStashAt < 20_000)) return null;
   // (a spell being cast holds the component taken out for it: put back before it's done, the cast fails, "You need
   // both an onyx shard and a chicory herb to utilize the power of lithodermu.", 2026-12-21. Later, then)
   if (castBusy || castingNow()) { window.setTimeout(() => void stashHerbs(force), 4000); return null; }
@@ -6765,7 +6768,7 @@ function pluralWord(w: string): string {
 function stashComponentsSoon() {
   window.clearTimeout(componentStashT);
   componentStashT = window.setTimeout(async () => {
-    if (!supplies || !connected || REPLAY || !supplies.herbBox()) return;
+    if (!supplies || !connected || REPLAY || !supplies.herbBox() || inHerbShop()) return;
     const loose = looseComponents();
     if (!loose.length) return;
     if (supplies.looseHerbs().length) return; // (herbs to put away too: stashHerbs takes both in one opening)
@@ -7286,7 +7289,7 @@ function stashFoundHerb(name: string, tries = 0) {
     const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
     try {
       herbFromExamine('', await itemCmd(step, w => `exa ${w}`, name), name);
-      if (supplies.herbBox()) {
+      if (supplies.herbBox() && !inHerbShop()) {
         await step('open qarraba');
         const put = await itemCmd(step, w => `put ${w} in qarraba`, name);
         await step('close qarraba');
