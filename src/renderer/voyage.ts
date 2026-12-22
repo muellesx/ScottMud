@@ -62,6 +62,13 @@ export const NO_TICKET = /\b(?:no|need an?|without an?|buy an?|show (?:me )?your
  * in. A ship only just in may not be ready yet ("not ready for boarding"): the welcome is the one to wait for.
  */
 export const SHIP_IN = /\b(?:ship|boat|sloop|vessel|ferry|galley|barge|cog|schooner|trawler|carrack|longship|raft|clipper)\b.*\b(?:navigates in|arrives|docks|lands|pulls in|moors|comes in|sails in)\b|\bWelcome to Genesis ShipLines!|\bLast Call from Genesis ShipLines!|\bleaves for [\w' -]+ in \d+ seconds\b/i;
+/**
+ * The ship's captain at the berth now, calling for passengers or turning one away for want of a ticket: the ship is
+ * in and boardable this minute. Its lines often come just after the reply to "buy ticket" or "board" (Sparkle's Berth 9,
+ * 2026-12-22: "buy ticket" was "What?" with no captain yet, then "board ship" brought him, his welcome and "You have no
+ * ticket" after its prompt, and the trip waited for the next ship instead of buying and boarding this one).
+ */
+export const CAPTAIN_HERE = /Welcome to Genesis ShipLines!|Last Call from Genesis ShipLines!|Buy your tickets or stay ashore|you have no ticket|leaves for [\w' -]+ in \d+ seconds\b/i;
 /** Boarding refused because the ship has only just come in: wait for the captain's welcome. */
 export const NOT_READY = /\bnot ready for boarding\b|\bisn'?t ready\b/i;
 /** No money for the fare ("You cannot afford the ticket."): waiting for another ship won't help. */
@@ -181,7 +188,7 @@ async function transitLeg(io: VoyageIO, leg: Extract<Leg, { kind: 'transit' }>, 
   const isArrival = (l: string) => {
     const n = norm(l);
     const learnt = arrivals.some(a => a && (n === a || n.includes(a)));
-    if (boarding) return learnt || SHIP_IN.test(l);
+    if (boarding) return learnt || SHIP_IN.test(l) || CAPTAIN_HERE.test(l);
     // (a ship docking, or announcing our port, after we got aboard has sailed, whatever its crew said when it left)
     if (UNDERWAY.test(l) || SHIP_DOCKED.test(l) || learnt) underway = true;
     if (!underway || namesOtherPort(l)) return false;
@@ -189,10 +196,13 @@ async function transitLeg(io: VoyageIO, leg: Extract<Leg, { kind: 'transit' }>, 
   };
   // (boarding: at once only if a ship is in; else wait for one to come in, and its captain's welcome)
   const first = (boarding && io.shipIn?.() !== false) || (!boarding && underway && m.linesHere().some(isArrival)) ? 0 : 1;
+  // (boarding again at once, not after the next ship comes in: the captain spoke during or just after the last try)
+  let quick = false, quickTries = 0, lastBoardReply = '', seenBeforeBoard = 0;
   for (let tries = first; ; tries++) {
     if (io.cancelled()) return { status: 'cancelled', message: 'Stopped.', room: m.current?.id ?? null };
     if (m.current?.id !== leg.from) return null; // moved some other way: plan again from here
-    if (tries > 0) {
+    if (quick) { quick = false; await new Promise(r => setTimeout(r, 1200)); }
+    else if (tries > 0) {
       if (!announced) {
         announced = true;
         io.say(boarding
@@ -210,7 +220,9 @@ async function transitLeg(io: VoyageIO, leg: Extract<Leg, { kind: 'transit' }>, 
     if (!boarding && !underway) continue; // still in the port we boarded at: keep waiting
     const before = m.current?.id;
     if (boarding) {
+      seenBeforeBoard = m.linesHere().length;
       const b = await boardNow(io, leg.cmd);
+      lastBoardReply = b.reply;
       if (b.result === 'no-money') return { status: 'failed', message: `Can't afford the ticket at ${name(leg.from)}: Scar has no coins on him to pay the fare. Withdraw some at a bank, then go on.`, room: m.current?.id ?? null };
       if (b.result === 'no-ticket') return { status: 'failed', message: `Couldn't get a ticket at ${name(leg.from)}: ${b.reply.split('\n').filter(Boolean).slice(-2).join(' ')}`, room: m.current?.id ?? null };
     } else {
@@ -218,6 +230,11 @@ async function transitLeg(io: VoyageIO, leg: Extract<Leg, { kind: 'transit' }>, 
       await (io.disembark ? io.disembark(leg.cmd, port) : io.send(leg.cmd));
     }
     const now = m.current;
+    if (boarding && (!now || now.id === before) && quickTries < 3) {
+      // (the captain's lines can trail the reply: a moment for them, then look at the reply and what came after)
+      await new Promise(r => setTimeout(r, 1500));
+      if (m.current?.id === before && (CAPTAIN_HERE.test(lastBoardReply) || m.linesHere().slice(Math.max(0, seenBeforeBoard)).some(l => CAPTAIN_HERE.test(l)))) { quick = true; quickTries++; continue; }
+    }
     if (!now || now.id === before) continue; // not now (the ship isn't in / is at sea)
     if (now.id === leg.to || (boarding && now.zone === leg.zone)) return null; // aboard, or off at the right port
     if (!boarding) {

@@ -324,3 +324,40 @@ test('boarding: a ticket bought earlier and still held is not bought again; "not
   assert.deepEqual(sent, ['buy ticket', 'board', 'board'], 'one ticket, kept for the second try');
   assert.ok(SHIP_IN.test('The dignified majestic male human says: Welcome to Genesis ShipLines! The clipper ship leaves for Kabal in 60 seconds!'));
 });
+
+test('travel: the captain\'s lines trailing the reply ("You have no ticket" after its prompt) mean buy and board this ship now, not wait for the next (Sparkle, Berth 9, 2026-12-22)', async () => {
+  const { m } = mk();
+  m.gmcpRoomInfo(dock); m.feedLine('> ', true);
+  go(m, 'board ship', deck); go(m, 'disembark', kpier); go(m, 'board ship', deck); go(m, 'disembark', dock);
+  const sent: string[] = [];
+  let captain = false;
+  const io: VoyageIO = {
+    mapper: m,
+    send: async cmd => {
+      sent.push(cmd);
+      if (cmd === 'buy ticket') {
+        if (!captain) { no(m, cmd, 'What?'); return 'What?'; }
+        no(m, cmd, 'You get a blue ticket from the massive muscular male human.'); return 'You get a blue ticket from the massive muscular male human.';
+      }
+      if (cmd === 'board ship') {
+        if (sent.includes('buy ticket') && captain && sent.filter(c => c === 'buy ticket').length >= 2) { go(m, cmd, deck); return ''; }
+        // the reply ends at its prompt with the captain only just arriving; his welcome and refusal come after it
+        no(m, cmd, 'A massive muscular male human arrives.');
+        captain = true;
+        setTimeout(() => { says(m, 'The massive muscular male human says: Welcome to Genesis ShipLines! The swift green ship leaves for Gelan in 60 seconds!'); says(m, 'The massive muscular male human says: You have no ticket, narrow-eyed thin-faced male human.'); }, 50);
+        return 'A massive muscular male human arrives.';
+      }
+      if (cmd === 'disembark') { go(m, cmd, kpier); return ''; }
+      return '';
+    },
+    waitLine: (_match, ms) => new Promise(res => setTimeout(() => res(false), Math.min(ms, 30))),
+    say: () => {},
+    cancelled: () => false,
+    deadline: Date.now() + 8000,
+  };
+  m.gmcpRoomInfo(dock); m.feedLine('> ', true);
+  const r = travel(io, 'gdeck');
+  const res = await r;
+  assert.equal(m.current!.id, 'gdeck', `aboard this ship (${res.message}; sent ${sent.join(', ')})`);
+  assert.deepEqual(sent.slice(0, 4), ['buy ticket', 'board ship', 'buy ticket', 'board ship'], 'bought and boarded again within seconds, no wait for another ship');
+});

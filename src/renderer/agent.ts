@@ -20,7 +20,7 @@ import { shopKnowledge, foodPlaces, packPlaces, sellPlaces } from './supplies';
 import { specialExitFor, dirVector } from './mapper';
 import { Daytime, regionOf, closesAtNight, isNight, shopBuys } from './daytime';
 import { SEA_CROSSING, exploreStatus, describePath, opposite, abbreviate, isStdDir, normalizeDir, STD_DIRS, transitKind, roomTitle, isEnterCmd, TRY_MOVE_VERBS, looksOutdoors, isTimedAction } from './mapper';
-import { travel, boardNow, SHIP_IN, VoyageIO, VoyageResult } from './voyage';
+import { travel, boardNow, SHIP_IN, CAPTAIN_HERE, VoyageIO, VoyageResult } from './voyage';
 import { QuestBook, Quest, LEAD_KINDS, LeadKind, BlockKind, shownStatus } from './quests';
 import type { Library } from './library';
 import type { Players, Person } from './players';
@@ -2018,8 +2018,9 @@ export class Agent {
     if (transitKind(cmd) !== 'board') throw new Error(`"${cmd}" isn't a boarding command (board, board ship, embark…).`);
     const deadline = Date.now() + Math.min(150, Math.max(5, Number(p.wait_seconds) || 120)) * 1000;
     const learnt = Object.values(m.current?.transit ?? {}).flatMap(t => Object.values(t.arrivals ?? {}).flat()).map(a => a.toLowerCase());
-    let last = '';
+    let last = '', quick = 0;
     for (;;) {
+      const seen = m.linesHere().length;
       const b = await boardNow(io, cmd);
       last = b.reply;
       const now = m.current;
@@ -2027,9 +2028,14 @@ export class Agent {
         next: 'Aboard. Don\'t look around or send commands while sailing: wait_for_game for the ship to reach port (e.g. contains "arrives|docks|lands"), then disembark straight away.' };
       if (b.result === 'no-money') return { aboard: false, problem: `Can't afford the ticket: Scar has no coins on him (${b.reply}). Don't wait for another ship: withdraw coins at a bank first (search_map for one), then come back and board.` };
       if (b.result === 'no-ticket') return { aboard: false, problem: `Couldn't buy a ticket: ${b.reply}` };
+      // (the captain's welcome or "You have no ticket" trailing the reply: this ship is boardable now, voyage.ts)
+      if (quick < 3) {
+        await new Promise(r => setTimeout(r, 1500));
+        if (CAPTAIN_HERE.test(b.reply) || m.linesHere().slice(seen).some(l => CAPTAIN_HERE.test(l))) { quick++; continue; }
+      }
       const left = deadline - Date.now();
       if (left <= 0 || this.isPaused()) break;
-      await this.waitLine(l => SHIP_IN.test(l) || learnt.some(a => l.toLowerCase().includes(a)), left, 'waiting for a ship to board');
+      await this.waitLine(l => SHIP_IN.test(l) || CAPTAIN_HERE.test(l) || learnt.some(a => l.toLowerCase().includes(a)), left, 'waiting for a ship to board');
     }
     return { aboard: false, still_waiting: 'No ship came in yet. Call board_ship again to keep waiting (sends nothing while it waits).', last_reply: last,
       stopped: this.isPaused() ? `ScottMud paused Claude: ${this.reason} Stop and tell the player.` : undefined };
