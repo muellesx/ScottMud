@@ -9135,6 +9135,17 @@ function renderPad() {
     }
   }
 }
+/** The minimap's bar: "<domain>: <area>" of the room shown (a building's: its door's), the domain alone outside any area. */
+function renderMiniTitle(r: Room | null) {
+  const el = document.getElementById('mini-title');
+  if (!el) return;
+  let z = r ? mapper.zone(r.zone) : undefined;
+  for (let i = 0; z?.kind === 'interior' && z.parent && i < 6; i++) z = mapper.zone(z.parent);
+  const domain = z ? z.continent ?? z.name : '';
+  const area = r ? (mapper.area(r.areaId) ?? mapper.submapArea(r.zone))?.name : undefined;
+  el.textContent = area && domain ? `${domain}: ${area}` : area ?? domain;
+  el.title = el.textContent;
+}
 function renderRoom() {
   if (REPLAY) return;
   renderPad();
@@ -9142,6 +9153,7 @@ function renderRoom() {
   renderShipBar();
   renderSellableBadge(); // (an herbalist here or not: the herb panel's Sell button)
   const r = shownRoom();
+  renderMiniTitle(r);
   pictures?.show(r);
   roomDetails?.refresh();
   // The magnifying glass on the map describes the room you're in; while Claude describes, it pulses and clicking stops it.
@@ -9299,7 +9311,10 @@ function setupLayout() {
   fitColumns();
   // the minimap: its corner button opens the whole map, with its tools, over the picture (and shrinks it back)
   { const mini = $('mini'), btn = $('mini-expand');
-    const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.textContent = on ? 'Mini-map' : 'Full map'; btn.title = on ? 'Back to the mini-map' : 'Open the whole map, with its tools'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => mapView?.draw()); };
+    const icon = (on: boolean) => on
+      ? '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M13.5 6.5h-4v-4M9.5 6.5 14 2M2.5 9.5h4v4M6.5 9.5 2 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      : '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.innerHTML = icon(on); btn.setAttribute('aria-label', on ? 'Restore' : 'Maximize'); btn.title = on ? 'Restore: back to the mini-map' : 'Maximize: the whole map, with its tools'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => mapView?.draw()); };
     btn.onclick = e => { e.stopPropagation(); set(!mini.classList.contains('expanded')); };
     if (localStorage.getItem('miniExpanded') === '1') set(true);
     // its size: dragged by the grip at its lower left (it's pinned top right, so it grows down and to the left), kept
