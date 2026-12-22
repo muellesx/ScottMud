@@ -1100,6 +1100,14 @@ export class Mapper {
   }
   /** The last room arrived in was too dark to see. */
   seenDark = false;
+  /**
+   * Just logged in: the game shows the statue room for an instant, then where he really is. A room reached
+   * so that isn't on the map yet is not beside the statue room, nor anywhere on the map of the last room
+   * he was in: it starts a map of its own, which joins up with the rest once a walk links them.
+   */
+  private freshArrival = false;
+  loggedIn() { this.freshArrival = true; }
+
 
   /** Remember whether a room is dark (seen without a light). */
   setDark(id: string, dark: boolean) {
@@ -2108,6 +2116,8 @@ export class Mapper {
     }
 
     let created = false;
+    // (the first room after a login, unknown and not walked to: see loggedIn)
+    const fresh = this.freshArrival && !dir && Object.keys(rooms).length > 0;
     if (!target) {
       let pos: [number, number, number];
       if (seen.coords) pos = seen.coords;
@@ -2131,9 +2141,9 @@ export class Mapper {
           }
         }
         if (this.tileThere(...pos, cur.zone)) pos = this.freeSpotNear(...pos, cur.zone); // not on a sub-map's tile
-      } else if (cur) pos = this.freeSpotNear(cur.x + 3, cur.y, cur.z, cur.zone);
+      } else if (cur && !fresh) pos = this.freeSpotNear(cur.x + 3, cur.y, cur.z, cur.zone);
       else pos = [0, 0, 0];
-      let zone = cur?.zone ?? this.homeZone(seen).id;
+      let zone = fresh ? this.newZone(seen.name.replace(/\.$/, '').slice(0, 60), 'land').id : cur?.zone ?? this.homeZone(seen).id;
       if (cur && dir && tk) {
         // boarded a ship, or got off one somewhere new: a separate map, starting here
         const z = this.newZone(seen.name.replace(/\.$/, '').slice(0, 60), tk === 'board' ? 'ship' : 'land');
@@ -2162,6 +2172,8 @@ export class Mapper {
       created = true;
     }
     if (!target.zone || !this.data.zones?.[target.zone]) target.zone = cur?.zone ?? this.homeZone().id;
+    // (the login's statue room is only passed through: the flag waits for where he really is)
+    if (!/^this is the statue room$/i.test(seen.name.trim())) this.freshArrival = false;
 
     // merge exits (keep known links)
     const newExits: Record<string, string | null> = {};

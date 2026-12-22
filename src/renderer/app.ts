@@ -3939,6 +3939,7 @@ function onGmcp(pkg: string, data: unknown) {
     if (focus !== 'unknown') { focusOnAt = 0; setFocus('unknown'); }
     // (the name typed at the login prompt, then Scar where he logs in: not a portal; and any it was taken for, gone)
     mapper.forgetAct();
+    mapper.loggedIn();
     const who = (data as { name?: string } | null)?.name;
     if (who) { const n = mapper.dropPortal(who); if (n) output.system(`Map: "${who}" (the name typed to log in) had been taken for a portal in ${n} room${n === 1 ? '' : 's'}: removed.`); }
     // the supply check only on a real login: not the session replayed after ScottMud reloads, not a

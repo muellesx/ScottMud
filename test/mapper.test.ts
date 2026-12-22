@@ -281,6 +281,32 @@ test('a long road come round onto a mapped town: the new room takes a free squar
   assert.equal(Object.values(m.data.rooms).length, new Set(Object.values(m.data.rooms).map(r => `${r.x},${r.y},${r.z}`)).size, 'no two rooms on one square');
 });
 
+test('logging in to a room not on the map: it starts a map of its own, which joins the right map when walked into', () => {
+  const m = new Mapper(null, DEFAULT_SETTINGS.mapper);
+  const see = (name: string, exits: string[], dir: string | null = null) => m.roomSeen({ name, desc: name, exits }, dir);
+  // a big map (Newports, say) and the login statue room on another (Sparkle)
+  see('This is the statue room', ['south']);
+  const home = m.current!.zone;
+  m.newZone('Newports', 'land');
+  see('S1', ['east']); const s1 = m.current!; // (no move: same zone as the statue here; put on its own below)
+  s1.zone = Object.keys(m.data.zones!).find(z => z !== home)!;
+  see('S2', ['west', 'east'], 'east'); see('S3', ['west', 'east'], 'east');
+  const newports = s1.zone;
+  // log in: the statue room for an instant, then a room not on the map
+  m.loggedIn();
+  see('This is the statue room', ['south']);
+  see('Trail', ['west', 'east']);
+  const trail = m.current!;
+  assert.notEqual(trail.zone, home, 'not filed with the statue room');
+  assert.notEqual(trail.zone, newports, 'nor (yet) anywhere else');
+  // walk east from the trail onto the far end of the road: joins up with that map, which stays put
+  const at = [s1.x, s1.y];
+  see('S1', ['east'], 'east');
+  assert.equal(m.data.rooms[trail.id].zone, newports);
+  assert.deepEqual([s1.x, s1.y], at);
+  assert.equal(m.data.rooms[Object.values(m.data.rooms).find(r => r.name === 'This is the statue room')!.id].zone, home);
+});
+
 test('Arrange untangles a scrambled map and keeps the anchor in place', () => {
   const m = new Mapper(null, DEFAULT_SETTINGS.mapper);
   const see = (name: string, exits: string[], dir: string | null = null) => m.roomSeen({ name, desc: name, exits }, dir);
