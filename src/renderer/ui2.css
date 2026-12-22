@@ -58,11 +58,15 @@
 #hud-title #grind-banner { position: static; margin: 0; width: auto; }
 
 /* the fight: across the top, right of centre, facing his own bars */
-/* the foes: along the game panel's right side, below the mini-map when it's there (app.ts placeFight) */
-#hud-fight { position: absolute; top: calc(var(--gbar) + 46px); left: 50%; right: 12px; z-index: 5; display: flex; justify-content: flex-end; pointer-events: none; }
+/* the foe he's fighting: opposite his own frame, mirrored (its name and bars level with his, right-justified, its
+   portrait at the right edge); every panel, the mini-map too, lies over it */
+#hud-fight { position: absolute; top: calc(var(--gbar) + 10px); left: 50%; right: 12px; z-index: 5; display: flex; justify-content: flex-end; pointer-events: none; }
 #hud-fight .enc { position: static; inset: auto; background: none !important; padding: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: auto; min-width: 0; max-width: 100%; }
 #hud-fight .enc[hidden] { display: none; }
 .enc-target { display: flex; align-items: flex-start; gap: 10px; }
+/* (in the HUD, his mirror: his portrait's column is 90px and 10px apart, so its name and bars start where his do) */
+#hud-fight .enc-target { gap: 16px; }
+#hud-fight .enc-target .enc-top-bar { margin-top: 1px; }
 .enc-target .enc-top-side { flex: 0 1 250px; min-width: 150px; width: 250px; padding-top: 2px; }
 .enc-target .enc-top-name { font: 700 15px Georgia, serif; color: #ffd9c9; letter-spacing: 0.02em; text-shadow: 0 1px 3px #000; }
 .enc-target .enc-top-bar { height: 15px; border-radius: 8px; background: rgba(0,0,0,0.55); border: 1px solid rgba(0,0,0,0.8); box-shadow: 0 0 0 1px rgba(255,255,255,0.12); }

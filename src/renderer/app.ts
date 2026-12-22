@@ -5110,14 +5110,6 @@ function renderHere() {
  * The room panel's place: its bottom one card's height above the game panel's bottom (the control bar), growing
  * upward as rows are added; never above the top bar.
  */
-/** The foes' frames: on the game panel's right side, under the mini-map when it sits on that side (not maximized). */
-function placeFight() {
-  const mini = document.getElementById('mini'), f = document.getElementById('hud-fight'), right = document.getElementById('right');
-  if (!mini || !f || !right) return;
-  const pr = right.getBoundingClientRect(), mb = mini.getBoundingClientRect();
-  const over = !mini.classList.contains('expanded') && mb.width > 0 && mb.right > pr.left + pr.width / 2;
-  f.style.top = over ? `${Math.round(mb.bottom - pr.top + 8)}px` : '';
-}
 function placeRoomPanel() {
   const box = document.getElementById('room-here'), pane = document.getElementById('room-pane');
   if (!box || !pane || box.hidden) return;
@@ -9199,7 +9191,7 @@ function setupLayout() {
     const icon = (on: boolean) => on
       ? '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M13.5 6.5h-4v-4M9.5 6.5 14 2M2.5 9.5h4v4M6.5 9.5 2 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
       : '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-    const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.innerHTML = icon(on); btn.setAttribute('aria-label', on ? 'Restore' : 'Maximize'); btn.title = on ? 'Restore: back to the mini-map' : 'Maximize: the whole map, with its tools'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => { mapView?.draw(); placeFight(); }); };
+    const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.innerHTML = icon(on); btn.setAttribute('aria-label', on ? 'Restore' : 'Maximize'); btn.title = on ? 'Restore: back to the mini-map' : 'Maximize: the whole map, with its tools'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => mapView?.draw()); };
     btn.onclick = e => { e.stopPropagation(); set(!mini.classList.contains('expanded')); };
     if (localStorage.getItem('miniExpanded') === '1') set(true);
     // minimized: just its bar, where it is. By its button (kept), or while he's fighting: a fight's start (a blow, a foe)
@@ -9215,7 +9207,7 @@ function setupLayout() {
         : '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 12.5h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
       minBtn.setAttribute('aria-label', on ? 'Restore' : 'Minimize');
       minBtn.title = on ? (fighting && !userMin ? 'Restore (minimized while he fights)' : 'Restore: the map again') : 'Minimize: just this bar';
-      window.requestAnimationFrame(() => { if (!on) mapView?.draw(); placeFight(); });
+      window.requestAnimationFrame(() => { if (!on) mapView?.draw(); });
     };
     minBtn.onclick = e => {
       e.stopPropagation();
@@ -9258,7 +9250,6 @@ function setupLayout() {
       const r = Math.round(Math.max(0, Math.min(right, W - w))), t = Math.round(Math.max(34, Math.min(top, H - 86 - 40)));
       mini.style.setProperty('--mini-right', `${r}px`); mini.style.setProperty('--mini-top', `${t}px`);
       if (keep) localStorage.setItem('miniPlace', JSON.stringify({ right: r, top: t }));
-      placeFight();
     };
     const right0 = () => ({ w: right.clientWidth, h: right.clientHeight });
     const place = () => { try { const p = JSON.parse(localStorage.getItem('miniPlace') ?? 'null') as { right: number; top: number } | null; if (p) placeAt(p.right, p.top); } catch { /* none kept */ } };
@@ -9271,9 +9262,8 @@ function setupLayout() {
       bar.onpointermove = m => placeAt(r0 - (m.clientX - x0), t0 + (m.clientY - y0));
       bar.onpointerup = u => { bar.onpointermove = bar.onpointerup = null; bar.releasePointerCapture(u.pointerId); const b = mini.getBoundingClientRect(); placeAt(pr.right - b.right, b.top - pr.top, true); };
     };
-    bar.ondblclick = () => { localStorage.removeItem('miniPlace'); mini.style.removeProperty('--mini-right'); mini.style.removeProperty('--mini-top'); placeFight(); };
-    new ResizeObserver(() => placeFight()).observe(mini);
-    placeFight(); }
+    bar.ondblclick = () => { localStorage.removeItem('miniPlace'); mini.style.removeProperty('--mini-right'); mini.style.removeProperty('--mini-top'); };
+  }
   let resizeTimer: number | undefined;
   window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { fitColumns(); sendSize(); }, 200); });
 }
