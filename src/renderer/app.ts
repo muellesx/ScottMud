@@ -728,6 +728,23 @@ const foePainting = new Set<string>();
 let healthAsk: { desc: string; at: number } | null = null;
 
 /** The domain a room is in: the land map it's part of (out of any building), by its continent ("Krynn") or its own name ("Sparkle"). */
+/**
+ * The game's text as running paragraphs: it breaks its lines at about 75 characters itself, and a tooltip narrower
+ * than that wrapped each of those lines again (short ragged ones). A blank line, or a line that ends a sentence and is
+ * well short of the width (a list, a heading), still ends a paragraph.
+ */
+function unwrapGame(text: string): string {
+  const lines = text.replace(/\r/g, '').split('\n');
+  let out = '';
+  lines.forEach((l, i) => {
+    const t = l.trim();
+    if (i === 0) { out = t; return; }
+    const prev = lines[i - 1].trim();
+    out += !t || !prev || (prev.length < 50 && /[.!?:"]$/.test(prev)) ? `\n${t}` : ` ${t}`;
+  });
+  return out.replace(/\n{3,}/g, '\n\n');
+}
+
 function domainOfRoom(id: string): string | undefined {
   let z = mapper.zone(mapper.data.rooms[id]?.zone);
   for (let i = 0; z?.kind === 'interior' && z.parent && i < 20; i++) z = mapper.zone(z.parent);
@@ -7987,7 +8004,7 @@ function renderHerbs() {
     // (the listing's bracket is the game's own word on which herb this is: before anything filed)
     const trueName = bracketName(name)?.toLowerCase() ?? hi?.trueName;
     const flag = supplies!.data.herbNoEffect?.includes(key) ? ' (last time it did nothing eaten)' : '';
-    r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}${hi?.told ? `: named by the ${hi.told}` : ''}\n\n${hi ? hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '') : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
+    r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}${hi?.told ? `: named by the ${hi.told}` : ''}\n\n${hi ? unwrapGame(hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '')) : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
     if (usable) { r.onclick = () => void useHerb(name, loose); r.oncontextmenu = ev => herbMenu(ev, name); }
     else { r.classList.add('herb-shown'); r.title = r.title.replace(/\n\nClick:[\s\S]*$/, ''); }
     const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = HERB_VERBS[verb] ?? '🌿';
@@ -7995,7 +8012,7 @@ function renderHerbs() {
     const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = trueName ?? key;
     if (trueName) { const sh = document.createElement('span'); sh.className = 'herb-short'; sh.textContent = ` ${key}`; n.append(sh); }
     mid.append(n);
-    if (hi?.why) r.title += `\n\n${hi.why}`; // (its description: in the tooltip, not on the card)
+    if (hi?.why) r.title += `\n\n${unwrapGame(hi.why)}`; // (its description: in the tooltip, not on the card)
     // (what he said it does: before what was measured)
     { const told = herbToldOf(name); if (told?.text) { const w = document.createElement('span'); w.className = 'herb-meas herb-told'; w.textContent = told.text; mid.append(w); r.title += `\n\nYou said: ${told.text}.`; } }
     const ms = meas(name);
