@@ -48,6 +48,8 @@ export class MapView {
   /** The selection was made with ⌥ held: this level only, so moving it leaves the floors above and below alone. */
   private levelOnly = false;
   /** Panning: the right button (or Ctrl+left) held down. A press that doesn't move opens the menu instead. */
+  /** The canvas each area's shading is drawn on before it's laid on the map, blurred. */
+  private areaCanvas?: HTMLCanvasElement;
   private pan: { x: number; y: number; moved: boolean; menu: { ox: number; oy: number; cx: number; cy: number } | null } | null = null;
   private pannedAt = 0;
   /** Right-click on a sub-map's tile. */
@@ -902,25 +904,63 @@ export class MapView {
 
     // walk mode: the map turned around its centre (Scar), the way he faces pointing up
     if (this.rotation) { ctx.translate(w / 2, h / 2); ctx.rotate(this.rotation); ctx.translate(-w / 2, -h / 2); }
-    // areas: each a soft tint behind its rooms, its name above them (the names are drawn last, over the rooms)
+    // areas: each one soft shape behind its rooms (a disc on each room, bridged to its neighbours in the area, the edge
+    // blurred), not a square per room; its name inside it, near its middle (drawn last, over the rooms)
     const areaLabels: { name: string; color: string; x: number; y: number; a: number; n: number }[] = [];
     if (this.showAreas && this.mapper.data.areas) {
-      const spots = new Map<string, { xs: number[]; top: number; a: number }>();
-      ctx.save();
+      type Cell = { gx: number; gy: number; x: number; y: number };
+      const spots = new Map<string, { cells: Cell[]; a: number }>();
+      const add = (id: string, c: Cell, a: number) => { const sp = spots.get(id) ?? { cells: [], a: 0 }; sp.cells.push(c); sp.a = Math.max(sp.a, a); spots.set(id, sp); };
       for (const r of Object.values(rooms)) {
         if (!r.areaId || !this.shown(r)) continue;
         const ar = alpha(r);
         if (ar <= 0.01) continue;
         const p = pos(r);
-        if (p.x < -cell * 2 || p.y < -cell * 2 || p.x > w + cell * 2 || p.y > h + cell * 2) continue;
-        ctx.globalAlpha = 0.16 * ar;
-        ctx.fillStyle = areaColor(r.areaId);
-        ctx.fillRect(p.x - cell / 2, p.y - cell / 2, cell, cell);
-        const sp = spots.get(r.areaId) ?? { xs: [], top: Infinity, a: 0 };
-        sp.xs.push(p.x); sp.top = Math.min(sp.top, p.y); sp.a = Math.max(sp.a, ar);
-        spots.set(r.areaId, sp);
+        if (p.x < -cell * 3 || p.y < -cell * 3 || p.x > w + cell * 3 || p.y > h + cell * 3) continue;
+        add(r.areaId, { gx: r.x, gy: r.y, x: p.x, y: p.y }, ar);
+      }
+      // sub-maps (buildings, caves) belong to the area of the room you enter them from: their tiles take its tint
+      for (const t of this.tiles()) {
+        const a = this.mapper.submapArea(t.zone);
+        if (!a) continue;
+        const ta = this.tileAlpha(t as any, cur);
+        if (ta <= 0.01) continue;
+        add(a.id, { gx: t.x, gy: t.y, x: ox + t.x * cell, y: oy + t.y * cell }, ta);
+      }
+      if (spots.size) {
+        // (drawn whole on a canvas of its own, then laid on the map blurred and see-through: one even tint per area,
+        // however its discs and bridges overlap)
+        const dpr = window.devicePixelRatio || 1;
+        const off = (this.areaCanvas ??= document.createElement('canvas'));
+        if (off.width !== this.canvas.width || off.height !== this.canvas.height) { off.width = this.canvas.width; off.height = this.canvas.height; }
+        const o = off.getContext('2d')!;
+        for (const [id, sp] of spots) {
+          o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, off.width, off.height);
+          o.setTransform(ctx.getTransform());
+          o.fillStyle = o.strokeStyle = areaColor(id);
+          o.lineCap = 'round'; o.lineWidth = cell * 0.95;
+          const at = new Set(sp.cells.map(c => `${c.gx},${c.gy}`));
+          for (const c of sp.cells) {
+            o.beginPath(); o.arc(c.x, c.y, cell * 0.55, 0, Math.PI * 2); o.fill();
+            // (to the neighbours east, south and the two diagonals below: each bridge drawn once)
+            for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) if (at.has(`${c.gx + dx},${c.gy + dy}`)) { o.beginPath(); o.moveTo(c.x, c.y); o.lineTo(c.x + dx * cell, c.y + dy * cell); o.stroke(); }
+          }
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalAlpha = 0.2 * sp.a;
+          ctx.filter = `blur(${Math.max(2, cell * 0.14 * dpr)}px)`;
+          ctx.drawImage(off, 0, 0);
+          ctx.restore();
+          // its name: in the gap below the room nearest the middle of its rooms (between that row and the next)
+          const a = this.mapper.area(id);
+          if (!a) continue;
+          const mx = sp.cells.reduce((u, c) => u + c.x, 0) / sp.cells.length, my = sp.cells.reduce((u, c) => u + c.y, 0) / sp.cells.length;
+          const mid = sp.cells.reduce((b, c) => (Math.hypot(c.x - mx, c.y - my) < Math.hypot(b.x - mx, b.y - my) ? c : b));
+          areaLabels.push({ name: a.name, color: areaColor(id, 0.78), x: mid.x, y: mid.y + cell / 2, a: sp.a, n: sp.cells.length });
+        }
       }
       // where a stretch was split: a short bar across the cut link
+      ctx.save();
       for (const r of Object.values(rooms)) {
         if (!r.stretchCut || !this.shown(r)) continue;
         const v = dirVector(r.stretchCut) ?? dirVector(normalizeDir(r.stretchCut));
@@ -929,25 +969,6 @@ export class MapView {
         const len = Math.hypot(v[0], v[1]) || 1, nx = -v[1] / len, ny = v[0] / len;
         ctx.globalAlpha = alpha(r); ctx.strokeStyle = '#e8c36a'; ctx.lineWidth = Math.max(2, 2.5 * this.scale);
         ctx.beginPath(); ctx.moveTo(mx - nx * k, my - ny * k); ctx.lineTo(mx + nx * k, my + ny * k); ctx.stroke();
-      }
-      // sub-maps (buildings, caves) belong to the area of the room you enter them from: their tiles take its tint
-      for (const t of this.tiles()) {
-        const a = this.mapper.submapArea(t.zone);
-        if (!a) continue;
-        const ta = this.tileAlpha(t as any, cur);
-        if (ta <= 0.01) continue;
-        const p = { x: ox + t.x * cell, y: oy + t.y * cell };
-        ctx.globalAlpha = 0.16 * ta;
-        ctx.fillStyle = areaColor(a.id);
-        ctx.fillRect(p.x - cell / 2, p.y - cell / 2, cell, cell);
-        const sp = spots.get(a.id) ?? { xs: [], top: Infinity, a: 0 };
-        sp.xs.push(p.x); sp.top = Math.min(sp.top, p.y); sp.a = Math.max(sp.a, ta);
-        spots.set(a.id, sp);
-      }
-      for (const [id, sp] of spots) {
-        const a = this.mapper.area(id);
-        if (!a || sp.xs.length < 1) continue;
-        areaLabels.push({ name: a.name, color: areaColor(id, 0.78), x: sp.xs.reduce((u, v) => u + v, 0) / sp.xs.length, y: sp.top - s / 2 - 3, a: sp.a, n: sp.xs.length });
       }
       ctx.restore();
     }
@@ -1355,13 +1376,13 @@ export class MapView {
     if (areaLabels.length) {
       ctx.save();
       ctx.font = `600 ${Math.max(10, 11 * this.scale)}px -apple-system, sans-serif`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; // (inside its shading, in the gap between two rows of rooms)
       ctx.lineJoin = 'round'; ctx.lineWidth = 3.5;
       const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
       const fh = Math.max(10, 11 * this.scale);
       for (const l of areaLabels.sort((p, q) => q.n - p.n)) {
         const tw = ctx.measureText(l.name).width;
-        const box = { x0: l.x - tw / 2 - 3, x1: l.x + tw / 2 + 3, y0: l.y - fh - 2, y1: l.y + 1 };
+        const box = { x0: l.x - tw / 2 - 3, x1: l.x + tw / 2 + 3, y0: l.y - fh / 2 - 2, y1: l.y + fh / 2 + 2 };
         if (box.x1 < 0 || box.x0 > w || box.y1 < 0 || box.y0 > h) continue;
         if (placed.some(p => p.x0 < box.x1 && box.x0 < p.x1 && p.y0 < box.y1 && box.y0 < p.y1)) continue;
         placed.push(box);
