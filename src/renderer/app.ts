@@ -8002,10 +8002,10 @@ function renderHerbs() {
     const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', hi = info[herbInfoKey(name)];
     // (the listing's bracket is the game's own word on which herb this is: before anything filed)
     const trueName = bracketName(name)?.toLowerCase() ?? hi?.trueName;
-    const flag = supplies!.data.herbNoEffect?.includes(key) ? ' (last time it did nothing eaten)' : '';
-    r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}${hi?.told ? `: named by the ${hi.told}` : ''}\n\n${hi ? unwrapGame(hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '')) : 'Not examined yet.'}\n\nClick: ${loose ? '' : 'open the qarraba, take one out, close it, and '}${verb} the ${key}.${flag}\nRight-click: choose how it's taken (eat, apply, smoke…).`;
+    const flag = supplies!.data.herbNoEffect?.includes(key) ? '\n\nLast time it was eaten, it did nothing.' : '';
+    r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}${hi?.told ? `: named by the ${hi.told}` : ''}\n\n${hi ? unwrapGame(hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '')) : 'Not examined yet.'}${flag}`;
     if (usable) { r.onclick = () => void useHerb(name, loose); r.oncontextmenu = ev => herbMenu(ev, name); }
-    else { r.classList.add('herb-shown'); r.title = r.title.replace(/\n\nClick:[\s\S]*$/, ''); }
+    else { r.classList.add('herb-shown'); r.title = r.title.replace(/\n\nLast time it was eaten, it did nothing\.$/, ''); }
     const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = HERB_VERBS[verb] ?? '🌿';
     const mid = document.createElement('span'); mid.className = 'herb-mid';
     const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = trueName ?? key;
