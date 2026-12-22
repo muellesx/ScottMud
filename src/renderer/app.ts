@@ -4984,8 +4984,12 @@ function renderHere() {
   const r = shownRoom();
   const seen = r ? lastContents.get(r.id) : undefined;
   box.replaceChildren();
-  if (!r || !seen || !seen.parts.length) { box.hidden = true; return; }
+  if (!r) { box.hidden = true; return; }
   box.hidden = false;
+  // the room's description at the top, always (renderRoom keeps #room-desc to the room shown)
+  const descText = document.getElementById('room-desc')?.textContent?.trim();
+  if (descText) { const d = document.createElement('p'); d.className = 'here-desc'; d.textContent = descText; box.append(d); }
+  if (!seen || !seen.parts.length) { if (!descText) box.hidden = true; return; }
   const live = connected && mapper.current?.id === r.id && Date.now() - Date.parse(seen.at) < 30 * 60_000;
   if (live) rosterSync(r.id, livingCounts(r.id)); // (readings of copies whose place in the room may have changed: dropped)
   const mins = Math.round((Date.now() - Date.parse(seen.at)) / 60000);
