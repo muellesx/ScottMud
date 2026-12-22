@@ -92,9 +92,12 @@ export class Gemini {
 
   /** The request for one picture: references, then the prompt; an image back, 1K (the cheapest size that serves). */
   private request(prompt: string, refs: string[] | undefined, aspect: string | undefined, size: 'full' | 'noSize' | 'none', imageSize = '1K') {
-    const imageConfig = size === 'none' ? undefined : { ...(aspect ? { aspectRatio: aspect } : {}), ...(size === 'full' ? { imageSize } : {}) };
+    // (every picture square, whatever was asked: the player's choice, 2026-12-21)
+    void aspect;
+    const imageConfig = size === 'none' ? undefined : { aspectRatio: '1:1', ...(size === 'full' ? { imageSize } : {}) };
     return {
-      contents: [{ role: 'user', parts: [...this.refParts(refs), { text: prompt }] }],
+      // (a model that takes no image settings: asked for square in words)
+      contents: [{ role: 'user', parts: [...this.refParts(refs), { text: size === 'none' ? `${prompt}\n\nA square picture (1:1).` : prompt }] }],
       generationConfig: { responseModalities: ['IMAGE'], ...(imageConfig && Object.keys(imageConfig).length ? { imageConfig } : {}) },
     };
   }
