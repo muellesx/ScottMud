@@ -34,7 +34,7 @@ export class GamePanels {
     try { const s = JSON.parse(store.getItem('gamePanels') ?? 'null') as Saved | null; if (s?.open && s.place) this.saved = s; } catch { /* none */ }
     for (const g of groups) {
       const b = document.createElement('button');
-      b.type = 'button'; b.className = 'panel-btn'; b.dataset.group = g.key; b.title = g.tip;
+      b.type = 'button'; b.className = 'panel-btn'; b.dataset.group = g.key; b.dataset.tip = g.tip; // (ScottMud's own tooltip: data-tip)
       const i = document.createElement('span'); i.className = 'panel-btn-icon'; i.textContent = g.icon;
       const l = document.createElement('span'); l.className = 'panel-btn-label'; l.textContent = g.label;
       b.append(i, l);
@@ -59,6 +59,13 @@ export class GamePanels {
     this.adoptAll();
     if (open) for (const c of this.cards()) if (this.groupOf(c)?.key === group) this.front(c);
     this.onChange(null);
+  }
+  /** A button's icon (a drawing or a picture in place of its emoji) and its tooltip. */
+  setButton(group: string, icon?: Node, tip?: string) {
+    const b = this.buttons.get(group);
+    if (!b) return;
+    if (icon) b.querySelector('.panel-btn-icon')?.replaceChildren(icon);
+    if (tip) b.dataset.tip = tip;
   }
   closeAll() {
     for (const g of this.groups) this.saved.open[g.key] = false;

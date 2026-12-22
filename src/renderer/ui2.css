@@ -178,6 +178,8 @@
 .panel-btn.none { opacity: 0.45; }
 .panel-btn-icon { font-size: 28px; line-height: 1; }
 .panel-btn-label { display: none; }
+.panel-btn-pic { width: 42px; height: 42px; object-fit: contain; border-radius: 4px; display: block; }
+.panel-btn-icon:has(svg, img) { display: flex; }
 
 /* (every panel's title bar alike, whatever element it is) */
 #character > .side-card > .win-head { min-height: 24px; padding: 4px 30px 4px 10px; font: 700 12px/16px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; display: flex; align-items: center; gap: 8px; box-sizing: border-box; }

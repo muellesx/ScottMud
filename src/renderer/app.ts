@@ -7380,7 +7380,7 @@ function replaceIfChanged(box: HTMLElement, rows: HTMLElement[]) {
 // ---- the Herbs and Spell Components panels' own tooltip. The browser's (a title) belongs to the element under the
 // pointer and closes when that element is drawn again, which these panels are as his things change, and doesn't open
 // on a row disabled while a herb is being used; this one follows whatever row is under the pointer.
-const TIP_AREA = '#herbs-body [data-tip], #spells-body [data-tip], #spell-bar [data-tip], #skill-grid [data-tip]';
+const TIP_AREA = '#herbs-body [data-tip], #spells-body [data-tip], #spell-bar [data-tip], #skill-grid [data-tip], #panel-buttons [data-tip]';
 const panelTip = (() => { const d = document.createElement('div'); d.id = 'panel-tip'; d.hidden = true; document.body.append(d); return d; })();
 let tipAt = { x: 0, y: 0 }, tipT = 0;
 /** A row's title (and its parts') moved into data-tip, for the panels' own tooltip. */
@@ -8441,10 +8441,10 @@ for (const ev of ['dragend', 'drop']) document.addEventListener(ev, () => docume
 // room's picture, where the player moves and sizes it; open panels, their places and sizes are remembered.
 const PANEL_GROUPS: PanelGroup[] = [
   { key: 'character', label: 'Character', icon: '🧍', tip: 'Character: what Scar wears and wields, his weapon and armour, his stats', owns: c => c.id === 'scar-card', noButton: true }, // (opened by his portrait, top left)
-  { key: 'inventory', label: 'Inventory', icon: '🎒', tip: 'Inventory: what Scar carries loose', owns: c => c.id === 'inventory-card' },
-  { key: 'backpack', label: 'Backpack', icon: '👝', tip: 'Backpack: what is in the containers Scar carries', owns: c => c.classList.contains('pack-card') },
-  { key: 'herbs', label: 'Herbs', icon: '🌿', tip: 'Herbs and spell components', owns: c => c.id === 'herbs-card' || c.id === 'spells-card' },
-  { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests of this area', owns: c => c.id === 'quests-card' },
+  { key: 'inventory', label: 'Inventory', icon: '🎒', tip: 'Inventory\nWhat Scar carries: permanent things, quest items, food and drink, and anything unsorted.\nClick to open or close.', owns: c => c.id === 'inventory-card' },
+  { key: 'backpack', label: 'Backpack', icon: '👝', tip: 'Backpack\nWhat is in the containers Scar carries, a panel for each.\nClick to open or close.', owns: c => c.classList.contains('pack-card') },
+  { key: 'herbs', label: 'Herbs', icon: '🌿', tip: 'Herbs\nHis herbs, and the spell components he has.\nClick to open or close.', owns: c => c.id === 'herbs-card' || c.id === 'spells-card' },
+  { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests\nThe quests of the area he is in.\nClick to open or close.', owns: c => c.id === 'quests-card' },
 ];
 let gamePanels: GamePanels | null = null;
 function initPanelFolding() {
@@ -8454,7 +8454,34 @@ function initPanelFolding() {
     gamePanels = new GamePanels(layer, bar, PANEL_GROUPS);
     gamePanels.onChange = card => { if (!card || card.id === 'scar-card') window.requestAnimationFrame(layoutScarCard); mapView?.draw(); };
     document.getElementById('hud-portrait')?.addEventListener('click', () => gamePanels?.toggle('character'));
+    gamePanels.setButton('inventory', knapsackIcon());
   } else gamePanels.adoptAll();
+  void packButton();
+}
+/** The Inventory button's knapsack: a drawing (brown leather, its flap and buckles, a pocket, the straps). */
+function knapsackIcon(): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 32 32'); svg.setAttribute('width', '34'); svg.setAttribute('height', '34'); svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = '<path d="M11 6.5c0-2.2 2.2-3.5 5-3.5s5 1.3 5 3.5" fill="none" stroke="#5a3a1e" stroke-width="2" stroke-linecap="round"/>'
+    + '<path d="M7 13c0-4.5 3.8-7.5 9-7.5s9 3 9 7.5v13.5c0 1.4-1.1 2.5-2.5 2.5h-13C8.1 29 7 27.9 7 26.5z" fill="#9a6232" stroke="#4a2e16" stroke-width="1.2"/>'
+    + '<path d="M7.4 11.5C8.6 8 12 6 16 6s7.4 2 8.6 5.5L24 16.5c-2.4 1.2-5 1.7-8 1.7s-5.6-.5-8-1.7z" fill="#b87a40" stroke="#4a2e16" stroke-width="1.2"/>'
+    + '<rect x="11.2" y="15.4" width="2.4" height="5" rx=".6" fill="#6b4320"/><rect x="18.4" y="15.4" width="2.4" height="5" rx=".6" fill="#6b4320"/>'
+    + '<rect x="11" y="19" width="2.8" height="2.2" rx=".4" fill="none" stroke="#e0b050" stroke-width=".9"/><rect x="18.2" y="19" width="2.8" height="2.2" rx=".4" fill="none" stroke="#e0b050" stroke-width=".9"/>'
+    + '<rect x="10" y="22.5" width="12" height="5" rx="1.4" fill="#8a5428" stroke="#4a2e16" stroke-width="1"/>';
+  return svg;
+}
+/** The Backpack button shows his main pack's own picture (its Codex · Objects one), and names it in its tooltip. */
+let packButtonFor = '';
+async function packButton() {
+  const name = supplies?.data.pack?.name;
+  if (!gamePanels || !name || name === packButtonFor) return;
+  packButtonFor = name;
+  const obj = equipment?.find(name);
+  gamePanels.setButton('backpack', undefined, `Backpack: the ${obj?.name ?? name}\nWhat is in the containers Scar carries, a panel for each.\nClick to open or close.`);
+  const url = await herePic(`obj:${obj?.name ?? name}`);
+  if (!url || packButtonFor !== name) return;
+  const img = document.createElement('img'); img.className = 'panel-btn-pic'; img.src = url; img.alt = '';
+  gamePanels.setButton('backpack', img);
 }
 window.setTimeout(initPanelFolding, 0); // (at start too: the inventory may have nothing to draw yet)
 /**
