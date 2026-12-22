@@ -102,7 +102,6 @@
           <div id="room-nav">
             <div id="room-other-exits"></div>
           </div>
-          <div id="room-ship" hidden></div>
         </div>
       </div>
 
@@ -112,6 +111,16 @@
         <div id="room-panel">
           <p id="room-desc" class="muted" hidden></p>
           <div id="room-here" hidden></div>
+        </div>
+        <!-- what can be done here (Board ship, Loot all, Search for herbs…): centred between the room panel and the control bar -->
+        <div id="room-actions">
+          <div id="room-ship" hidden></div>
+            <div id="ctx-buttons">
+              <button id="room-herb-search" type="button" hidden>🌿 Search for herbs</button>
+              <button id="room-herb-run" type="button" hidden>🧭 Herb run</button>
+              <button id="room-loot-all" type="button" hidden>💰 Loot all</button>
+              <button id="room-sell" type="button" hidden>🪙 Sell</button>
+            </div>
         </div>
         <div id="room-picture-actions">
           <button id="room-picture-make" class="icon-btn" aria-label="New picture" title="Paint this room with Google Gemini, from its description"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.6 2.4a1.3 1.3 0 0 0-1.9 0L6.6 7.6l1.8 1.8 5.2-5.1a1.3 1.3 0 0 0 0-1.9zM5.7 8.6c-1.6 0-2.6 1.1-2.6 2.6 0 .9-.6 1.6-1.6 1.9 2.6 1.4 6.1.6 6.1-2.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
@@ -177,12 +186,6 @@
           </div>
           <div id="cc-status">Claude is idle</div>
           <div id="cc-question" hidden></div>
-        </div>
-        <div id="ctx-buttons">
-          <button id="room-herb-search" type="button" hidden>🌿 Search for herbs</button>
-          <button id="room-herb-run" type="button" hidden>🧭 Herb run</button>
-          <button id="room-loot-all" type="button" hidden>💰 Loot all</button>
-          <button id="room-sell" type="button" hidden>🪙 Sell</button>
         </div>
         <div id="panel-buttons"></div>
         <div id="money" title="Coins"><div id="finances-body"></div></div>
