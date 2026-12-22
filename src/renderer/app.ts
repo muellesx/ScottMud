@@ -891,7 +891,12 @@ const target = (f: Foe) => (encounter.focus === f ? 'enemy' : npcWord(f.desc));
 function npcWord(desc: string): string {
   const n = npcs ? npcs.find(desc) ?? npcHere(desc, mapper.current?.id) : undefined;
   const w = desc.split(' ');
-  return (n && npcs!.wordFor(n, desc)) ?? (w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]);
+  const learnt = (n && npcs!.wordFor(n, desc)) ?? undefined;
+  // (others here answering to the same words: an ordinal over all of them, as the game counts (pickword.ts); its
+  // first copy, as the plain words would have meant)
+  const here = mapper.current?.id ? livingCounts(mapper.current.id) : undefined;
+  if (here?.has(desc) && here.size > 1) return pickWord(desc, 1, here, learnt);
+  return learnt ?? (w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]);
 }
 let healthBurst: { desc: string; n: number; at: number } | null = null;
 let foeHealthT = 0;
