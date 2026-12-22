@@ -1332,16 +1332,6 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 #scar-combat .sc-avg .sc-loc-val { color: #e6c35c; }
 
 /* the Food panel: its whole title bar is the stuffed bar (as the Inventory's is the load bar) */
-#food-card[hidden] { display: none; }
-#food-card { flex: 0 0 auto; }
-#food-head { position: relative; overflow: hidden; display: flex; align-items: center; padding: 6px 10px; font: 600 12px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; background: var(--panel-2); }
-#food-head > span { position: relative; z-index: 1; text-shadow: 0 1px 2px #000; }
-#food-head #food-bar { position: absolute; inset: 0; margin: 0; padding: 0; min-width: 0; display: flex; letter-spacing: normal; text-transform: none; font-weight: 400; }
-#food-head #food-bar[hidden] { display: none; }
-#food-head #food-bar .vital { height: 100%; width: 100%; flex: 1 1 auto; border-radius: 0; background: transparent; cursor: pointer; }
-#food-head #food-bar .vital-fill { opacity: 1; }
-#food-head #food-bar .vital-label { height: 100%; display: flex; align-items: center; justify-content: flex-end; padding: 0 10px; line-height: normal; font-size: 11px; }
-#food-body { padding: 6px 10px 8px; max-height: 200px; overflow-y: auto; }
 
 /* the bottle on the doll: not as drunk as the level kept */
 .bottle-slot { position: relative; }
@@ -1384,8 +1374,8 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 #character > #scar-card.scar-measuring:not(.folded) { flex: 1 1 0 !important; min-height: 0; }
 #character > #scar-card.folded { flex: 0 0 auto !important; }
 /* only the panels that hold things grow (Inventory, Food, Herbs, each container); Stats, Quests, Finances keep their size */
-#character > .side-card:is(#inventory-card, #food-card, #herbs-card, #spells-card, .pack-card):not(.folded) { flex: 0 1 auto; } /* (never taller than what's in it; shrinking, and scrolling, only once Character is at its smallest) */
-#character > .side-card:is(#inventory-card, #food-card, #herbs-card, #spells-card, .pack-card):not(.folded) > :not(:first-child) { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
+#character > .side-card:is(#inventory-card, #herbs-card, #spells-card, .pack-card):not(.folded) { flex: 0 1 auto; } /* (never taller than what's in it; shrinking, and scrolling, only once Character is at its smallest) */
+#character > .side-card:is(#inventory-card, #herbs-card, #spells-card, .pack-card):not(.folded) > :not(:first-child) { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
 #character > .side-card:is(#stats-card, #quests-card, #finances-card) { flex: 0 0 auto !important; }
 /* an empty panel under the last one, only while the panels leave part of the column unfilled */
 #character > #side-filler { flex: 1 1 0; min-height: 0; background: var(--panel); border-radius: 6px; }
@@ -1635,7 +1625,7 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 #herbs-head { justify-content: flex-start; gap: 8px; }
 #herbs-cool { font-size: 10.5px; padding: 0 7px; line-height: 16px; }
 /* (the side bars' estimates (load, packs' weight, food, combat and quest progress): bars only, the words in their tooltips) */
-#character-head #char-vitals .vital-label, #food-head #food-bar .vital-label, .head-bar .vital-label, .pack-head .pack-amt { display: none; }
+#character-head #char-vitals .vital-label, .head-bar .vital-label, .pack-head .pack-amt { display: none; }
 /* (an NPC's class(es) beside its name in the Codex heading) */
 .pl-title .npc-head-class { margin-left: 10px; font-size: 12px; font-weight: 500; color: #a59f94; cursor: help; vertical-align: middle; }
 #herbs-body .herb-group-sellable { color: #d9b45a; }
@@ -1648,7 +1638,7 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 #character.has-maxed > .side-card:not(.maxed), #character.has-maxed > #side-filler { display: none !important; }
 #character > .side-card.maxed { flex: 1 1 auto !important; min-height: 0; }
 #character > .side-card.maxed > :not(:first-child) { flex: 1 1 auto; min-height: 0; max-height: none !important; overflow-y: auto; }
-#character > .side-card.maxed:is(#scar-card, #inventory-card, #food-card, #herbs-card, #spells-card, #stats-card, #quests-card, #finances-card, .pack-card) { flex: 1 1 auto !important; }
+#character > .side-card.maxed:is(#scar-card, #inventory-card, #herbs-card, #spells-card, #stats-card, #quests-card, #finances-card, .pack-card) { flex: 1 1 auto !important; }
 #character > .side-card.maxed:is(#stats-card, #quests-card, #finances-card) > :not(:first-child) { overflow-y: auto; }
 #character > .side-card.maxed > :not(:first-child) { align-content: start; }
 /* (two qarraba stacks of one name: look-alikes from different herb makers) */

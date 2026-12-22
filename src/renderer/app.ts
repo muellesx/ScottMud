@@ -268,7 +268,7 @@ function foeLine(t: string): boolean {
 // (the encumbrance bar goes with what Scar carries, in the Inventory panel)
 // (the bars not in another panel go under the portrait, two to a row: health | mana, fatigue | panic, intox | food)
 // (the stuffed bar is the Food panel's title bar; experience progress the Stats panel's, quest progress the Quests panel's)
-const vitals = new Vitals($('scar-vitals'), [{ el: $('char-vitals'), keys: new Set(['encumbrance']) }, { el: $('food-bar'), keys: new Set(['food']) }, { el: $('stats-xp-bar'), keys: new Set(['progress']) }, { el: $('quests-xp-bar'), keys: new Set(['progress_quest']) }]);
+const vitals = new Vitals($('scar-vitals'), [{ el: $('char-vitals'), keys: new Set(['encumbrance']) }, { el: $('stats-xp-bar'), keys: new Set(['progress']) }, { el: $('quests-xp-bar'), keys: new Set(['progress_quest']) }]);
 /** Scar's health bar, running ahead of the game's word: each blow he takes comes off it (yellow) until the next word confirms it. */
 const scarHealth = new HealthGauge(true); // (his word comes before the blow's line: the game sends it as his hit points drop)
 /** His own "health" (the blows he's taken have crossed into a lower word): the reply confirms his bar. */
@@ -315,7 +315,6 @@ function renderMapHealth() {
   box.title = `Health: ${word}${g.est < g.shown ? `\nYellow: about ${Math.round((g.shown - g.est) * 100)}% of his hit points taken by blows since, by what they said (a "health" confirms it once that's enough to change the word)` : ''}`;
   const mw = vitals.words().mana, fw = vitals.words().fatigue;
   box.replaceChildren(name, bar, ...(mw ? [manaBar(vitalFill('mana', mw) ?? 0.5, mw)] : []), ...(fw ? [fatigueBar(fw)] : []), ...effectIcons());
-  renderFoodHead();
 }
 /** His active effects, a row of small icons under his bars: each with what's left of it as a dial, dimmed and
  *  pulsing once the game warns it's fading. */
@@ -8442,7 +8441,6 @@ const PANEL_GROUPS: PanelGroup[] = [
   { key: 'character', label: 'Character', icon: '🧍', tip: 'Character: what Scar wears and wields, his weapon and armour, his stats', owns: c => c.id === 'scar-card', noButton: true }, // (opened by his portrait, top left)
   { key: 'inventory', label: 'Inventory', icon: '🎒', tip: 'Inventory: what Scar carries loose', owns: c => c.id === 'inventory-card' },
   { key: 'backpack', label: 'Backpack', icon: '👝', tip: 'Backpack: what is in the containers Scar carries', owns: c => c.classList.contains('pack-card') },
-  { key: 'food', label: 'Food', icon: '🍖', tip: 'Food and drink', owns: c => c.id === 'food-card' },
   { key: 'herbs', label: 'Herbs', icon: '🌿', tip: 'Herbs and spell components', owns: c => c.id === 'herbs-card' || c.id === 'spells-card' },
   { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests of this area', owns: c => c.id === 'quests-card' },
   { key: 'claude', label: 'Claude', icon: '✳️', tip: 'Claude: what it is doing and has said', owns: c => c.id === 'claude-card' },
@@ -8500,15 +8498,6 @@ function layoutScarCard() {
   } finally { scarLayoutBusy = false; }
 }
 let inventoryTimer = 0;
-/** The Food panel shows once the game has said how full he is, or he has food. */
-function renderFoodHead() {
-  const card = document.getElementById('food-card'), body = document.getElementById('food-body');
-  if (!card) return;
-  const hasFood = !!body?.querySelector('.here-card');
-  card.hidden = !vitals.words().food && !hasFood;
-  const head = document.getElementById('food-head');
-  if (head) head.title = `${vitals.words().food ? `Stuffed: he can ${vitals.words().food}. ` : ''}His food and drink, carried or in his containers. Double-click one to eat or drink it. Click the title to fold.`;
-}
 let loadLabelShown = '';
 function renderInventory() {
   renderSlots();
@@ -8582,11 +8571,16 @@ function renderInventory() {
     const qr = questRow;
     if (foldable(qh, 'questitems', () => [qr])) qr.hidden = true;
   }
-  // his food and drink (what the inventory lists under Food and Drinks: mead, ale…, and food in his containers) are
-  // never shown here: they have a panel of their own, the Food panel, its title bar his stuffed bar
+  // his food and drink (what the inventory lists under Food and Drinks: mead, ale…) in a section of their own here;
+  // food in his containers stays in that container's panel
   const isFood = (c: { name: string; category: string }) => /^(?:food|drinks?)$/i.test(c.category) && !permanentNames.has(c.name) && !questNames.has(c.name);
-  const foodRow = document.getElementById('food-body')!;
-  foodRow.replaceChildren();
+  const foodHead = document.createElement('div'); foodHead.className = 'here-head'; foodHead.textContent = 'Food';
+  foodHead.title = 'His food and drink. Double-click one to eat or drink it. Click to fold.';
+  const foodRow = document.createElement('div'); foodRow.className = 'here-row here-food-row';
+  if (carried.some(isFood)) {
+    box.append(foodHead, foodRow);
+    if (foldable(foodHead, 'food', () => [foodRow])) foodRow.hidden = true;
+  }
   // then his herbs (what the inventory lists under Herbs), apart from everything else
   const isHerb = (c: { name: string; category: string }) => /^herbs?$/i.test(c.category) && !permanentNames.has(c.name) && !questNames.has(c.name);
   let herbRow: HTMLElement | null = null;
@@ -8599,7 +8593,7 @@ function renderInventory() {
     if (foldable(herbHead, 'herbs', () => [hr])) hr.hidden = true;
   }
   // what's left loose: nothing should be (all of it has a panel: permanent things here, the rest in containers, the
-  // Food and Herbs panels, the doll); anything that stays loose gets a "!" by the panel's title (renderUnsortedMark)
+  // Herbs panel, the doll; food has its own section above); anything that stays loose gets a "!" by the panel's title (renderUnsortedMark)
   const head = document.createElement('div'); head.className = 'here-head'; head.textContent = 'Unsorted';
   let row = document.createElement('div'); row.className = 'here-row';
   box.append(head, row);
@@ -8714,12 +8708,9 @@ function renderInventory() {
     if (!b.contents.length) { const e = document.createElement('div'); e.className = 'pack-empty'; e.textContent = 'Empty.'; body.append(e); continue; }
     row = body;
     coins = []; litter = [];
-    for (const it of b.contents) card(it.name, it.count, cn, '', isFoodName(oneOfItem(it.name.replace(/\s*\(.*?\)\s*$/, ''))) ? foodRow : undefined, !!it.atLeast);
+    for (const it of b.contents) card(it.name, it.count, cn, '', undefined, !!it.atLeast);
     lumpCard(row, '🦴', `odds and ends ×${lumpCount(litter)}`, litter);
-    if (!body.childElementCount) { const e = document.createElement('div'); e.className = 'pack-empty'; e.textContent = 'Only food (in the Food panel).'; body.append(e); }
   }
-  if (!foodRow.childElementCount) { const e = document.createElement('div'); e.className = 'pack-empty'; e.textContent = 'No food.'; foodRow.append(e); }
-  renderFoodHead();
   initPanelFolding();
   if (invFolded) for (const el of under) el.hidden = true;
 }

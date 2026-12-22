@@ -144,7 +144,7 @@ export class GamePanels {
     const at: Record<string, [number, number]> = {
       'scar-card': [col(0), 130], 'quests-card': [col(0), Math.round(H * 0.6)],
       'inventory-card': [col(1), 130],
-      'food-card': [col(2), Math.round(H * 0.5)], 'herbs-card': [col(2), 270], 'spells-card': [col(2) - 40, 190], 'finances-card': [col(2), Math.round(H * 0.7)],
+      'herbs-card': [col(2), 270], 'spells-card': [col(2) - 40, 190], 'finances-card': [col(2), Math.round(H * 0.7)],
       'claude-card': [col(1) - 60, 220],
     };
     const k = keyOf(card);
