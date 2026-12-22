@@ -1038,6 +1038,28 @@ export class Mapper {
     if (n) this.onChange();
     return n;
   }
+  /**
+   * Whether two rooms sit side by side on the map: on the same map and level, a step apart (diagonals too); or one in a
+   * building's sub-map whose tile is a step from the other. A command between such rooms is a way you walk ("open
+   * door" into a cottage), not a portal.
+   */
+  nextTo(a: Room, b: Room): boolean {
+    const near = (x: number, y: number, z: number, r: Room) => z === r.z && Math.abs(x - r.x) <= 1 && Math.abs(y - r.y) <= 1;
+    if (a.zone === b.zone) return near(a.x, a.y, a.z, b);
+    const za = this.zone(a.zone), zb = this.zone(b.zone);
+    if (zb?.kind === 'interior' && zb.parent === a.zone) { const t = this.subTile(zb.id); return !!t && near(t.x, t.y, t.z, a); }
+    if (za?.kind === 'interior' && za.parent === b.zone) { const t = this.subTile(za.id); return !!t && near(t.x, t.y, t.z, b); }
+    return false;
+  }
+  /** A portal by hand made an ordinary way again: still the room's exit (and hidden, since the game doesn't list it), drawn as a line. */
+  unmarkPortal(roomId: string, cmd: string): boolean {
+    const r = this.data.rooms[roomId], c = cmd.trim().toLowerCase();
+    if (!r?.portals?.includes(c)) return false;
+    this.snapshot();
+    r.portals = r.portals.filter(x => x !== c); if (!r.portals.length) delete r.portals;
+    this.onChange();
+    return true;
+  }
   private markPortal(r: Room, exit: string) {
     if (isStdDir(normalizeDir(exit))) return; // (a plain compass exit is never a portal)
     r.portals = [...new Set([...(r.portals ?? []), exit])];
@@ -2301,7 +2323,9 @@ export class Mapper {
         cur.hidden = cur.hidden.filter(x => x !== dir); if (!cur.hidden.length) delete cur.hidden;
       }
       cur.exits[dir] = target.id;
-      if (portal && !isStdDir(normalizeDir(dir))) cur.portals = [...new Set([...(cur.portals ?? []), dir])];
+      // (a command that put him in the very next room, "open door" into a cottage, is a way you walk, drawn as a line;
+      // only one that took him further off is a portal)
+      if (portal && !isStdDir(normalizeDir(dir)) && !this.nextTo(cur, target)) cur.portals = [...new Set([...(cur.portals ?? []), dir])];
       if (cur.blocked?.[dir]) { delete cur.blocked[dir]; if (!Object.keys(cur.blocked).length) delete cur.blocked; }
       if (cur.zone !== target.zone) { this.settleTile(cur.zone); this.settleTile(target.zone); } // through a sub-map's door
       // Only link back if the new room really has the opposite exit (one-way exits stay one-way).

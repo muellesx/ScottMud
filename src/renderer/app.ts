@@ -9811,6 +9811,11 @@ async function main() {
       if (z?.kind !== 'interior' && mapper.zone(rooms[0].zone)?.kind !== 'interior') return [];
       return [item(`${z?.kind === 'interior' ? '▦' : '↩'} "${ex}" → ${z?.name ?? roomTitle(t)}`, () => { mapView.reveal(t.id); renderRoom(); })];
     }) : [];
+    // a portal that's really a way you walk ("open door" into the next room): drawn as one, with a line
+    const unportal = n === 1 ? (rooms[0].portals ?? []).map(c => item(`Draw "${c}" as an ordinary way, not a portal`, () => {
+      if (mapper.unmarkPortal(rooms[0].id, c)) output.system(`"${c}" from ${roomTitle(rooms[0])} is an ordinary way now, drawn with a line. Undo makes it a portal again.`);
+      mapView.draw(); renderRoom();
+    })) : [];
     const here = mapper.zone(rooms[0].zone);
     const interior = here?.kind !== 'ship' ? item(n > 1 ? `Fold these ${n} rooms into a sub-map` : 'Fold into a sub-map (with the floors above and below)', () => {
       const r = mapper.makeInterior(rooms.map(x => x.id), undefined, [...mapView.multiTiles]);
@@ -9902,7 +9907,7 @@ async function main() {
       ...(areaItems.length ? [...areaItems, document.createElement('hr')] : []),
       danger, document.createElement('hr'),
       ...(outer ? [outer] : []), ...intoSub,
-      ...(transits.length || doors.length ? [...transits, ...doors, document.createElement('hr')] : []),
+      ...(transits.length || doors.length || unportal.length ? [...transits, ...doors, ...unportal, document.createElement('hr')] : []),
       ...(interior ? [interior] : []),
       ...(n > 1 ? [item(`Lock these ${n} rooms together (Arrange keeps their layout)`, () => { if (mapper.lockRooms(rooms.map(r => r.id))) output.system(`Locked ${n} rooms together: Arrange keeps how they're laid out (it moves them only as one block), and dragging one moves them all. Right-click one to unlock.`); mapView.draw(); })] : []),
       ...(rooms.some(r => r.lock) ? [item('Unlock', () => { const k = mapper.unlockRooms(rooms.map(r => r.id)); output.system(`Unlocked ${k} rooms: Arrange lays them out freely again.`); mapView.draw(); })] : []),

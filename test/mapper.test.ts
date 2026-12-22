@@ -1439,6 +1439,23 @@ test('portal: marked as one (drawn as a portal at both ends, not a line)', () =>
   assert.deepEqual(m.data.rooms.gc.portals, ['step into mirror']);
 });
 
+test('portal: not an action that puts him in the very next room ("open door" into a cottage): a way, drawn as a line', () => {
+  const { m } = mk();
+  m.gmcpRoomInfo({ id: 'p', short: 'Before a quaint stone cottage', long: 'You stand outside a cottage.', exits: ['northeast'] });
+  m.noteCommand('open door');
+  m.gmcpRoomInfo({ id: 'in', short: 'A small cosy room inside the cottage', long: 'A cosy room.', exits: ['out'] });
+  m.feedLine('> ', true);
+  const p = m.data.rooms.gp, inside = m.data.rooms.gin;
+  assert.equal(p.exits['open door'], 'gin');
+  assert.ok(m.nextTo(p, inside), `placed beside it: ${p.x},${p.y} / ${inside.x},${inside.y}`);
+  assert.equal(p.portals, undefined);
+  // (one already marked by hand, or by the older rule: made an ordinary way again)
+  assert.ok(m.addPortal('gp', 'open door', 'gin'));
+  assert.ok(m.unmarkPortal('gp', 'open door'));
+  assert.equal(p.portals, undefined);
+  assert.equal(p.exits['open door'], 'gin');
+});
+
 test('an up/down command that lands somewhere else (Cadu\'s castle pole): moved beside the map once it joins it, and a portal', () => {
   const { m } = mk();
   // the town: an alley, and the castle's pole room off to the west (on the same level)
