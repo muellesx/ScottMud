@@ -252,6 +252,8 @@ export interface AgentDeps {
   ask(cmd: string, verb: string): Promise<'once' | 'always' | 'skip'>;
   /** Claude saved a room's write-up (the describe routine finished it). */
   roomDescribed?(roomId: string): void;
+  /** Exploring, done with a room (moving on, or the run over): paint it, if it has no picture yet (Gemini). */
+  paintRoom?(roomId: string): void;
   /** Before each step of a walk after the first: a moment's pause, and a rest while Scar is worn out. */
   pace?(): Promise<void>;
   /** Claude started or finished walking Scar somewhere (room id, or null when the walk is over). */
@@ -540,7 +542,32 @@ export class Agent {
 
   /** Exploring a zone (/explore): the only time Claude makes sub-maps. */
   private exploring = false;
-  setExploring(on: boolean) { this.exploring = on; }
+  setExploring(on: boolean) {
+    // (the run over: the room it ended in is done too, so its picture is asked for last)
+    if (this.exploring && !on) { const here = this.d.mapper().current; if (here) this.roomDone(here.id); }
+    if (on && !this.exploring) { this.herbSearches.clear(); this.painted.clear(); }
+    this.exploring = on;
+  }
+  /** Exploring: the herb searches made in each room this run (how many, and whether one found something). */
+  private herbSearches = new Map<string, { n: number; found: boolean }>();
+  /** Exploring: rooms whose picture has been asked for this run. */
+  private painted = new Set<string>();
+  private roomDone(id: string) {
+    if (this.painted.has(id)) return;
+    this.painted.add(id);
+    this.d.paintRoom?.(id);
+  }
+  /**
+   * Exploring, about to walk on: what herb searching this room still needs. Never searched, it's searched once;
+   * a search this run that found herbs, it's searched a second time. Nothing on a ship.
+   */
+  private herbsOwed(r: Room): string | null {
+    if (this.d.mapper().zone(r.zone)?.kind === 'ship') return null;
+    const s = this.herbSearches.get(r.id);
+    if (!s) return r.herbs ? null : 'This room hasn\'t been searched for herbs. Before walking on, send "search here for herbs" (room routine step 7a), then walk_to again.';
+    if (s.found && s.n < 2) return 'The herb search here found something: search a second time ("search here for herbs") before walking on, then walk_to again.';
+    return null;
+  }
 
   /** Describing or exploring: possible connections are saved for later instead of handed to Claude now. */
   private deferLinks = false;
@@ -821,7 +848,25 @@ export class Agent {
         throw new Error('Stopping: the player pressed Stop, so you go no further than the room you were describing. If you haven\'t written it up yet, do that now (set_room_summary); then end your turn with a short report of what this session explored. Don\'t move or start another room.');
       }
     }
+    // exploring, walking on from a room: its herbs searched first (twice if the first found some), then its picture asked for
+    const walkingOn = this.exploring && (method === 'walk_to' || method === 'take_me_to');
+    if (walkingOn) {
+      const here = this.d.mapper().current;
+      const owed = here ? this.herbsOwed(here) : null;
+      if (owed) throw new Error(owed);
+      if (here) this.roomDone(here.id);
+    }
+    const herbCmd = this.exploring && method === 'send_command' && /^\s*search\b.*\bherbs?\b/i.test(String(p.command ?? ''));
+    const herbRoom = herbCmd ? this.d.mapper().current ?? undefined : undefined;
+    const finds = (r?: Room) => Object.values(r?.herbs?.found ?? {}).reduce((n, f) => n + f.n, 0);
+    const herbBefore = finds(herbRoom);
     const out = await this.handleInner(method, p);
+    if (herbRoom) {
+      // (what was found is filed on the room by herbSearched as the reply comes in: one more find, a herb found)
+      const s = this.herbSearches.get(herbRoom.id) ?? { n: 0, found: false };
+      s.n++; if (finds(this.d.mapper().data.rooms[herbRoom.id]) > herbBefore) s.found = true;
+      this.herbSearches.set(herbRoom.id, s);
+    }
     if (out && typeof out === 'object' && !Array.isArray(out)) {
       const o = out as Record<string, unknown>;
       if (this.stopAfter && !this.stopAfter.told) {

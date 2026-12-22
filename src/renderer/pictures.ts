@@ -527,6 +527,22 @@ export class RoomPictures {
     for (const f of viewsOf(r, this.entrances())) await this.paint(r, f);
   }
 
+  /**
+   * Exploring, done with a room: one picture of it, if it has none yet (a stock picture of a room just like it
+   * is lent first, which costs nothing; else Gemini paints the view for the way Scar came in).
+   */
+  async paintIfBare(r: Room) {
+    if (this.busy.has(r.id)) return;
+    this.hasKey = await this.d.mud.geminiHasKey();
+    if (!this.hasKey) return;
+    await this.keys();
+    const views = viewsOf(r, this.entrances());
+    if (views.some(v => this.pictured!.has(viewKey(r.id, v)))) return;
+    const came = this.d.facing?.(r);
+    await this.paint(r, came && views.includes(came) ? came : views[0]);
+    if (this.d.shown()?.id === r.id) this.show(r);
+  }
+
   private catching = false;
   /** Areas waiting their turn while another is being painted. */
   private queue: { jobs: { r: Room; f: string | undefined }[]; label: string; repaint: boolean }[] = [];

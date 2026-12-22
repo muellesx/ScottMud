@@ -384,6 +384,30 @@ test('there is no per-room command limit, and no throttle: Claude paces itself',
   } finally { /* nothing to restore */ }
 });
 
+test('exploring: walk_to waits for the room\'s herb search (twice after a find), then asks for its picture', async () => {
+  const { agent, mapper } = probeRig({ A: { listed: ['north'], real: { north: 'B' } }, B: { listed: ['south'], real: { south: 'A' } } });
+  const a = mapper.current!.id;
+  await agent.handle('send_command', { command: 'n' });
+  const b = mapper.current!.id;
+  await agent.handle('send_command', { command: 's' });
+  const painted: string[] = [];
+  (agent as unknown as { d: { paintRoom(id: string): void } }).d.paintRoom = id => painted.push(id);
+  agent.setExploring(true);
+  await assert.rejects(agent.handle('walk_to', { room_id: b }), /searched for herbs/);
+  // (the game's answer, as the app files it while the search runs: a find)
+  const search = () => { setTimeout(() => mapper.herbSearched(a, true, 'attanar'), 1); return agent.handle('send_command', { command: 'search here for herbs' }); };
+  await search();
+  await assert.rejects(agent.handle('walk_to', { room_id: b }), /second time/);
+  assert.deepEqual(painted, []);
+  await search();
+  await agent.handle('walk_to', { room_id: b });
+  assert.deepEqual(painted, [a], 'its picture asked for as it walks on');
+  // B searched before (no herbs grow there): nothing owed; the run ends there, so B's picture is asked for too
+  mapper.herbSearched(b, false);
+  agent.setExploring(false);
+  assert.deepEqual(painted, [a, b]);
+});
+
 test('walk_to follows the map\'s route and stops at a step that goes wrong', async () => {
   try {
     const world = {
