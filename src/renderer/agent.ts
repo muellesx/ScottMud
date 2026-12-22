@@ -564,8 +564,8 @@ export class Agent {
   private herbsOwed(r: Room): string | null {
     if (this.d.mapper().zone(r.zone)?.kind === 'ship') return null;
     const s = this.herbSearches.get(r.id);
-    if (!s) return r.herbs ? null : 'This room hasn\'t been searched for herbs. Before walking on, send "search here for herbs" (room routine step 7a), then walk_to again.';
-    if (s.found && s.n < 2) return 'The herb search here found something: search a second time ("search here for herbs") before walking on, then walk_to again.';
+    if (!s) return r.herbs ? null : 'This room hasn\'t been searched for herbs. Before walking on, send "search here for herbs" (room routine step 7a), then go on again.';
+    if (s.found && s.n < 2) return 'The herb search here found something: search a second time ("search here for herbs") before walking on, then go on again.';
     return null;
   }
 
@@ -849,7 +849,13 @@ export class Agent {
       }
     }
     // exploring, walking on from a room: its herbs searched first (twice if the first found some), then its picture asked for
-    const walkingOn = this.exploring && (method === 'walk_to' || method === 'take_me_to');
+    // (walking on: walk_to, or a step by send_command once the room is written up; a step before then, "enter cave"
+    // while looking round the room, isn't leaving it)
+    const stepCmd = String(p.command ?? '').trim().toLowerCase();
+    const hereNow = this.d.mapper().current;
+    const stepping = method === 'send_command' && !!hereNow && (isStdDir(normalizeDir(stepCmd)) || stepCmd in hereNow.exits || isEnterCmd(stepCmd))
+      && ['described', 'nothing'].includes(exploreStatus(hereNow));
+    const walkingOn = this.exploring && (method === 'walk_to' || method === 'take_me_to' || stepping);
     if (walkingOn) {
       const here = this.d.mapper().current;
       const owed = here ? this.herbsOwed(here) : null;

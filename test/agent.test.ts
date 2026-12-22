@@ -398,6 +398,10 @@ test('exploring: walk_to waits for the room\'s herb search (twice after a find),
   const search = () => { setTimeout(() => mapper.herbSearched(a, true, 'attanar'), 1); return agent.handle('send_command', { command: 'search here for herbs' }); };
   await search();
   await assert.rejects(agent.handle('walk_to', { room_id: b }), /second time/);
+  // (nor by a plain step, once the room is written up: what the first real run did)
+  mapper.setSummary(a, 'Room A. Nothing much.');
+  await assert.rejects(agent.handle('send_command', { command: 'north' }), /second time/);
+  assert.equal(mapper.current!.id, a);
   assert.deepEqual(painted, []);
   await search();
   await agent.handle('walk_to', { room_id: b });
