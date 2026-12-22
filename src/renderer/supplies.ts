@@ -958,6 +958,9 @@ export function sellPlaces(rooms: Iterable<{ id: string; name: string; short?: s
   for (const r of rooms) {
     const title = r.short || r.name;
     if (!SHOP_NAME.test(title) || /\b(?:of here|(?:is|lies) (?:to the )?(?:north|south|east|west))\b/i.test(title)) continue;
+    // (a street named for its shops or its quarter isn't one: "On Old Circle in the west of the merchant quarter", "On
+    // Green Marble road in the center of a great deal of shops", Palanthas, 2026-12-22: the sale dropped the pack there)
+    if (/^(?:on|along|at|near|outside|inside|by|before|beside|in front of)\b|\b(?:quarter|district)\b|\bshops\b/i.test(title)) continue;
     // specialists buy little or nothing of what mobs carry (an enchanter, a herbalist, a jeweller, an office)
     if (/\b(?:herb|book|map|tattoo|lamp|pet|bait|ticket|scroll|spell|potion|magic|jewel|gem|flower|candle|perfume|cake|bakery|candy|sweet|tea|wine|ale)s? (?:shop|store)\b|\bbank\b|\b(?:enchant|alchem|herbal|apothec|jewell?|mage|wizard|sorcer|magic|arcane|post|real estate|shipping|warehouse|office|museum|archive|library|temple|church|guild)/i.test(title)) continue;
     out.push({ roomId: r.id, title });

@@ -109,9 +109,13 @@ test('backpack: found in the inventory (or missing: an errand); examining it kee
     { id: 'b', name: 'By river', desc: 'You stand on the river bank.' },
     { id: 'c', name: 'The Merchant Bank of Pelargir', desc: 'A bank.' },
     { id: 'd', name: 'Herb shop of Green Oaks', desc: 'Herbs.' },
+    { id: 'e', name: 'On Old Circle in the west of the merchant quarter', desc: 'A street.' },
+    { id: 'f', name: 'On Green Marble road in the center of a great deal of shops', desc: 'A street.' },
+    { id: 'g', name: 'Shop of Palanthas', desc: 'A simple store.' },
+    { id: 'h', name: "Shop on Merchants' Way", desc: 'A shop.' },
   ];
-  assert.deepEqual(bankPlaces(rooms).map(r => r.roomId), ['a', 'c']);
-  assert.deepEqual(sellPlaces(rooms).map(r => r.roomId), ['a']);
+  assert.deepEqual(bankPlaces(rooms.slice(0, 4)).map(r => r.roomId), ['a', 'c']);
+  assert.deepEqual(sellPlaces(rooms).map(r => r.roomId), ['a', 'g', 'h']); // (streets named for their shops or their merchant quarter aren't shops: 2026-12-22)
 });
 
 test('inventory: everything carried, what is inside the pack, kept items, and what is left to sell', () => {

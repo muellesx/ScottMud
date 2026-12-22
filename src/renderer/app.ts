@@ -2560,6 +2560,11 @@ function isShop(id?: string): boolean {
   if (!id) return false;
   const r = mapper.data.rooms[id];
   if (r && sellPlaces([r]).length) return true;
+  return soldHere(id);
+}
+/** A room he has sold something in (its sale in the transcripts): a shop for certain, not by its name. */
+function soldHere(id?: string): boolean {
+  if (!id) return false;
   return (transcriber?.evidence ?? []).some(e => e.roomId === id && /^(?:\[claude\]\s*)?sell\b/i.test(e.cmd.trim()) && /\bYou (?:sold|got) /.test(e.reply));
 }
 
@@ -2716,8 +2721,10 @@ async function sellHere(): Promise<SellResult> {
     const list = sp.toSell().filter(x => !tradeHold.has(baseName(x)) && !isImbued(baseName(x))); // (imbued things are never sold)
     if (!list.length) { res.ok = true; res.note = 'Nothing to sell.'; output.system('Selling: nothing to sell.'); return res; }
 
-    // not known as a shop: ask about the first thing before anything comes off ("What?" anywhere but a shop)
-    if (!isShop(roomId)) {
+    // not a room he has sold in: ask about the first thing before anything comes off ("What?" anywhere but a shop).
+    // A shop-like name isn't enough: "On Old Circle in the west of the merchant quarter" is a street, and the pack
+    // went down on it (2026-12-22)
+    if (!soldHere(roomId)) {
       const probe = await act(`value ${E?.wordFor(baseName(list[0])) ?? itemWord(baseName(list[0]))}`);
       if (/^What\s?\?|no(?:body| one) (?:here )?to|There is no shopkeeper/im.test(probe.trim())) { res.note = 'Scar isn\'t in a shop.'; return res; }
     }
@@ -2731,6 +2738,10 @@ async function sellHere(): Promise<SellResult> {
       packOff = /^You drop\b/im.test(d);
     }
     const from = packOff ? ` from ${packNoun}` : '';
+    // (no one here buys: "sell x" is "What?". Everything stops, and what came out of the pack goes back in)
+    let notShop = false;
+    const takenOut: string[] = [];
+    const refused = (r: string) => /^\s*(?:>\s*)*What\s?\?\s*$/m.test(r);
 
 
     // what the Codex lacks, or hasn't a price for at his trading skill now: one at a time, first
@@ -2752,6 +2763,7 @@ async function sellHere(): Promise<SellResult> {
       if (inPack(entry) && packOff) {
         const got = await act(`get ${word}${from}`);
         if (!/^You (?:get|take|pick up)\b/im.test(got)) continue; // (too heavy, or not the word for it)
+        takenOut.push(word);
       }
       if (needCodex && E) {
         const ap = await act(`appraise ${word}`);
@@ -2768,6 +2780,7 @@ async function sellHere(): Promise<SellResult> {
       if (tradeHold.has(name)) { await act(`keep ${word}`); tradeKept.add(name); res.kept.push(name); continue; }
       if (!needCodex && !needPrice) continue; // (only a picture was missing: it sells with the rest)
       const r = await act(`sell ${word}`);
+      if (refused(r)) { notShop = true; break; }
       const cc = sale(r);
       if (cc && E) { const soldName = soldList(r.replace(/\s*\n\s*/g, ' ')); E.quoted(soldName ? oneOfItem(soldName) : name, cc, roomId); res.oneByOne.push(`${soldName ?? name} (${cc} cc)`); }
       else if (/not interesting|only interested/i.test(r) && E) E.quoted(name, 0, roomId);
@@ -2777,7 +2790,7 @@ async function sellHere(): Promise<SellResult> {
     // what he carries loose that's of a kind he wears or wields: compared with his first, for the Codex
     // (what comes out of the pack is compared as it comes out)
     for (const entry of list) if (!inPack(entry)) { const k = E?.find(baseName(entry)); if (k) compareWithMine(k); }
-    for (let round = 0; round < 12 && connected; round++) {
+    for (let round = 0; round < 12 && connected && !notShop; round++) {
       let took = false;
       if (packOff) {
         const g = await act(`get ${res.only ?? 'all'}${from}`);
@@ -2788,6 +2801,7 @@ async function sellHere(): Promise<SellResult> {
       let soldAny = false;
       for (let k = 0; k < 10; k++) { // (a shop takes 20 things a time: lib/shop.c query_max_sell)
         const r = await act('sell all');
+        if (refused(r)) { notShop = true; break; }
         if (!sale(r)) break;
         soldAny = true;
       }
@@ -2796,6 +2810,12 @@ async function sellHere(): Promise<SellResult> {
       if (/\bis empty\b/i.test(look) || (!took && !soldAny)) break;
     }
 
+    // not a shop after all: what came out goes back in first, so the pack is no heavier to lift than it was to wear
+    if (notShop) {
+      res.note = 'Nobody here buys ("sell" is "What?"): not a shop. Nothing was sold; the pack is going back on.';
+      output.system(`⚠ ${res.note}`);
+      if (packOff) for (const w of takenOut.reverse()) await act(`put ${w} in ${packNoun}`);
+    }
     // the pack back on, with whatever didn't sell back in it
     if (packOff) {
       const picked = (r: string) => /^You (?:get|take|pick up)\b/im.test(r);
