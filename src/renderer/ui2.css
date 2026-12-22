@@ -183,7 +183,7 @@
 #claude-card #claude-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 
 /* the money, at the control bar's right end: the bank and what he carries, in platinum and gold */
-#money { flex: 0 0 auto; align-self: stretch; display: flex; align-items: center; margin-left: 4px; padding: 0 10px; border-left: 1px solid #5c4a22; background: rgba(0,0,0,0.25); border-radius: 4px; cursor: default; }
+#money { flex: 0 0 auto; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; margin-left: auto; padding: 0 2px 0 10px; cursor: default; }
 #money #finances-body { padding: 0; display: grid; grid-template-columns: auto auto; gap: 3px 10px; font: 12px -apple-system, sans-serif; }
 #money .fin-label { color: #a59f94; }
 #money .fin-value { text-align: right; color: #f2d77a; font-weight: 600; font-variant-numeric: tabular-nums; }
