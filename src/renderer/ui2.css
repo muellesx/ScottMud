@@ -73,12 +73,15 @@
 #hud-fight .enc-bar { height: 5px; }
 
 /* upper right: the minimap, its tools (the whole map only), the ways out under it */
-#mini { position: absolute; right: 12px; top: 12px; z-index: 6; width: 300px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
-#mini > #map-wrap { flex: 0 0 auto; position: relative; width: 100%; height: 300px; min-height: 0; border-radius: 50%; overflow: hidden; border: 3px solid #6f5a2a; box-shadow: 0 0 0 2px #000, 0 2px 12px rgba(0,0,0,0.8); background: transparent; }
+/* the minimap: a square in the top right, sized by the player (its lower-left grip; app.ts), the full-map toggle set in its bottom border */
+#mini { --mini: 300px; position: absolute; right: 12px; top: 12px; z-index: 6; width: var(--mini); display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+#mini > #map-wrap { flex: 0 0 auto; position: relative; width: 100%; height: var(--mini); min-height: 0; border-radius: 8px; overflow: hidden; border: 3px solid #6f5a2a; box-shadow: 0 0 0 2px #000, 0 2px 12px rgba(0,0,0,0.8); background: transparent; }
 #mini > #map-wrap > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* (under the map: a link to the whole map; under the whole map, one back to the mini-map) */
-#mini-expand { align-self: center; margin: -2px 0 0; padding: 1px 10px; border: none; border-radius: 10px; background: rgba(8,10,13,0.6); color: #e0c46a; font: 600 12px -apple-system, sans-serif; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-#mini-expand:hover { color: #ffe08a; }
+#mini-expand { position: absolute; left: 50%; top: calc(var(--mini) - 9px); transform: translateX(-50%); z-index: 2; margin: 0; padding: 0 10px; height: 18px; line-height: 16px; border: 1px solid #000; border-radius: 9px; background: linear-gradient(#8a7034, #5e4b22); color: #f3e2a8; font: 600 11px -apple-system, sans-serif; letter-spacing: 0.02em; white-space: nowrap; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,0.7); }
+#mini-expand:hover { color: #fff3c4; background: linear-gradient(#a08440, #6f5a2a); }
+#mini-size { position: absolute; left: -3px; top: calc(var(--mini) - 13px); width: 16px; height: 16px; z-index: 2; cursor: nesw-resize; background: linear-gradient(225deg, transparent 50%, rgba(201,162,39,0.85) 50%, rgba(201,162,39,0.85) 60%, transparent 60%, transparent 72%, rgba(201,162,39,0.85) 72%, rgba(201,162,39,0.85) 82%, transparent 82%); }
+#mini.expanded #mini-size { display: none; }
 #mini > #map-tools { display: none; }
 #mini-nav { display: flex; align-items: flex-start; justify-content: flex-end; gap: 6px; }
 #mini-nav #room-pad { display: none !important; flex: 0 0 96px; width: 96px; padding: 4px; gap: 3px; background: rgba(8,10,13,0.55); border-radius: 8px; backdrop-filter: blur(3px); }
@@ -91,7 +94,7 @@
 /* the whole map: most of the picture, square-cornered, with its tools */
 #mini.expanded { left: 12px; right: 12px; top: 12px; bottom: 96px; width: auto; z-index: 30; }
 #mini.expanded > #map-wrap { flex: 1 1 auto; height: auto; border-radius: 10px; background: rgba(10,12,16,0.96); }
-#mini.expanded #mini-expand { order: 3; margin: 0; }
+#mini.expanded #mini-expand { top: -6px; }
 #mini.expanded > #map-tools { display: flex; flex: 0 0 auto; border: none; border-radius: 8px; background: rgba(16,19,23,0.92); }
 #mini.expanded > #mini-nav { display: none; }
 

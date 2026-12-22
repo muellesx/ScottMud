@@ -9301,7 +9301,19 @@ function setupLayout() {
   { const mini = $('mini'), btn = $('mini-expand');
     const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.textContent = on ? 'Mini-map' : 'Full map'; btn.title = on ? 'Back to the mini-map' : 'Open the whole map, with its tools'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => mapView?.draw()); };
     btn.onclick = e => { e.stopPropagation(); set(!mini.classList.contains('expanded')); };
-    if (localStorage.getItem('miniExpanded') === '1') set(true); }
+    if (localStorage.getItem('miniExpanded') === '1') set(true);
+    // its size: dragged by the grip at its lower left (it's pinned top right, so it grows down and to the left), kept
+    const right = $('right'), grip = $('mini-size');
+    const fit = (n: number) => Math.round(Math.max(160, Math.min(n, right.clientWidth * 0.6, right.clientHeight - 140)));
+    const size = (n: number, keep = false) => { const v = fit(n); mini.style.setProperty('--mini', `${v}px`); if (keep) localStorage.setItem('miniSize', String(v)); };
+    size(Number(localStorage.getItem('miniSize')) || 300);
+    grip.onpointerdown = e => {
+      e.preventDefault(); grip.setPointerCapture(e.pointerId);
+      const x0 = e.clientX, y0 = e.clientY, s0 = mini.getBoundingClientRect().width;
+      grip.onpointermove = m => size(s0 + Math.max(x0 - m.clientX, m.clientY - y0));
+      grip.onpointerup = u => { grip.onpointermove = grip.onpointerup = null; grip.releasePointerCapture(u.pointerId); size(mini.getBoundingClientRect().width, true); };
+    };
+    window.addEventListener('resize', () => size(Number(localStorage.getItem('miniSize')) || 300)); }
   let resizeTimer: number | undefined;
   window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { fitColumns(); sendSize(); }, 200); });
 }
