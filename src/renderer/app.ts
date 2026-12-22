@@ -9286,7 +9286,7 @@ function setupLayout() {
   fitColumns();
   // the minimap: its corner button opens the whole map, with its tools, over the picture (and shrinks it back)
   { const mini = $('mini'), btn = $('mini-expand');
-    const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.textContent = on ? '⤡' : '⤢'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => mapView?.draw()); };
+    const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.textContent = on ? 'Mini-map' : 'Full map'; btn.title = on ? 'Back to the mini-map' : 'Open the whole map, with its tools'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => mapView?.draw()); };
     btn.onclick = e => { e.stopPropagation(); set(!mini.classList.contains('expanded')); };
     if (localStorage.getItem('miniExpanded') === '1') set(true); }
   let resizeTimer: number | undefined;
