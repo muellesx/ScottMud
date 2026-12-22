@@ -42,13 +42,6 @@ export class GamePanels {
       this.buttons.set(g.key, b);
       if (!g.noButton) bar.append(b);
     }
-    const close = document.createElement('button');
-    close.type = 'button'; close.className = 'panel-btn panel-btn-close'; close.title = 'Close every open panel';
-    const ci = document.createElement('span'); ci.className = 'panel-btn-icon'; ci.textContent = '✕';
-    const cl = document.createElement('span'); cl.className = 'panel-btn-label'; cl.textContent = 'Close all';
-    close.append(ci, cl);
-    close.onclick = () => this.closeAll();
-    bar.append(close);
     // (panels made later, or made anew: taken in as they appear)
     new MutationObserver(() => this.adoptAll()).observe(layer, { childList: true });
     new ResizeObserver(() => this.clampAll()).observe(layer);
