@@ -48,7 +48,9 @@ import { armourBreakChance, ARMOUR_DAMAGED, GEAR_BROKE } from './mechanics';
 import { penLoss, breakChance, weaponWear, armourWear, capacityKg, encBand, COIN_GRAMS, maxHp, maxMana, hpPerTick, fleeAt, restMinutes, expOnKill, statToExp, DEATH_COST } from './mechanics';
 import { CombatModel } from './combatmodel';
 import { Equipment, skillLevel, ARMOUR_COMPARE, Item, LOOT, notAPickup, COMPARE_REPLY, OFFER, NOT_INTERESTING, coinsToCc } from './equipment';
-import { EquipmentView } from './equipmentview';
+import { EquipmentView, type EquipmentViewDeps } from './equipmentview';
+import { parseShopList, buyWord, coinsShort as ccShort, type ShopWare } from './shop';
+import { ShopView } from './shopview';
 import { NpcsView } from './npcsview';
 import { PlayersView } from './playersview';
 import { MapView, ScarMarker } from './mapview';
@@ -1261,6 +1263,7 @@ function foeLabel(key: string): string { const n = npcs?.get(key); return n ? (n
 let equipmentView: EquipmentView | undefined;
 /** One item's entry, in a card over the main window (clicking an item anywhere): the Objects screen without its list. */
 let itemCard: EquipmentView | undefined;
+let itemCardDeps: EquipmentViewDeps | undefined;
 function showItem(id: string) {
   const dlg = document.getElementById('item-dlg') as HTMLDialogElement | null;
   if (!dlg || !itemCard) { openPop('equipment', 'equipment-dlg'); equipmentView?.reveal(id); return; }
@@ -1817,6 +1820,11 @@ function equipFromReply(cmd: string, reply: string) {
   const c = cmd.trim();
   const ap = /^(?:appraise|ap)\s+(.+)$/i.exec(c);
   if (ap && !/^(?:enemy|stats)\b/i.test(ap[1])) { const it = equipment.appraised(ap[1], reply); if (it) ownWear(it.name, reply); supplies?.keepFromText(it?.name ?? ap[1].toLowerCase(), reply); if (it && connected && ownsSpare(it)) compareWithMine(it); return; }
+  // (a shop's ware asked to be shown: lib/shop.c do_show appraises it, as appraise would: not his own)
+  const sh = /^show\s+(.+)$/i.exec(c);
+  if (sh && isStoreRoom(mapper.current?.id)) { equipment.appraised(sh[1], reply); return; }
+  // (his own "list" in a shop: the Shop panel shows it too)
+  if (/^list$/i.test(c) && !REPLAY && isStoreRoom(mapper.current?.id)) { const l = parseShopList(reply); const r = mapper.current; if (r && (l.wares.length || l.empty)) { shopPanel()?.show(roomTitle(r).replace(/\.$/, ''), l); gamePanels?.toggle('shop', true); } return; }
   const ex = /^(?:exa|examine|x)\s+(.+)$/i.exec(c);
   if (ex && supplies && equipment) { const owned = (supplies.data.carried ?? []).find(x => x.name.endsWith(ex[1].toLowerCase().split(' ').pop()!)); if (owned) equipment.imbuedSeen(oneOfItem(owned.name), reply); }
   if (ex && supplies && equipment) { const w = ex[1].toLowerCase().split(' ').pop()!; const mine = [...(supplies.data.wielded ?? []), ...(supplies.data.worn ?? [])].find(n => oneOfItem(n).toLowerCase().endsWith(w)); if (mine) ownWear(oneOfItem(mine), reply); }
@@ -2500,6 +2508,82 @@ function isShop(id?: string): boolean {
   const r = mapper.data.rooms[id];
   if (r && sellPlaces([r]).length) return true;
   return transcriber.evidence.some(e => e.roomId === id && /^(?:\[claude\]\s*)?sell\b/i.test(e.cmd.trim()) && /\bYou (?:sold|got) /.test(e.reply));
+}
+
+// ---- the Shop panel (shopview.ts): walking into a shop lists it, quietly, and opens the panel; leaving closes it
+/** A room that sells things: a shop by its name or one Scar has sold in (isShop), or one whose saved list shows
+ *  weapons, armour or light for sale (the map's markers). */
+function isStoreRoom(id?: string): boolean {
+  if (!id) return false;
+  if (isShop(id)) return true;
+  return !!mapView && (['weaponRooms', 'armourRooms', 'lampRooms', 'torchRooms'] as const).some(k => (mapView![k] as Set<string>).has(id));
+}
+let shopView: ShopView | null = null;
+let shopSeen: string | null = null;
+let shopCardView: EquipmentView | null = null;
+const shopCardBox = document.createElement('div');
+function shopPanel(): ShopView | null {
+  const card = document.getElementById('shop-card');
+  if (!card) return null;
+  return shopView ??= new ShopView(card, {
+    equipment: () => equipment ?? undefined,
+    picture: name => herePic(`obj:${name}`),
+    detail: (box, w) => shopDetail(box, w),
+    buy: w => shopBuy(w),
+    relist: () => shopList(true),
+    sellAll: () => { const m = macros.find(x => x.id === 'macro:sell'); if (m) void runMacro(m); else void sellRun(); },
+    canAct: () => connected && !encounter.active,
+  });
+}
+/** Walked into a shop: its list asked for (not while he fights, sells or Claude has him); walked out: the panel shut. */
+function shopWatch() {
+  const id = mapper.current?.id ?? null;
+  if (id === shopSeen) return;
+  shopSeen = id;
+  if (!id || !isStoreRoom(id)) { if (gamePanels?.isOpen('shop')) gamePanels.toggle('shop', false); return; }
+  if (!connected || REPLAY || encounter.active || sellingNow || claudePanel?.running) return;
+  shopList(false);
+}
+/** "list", quietly: read into the panel, which opens (a reply that's no shop list leaves it shut). */
+function shopList(force: boolean) {
+  const id = mapper.current?.id;
+  if (!id || !connected) return;
+  quietly('list', reply => {
+    if (mapper.current?.id !== id) return;
+    const l = parseShopList(reply);
+    if (!l.wares.length && !l.empty) { if (force) output.system(`The shop didn't list anything: "${reply.split('\n')[0].trim()}"`); return; }
+    const v = shopPanel();
+    if (!v) return;
+    v.show(roomTitle(mapper.data.rooms[id]).replace(/\.$/, ''), l);
+    gamePanels?.toggle('shop', true); // (open, and in front)
+  });
+}
+/** Buy one (as typed, so the shop's answer shows), then the list again. */
+async function shopBuy(w: ShopWare) {
+  if (!connected) return;
+  sendCommand(`buy ${buyWord(w.name)}`);
+  await new Promise(r => window.setTimeout(r, 1500));
+  shopList(true);
+}
+/** A ware's card in the pane: the Codex's own when it has one; otherwise what the list says, and a way to see it. */
+function shopDetail(box: HTMLElement, w: ShopWare) {
+  const it = equipment?.find(w.name);
+  if (it && itemCardDeps) {
+    shopCardView ??= new EquipmentView(shopCardBox, { ...itemCardDeps, autoPaint: false });
+    if (shopCardBox.parentElement !== box) box.replaceChildren(shopCardBox);
+    shopCardView.reveal(it.id, true);
+    return;
+  }
+  box.replaceChildren();
+  const h = document.createElement('h3'); h.className = 'pl-title'; h.textContent = w.name.charAt(0).toUpperCase() + w.name.slice(1);
+  const p = document.createElement('p'); p.className = 'muted'; p.textContent = `For sale at ${ccShort(w.cc)}${w.maxCc > w.cc ? ` to ${ccShort(w.maxCc)}` : ''}. Not in the Codex yet: have the shopkeeper show it, and Scar appraises it (it goes into the Codex · Objects).`;
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = '🔍 Show and appraise it';
+  b.disabled = !connected;
+  b.onclick = () => {
+    b.disabled = true; b.textContent = 'Looking…';
+    quietly(`show ${buyWord(w.name)}`, reply => { equipment?.appraised(w.name, reply); shopView?.render(); });
+  };
+  box.append(h, p, b);
 }
 
 interface SellResult { ok: boolean; totalCc: number; sold: string[]; oneByOne: string[]; codexNew: string[]; painting: string[]; kept: string[]; left: string[]; only?: string; note?: string; /** The pack couldn't be picked back up: it's on the floor of the shop. */ packLeft?: boolean }
@@ -8451,6 +8535,7 @@ const PANEL_GROUPS: PanelGroup[] = [
   { key: 'backpack', label: 'Backpack', icon: '👝', tip: 'Backpack\nWhat is in the containers Scar carries, a panel for each.\nClick to open or close.', owns: c => c.classList.contains('pack-card') },
   { key: 'herbs', label: 'Herbs', icon: '🌿', tip: 'Herbs\nHis herbs, and the spell components he has.\nClick to open or close.', owns: c => c.id === 'herbs-card' || c.id === 'spells-card' },
   { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests\nThe quests of the area he is in.\nClick to open or close.', owns: c => c.id === 'quests-card' },
+  { key: 'shop', label: 'Shop', icon: '🏪', tip: 'Shop', owns: c => c.id === 'shop-card', noButton: true }, // (opens by itself in a shop)
   { key: 'map', label: 'Map', icon: '🗺️', tip: 'Map\nThe map around him (its corner button: the whole map, with its tools).\nClick to open or close.', owns: c => c.id === 'mini' },
 ];
 let gamePanels: GamePanels | null = null;
@@ -9069,6 +9154,7 @@ function renderRoom() {
   renderPad();
   updateMapButtons();
   renderShipBar();
+  shopWatch();
   renderSellableBadge(); // (an herbalist here or not: the herb panel's Sell button)
   const r = shownRoom();
   renderMiniTitle(r);
@@ -9563,9 +9649,11 @@ async function main() {
   equipmentView = new EquipmentView($('equipment-dlg-body'), { equipment: () => equipment!, wielded: () => [...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])], picture: name => herePic(`obj:${name}`), repaint: name => repaintObject(name), combat: () => combatLog, foeLabel, scarStat: k => statBounds(k), measuredPen,
     // (looted: whether the creature had it on, from what its examine showed it wielding or wearing)
     carriedBy: (item, from) => { const n = npcs?.find(from.replace(/^(?:the|an?)\s+/i, '')); if (!n) return undefined; const words = item.toLowerCase().split(' '); const noun = words[words.length - 1]; for (const l of [...n.looks].reverse()) for (const p of l.possessions) { if (!p.toLowerCase().includes(noun)) continue; return /\bwield/i.test(p) ? 'wielded' : /\bwear/i.test(p) ? 'wore' : /\bhold/i.test(p) ? 'held' : 'carried'; } return undefined; } });
-  itemCard = new EquipmentView($('item-dlg-body'), { autoPaint: true, equipment: () => equipment!, wielded: () => [...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])], picture: name => herePic(`obj:${name}`), repaint: name => repaintObject(name), combat: () => combatLog, foeLabel, scarStat: k => statBounds(k), measuredPen,
+  // (an object's own card: its window, and the Shop panel's right-hand pane)
+  itemCardDeps = { autoPaint: true, equipment: () => equipment!, wielded: () => [...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])], picture: name => herePic(`obj:${name}`), repaint: name => repaintObject(name), combat: () => combatLog, foeLabel, scarStat: k => statBounds(k), measuredPen,
     // (looted: whether the creature had it on, from what its examine showed it wielding or wearing)
-    carriedBy: (item, from) => { const n = npcs?.find(from.replace(/^(?:the|an?)\s+/i, '')); if (!n) return undefined; const words = item.toLowerCase().split(' '); const noun = words[words.length - 1]; for (const l of [...n.looks].reverse()) for (const p of l.possessions) { if (!p.toLowerCase().includes(noun)) continue; return /\bwield/i.test(p) ? 'wielded' : /\bwear/i.test(p) ? 'wore' : /\bhold/i.test(p) ? 'held' : 'carried'; } return undefined; } });
+    carriedBy: (item, from) => { const n = npcs?.find(from.replace(/^(?:the|an?)\s+/i, '')); if (!n) return undefined; const words = item.toLowerCase().split(' '); const noun = words[words.length - 1]; for (const l of [...n.looks].reverse()) for (const p of l.possessions) { if (!p.toLowerCase().includes(noun)) continue; return /\bwield/i.test(p) ? 'wielded' : /\bwear/i.test(p) ? 'wore' : /\bhold/i.test(p) ? 'held' : 'carried'; } return undefined; } };
+  itemCard = new EquipmentView($('item-dlg-body'), itemCardDeps);
   itemCard.reveal('', true);
   { const dlg = $<HTMLDialogElement>('item-dlg');
     dlg.querySelector<HTMLButtonElement>('.item-close')!.onclick = () => dlg.close();
@@ -10259,4 +10347,4 @@ async function main() {
 
 main();
 // (for timing things from the control script)
-(window as unknown as { __scott: unknown }).__scott = { walk: (cmd: string) => offlineWalk(cmd), mapView: () => mapView, pictures: () => pictures, quietly: (cmd: string) => new Promise<string>(res => quietly(cmd, res)), mapper: () => mapper, npcCard: () => npcCard, showNpc: (id: string) => showNpc(id), npcs: () => npcs, mobFacts: (id: string) => { const n = npcs?.get(id); return n ? mobFacts(n) : null; }, xpFits: () => xpFits(), xpFitsNow: () => xpFitsNow(), mobFactsDirty: () => mobFactsDirty(), bumpXp: () => { xpChanges++; } };
+(window as unknown as { __scott: unknown }).__scott = { walk: (cmd: string) => offlineWalk(cmd), mapView: () => mapView, pictures: () => pictures, quietly: (cmd: string) => new Promise<string>(res => quietly(cmd, res)), mapper: () => mapper, npcCard: () => npcCard, showNpc: (id: string) => showNpc(id), npcs: () => npcs, mobFacts: (id: string) => { const n = npcs?.get(id); return n ? mobFacts(n) : null; }, xpFits: () => xpFits(), xpFitsNow: () => xpFitsNow(), mobFactsDirty: () => mobFactsDirty(), bumpXp: () => { xpChanges++; }, shopShow: (name: string, text: string) => { shopPanel()?.show(name, parseShopList(text)); gamePanels?.toggle('shop', true); } };
