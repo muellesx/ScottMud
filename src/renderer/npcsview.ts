@@ -407,24 +407,5 @@ export class NpcsView {
       }
       this.detail.append(hist);
     }
-
-    // notes
-    this.detail.append(el('h4', 'pl-h', 'Notes'));
-    const text = el('input'); text.placeholder = 'Something worth knowing (Enter adds it)…';
-    text.onkeydown = e => { if (e.key === 'Enter' && text.value.trim()) { N.note(n.id, text.value, 'player'); this.render(); } };
-    const add = el('div', 'pl-add'); add.append(text); this.detail.append(add);
-    if (!n.notes.length) this.detail.append(el('p', 'muted', 'No notes yet.'));
-    for (const t of [...n.notes].reverse()) { const row = el('div', 'pl-note'); row.append(el('div', 'pl-note-head muted', `${when(t.at)}${t.by === 'claude' ? ' · Claude' : t.by === 'player' ? ' · you' : ''}`), el('div', 'pl-note-text', t.text)); this.detail.append(row); }
-
-    // the same NPC filed twice
-    const others = N.all.filter(o => o !== n && o.kind === n.kind);
-    if (others.length) {
-      const m = el('div', 'pl-buttons');
-      const sel = el('select'); sel.append(el('option', undefined, 'Same NPC as…'));
-      for (const o of others.slice(0, 50)) { const op = el('option', undefined, N.label(o)); op.value = o.id; sel.append(op); }
-      sel.onchange = () => { if (sel.value && confirm(`Merge "${N.label(n)}" into "${N.label(N.get(sel.value)!)}"?`)) { const r = N.merge(n.id, sel.value); this.selected = r.id; this.render(); } };
-      m.append(sel);
-      this.detail.append(m);
-    }
   }
 }
