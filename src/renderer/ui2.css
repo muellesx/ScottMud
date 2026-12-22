@@ -89,6 +89,9 @@
 /* (under the map: a link to the whole map; under the whole map, one back to the mini-map) */
 #mini-size { position: absolute; left: 1px; top: calc(var(--bar) + var(--mini) - 17px); width: 16px; height: 16px; z-index: 2; cursor: nesw-resize; background: linear-gradient(225deg, transparent 50%, rgba(201,162,39,0.85) 50%, rgba(201,162,39,0.85) 60%, transparent 60%, transparent 72%, rgba(201,162,39,0.85) 72%, rgba(201,162,39,0.85) 82%, transparent 82%); }
 #mini.expanded #mini-size { display: none; }
+/* minimized (by its button, or while he's fighting: app.ts miniCombat): just the bar, where it is */
+#mini.minimized:not(.expanded) > :not(#mini-bar), #mini.minimized:not(.expanded) > #mini-size { display: none !important; }
+#mini.minimized:not(.expanded) > #mini-bar { border-bottom: 1px solid rgba(201,162,39,0.45); border-radius: 8px; }
 #mini > #map-tools { display: none; }
 #mini-nav { display: flex; align-items: flex-start; justify-content: flex-end; gap: 6px; }
 #mini-nav #room-pad { display: none !important; flex: 0 0 96px; width: 96px; padding: 4px; gap: 3px; background: rgba(8,10,13,0.55); border-radius: 8px; backdrop-filter: blur(3px); }

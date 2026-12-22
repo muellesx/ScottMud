@@ -719,7 +719,9 @@ function onLampEvent(ev: NonNullable<ReturnType<Supplies['onLine']>>) {
 // fights it (never ahead of time: most mobs are never fought). Health comes from "health <it>", asked
 // now and then while the fight lasts.
 let encounterView: EncounterView | undefined;
-const encounter = new Encounter(() => { encounterView?.render(); for (const f of encounter.list) void foePicture(f); });
+const encounter = new Encounter(() => { encounterView?.render(); for (const f of encounter.list) void foePicture(f); if (encounter.active) miniCombat?.(true); });
+/** The mini-map's combat state (set up with the mini-map): true when he's fighting, false when "exa me" says he isn't. */
+let miniCombat: ((fighting: boolean) => void) | null = null;
 encounter.onFoe = (desc, what, ms) => npcFight(desc, what, ms);
 const foePics = new Map<string, string | null>();
 const foePainting = new Set<string>();
@@ -1290,8 +1292,16 @@ function effectLine(line: string) {
   if (!selfLook) return;
   selfLook.lines.push(t);
   window.clearTimeout(selfLook.t);
-  selfLook.t = window.setTimeout(() => { const s = selfLook; selfLook = null; if (s) effects.selfExamined(s.lines); }, 700);
+  selfLook.t = window.setTimeout(() => { const s = selfLook; selfLook = null; if (s) { effects.selfExamined(s.lines); miniCombat?.(fightingInSelfLook(s.lines.join('\n'))); } }, 700);
   if (selfLook.lines.length > 40) { window.clearTimeout(selfLook.t); effects.selfExamined(selfLook.lines); selfLook = null; }
+}
+/**
+ * Whether "exa me" says he's fighting: std/living/description.c describe_combat adds "You are in combat with X" (X
+ * fights back), "You are fighting X", or "X is/are fighting you." (only someone else fighting him); with no fight, none.
+ * Confirmed live: "You are fighting the orcish runt." in an "exa me" (session logs); the other two forms only from source.
+ */
+function fightingInSelfLook(text: string): boolean {
+  return /^(?:>\s*)?You are (?:fighting|in combat with) /m.test(text) || /\b(?:is|are)(?: also)? fighting you\.\s*$/m.test(text);
 }
 // (the dial under his bars runs down: redrawn now and then while anything's on)
 window.setInterval(() => { if (effects.active().length) renderMapHealth(); }, 15_000);
@@ -9192,6 +9202,42 @@ function setupLayout() {
     const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.innerHTML = icon(on); btn.setAttribute('aria-label', on ? 'Restore' : 'Maximize'); btn.title = on ? 'Restore: back to the mini-map' : 'Maximize: the whole map, with its tools'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => { mapView?.draw(); placeFight(); }); };
     btn.onclick = e => { e.stopPropagation(); set(!mini.classList.contains('expanded')); };
     if (localStorage.getItem('miniExpanded') === '1') set(true);
+    // minimized: just its bar, where it is. By its button (kept), or while he's fighting: a fight's start (a blow, a foe)
+    // minimizes it, and only "exa me" ends it (the foes' list can't be trusted to empty with several on him): asked
+    // afresh (never the cached answer) once no blow has landed for 5s, again every 10s until it says he's not fighting
+    const minBtn = $('mini-min');
+    let userMin = localStorage.getItem('miniMinimized') === '1', fighting = false, shownThisFight = false, askedAt = 0, asking = false;
+    const showMin = () => {
+      const on = userMin || (fighting && !shownThisFight);
+      mini.classList.toggle('minimized', on);
+      minBtn.innerHTML = on
+        ? '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>'
+        : '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 12.5h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+      minBtn.setAttribute('aria-label', on ? 'Restore' : 'Minimize');
+      minBtn.title = on ? (fighting && !userMin ? 'Restore (minimized while he fights)' : 'Restore: the map again') : 'Minimize: just this bar';
+      window.requestAnimationFrame(() => { if (!on) mapView?.draw(); placeFight(); });
+    };
+    minBtn.onclick = e => {
+      e.stopPropagation();
+      if (mini.classList.contains('expanded')) set(false);
+      if (mini.classList.contains('minimized')) { userMin = false; if (fighting) shownThisFight = true; }
+      else userMin = true;
+      localStorage.setItem('miniMinimized', userMin ? '1' : '0');
+      showMin();
+    };
+    miniCombat = on => {
+      if (on === fighting) return;
+      fighting = on; shownThisFight = false;
+      if (on && mini.classList.contains('expanded')) set(false);
+      showMin();
+    };
+    window.setInterval(() => {
+      if (!fighting || asking || !connected || REPLAY || Date.now() - encounter.lastAt < 5000 || Date.now() - askedAt < 10_000) return;
+      asking = true; askedAt = Date.now();
+      infoKnown.delete('exa me'); // (the answer now, not one from before the fight)
+      quietly('exa me', reply => { asking = false; if (reply) miniCombat?.(fightingInSelfLook(reply)); });
+    }, 1000);
+    showMin();
     // its size: dragged by the grip at its lower left (it's pinned top right, so it grows down and to the left), kept
     const right = $('right'), grip = $('mini-size');
     const fit = (n: number) => Math.round(Math.max(160, Math.min(n, right.clientWidth * 0.6, right.clientHeight - 140)));
