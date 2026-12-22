@@ -268,7 +268,9 @@ function foeLine(t: string): boolean {
 // (the encumbrance bar goes with what Scar carries, in the Inventory panel)
 // (the bars not in another panel go under the portrait, two to a row: health | mana, fatigue | panic, intox | food)
 // (the stuffed bar is the Food panel's title bar; experience progress the Stats panel's, quest progress the Quests panel's)
-const vitals = new Vitals($('scar-vitals'), [{ el: $('char-vitals'), keys: new Set(['encumbrance']) }, { el: $('stats-xp-bar'), keys: new Set(['progress']) }, { el: $('quests-xp-bar'), keys: new Set(['progress_quest']) }]);
+// (the stuffed bar: in the Inventory's Food heading, which is drawn afresh each time; the bar itself is kept)
+const foodBar = Object.assign(document.createElement('div'), { id: 'food-bar' });
+const vitals = new Vitals($('scar-vitals'), [{ el: $('char-vitals'), keys: new Set(['encumbrance']) }, { el: foodBar, keys: new Set(['food']) }, { el: $('stats-xp-bar'), keys: new Set(['progress']) }, { el: $('quests-xp-bar'), keys: new Set(['progress_quest']) }]);
 /** Scar's health bar, running ahead of the game's word: each blow he takes comes off it (yellow) until the next word confirms it. */
 const scarHealth = new HealthGauge(true); // (his word comes before the blow's line: the game sends it as his hit points drop)
 /** His own "health" (the blows he's taken have crossed into a lower word): the reply confirms his bar. */
@@ -8575,11 +8577,14 @@ function renderInventory() {
   // food in his containers stays in that container's panel
   const isFood = (c: { name: string; category: string }) => /^(?:food|drinks?)$/i.test(c.category) && !permanentNames.has(c.name) && !questNames.has(c.name);
   const foodHead = document.createElement('div'); foodHead.className = 'here-head'; foodHead.textContent = 'Food';
-  foodHead.title = 'His food and drink. Double-click one to eat or drink it. Click to fold.';
+  const stuffed = vitals.words().food;
+  foodHead.title = `${stuffed ? `Stuffed: he can ${stuffed}. ` : ''}His food and drink. Double-click one to eat or drink it. Click to fold.`;
   const foodRow = document.createElement('div'); foodRow.className = 'here-row here-food-row';
-  if (carried.some(isFood)) {
+  if (carried.some(isFood) || stuffed) {
     box.append(foodHead, foodRow);
+    if (!carried.some(isFood)) { const e = document.createElement('div'); e.className = 'pack-empty'; e.textContent = 'No food.'; foodRow.append(e); }
     if (foldable(foodHead, 'food', () => [foodRow])) foodRow.hidden = true;
+    foodHead.append(foodBar); // (after foldable, which rewrites the heading's text)
   }
   // then his herbs (what the inventory lists under Herbs), apart from everything else
   const isHerb = (c: { name: string; category: string }) => /^herbs?$/i.test(c.category) && !permanentNames.has(c.name) && !questNames.has(c.name);

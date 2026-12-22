@@ -200,3 +200,8 @@
 #room-picture-actions.no-pic > #room-picture-make { width: 44px; height: 44px; border-radius: 50%; border: 2px solid #c9a227; background: rgba(30,24,14,0.85); color: #ffd84a; box-shadow: 0 2px 10px rgba(0,0,0,0.7); }
 #room-picture-actions.no-pic > #room-picture-make svg { width: 22px; height: 22px; }
 #room-picture-actions > #room-picture-make.busy { animation: effect-fade 1.6s ease-in-out infinite; }
+
+/* the stuffed bar, in the Inventory's Food heading */
+#my-inventory .here-head #food-bar { display: inline-flex; vertical-align: middle; width: 110px; margin-left: 10px; }
+#my-inventory .here-head #food-bar .vital { height: 8px; border-radius: 3px; }
+#my-inventory .here-head #food-bar .vital-label { display: none; }
