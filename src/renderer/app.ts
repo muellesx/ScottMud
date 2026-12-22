@@ -5124,7 +5124,7 @@ function renderHere() {
   placeRoomPanel();
 }
 /**
- * The room panel's place: its bottom one card's height above the game panel's bottom (the control bar), growing
+ * The room panel's place: its bottom half a card's height above the game panel's bottom (the control bar), growing
  * upward as rows are added; never above the top bar.
  */
 function placeRoomPanel() {
@@ -5132,7 +5132,7 @@ function placeRoomPanel() {
   if (!box || !pane || box.hidden) return;
   const H = pane.clientHeight, h = box.offsetHeight;
   const card = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--card-h')) || 104;
-  box.style.top = `${Math.max(42, H - card - h)}px`;
+  box.style.top = `${Math.max(42, H - card / 2 - h)}px`;
 }
 { const ro = new ResizeObserver(() => placeRoomPanel()); for (const id of ['room-here', 'room-pane']) { const el = document.getElementById(id); if (el) ro.observe(el); } }
 

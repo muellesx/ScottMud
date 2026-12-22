@@ -115,12 +115,12 @@
 #right > #room-pane { position: absolute; left: 0; right: 0; top: 0; bottom: 86px; height: auto; min-height: 0; z-index: 4; display: block; flex: none !important; background: none; border: none; border-radius: 0; padding: 0; overflow: visible; pointer-events: none; }
 #room-pane > * { pointer-events: auto; }
 #room-pane #room-panel { display: contents; }
-/* the room panel: who and what is here, half the game panel wide, centred, its bottom one card's height above the
+/* the room panel: who and what is here, half the game panel wide, centred, its bottom half a card's height above the
    control bar (app.ts placeRoomPanel); one row of cards tall at least, growing upward if more are needed; gone when nothing is
    here. Players on a row of their own at the top, then NPCs, then things, each in room order from the left */
 #room-pane #room-here { position: absolute; left: 50%; top: 75%; transform: translateX(-50%); width: 50%; margin: 0; box-sizing: border-box; pointer-events: auto;
   padding: 8px 10px; background: rgba(8,10,13,0.55); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; backdrop-filter: blur(4px); box-shadow: 0 4px 18px rgba(0,0,0,0.45);
-  min-height: calc(var(--card-h) + 18px); max-height: calc(100% - var(--card-h) - 42px); overflow-y: auto; scrollbar-width: thin;
+  min-height: calc(var(--card-h) + 18px); max-height: calc(100% - var(--card-h) / 2 - 42px); overflow-y: auto; scrollbar-width: thin;
   display: flex; flex-direction: column; justify-content: center; gap: var(--card-gap); }
 #room-pane #room-here[hidden] { display: none; }
 #room-pane #room-here .here-head { display: none; }
