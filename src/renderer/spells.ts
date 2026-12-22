@@ -78,3 +78,33 @@ export function isComponent(comp: string, name: string, trueName?: string): bool
   const br = /^\[([^\]]+)\]/.exec(name.trim())?.[1];
   return one(name) || (!!br && one(br)) || (!!trueName && one(trueName));
 }
+
+// ---- gem shards. Academy spells that take a "gem shard" (lithodermu's onyx shard, pyrofosti's quartz shard) need a
+// whole gem shattered first by petifrago (its scroll: "Target: Spell gems upon the ground", "allows you to shatter the
+// gems into gem shards"). Guild code, not mudlib: all of this is from Scar's logs of 2026-12-20 and 2026-12-22.
+//   drop the gem, "cast petifrago": "You draw upon your inner reserves as you focus on a black onyx upon the ground."
+//   then "A brilliant burst of light … shattering noise from a black onyx." / "As the light fades, you see seven black
+//   onyx shards in their place." With nothing there: "You don't find anything on the ground that you can use
+//   petifrago upon." One onyx made seven shards; five dropped together made ten in all: one gem a cast.
+// Shards won't go in the qarraba ("The seven black onyx shards does not belong in the qarraba."); a purse holds them
+// ("put shards in purse", open: "16 black onyx shards can't be put in a closed container.").
+
+/** A gem shard, by name ("black onyx shard", "17 black onyx shards"). */
+export const isShard = (name: string) => /\bshards?$/i.test(name.trim());
+/** A purse (or scrip) that holds his shards. */
+export const SHARD_BOX = /\b(?:purse|scrip)\b/i;
+/** The spell that shatters gems on the ground into shards: its target, from its scroll. */
+export const isShatterSpell = (s: Pick<Spell, 'target' | 'desc'>) => /\bgems?\b.*\bground\b/i.test(s.target ?? '') || /^shatter\b.*\bgems?\b/i.test(s.desc);
+/** Whether a whole gem shatters into this shard component ("black onyx" makes "onyx shard"). */
+export function gemMakes(gem: string, comp: string): boolean {
+  if (isShard(gem) || !isShard(comp)) return false;
+  const src = comp.toLowerCase().replace(/\s*shards?$/, '').trim();
+  const w = gem.toLowerCase().trim().split(/\s+/);
+  w[w.length - 1] = singular(w[w.length - 1]);
+  const g = w.join(' ');
+  return g === src || g.endsWith(` ${src}`);
+}
+/** "As the light fades, you see seven black onyx shards in their place.": what the gem became. */
+export const shatterLine = (l: string) => /^As the light fades, you see (.+?) in their place\.$/.exec(l.trim())?.[1] ?? null;
+/** "You don't find anything on the ground that you can use petifrago upon.": nothing to shatter. */
+export const nothingToShatter = (l: string) => /^You don't find anything on the ground that you can use \w+ upon\.$/.test(l.trim());

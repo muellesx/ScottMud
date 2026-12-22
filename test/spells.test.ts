@@ -56,3 +56,14 @@ test('spells: a scroll that asks for readying first (cheiropoto: <afocus>)', () 
   assert.equal(r.prep, 'afocus');
   assert.equal(parseSpellHelp('| Spell Type: Instant |\n| Target: Enemy |')!.prep, undefined);
 });
+
+import { isShard, gemMakes, isShatterSpell, shatterLine, nothingToShatter } from '../src/renderer/spells';
+test('gem shards: what makes them, and petifrago\'s lines (Scar\'s logs)', () => {
+  assert.ok(isShard('black onyx shard') && isShard('16 black onyx shards') && !isShard('black onyx'));
+  assert.ok(gemMakes('black onyx', 'onyx shard') && gemMakes('black onyxes', 'onyx shard'));
+  assert.ok(!gemMakes('black onyx shard', 'onyx shard') && !gemMakes('red carnelian', 'onyx shard') && !gemMakes('black onyx', 'chicory'));
+  assert.ok(isShatterSpell({ target: 'Spell gems upon the ground', desc: 'Shatter component gems' }));
+  assert.ok(!isShatterSpell({ target: 'Personal', desc: 'Transform your skin to stone' }));
+  assert.equal(shatterLine('As the light fades, you see seven black onyx shards in their place.'), 'seven black onyx shards');
+  assert.ok(nothingToShatter("You don't find anything on the ground that you can use petifrago upon."));
+});

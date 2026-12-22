@@ -9,7 +9,7 @@ import { Daytime } from './daytime';
 import { isPasserBy, movedLine } from './passerby';
 import { SkillBar, type Skill, type SkillState } from './skillbar';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
-import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, type Spell } from './spells';
+import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, isShard, SHARD_BOX, isShatterSpell, gemMakes, shatterLine, nothingToShatter, type Spell } from './spells';
 import { effectOf, herbOwnLine, measured, COOLDOWN_READY, type EffectKind } from './herbeffects';
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, goldUp, worth, worthWords, type Denom } from './finances';
@@ -28,7 +28,7 @@ import { chime, askTone, arrivedTone, alarm, celebrate, chaChing } from './sound
 import { RoomDetails } from './roomdetails';
 import { Links, refKind, refId } from './links';
 import { Correlator, scanAllAsync } from './correlate';
-import { singular, specialPlaces, smithPlaces, lightPlaces, trainingPlaces, gearPlaces, foodPlaces, bankPlaces, drinkPlaces, sellPlaces, Supplies, STOMACH, HUNGRY_AT, eatWord, PACK, HERB_BOX } from './supplies';
+import { singular, specialPlaces, smithPlaces, lightPlaces, trainingPlaces, gearPlaces, foodPlaces, bankPlaces, drinkPlaces, sellPlaces, Supplies, STOMACH, HUNGRY_AT, eatWord, PACK, HERB_BOX, oneOf as oneOfSupply } from './supplies';
 import { ConnectionsView } from './connectionsview';
 import { PAGER_RE, isAttackLine, LOOK_ONLY } from './agent';
 import { travel, VoyageIO } from './voyage';
@@ -719,6 +719,7 @@ function onLampEvent(ev: NonNullable<ReturnType<Supplies['onLine']>>) {
       for (let i = 0; i < d.empties; i++) window.setTimeout(() => { lampLast = { cmd: '', at: 0 }; claudeSend('drop empty flask'); }, 300 * i);
       finances?.inventory(d.purse ?? '');
       appraiseGemsSoon();
+      stashShardsSoon();
       if (loginCheck && !assessAsked && supplies) { loginInventory(supplies.data.permanent!, supplies.data.carried ?? []); supplies.touch(); } // (what came back with him: see permanent.ts)
       if (loginCheck) { loginCheck = false; assessSupplies(assessAsked); assessAsked = false; }
       window.setTimeout(keepSupplies, 1500);
@@ -6834,6 +6835,7 @@ function autoSpecials() {
 }
 function castRefusalLine(raw: string) {
   const t = raw.replace(/^(?:>\s*)+/, '').trim();
+  shatterGemLine(t);
   // (another cast still going: this one waits in the queue, unless he's queued something else since)
   const busy = /^You are too busy casting a spell to (\w+)/i.exec(t);
   if (busy) {
@@ -6946,7 +6948,7 @@ let componentStashT = 0;
 const componentStashTried = new Set<string>();
 /** Spell components he carries loose (not tried yet this session). */
 function looseComponents() {
-  return (supplies?.data.carried ?? []).filter(c => !/^(?:worn|wielded)$/i.test(c.category) && !HERB_BOX.test(c.name) && !componentStashTried.has(c.name) && isSpellComponent(c.name));
+  return (supplies?.data.carried ?? []).filter(c => !/^(?:worn|wielded)$/i.test(c.category) && !HERB_BOX.test(c.name) && !isShard(c.name) && !componentStashTried.has(c.name) && isSpellComponent(c.name));
 }
 /**
  * The plural the game takes for several ("put teeth in qarraba" moves all five; "put all orc tooth" is "Put what?",
@@ -6989,6 +6991,106 @@ function stashComponentsSoon() {
       for (const c of loose) flashHerb(c.name);
     }
   }, 3000);
+}
+// ---- gem shards (spells.ts): kept in his purse, and made by shattering whole gems with petifrago.
+const capSpell = (x: string) => x[0].toUpperCase() + x.slice(1);
+/** "seven black onyx shards": how many (supplies.ts oneOf). */
+const oneOfShards = (t: string) => oneOfSupply(t);
+/** His purse (the container that holds shards), when he carries one. */
+function shardBox(): string | undefined { return (supplies?.data.carried ?? []).find(c => SHARD_BOX.test(c.name))?.name; }
+/** Shards he carries loose: the inventory's Value line lists them with the gems; just picked up, among his things. */
+function looseShards(): { name: string; count: number }[] {
+  const out = new Map<string, number>();
+  for (const [g, k] of Object.entries(finances?.data.gems ?? {})) if (isShard(g)) out.set(g, k);
+  for (const c of supplies?.data.carried ?? []) if (isShard(c.name) && !out.has(c.name)) out.set(c.name, c.count);
+  return [...out].map(([name, count]) => ({ name, count }));
+}
+/**
+ * Loose shards go into the purse as soon as he's free ("open purse", "put shards in purse", "close purse": as the
+ * player did on 2026-12-22, the purse closed, "attach purse to belt"). Not while a cast holds one it took out. One
+ * refusal and it isn't tried again this session.
+ */
+let shardStashT = 0, shardStashOff = false;
+function stashShardsSoon(delay = 2500) {
+  window.clearTimeout(shardStashT);
+  shardStashT = window.setTimeout(async () => {
+    const box = shardBox();
+    if (!supplies || !connected || REPLAY || !box || shardStashOff || !looseShards().length) return;
+    if (herbBusy || castBusy || castingNow() || shatterRun || sellingNow || encounter.active || walk.active || sizingUp || claudePanel?.running || Date.now() < searchingUntil) { stashShardsSoon(4000); return; }
+    herbBusy = true;
+    const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+    const word = box.split(/\s+/).pop()!;
+    try {
+      await step(`open ${word}`);
+      const r = await step(`put shards in ${word}`);
+      await step(`close ${word}`);
+      if (!/^\s*(?:>\s*)*You put\b/im.test(r)) { shardStashOff = true; output.system(`Shards: couldn't put them in the ${box}: ${r.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`); }
+    } finally {
+      herbBusy = false;
+      recountSoon();
+      renderSpells();
+    }
+  }, delay);
+}
+/** Whole gems he carries that shatter into a shard one of his spells takes. */
+function shatterable(): { name: string; count: number; comp: string }[] {
+  const comps = Object.values(supplies?.data.spells ?? {}).flatMap(s => s.components.filter(isShard));
+  return Object.entries(finances?.data.gems ?? {}).flatMap(([g, k]) => { const c = comps.find(c2 => gemMakes(g, c2)); return c && k > 0 ? [{ name: g, count: k, comp: c }] : []; });
+}
+/**
+ * Petifrago, one gem a cast (one onyx made seven shards, five at once ten in all: Scar's log of 2026-12-20): loose
+ * shards into the purse first (else "drop onyx" can drop a shard: it did), the gem dropped, the spell cast; its shards
+ * picked up and put away. Nothing shattered, or no word in time: the gem is picked up again.
+ */
+let shatterRun: { gem: string; word: string; spell: string; at: number; timer: number } | null = null;
+async function shatterGem(s: Spell) {
+  if (castBusy || shatterRun || !connected || !supplies) return;
+  const g = shatterable().sort((a, b) => b.count - a.count)[0];
+  if (!g) { output.system(`${capSpell(s.name)}: no whole gem to shatter (${[...new Set(Object.values(supplies.data.spells ?? {}).flatMap(x => x.components.filter(isShard)))].join(', ') || 'no spell takes shards'}).`); return; }
+  castBusy = true; renderSpellBar();
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  try {
+    if (looseShards().length) {
+      const box = shardBox();
+      if (!box) { output.system(`${capSpell(s.name)}: he has loose shards and no purse to put them in; dropping a gem could drop a shard instead. Not shattering.`); return; }
+      const w = box.split(/\s+/).pop()!;
+      await step(`open ${w}`); await step(`put shards in ${w}`); await step(`close ${w}`);
+    }
+    const one = oneOfItem(g.name);
+    let word = '';
+    const r = await itemCmd(step, w => { word = w; return `drop ${w}`; }, one);
+    const dropped = /^\s*(?:>\s*)*You drop (?:an?|one) (.+?)\.\s*$/im.exec(r)?.[1];
+    if (!dropped) { output.system(`${capSpell(s.name)}: couldn't drop the ${one}: ${r.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`); return; }
+    if (isShard(dropped)) { await step(`get ${word}`); output.system(`${capSpell(s.name)}: "drop ${word}" dropped a shard, not the gem: picked up again, not shattering.`); return; }
+    const timer = window.setTimeout(() => { if (shatterRun) { const w2 = shatterRun.word; shatterRun = null; quietly(`get ${w2}`, () => { recountSoon(); renderSpells(); }); } }, 30_000);
+    shatterRun = { gem: one, word, spell: s.name, at: Date.now(), timer };
+    castWatch = { spell: s, at: Date.now(), retried: false };
+    casting = { spell: s.name, at: Date.now() };
+    sendCommand(`cast ${s.name}`);
+  } finally {
+    castBusy = false;
+    renderSpells();
+  }
+}
+/** Petifrago's outcome: the shards picked up and put away (and how many a gem made, kept), or the gem picked up again. */
+function shatterGemLine(t: string) {
+  const run = shatterRun;
+  if (!run) return;
+  const made = shatterLine(t);
+  if (made) {
+    window.clearTimeout(run.timer); shatterRun = null;
+    if (casting?.spell === run.spell) castDone();
+    const n = oneOfShards(made);
+    const yields: Record<string, number[]> = (() => { try { return JSON.parse(localStorage.getItem('shardYields') ?? '{}'); } catch { return {}; } })();
+    (yields[run.gem] ??= []).push(n.count);
+    localStorage.setItem('shardYields', JSON.stringify(yields));
+    quietly('take shards', () => { recountSoon(); stashShardsSoon(1500); });
+    output.system(`${capSpell(run.spell)}: the ${run.gem} made ${n.count} shard${n.count === 1 ? '' : 's'} (${yields[run.gem].join(', ')} so far).`);
+  } else if (nothingToShatter(t) || /^You (?:fail|lose your concentration|are too busy)\b/i.test(t)) {
+    window.clearTimeout(run.timer); shatterRun = null;
+    if (casting?.spell === run.spell) castDone();
+    quietly(`get ${run.word}`, () => { recountSoon(); renderSpells(); });
+  }
 }
 /** The Spell Components panel: each spell with components, what it takes, and where he has each. */
 /** The spells' state drawn (the spell bar); the herb panel redrawn after, unless it's the herb panel asking (`herbs`
@@ -7139,8 +7241,9 @@ function allSkills(): Skill[] {
       id: `spell:${sp.name}`, name: cap(sp.name), icon: spellIcon(sp), group: 'Spells',
       tip: () => { const b = spellButton(sp); return b.title; },
       state: () => {
-        const n = spellCasts(sp), missing = sp.components.filter(c => !spellStock(c).length);
+        const n = isShatterSpell(sp) ? shatterable().reduce((t, g) => t + g.count, 0) : spellCasts(sp), missing = sp.components.filter(c => !spellStock(c).length);
         const st: SkillState = {};
+        if (isShatterSpell(sp) && !n) missing.push('a gem to shatter');
         // (one aimed at an enemy only in a fight; the rest, on himself or anyone, whenever: lithodermu's stone skin is
         // most wanted in one)
         st.disabled = !connected || (isCombatSpell(sp) && !fighting) || !!missing.length || (sp.prep === 'afocus' && focus === 'off');
@@ -7327,6 +7430,7 @@ function spellButton(s: Spell): HTMLElement {
  */
 async function castSpell(s: Spell) {
   if (castBusy || !supplies || !connected) return;
+  if (isShatterSpell(s)) { void shatterGem(s); return; }
   castBusy = true; renderSpellBar();
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   try {
@@ -7334,7 +7438,7 @@ async function castSpell(s: Spell) {
       const stock = spellStock(c);
       if (!stock.length || stock.some(x => !x.box)) continue;
       const x = stock[0], box = x.box!.split(/\s+/).pop()!;
-      const shut = HERB_BOX.test(x.box!);
+      const shut = HERB_BOX.test(x.box!) || SHARD_BOX.test(x.box!); // (both kept closed between uses)
       if (shut) await step(`open ${box}`);
       await itemCmd(step, w => `get ${w} from ${box}`, herbWord(x.name));
       if (shut) await step(`close ${box}`);
