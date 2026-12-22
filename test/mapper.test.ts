@@ -1707,3 +1707,33 @@ test('fixGridLinks: a link the game\'s grid and the room back say goes another w
   assert.equal(r.a.exits.northwest, 'b');
   assert.equal(r.c.exits.east, 'e');
 });
+
+test('a room walked into goes in its map section\'s area (GMCP room.map), over the player\'s own; a banner names it', () => {
+  const { m } = mk();
+  const walk = (num: number, name: string, exits: Record<string, number>, x: number, dir?: string) => {
+    if (dir) m.noteCommand(dir);
+    m.gmcpRoomInfo({ num, short: name, long: `The ${name}.`, exits, x, y: 0 });
+  };
+  const plainArt = '\n  o-o-o\n';
+  m.gmcpRoomMap({ map: plainArt });
+  walk(1, 'Square', { east: 2 }, 0);
+  walk(2, 'Street', { west: 1, east: 3 }, 1, 'e');
+  const town = m.current!.areaId!;
+  assert.ok(town, 'an area for the section');
+  assert.equal(m.data.rooms.g1.areaId, town);
+  // the player renames it and puts a room of it in another area of their own: the section's area wins on walking in
+  m.renameArea(town, 'My town');
+  const mine = m.createArea(m.current!.zone!, 'Elsewhere');
+  m.assignArea(['g1'], mine.id, 'player');
+  walk(1, 'Square', { east: 2 }, 0, 'w');
+  assert.equal(m.data.rooms.g1.areaId, town, 'back in the section\'s area');
+  assert.ok(!m.data.rooms.g1.areaByPlayer);
+  assert.equal(m.area(town)!.name, 'My town', 'no banner: the name is kept');
+  // a map with a banner: its own area, named by it
+  m.gmcpRoomMap({ map: '\n   -= PLAINS OF ABANASINIA =-\n  o-o\n' });
+  walk(3, 'Plain', { west: 2 }, 5, 'e');
+  walk(3, 'Plain', { west: 2 }, 5); // (already there)
+  walk(3, 'Plain', { west: 2 }, 5);
+  assert.equal(m.area(m.current!.areaId)!.name, 'Plains of Abanasinia');
+  assert.notEqual(m.current!.areaId, town);
+});

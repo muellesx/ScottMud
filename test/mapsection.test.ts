@@ -11,3 +11,7 @@ test('mapsection: the same art is the same section, and its banner names it', ()
   assert.equal(sectionTitle('  o - o\n  |   |\n'), undefined);
   assert.equal(sectionTitle('=====\n| | | Shops\n=====\n'), undefined, 'map lines are no name');
 });
+
+test('mapsection: a one-line banner names its art too', () => {
+  assert.equal(sectionTitle('\n                  -= PLAINS OF ABANASINIA =-\n\n   o-o\n'), 'Plains of Abanasinia');
+});

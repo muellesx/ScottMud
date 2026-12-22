@@ -12,8 +12,9 @@ export function sectionId(art: string): string {
 }
 
 /** The name the art gives itself, where it has a banner ("====\nGONT LOWLANDS\n====") : "Gont Lowlands". */
+/** Or a banner on one line ("-= PLAINS OF ABANASINIA =-"): "Plains of Abanasinia". */
 export function sectionTitle(art: string): string | undefined {
-  const m = /={4,}[^\n]*\n((?:[^\n=]*\S[^\n=]*\n){1,2})[ \t]*={4,}/.exec(art);
+  const m = /-=[ \t]*([A-Za-z][^=\n]{2,40}?)[ \t]*=-/.exec(art) ?? /={4,}[^\n]*\n((?:[^\n=]*\S[^\n=]*\n){1,2})[ \t]*={4,}/.exec(art);
   if (!m) return undefined;
   const words = m[1].split('\n').map(l => l.trim()).filter(Boolean).join(' ').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
   if (!words || words.length > 40 || !/[A-Za-z]{3}/.test(words) || /[|{}~`\\<>@^_]/.test(words)) return undefined;

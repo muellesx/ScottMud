@@ -223,6 +223,8 @@ export interface Area {
   /** Made by ScottMud from one of the game's map sections (that section's id), named as best it could: Claude or the
    *  player names it properly (renaming it makes it a real one). */
   provisional?: string;
+  /** The game's map sections (shared/mapsection.ts) this area is: a room walked into on one of them is put here. */
+  secs?: string[];
 }
 
 export const emptyMap = (): MapData => ({ version: 1, rooms: {}, currentId: null, nextId: 1, zones: {}, nextZone: 1 });
@@ -877,6 +879,7 @@ export class Mapper {
       ...(typeof info.x === 'number' && typeof info.y === 'number' ? { gxy: [info.x, info.y] as [number, number], ...(this.curSec ? { sec: this.curSec } : {}) } : {}),
     }, att.dir, att.p);
     const r = this.data.rooms['g' + String(id)];
+    if (r) this.areaFromSection(r);
     if (blank && r && !r.desc) r.blank = true;
     // (the text came first: fill the blank room from it now; text that came with a room of its own was that room's)
     const lt = this.lastText;
@@ -1234,6 +1237,56 @@ export class Mapper {
     }
     if (n) { this.subAreaCache = null; this.stretchCache = null; this.onChange(); }
     return n;
+  }
+
+  /**
+   * The room walked into goes in the area of the game's map section it's on (GMCP room.map: rooms under the same art are
+   * one section; room.info sends no area name of its own). The game's word overrules the player's and Claude's: a
+   * section's area is the one it's linked to (Area.secs), else the one most of its rooms are in, else a new one. Where
+   * the art has a banner, the area takes that name. A section belongs to one area; an area may hold several sections
+   * (a town drawn on a few maps with no banner). Buildings, caves and ships keep their door's area (subMapArea).
+   */
+  areaFromSection(r: Room) {
+    const sec = r.sec, zone = r.zone;
+    if (!sec || !zone) return;
+    const kind = this.zone(zone)?.kind;
+    if (kind === 'interior' || kind === 'ship') return;
+    const areas = (this.data.areas ??= {});
+    const inZone = Object.values(areas).filter(a => a.zone === zone);
+    const title = this.data.sections?.[sec]?.title;
+    const linked = inZone.find(a => a.secs?.includes(sec) || a.provisional === sec);
+    let target: Area | undefined;
+    if (title) {
+      target = inZone.find(a => a.name.toLowerCase() === title.toLowerCase());
+      if (!target && linked && (linked.secs ?? [sec]).every(x => x === sec)) { linked.name = title; delete linked.provisional; target = linked; }
+    } else {
+      target = linked;
+      if (!target) {
+        // (the area most of the section's other rooms are in already)
+        const count = new Map<string, number>();
+        for (const o of Object.values(this.data.rooms)) if (o.sec === sec && o.zone === zone && o.id !== r.id && o.areaId && areas[o.areaId]) count.set(o.areaId, (count.get(o.areaId) ?? 0) + 1);
+        const best = [...count.entries()].sort((x, y) => y[1] - x[1])[0];
+        if (best) target = areas[best[0]];
+      }
+    }
+    if (!target) {
+      let name = title;
+      if (!name) {
+        const nm = r.name.replace(/\.$/, '').trim().replace(/^(?:a|an|the)\s+/i, '').split(/,| in the | in | of the | near /)[0].trim().slice(0, 40) || 'Unnamed place';
+        name = nm[0].toUpperCase() + nm.slice(1);
+      }
+      const taken = new Set(inZone.map(a => a.name.toLowerCase()));
+      let unique = name;
+      for (let i = 2; taken.has(unique.toLowerCase()); i++) unique = `${name} (${i})`;
+      const id = `a${this.data.nextArea ?? 1}`;
+      this.data.nextArea = (this.data.nextArea ?? 1) + 1;
+      target = areas[id] = { id, name: unique, zone, ...(title ? {} : { provisional: sec }) };
+    }
+    let changed = false;
+    for (const a of inZone) if (a !== target && a.secs?.includes(sec)) { a.secs = a.secs.filter(x => x !== sec); changed = true; }
+    if (!target.secs?.includes(sec)) { target.secs = [...(target.secs ?? []), sec]; changed = true; }
+    if (r.areaId !== target.id || r.noArea || r.areaByPlayer) { r.areaId = target.id; delete r.noArea; delete r.areaByPlayer; changed = true; }
+    if (changed) { this.subAreaCache = null; this.stretchCache = null; this.onChange(); }
   }
 
   areaRooms(id: string): Room[] { return Object.values(this.data.rooms).filter(r => r.areaId === id); }
