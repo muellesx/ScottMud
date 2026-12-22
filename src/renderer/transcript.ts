@@ -65,8 +65,9 @@ export class Transcriber {
 
   /** A command was sent (id from the mapper). */
   sent(id: number, cmd: string, by: 'claude' | 'player', room: { id: string; name: string } | null, roomExits: string[]) {
-    // An empty line while the pager is open asks for the next page of the same text.
-    if (this.paging && this.pagerOpen && !cmd.trim()) { this.open.push({ id, cmd, by, roomId: '', roomName: '', lines: [], nextPage: true }); return; }
+    // An empty line (or "a", all the rest) while the pager is open asks for more of the same text.
+    if (this.paging && this.pagerOpen && /^(?:|a|all|n|next)$/i.test(cmd.trim())) { // (an empty line, or "a": the rest at once)
+      this.open.push({ id, cmd, by, roomId: '', roomName: '', lines: [], nextPage: true }); return; }
     if (this.paging) { const p = this.paging; this.paging = null; this.finishNow(p); } // anything else ("q"…) ends the paged text
     // A new command ends any conversation still being listened to.
     for (const d of this.delayed.filter(x => x.talk)) this.finish(d);

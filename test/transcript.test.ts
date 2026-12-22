@@ -33,3 +33,22 @@ test('the next command ends the conversation; the player\'s own "say" is not rec
   t.closed(2);
   assert.equal(saved.length, 1, 'player chat is not kept');
 });
+
+test('a list stopped at "-- More --" and finished by "a" (all the rest) is one reply (std/player/more.c)', () => {
+  const saved: TranscriptEntry[] = [];
+  const t = new Transcriber(() => '^(?:> ?)+', e => saved.push(e));
+  const room = { id: 'gshop', name: "Ariel's Herb Shop" };
+  t.sent(1, 'list', 'player', room, []);
+  t.line('| 95  | adildra                        |   0 pc |   0 gc |   2 sc |   2 cc |', false);
+  t.line('-- More -- 30/243 -- (<cr> t b r n a <num> q x !<cmd> h ?) -- ', true);
+  t.closed(1);
+  t.sent(2, 'a', 'player', room, []);
+  t.line('| 600 | black potato                   |   0 pc |   0 gc |   6 sc |   0 cc |', false);
+  t.line('> ', true);
+  t.closed(2);
+  const e = saved.find(x => x.cmd === 'list');
+  assert.ok(e, 'the list is kept');
+  assert.match(e!.reply, /adildra[\s\S]*black potato/);
+  assert.doesNotMatch(e!.reply, /-- More --/);
+  assert.ok(!saved.some(x => x.cmd === 'a'), '"a" is no command of its own');
+});

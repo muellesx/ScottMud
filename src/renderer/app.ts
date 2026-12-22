@@ -538,7 +538,31 @@ function checkGag(plain: string, isPrompt: boolean): boolean {
   if (i >= 0) { gagExpect.splice(i, 1); gagPromptNext = true; return true; }
   return false;
 }
+/**
+ * The game's pager (std/player/more.c): a long text stops every page at "-- More -- 30/244 -- (<cr> t b r n a <num> q x
+ * !<cmd> h ?) --" and takes the next line typed as its key; anything it doesn't know (a command: "spells") is swallowed
+ * and the prompt shown again. ScottMud's output scrolls, so the pager only gets in the way: "a" ("display all the text
+ * remaining if it isn't too much") is sent for it at once, and the whole text comes. If that's refused ("Cannot print
+ * remainder"), the pager asks again: then a page at a time (<cr>). Not while Claude is reading: its own reader pages
+ * through (agent.ts).
+ */
+let pagerOpen = false, pagerAllAt = 0;
+function pagerLine(plain: string, isPrompt: boolean) {
+  const t = plain.replace(/^(?:>\s*)+/, '').trim();
+  if (!PAGER_RE.test(t)) { if (isPrompt) pagerOpen = false; return; } // (an ordinary prompt: the pager has closed)
+  pagerOpen = true;
+  if (REPLAY || !connected || claudePanel?.running) return;
+  const key = Date.now() - pagerAllAt < 3000 ? '' : 'a';
+  if (key) pagerAllAt = Date.now();
+  window.setTimeout(() => {
+    if (!pagerOpen || !connected) return;
+    const id = mapper.noteCommand(key);
+    if (id >= 0) transcriber.sent(id, key, 'player', mapper.current, Object.keys(mapper.current?.exits ?? {}));
+    mud.send(key, false);
+  }, 50);
+}
 function processLine(raw: string, isPrompt: boolean) {
+  pagerLine(stripAnsi(raw), isPrompt);
   const plain = stripAnsi(raw);
   if (!isPrompt) searchBusyLine(plain);
   if (plain.trim()) lastLine = plain;
@@ -1453,6 +1477,8 @@ function nextQuiet() {
   if (!q) { quiet = null; return; }
   // (logging in: held until he's in the game, sent by nowInGame)
   if (q.cmd && !inGame) { quietQueue.unshift(q); quiet = null; return; }
+  // (the pager waiting for a key: anything sent now would be swallowed by it, std/player/more.c's default case)
+  if (q.cmd && pagerOpen) { quietQueue.unshift(q); quiet = null; window.setTimeout(nextQuiet, 400); return; }
   // (searching: held until the search is over, so it isn't answered "busy")
   if (q.cmd && Date.now() < searchingUntil) { quietQueue.unshift(q); window.setTimeout(nextQuiet, 500); return; }
   // a mark in the queue (no command): everything before it has had its reply
@@ -1483,6 +1509,8 @@ function finishQuiet() {
 function quietLine(plain: string, isPrompt: boolean): boolean {
   if (!quiet) return false;
   const t = plain.replace(/^(?:>\s*)+/, '').trim();
+  // (the pager stopping a long reply isn't its end: "a" brings the rest, pagerLine)
+  if (PAGER_RE.test(t)) { window.clearTimeout(quiet.timer); quiet.timer = window.setTimeout(finishQuiet, 6000); return true; }
   if (isPrompt) { if (quiet.lines.length) finishQuiet(); return !t; }
   if (!t) return true;
   // (a table's rows and borders are the reply whatever words they hold: "| 1 | [rushwash] bunch of leaves | Herb |"
