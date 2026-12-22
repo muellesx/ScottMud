@@ -946,6 +946,9 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 #scar-vitals { display: flex; flex-direction: column; gap: 4px; padding: 0 10px 8px; }
 #scar-vitals[hidden] { display: none; }
 #scar-vitals > * { flex: 0 0 auto; width: 100%; }
+/* his stats at the foot of the Character panel: their heading a divider, not a second title bar */
+#scar-stats { border-top: 1px solid var(--border); }
+#scar-stats > #stats-head { cursor: default; }
 
 /* the Claude panel: bigger mode buttons, centred up and down; the status line only while Claude is busy */
 #right > #claude-control { justify-content: center; min-height: 52px; }

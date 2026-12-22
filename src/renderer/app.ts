@@ -267,7 +267,6 @@ function foeLine(t: string): boolean {
 }
 // (the encumbrance bar goes with what Scar carries, in the Inventory panel)
 // (the bars not in another panel go under the portrait, two to a row: health | mana, fatigue | panic, intox | food)
-$('stats-vitals').remove(); // (the old place for the progress bars: not used)
 // (the stuffed bar is the Food panel's title bar; experience progress the Stats panel's, quest progress the Quests panel's)
 const vitals = new Vitals($('scar-vitals'), [{ el: $('char-vitals'), keys: new Set(['encumbrance']) }, { el: $('food-bar'), keys: new Set(['food']) }, { el: $('stats-xp-bar'), keys: new Set(['progress']) }, { el: $('quests-xp-bar'), keys: new Set(['progress_quest']) }]);
 /** Scar's health bar, running ahead of the game's word: each blow he takes comes off it (yellow) until the next word confirms it. */
@@ -8435,13 +8434,12 @@ for (const ev of ['dragend', 'drop']) document.addEventListener(ev, () => docume
 // ---- the game panel's windows (panels.ts): each of these panels opens from its button on the control bar, onto the
 // room's picture, where the player moves and sizes it; open panels, their places and sizes are remembered.
 const PANEL_GROUPS: PanelGroup[] = [
-  { key: 'character', label: 'Character', icon: '🧍', tip: 'Character: what Scar wears and wields, his weapon and armour', owns: c => c.id === 'scar-card', noButton: true }, // (opened by his portrait, top left)
+  { key: 'character', label: 'Character', icon: '🧍', tip: 'Character: what Scar wears and wields, his weapon and armour, his stats', owns: c => c.id === 'scar-card', noButton: true }, // (opened by his portrait, top left)
   { key: 'inventory', label: 'Inventory', icon: '🎒', tip: 'Inventory: what Scar carries loose', owns: c => c.id === 'inventory-card' },
   { key: 'backpack', label: 'Backpack', icon: '👝', tip: 'Backpack: what is in the containers Scar carries', owns: c => c.classList.contains('pack-card') },
   { key: 'food', label: 'Food', icon: '🍖', tip: 'Food and drink', owns: c => c.id === 'food-card' },
   { key: 'herbs', label: 'Herbs', icon: '🌿', tip: 'Herbs and spell components', owns: c => c.id === 'herbs-card' || c.id === 'spells-card' },
   { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests of this area', owns: c => c.id === 'quests-card' },
-  { key: 'stats', label: 'Stats', icon: '📊', tip: 'Stats and experience', owns: c => c.id === 'stats-card' },
   { key: 'claude', label: 'Claude', icon: '✳️', tip: 'Claude: what it is doing and has said', owns: c => c.id === 'claude-card' },
 ];
 let gamePanels: GamePanels | null = null;
@@ -8477,7 +8475,8 @@ function layoutScarCard() {
   try {
     const head = (card.firstElementChild as HTMLElement).getBoundingClientRect().height;
     const sized = card.classList.contains('sized');
-    const room = card.clientHeight - head;
+    // (less his stats at the foot: the doll gives way to them)
+    const room = card.clientHeight - head - (document.getElementById('scar-stats')?.offsetHeight ?? 0);
     const cs = getComputedStyle(body);
     const w = body.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const full = Math.round(Math.min(w / DOLL_ASPECT, DOLL_MAX)); // (the doll at its biggest, and never wider than the panel)

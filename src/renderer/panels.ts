@@ -143,7 +143,7 @@ export class GamePanels {
     const col = (n: number) => Math.round(16 + n * Math.max(200, Math.min(330, (W - 32) / 3)));
     const at: Record<string, [number, number]> = {
       'scar-card': [col(0), 130], 'quests-card': [col(0), Math.round(H * 0.6)],
-      'inventory-card': [col(1), 130], 'stats-card': [col(1), Math.round(H * 0.62)],
+      'inventory-card': [col(1), 130],
       'food-card': [col(2), Math.round(H * 0.5)], 'herbs-card': [col(2), 270], 'spells-card': [col(2) - 40, 190], 'finances-card': [col(2), Math.round(H * 0.7)],
       'claude-card': [col(1) - 60, 220],
     };
