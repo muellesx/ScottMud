@@ -9767,6 +9767,9 @@ async function main() {
   $('map-down').onclick = () => mapView.changeLevel(-1);
   // Right-click a room (or one of a picked group): Raise, Lower, Delete.
   const menu = $('map-menu');
+  // (out to the page itself: inside the mini-map, whose blur makes it the box a fixed menu is placed in and cut to, it
+  // opened in the wrong place and out of sight)
+  document.body.append(menu);
   const closeMenu = () => { menu.hidden = true; if (mapView.hotLink) { mapView.hotLink = null; mapView.draw(); } };
   window.addEventListener('mousedown', e => { if (!menu.hidden && !menu.contains(e.target as Node)) closeMenu(); });
   window.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
