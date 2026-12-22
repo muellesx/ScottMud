@@ -31,6 +31,7 @@ import { Correlator, scanAllAsync } from './correlate';
 import { singular, specialPlaces, smithPlaces, lightPlaces, trainingPlaces, gearPlaces, foodPlaces, bankPlaces, drinkPlaces, sellPlaces, Supplies, STOMACH, HUNGRY_AT, eatWord, PACK, HERB_BOX, oneOf as oneOfSupply } from './supplies';
 import { ConnectionsView } from './connectionsview';
 import { PAGER_RE, isAttackLine, LOOK_ONLY } from './agent';
+import { pickWord, ORDINALS } from './pickword';
 import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
@@ -2271,7 +2272,7 @@ function attackNext() {
       for (let k = before + 1; k <= before + of; k++) {
         const r = here ? copyRank(here, desc, k) : undefined;
         if (r !== undefined ? rankLevel(r) >= 3 : kindHard) continue;
-        mobs.push(copyWord(desc, k, before + of));
+        mobs.push(here ? sizeUpWord(desc, k, livingCounts(here)) : copyWord(desc, k, before + of)); // (an ordinal over all that answer to its words)
         break;
       }
     }
@@ -4283,7 +4284,11 @@ function copyWord(desc: string, k: number, of: number): string {
   const w = desc.split(' ');
   return `${ORDINALS[k - 1] ?? k} ${w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]}`;
 }
-const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+/** The words that pick this copy out of the room's living (pickword.ts). */
+function sizeUpWord(desc: string, k: number, counts: Map<string, number>): string {
+  const n = npcs ? npcs.find(desc) ?? npcHere(desc, mapper.current?.id) : undefined;
+  return pickWord(desc, k, counts, n ? npcs!.wordFor(n, desc) ?? undefined : undefined);
+}
 /**
  * The copies sized up in the room he's in: each one's own stats (foeStats: its reply against his stats then), or,
  * with his own not known, the reply's words as said (rank0).
@@ -4358,9 +4363,7 @@ function sizeUpRoom() {
     sizedHere.tried.add(`${d.desc}#${d.k}`);
     // (one of its description, but another here answers to the same word, "orc" for two kinds of orc: its first
     // and last words, "rabid orc", so the game picks this one)
-    const noun = d.desc.split(' ').pop()!, w = d.desc.split(' ');
-    const shared = d.of <= 1 && [...counts.keys()].some(o => o !== d.desc && o.split(' ').pop() === noun);
-    const word = shared && w.length > 1 ? `${w[0]} ${noun}` : copyWord(d.desc, d.k, d.of);
+    const word = sizeUpWord(d.desc, d.k, counts);
     const compare = (n: import('./npcs').Npc | undefined) => quietly(`compare stats with ${word}`, reply => {
       const rank = rankOfCompare(reply);
       // (its reply names whom it sized up: only kept if that's the one asked about)
