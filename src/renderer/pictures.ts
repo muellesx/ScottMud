@@ -386,22 +386,25 @@ export class RoomPictures {
     make.setAttribute('aria-label', busy ? 'Painting' : url ? 'New picture' : 'Picture');
     make.classList.toggle('busy', busy);
     make.disabled = busy || !r.desc.trim() && r.name.length <= 80;
+    // Delete: the room's own picture if it has one, else its area's
     const del = this.$('room-picture-del') as HTMLButtonElement;
-    del.hidden = !url || busy;
-    del.title = showKey === aKey ? 'Delete this area\'s picture' : 'Delete this room\'s picture';
+    const delKey = this.deleteKey(r);
+    del.hidden = !delKey || busy || (delKey === aKey && this.busy.has(aKey));
+    del.title = delKey === aKey ? 'Delete this area\'s picture' : 'Delete this room\'s picture';
     // (the area's one picture: painted when its last room is described, or now, by hand)
     const ab = document.getElementById('room-picture-area') as HTMLButtonElement | null;
     const aBusy = !!aKey && this.busy.has(aKey);
     const aName = r.areaId ? this.d.areaName?.(r.areaId) ?? 'this area' : '';
     if (ab) {
-      ab.hidden = !r.areaId || !(this.hasKey || aBusy);
+      ab.hidden = !r.areaId || !(aBusy || (this.hasKey && !hasArea)); // (none once the area has its picture)
       ab.disabled = aBusy;
       ab.classList.toggle('busy', aBusy);
       ab.title = aBusy ? `Painting the picture of ${aName}…` : hasArea ? `Paint ${aName}'s picture again (Google Gemini): the one shown as you walk through it` : `Paint ${aName}'s picture now (Google Gemini). Otherwise it's painted when the last of its rooms is described.`;
     }
-    make.hidden = !(this.hasKey || busy || this.errors.has(id));
-    // (the lower right of the picture: New picture, and Delete when there is one; with no picture, the paint button alone, larger)
-    this.$('room-picture-actions').hidden = make.hidden && (!url || busy);
+    // (none once the room has a picture of its own: Delete it to paint another)
+    make.hidden = !(busy || this.errors.has(id) || (this.hasKey && !roomKey));
+    // (the lower right of the picture: paint the room, paint the area, Delete; with no picture, the paint button larger)
+    this.$('room-picture-actions').hidden = make.hidden && (!ab || ab.hidden) && del.hidden;
     this.$('room-picture-actions').classList.toggle('no-pic', !url);
     const status = this.$('room-picture-status');
     status.textContent = busy ? 'Gemini is painting this room (usually 10–30 s). You can keep playing.' : aBusy ? `Gemini is painting ${aName}'s picture. You can keep playing.` : this.errors.get(id) ?? '';
@@ -979,8 +982,16 @@ export class RoomPictures {
   }
 
   /** Delete the picture shown (that one view). */
+  /** What Delete deletes: the room's own picture (the view it shows) if it has one, else its area's. */
+  private deleteKey(r: Room): string | null {
+    if (!this.pictured) return null;
+    const own = this.pick(r);
+    if (own) return own;
+    const a = r.areaId ? areaKey(r.areaId) : null;
+    return a && this.pictured.has(a) ? a : null;
+  }
   private async remove(r: Room) {
-    const k = this.shownKey.get(r.id);
+    const k = this.deleteKey(r);
     if (!k) return;
     await this.d.mud.imageDelete(k);
     this.cache.set(k, null); this.ready.delete(k); this.pictured?.delete(k);

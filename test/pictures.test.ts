@@ -133,3 +133,35 @@ test('area picture: painted once the last of its rooms is described, and only on
   await pics.areaDescribed('a1');
   assert.deepEqual(sent, ['area:a1'], 'not again once it has one');
 });
+
+test('picture buttons: no paint button once the room has a picture, no area button once the area has; Delete takes the room\'s, then the area\'s', async () => {
+  const el = (): any => { const e: any = { hidden: false, dataset: {}, style: {}, textContent: '', disabled: false, title: '', onclick: null, complete: false,
+    classList: { toggle() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute() { return null; }, decode: async () => {} }; return e; };
+  const els = new Map<string, any>();
+  const $ = (id: string) => els.get(id) ?? els.set(id, el()).get(id);
+  (globalThis as any).document = { getElementById: $ };
+  (globalThis as any).window = { setTimeout: () => 0, clearTimeout() {} };
+  const room: Room = { ...base, id: 'r', areaId: 'a1' };
+  const keys = ['r', 'area:a1'];
+  const deleted: string[] = [];
+  const mud: any = { geminiHasKey: async () => true, imageList: async () => [...keys], imageLoad: async () => null,
+    imageDelete: async (k: string) => { deleted.push(k); keys.splice(keys.indexOf(k), 1); } };
+  const pics = new RoomPictures({ mud, settings: () => undefined, shown: () => room, notice() {}, rooms: () => [room], background() {}, areaName: () => 'Que Shu' });
+  pics.show(room);
+  await new Promise(r => setTimeout(r, 5));
+  pics.show(room);
+  assert.equal($('room-picture-make').hidden, true, 'the room has its picture');
+  assert.equal($('room-picture-area').hidden, true, 'the area has its picture');
+  assert.equal($('room-picture-del').hidden, false);
+  assert.match($('room-picture-del').title, /room's picture/);
+  await $('room-picture-del').onclick();
+  await new Promise(r => setTimeout(r, 5));
+  assert.deepEqual(deleted, ['r'], 'the room\'s own first');
+  assert.equal($('room-picture-make').hidden, false, 'no picture of its own now: it can be painted');
+  assert.match($('room-picture-del').title, /area's picture/);
+  await $('room-picture-del').onclick();
+  await new Promise(r => setTimeout(r, 5));
+  assert.deepEqual(deleted, ['r', 'area:a1'], 'then the area\'s');
+  assert.equal($('room-picture-area').hidden, false);
+  assert.equal($('room-picture-del').hidden, true, 'nothing left to delete');
+});
