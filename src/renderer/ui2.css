@@ -237,3 +237,8 @@
 #shop-card .shop-detail { overflow-x: hidden; }
 #shop-card .shop-detail .eq-picture-wrap, #shop-card .shop-detail .eq-big { flex-wrap: wrap; }
 #shop-card .shop-detail .eq-big { min-width: 0; }
+/* herbs' effects in the row under his bars (app.ts herbEffectIcons): green-edged, a lowered stat red */
+#hud #map-health .effect-icon.herb-effect { border-color: rgba(110,190,90,0.75); }
+#hud #map-health .effect-icon.herb-effect::before { background: conic-gradient(#7cc85a calc(var(--left) * 360deg), transparent 0); }
+#hud #map-health .effect-icon.herb-effect.down { border-color: rgba(220,80,60,0.8); }
+#hud #map-health .effect-icon.herb-effect.down::before { background: conic-gradient(#e0583d calc(var(--left) * 360deg), transparent 0); }

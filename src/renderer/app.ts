@@ -338,8 +338,12 @@ function renderLoadMeter() {
  *  pulsing once the game warns it's fading. */
 function effectIcons(): HTMLElement[] {
   const ids = effects.active();
-  if (!ids.length) return [];
+  // (herbs' effects too: declared further down, so not while this file is still loading)
+  let herbal: HTMLElement[] = [];
+  try { herbal = herbEffectIcons(); } catch { /* not yet */ }
+  if (!ids.length && !herbal.length) return [];
   const row = document.createElement('div'); row.className = 'effect-row';
+  row.append(...herbal);
   const mins = (ms: number) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
   for (const id of ids) {
     const d = effects.def(id)!, st = effects.on.get(id)!;
@@ -1363,7 +1367,7 @@ function fightingInSelfLook(text: string): boolean {
   return /^(?:>\s*)?You are (?:fighting|in combat with) /m.test(text) || /\b(?:is|are)(?: also)? fighting you\.\s*$/m.test(text);
 }
 // (the dial under his bars runs down: redrawn now and then while anything's on)
-window.setInterval(() => { if (effects.active().length) renderMapHealth(); }, 15_000);
+window.setInterval(() => { if (effects.active().length || herbEffectsOn()) renderMapHealth(); }, 5_000);
 function selfExamDue(force = false) {
   if (!connected || Date.now() < replayingUntil) return;
   const last = Number(localStorage.getItem('selfExamAt') ?? 0);
@@ -6659,7 +6663,7 @@ function herbEffectLine(raw: string) {
   }
   if (e.kind === 'resist-end') {
     const open = Object.values(supplies.data.herbUses ?? {}).flat().filter(u => !u.resistEnded && u.effects.some(x => x.kind === 'resist') && Date.now() - Date.parse(u.at) < 30 * 60_000).sort((a, b) => a.at.localeCompare(b.at))[0];
-    if (open) { open.resistEnded = new Date().toISOString(); supplies.touch(); renderHerbs(); }
+    if (open) { open.resistEnded = new Date().toISOString(); supplies.touch(); renderHerbs(); renderMapHealth(); }
     return;
   }
   // (a stat raised for now, up to 10 min (do_tmp_stat; F_TMP_STAT_MAX_TIME 30 × 20 s): meditation's readings meanwhile
@@ -6686,6 +6690,7 @@ function herbUseEnd() {
   const m = measured(list, herbLadders());
   if (m?.short) output.system(`Herb ${p.key}: ${m.short}.`);
   renderHerbs();
+  if (use.effects.some(e => e.kind === 'resist')) renderMapHealth(); // (its icon under his bars)
 }
 const herbLadders = () => ({ health: vitalLadder('health'), mana: vitalLadder('mana'), fatigue: vitalLadder('fatigue') });
 /** An herb taken by a typed command ("eat leaf"): measured too, when the word fits one herb in his hands. */
@@ -8016,7 +8021,59 @@ function herbLasts(key: string): { text: string; most: number } | null {
   const lo = Math.min(...ds.map(d => d.lo)), hi = Math.max(...ds.map(d => d.hi));
   return { text: `lasted ${mm(lo)} to ${mm(hi)} (min:s), ${ds.length} timed`, most: hi };
 }
-function keepStatRaises() { statRaises = statRaises.filter(x => Date.now() - x.at < 10 * 60_000); localStorage.setItem('statRaises', JSON.stringify(statRaises)); renderStats(); }
+// ---- herbs' effects on him now, as icons beside the spells' under his bars (effectIcons).
+// A stat raise: 1–3 points for (strength/2 + random(strength)) intervals of 20 s, at most 30 (lib/herb_support.c
+// do_tmp_stat; sys/formulas.h F_TMP_STAT_MAX_TIME, F_INTERVAL_BETWEEN_HP_HEALING): 10 min at the very most, and the game
+// says nothing when it ends (its stat word falling back shows it, where it had crossed one: ownStatus).
+// A resistance: 5 × (40 − strength/2) + 5 × random(strength) s, strength at most 40 (lib/herb_support.c
+// add_resistance): 100 to 295 s, ended by "You feel less resistant." (std/resistance.c stop_res).
+const STAT_RAISE_MAX_MS = 30 * 20_000, RESIST_MAX_MS = 295_000;
+const STAT_ICON: Record<string, string> = { strength: '💪', dexterity: '🤸', constitution: '❤️', intelligence: '🧠', wisdom: '🦉', discipline: '🎖️' };
+const RESIST_ICON: Record<string, string> = { acid: '🧪', air: '🌬️', cold: '❄️', death: '💀', earth: '⛰️', electricity: '⚡', fire: '🔥', illusion: '🎭', life: '🌱', magic: '✨', poison: '☠️', water: '💧', something: '🛡️' };
+/** Herb resistances on now: each use that gave one, not ended, within the longest one can last. */
+function herbResists(): { herb: string; type: string; at: number }[] {
+  const out: { herb: string; type: string; at: number }[] = [];
+  for (const [herb, uses] of Object.entries(supplies?.data.herbUses ?? {})) for (const u of uses) {
+    const at = Date.parse(u.at);
+    if (u.resistEnded || Date.now() - at > RESIST_MAX_MS) continue;
+    for (const e of u.effects) if (e.kind === 'resist') out.push({ herb, type: e.detail ?? 'something', at });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+/** Whether any herb's effect is on (the icons are redrawn while one is). */
+function herbEffectsOn(): boolean { try { return statRaises.some(x => Date.now() - x.at < STAT_RAISE_MAX_MS) || herbResists().length > 0; } catch { return false; } }
+/** The icons: a stat raised (or lowered) for now, a resistance; the ring is the most it can have left. */
+function herbEffectIcons(): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const mins = (ms: number) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
+  const herbName = (k: string) => { const t = supplies?.data.herbInfo?.[k]?.trueName; return t && t.toLowerCase() !== k ? `${t} (${k})` : k; };
+  const icon = (glyph: string, left: number, cls: string, tip: string) => {
+    const el = document.createElement('div'); el.className = `effect-icon herb-effect ${cls}`;
+    el.style.setProperty('--left', String(Math.max(0, Math.min(1, left))));
+    const ic = document.createElement('span'); ic.textContent = glyph; el.append(ic);
+    el.title = tip;
+    return el;
+  };
+  for (const x of statRaises) {
+    const age = Date.now() - x.at;
+    if (age >= STAT_RAISE_MAX_MS) continue;
+    const by = x.lo !== undefined ? (x.hi !== undefined && x.hi > x.lo ? `${x.lo}–${x.hi}` : `${x.lo}`) : '1–3';
+    out.push(icon(STAT_ICON[x.stat] ?? '🌿', 1 - age / STAT_RAISE_MAX_MS, x.sign > 0 ? 'up' : 'down', [
+      `${x.stat[0].toUpperCase()}${x.stat.slice(1)} ${x.sign > 0 ? 'raised' : 'lowered'} by ${by} point${by === '1' ? '' : 's'}${x.herb ? `: ${herbName(x.herb)}` : ''}`,
+      `Taken ${mins(age)} ago. It lasts as long as the herb's strength makes it, at most 10 min (lib/herb_support.c do_tmp_stat); the game doesn't say when it ends: at most ${mins(STAT_RAISE_MAX_MS - age)} left.`,
+      x.lo !== undefined ? 'By how much: measured by meditating before and after.' : 'By how much isn\'t known: the game raises it 1 to 3.',
+    ].join('\n')));
+  }
+  for (const r of herbResists()) {
+    const age = Date.now() - r.at;
+    out.push(icon(RESIST_ICON[r.type] ?? '🛡️', 1 - age / RESIST_MAX_MS, 'resist', [
+      `Resisting ${r.type === 'something' ? 'something (the game didn\'t say what)' : r.type}: ${herbName(r.herb)}`,
+      `Taken ${mins(age)} ago. A herb's resistance lasts 100 s to just under 5 min by its strength (lib/herb_support.c add_resistance): at most ${mins(RESIST_MAX_MS - age)} left. "You feel less resistant." ends it.`,
+    ].join('\n')));
+  }
+  return out;
+}
+function keepStatRaises() { statRaises = statRaises.filter(x => Date.now() - x.at < 10 * 60_000); localStorage.setItem('statRaises', JSON.stringify(statRaises)); renderStats(); renderMapHealth(); }
 window.setInterval(() => { if (statRaises.length) keepStatRaises(); }, 20_000);
 let statTestSaid: string[] | null = null;
 let statLineSeen: { line: string; at: number } | null = null;
