@@ -8445,7 +8445,6 @@ const PANEL_GROUPS: PanelGroup[] = [
   { key: 'backpack', label: 'Backpack', icon: '👝', tip: 'Backpack: what is in the containers Scar carries', owns: c => c.classList.contains('pack-card') },
   { key: 'herbs', label: 'Herbs', icon: '🌿', tip: 'Herbs and spell components', owns: c => c.id === 'herbs-card' || c.id === 'spells-card' },
   { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests of this area', owns: c => c.id === 'quests-card' },
-  { key: 'claude', label: 'Claude', icon: '✳️', tip: 'Claude: what it is doing and has said', owns: c => c.id === 'claude-card' },
 ];
 let gamePanels: GamePanels | null = null;
 function initPanelFolding() {

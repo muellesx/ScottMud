@@ -110,13 +110,6 @@ export class ClaudePanel {
       if (c?.state === 'off') { this.d.control!.settings(); return; }
       this.reset();
     };
-    // A click anywhere in Claude's window puts you in its input box (but not on a button or link,
-    // and not when you've just selected text to copy).
-    document.getElementById('claude-pane')?.addEventListener('click', e => {
-      if ((e.target as HTMLElement).closest('button, a, input, textarea, select')) return;
-      if (window.getSelection()?.toString()) return;
-      this.input.focus();
-    });
     // "/" shows Claude's commands above the input; arrows/Tab/Enter pick one, Esc closes.
     this.menu = document.createElement('div');
     this.menu.id = 'claude-cmds';
@@ -525,7 +518,6 @@ export class ClaudePanel {
     if (!busy) { if (this.stopping) document.getElementById('claude-stop')?.classList.remove('stopping'); this.stopping = false; this.d.stopAfterRoom?.(false, true); } // the run ended: nothing carries over
     this.busy = busy;
     this.refreshButton();
-    document.getElementById('claude-pane')?.classList.toggle('busy', busy);
     this.d.onBusy?.(busy);
   }
 
