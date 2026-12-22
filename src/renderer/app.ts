@@ -8000,7 +8000,7 @@ function renderHerbs() {
     const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = trueName ?? key;
     if (trueName) { const sh = document.createElement('span'); sh.className = 'herb-short'; sh.textContent = ` ${key}`; n.append(sh); }
     mid.append(n);
-    if (hi?.why) { const w = document.createElement('span'); w.className = 'herb-why'; w.textContent = hi.why; mid.append(w); }
+    if (hi?.why) r.title += `\n\n${hi.why}`; // (its description: in the tooltip, not on the card)
     // (what he said it does: before what was measured)
     { const told = herbToldOf(name); if (told?.text) { const w = document.createElement('span'); w.className = 'herb-meas herb-told'; w.textContent = told.text; mid.append(w); r.title += `\n\nYou said: ${told.text}.`; } }
     const ms = meas(name);
