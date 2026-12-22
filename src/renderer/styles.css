@@ -1300,7 +1300,7 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 @keyframes item-spin { to { transform: rotate(360deg); } }
 
 /* the room as a place to drop things, and loose things in it to pick up */
-#room-panel.drop-ok { outline: 2px dashed rgba(224, 184, 76, 0.7); outline-offset: -4px; border-radius: 8px; }
+#right.drop-ok > #room-pane { outline: 2px dashed rgba(224, 184, 76, 0.7); outline-offset: -6px; border-radius: 8px; }
 #room-here .here-card[draggable="true"] { cursor: default; }
 
 #room-here .here-card.dragging { opacity: 0.4; }

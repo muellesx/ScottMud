@@ -8261,12 +8261,17 @@ async function moveItem(rawName: string, from: string | null, to: string | null)
   for (const b of new Set([from, to].filter((x): x is string => !!x))) await step(`look in ${noun(b)}`);
 }
 /** A drop target: things dragged from elsewhere go into (or out to) `box` (null: the inventory itself). */
-function dropTarget(el: HTMLElement, box: string | null) {
+function dropTarget(el: HTMLElement, box: string | null, accept: (target: Element) => boolean = () => true) {
   const read = (e: DragEvent) => { try { return JSON.parse(e.dataTransfer?.getData(DRAG_TYPE) || 'null') as { name: string; from: string | null; bound?: boolean } | null; } catch { return null; } };
-  el.addEventListener('dragover', e => { if (!e.dataTransfer?.types.includes(DRAG_TYPE)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drop-ok'); });
+  el.addEventListener('dragover', e => {
+    if (!e.dataTransfer?.types.includes(DRAG_TYPE)) return;
+    if (!accept(e.target as Element)) { el.classList.remove('drop-ok'); return; }
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drop-ok');
+  });
   el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget as Node | null)) el.classList.remove('drop-ok'); });
   el.addEventListener('drop', e => {
     el.classList.remove('drop-ok');
+    if (e.defaultPrevented || !accept(e.target as Element)) return; // (a target inside this one took it, or not here)
     const d = read(e);
     if (!d) return;
     e.preventDefault();
@@ -10236,7 +10241,9 @@ async function main() {
   $('claude-control').append($('agent-ask'));
   claudePanel.onQuestion = () => renderClaudeControl();
   startSkillBar(); // (the skill grid: its skills need the Claude panel and his supplies)
-  dropTarget($('room-panel'), GROUND); // (his things dragged onto the room: dropped here)
+  // (his things dragged onto the game panel, anywhere on its picture: dropped here; not onto the control bar, his or a
+  // foe's frame, the mini-map or an open panel)
+  dropTarget($('right'), GROUND, t => !t.closest('#control-bar, #hud, #hud-fight, #mini, #character .side-card, #game-bar'));
   $('cc-hint').onclick = () => { requestHint(); window.setTimeout(renderClaudeControl, 50); };
   $('cc-maintain').onclick = () => { void maintain(); window.setTimeout(renderClaudeControl, 50); };
   window.setInterval(renderClaudeControl, 500);
