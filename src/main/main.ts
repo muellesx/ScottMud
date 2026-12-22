@@ -165,6 +165,12 @@ function createWindow() {
   });
   if (was?.maximized) win.maximize();
   if (was?.fullScreen) win.setFullScreen(true);
+  // (the window's errors to the terminal: a startup that stops partway leaves an empty window and no other trace)
+  if (!REPLAY) win.webContents.on('console-message', (e: unknown, level?: unknown, message?: unknown) => {
+    const ev = e as { level?: unknown; message?: unknown };
+    const lv = ev.level ?? level, msg = ev.message ?? message;
+    if (lv === 3 || lv === 'error') process.stderr.write(`renderer error: ${String(msg)}\n`);
+  });
   if (REPLAY) win.loadFile(path.join(__dirname, 'index.html'), { search: 'replay' }); else win.loadFile(path.join(__dirname, 'index.html'));
   if (!REPLAY) {
     const w = win;

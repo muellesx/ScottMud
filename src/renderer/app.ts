@@ -2560,7 +2560,7 @@ function isShop(id?: string): boolean {
   if (!id) return false;
   const r = mapper.data.rooms[id];
   if (r && sellPlaces([r]).length) return true;
-  return transcriber.evidence.some(e => e.roomId === id && /^(?:\[claude\]\s*)?sell\b/i.test(e.cmd.trim()) && /\bYou (?:sold|got) /.test(e.reply));
+  return (transcriber?.evidence ?? []).some(e => e.roomId === id && /^(?:\[claude\]\s*)?sell\b/i.test(e.cmd.trim()) && /\bYou (?:sold|got) /.test(e.reply));
 }
 
 // ---- the Shop panel (shopview.ts): walking into a shop lists it, quietly, and opens the panel; leaving closes it
@@ -2602,7 +2602,7 @@ function savedShopList(id: string): { at: string; text: string } | null {
   if (shopLists[id]) return shopLists[id];
   if (!shopListScan.has(id)) {
     let best: { at: string; text: string } | null = null;
-    for (const e of transcriber.evidence) if (e.roomId === id && /^list$/i.test(e.cmd.trim()) && (!best || e.at > best.at) && parseShopList(e.reply).wares.length) best = { at: e.at, text: e.reply };
+    for (const e of transcriber?.evidence ?? []) if (e.roomId === id && /^list$/i.test(e.cmd.trim()) && (!best || e.at > best.at) && parseShopList(e.reply).wares.length) best = { at: e.at, text: e.reply };
     shopListScan.set(id, best);
   }
   return shopListScan.get(id) ?? null;
@@ -3557,7 +3557,7 @@ async function maintain() {
   // every described room checked for what open quests are after (a shop's display, a thing lying about): suggested links, settled below
   let wanted = 0;
   const replies = new Map<string, string[]>();
-  for (const e of transcriber.evidence) if (e.roomId) { const l = replies.get(e.roomId); if (l) l.push(e.reply); else replies.set(e.roomId, [e.reply]); }
+  for (const e of transcriber?.evidence ?? []) if (e.roomId) { const l = replies.get(e.roomId); if (l) l.push(e.reply); else replies.set(e.roomId, [e.reply]); }
   for (const r of Object.values(mapper.data.rooms)) {
     if (!r.summary) continue;
     const text = `${r.desc}\n${r.summary}\n${(replies.get(r.id) ?? []).join('\n')}`;
