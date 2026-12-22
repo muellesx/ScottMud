@@ -9194,7 +9194,28 @@ function setupLayout() {
       grip.onpointermove = m => size(s0 + Math.max(x0 - m.clientX, m.clientY - y0));
       grip.onpointerup = u => { grip.onpointermove = grip.onpointerup = null; grip.releasePointerCapture(u.pointerId); size(mini.getBoundingClientRect().width, true); };
     };
-    window.addEventListener('resize', () => size(Number(localStorage.getItem('miniSize')) || 300)); }
+    window.addEventListener('resize', () => { size(Number(localStorage.getItem('miniSize')) || 300); place(); });
+    // its place: dragged by its bar (not while it's the full map); kept as its distance from the panel's top right,
+    // so it stays put when the window changes size and grows down and to the left as before
+    const bar = $('mini-bar');
+    const placeAt = (right: number, top: number, keep = false) => {
+      const W = right0().w, H = right0().h, w = mini.offsetWidth;
+      const r = Math.round(Math.max(0, Math.min(right, W - w))), t = Math.round(Math.max(34, Math.min(top, H - 86 - 40)));
+      mini.style.setProperty('--mini-right', `${r}px`); mini.style.setProperty('--mini-top', `${t}px`);
+      if (keep) localStorage.setItem('miniPlace', JSON.stringify({ right: r, top: t }));
+    };
+    const right0 = () => ({ w: right.clientWidth, h: right.clientHeight });
+    const place = () => { try { const p = JSON.parse(localStorage.getItem('miniPlace') ?? 'null') as { right: number; top: number } | null; if (p) placeAt(p.right, p.top); } catch { /* none kept */ } };
+    place();
+    bar.onpointerdown = e => {
+      if (mini.classList.contains('expanded') || (e.target as HTMLElement).closest('button')) return;
+      e.preventDefault(); bar.setPointerCapture(e.pointerId);
+      const box = mini.getBoundingClientRect(), pr = right.getBoundingClientRect();
+      const r0 = pr.right - box.right, t0 = box.top - pr.top, x0 = e.clientX, y0 = e.clientY;
+      bar.onpointermove = m => placeAt(r0 - (m.clientX - x0), t0 + (m.clientY - y0));
+      bar.onpointerup = u => { bar.onpointermove = bar.onpointerup = null; bar.releasePointerCapture(u.pointerId); const b = mini.getBoundingClientRect(); placeAt(pr.right - b.right, b.top - pr.top, true); };
+    };
+    bar.ondblclick = () => { localStorage.removeItem('miniPlace'); mini.style.removeProperty('--mini-right'); mini.style.removeProperty('--mini-top'); }; }
   let resizeTimer: number | undefined;
   window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { fitColumns(); sendSize(); }, 200); });
 }
