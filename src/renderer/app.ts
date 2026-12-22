@@ -8435,7 +8435,7 @@ for (const ev of ['dragend', 'drop']) document.addEventListener(ev, () => docume
 // ---- the game panel's windows (panels.ts): each of these panels opens from its button on the control bar, onto the
 // room's picture, where the player moves and sizes it; open panels, their places and sizes are remembered.
 const PANEL_GROUPS: PanelGroup[] = [
-  { key: 'character', label: 'Character', icon: '🧍', tip: 'Character: what Scar wears and wields, his weapon and armour (also a click on his portrait)', owns: c => c.id === 'scar-card' },
+  { key: 'character', label: 'Character', icon: '🧍', tip: 'Character: what Scar wears and wields, his weapon and armour', owns: c => c.id === 'scar-card', noButton: true }, // (opened by his portrait, top left)
   { key: 'inventory', label: 'Inventory', icon: '🎒', tip: 'Inventory: what Scar carries loose', owns: c => c.id === 'inventory-card' },
   { key: 'backpack', label: 'Backpack', icon: '👝', tip: 'Backpack: what is in the containers Scar carries', owns: c => c.classList.contains('pack-card') },
   { key: 'food', label: 'Food', icon: '🍖', tip: 'Food and drink', owns: c => c.id === 'food-card' },

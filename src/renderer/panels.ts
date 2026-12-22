@@ -14,6 +14,8 @@ export interface PanelGroup {
   tip: string;
   /** Whether a panel belongs to this button. */
   owns(card: HTMLElement): boolean;
+  /** Opened from elsewhere, with no button in the bar (the Character panel: his portrait opens it). */
+  noButton?: boolean;
 }
 
 interface Place { x?: number; y?: number; w?: number; h?: number }
@@ -38,7 +40,7 @@ export class GamePanels {
       b.append(i, l);
       b.onclick = () => this.toggle(g.key);
       this.buttons.set(g.key, b);
-      bar.append(b);
+      if (!g.noButton) bar.append(b);
     }
     const close = document.createElement('button');
     close.type = 'button'; close.className = 'panel-btn panel-btn-close'; close.title = 'Close every open panel';
