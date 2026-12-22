@@ -384,7 +384,7 @@ test('there is no per-room command limit, and no throttle: Claude paces itself',
   } finally { /* nothing to restore */ }
 });
 
-test('exploring: walk_to waits for the room\'s herb search (twice after a find), then asks for its picture', async () => {
+test('exploring: walk_to waits for the room\'s herb search (twice after a find); no room picture is asked for', async () => {
   const { agent, mapper } = probeRig({ A: { listed: ['north'], real: { north: 'B' } }, B: { listed: ['south'], real: { south: 'A' } } });
   const a = mapper.current!.id;
   await agent.handle('send_command', { command: 'n' });
@@ -405,11 +405,9 @@ test('exploring: walk_to waits for the room\'s herb search (twice after a find),
   assert.deepEqual(painted, []);
   await search();
   await agent.handle('walk_to', { room_id: b });
-  assert.deepEqual(painted, [a], 'its picture asked for as it walks on');
-  // B searched before (no herbs grow there): nothing owed; the run ends there, so B's picture is asked for too
-  mapper.herbSearched(b, false);
+  assert.equal(mapper.current!.id, b, 'walked on once searched twice');
   agent.setExploring(false);
-  assert.deepEqual(painted, [a, b]);
+  assert.deepEqual(painted, [], 'exploring paints no room pictures');
 });
 
 test('walk_to follows the map\'s route and stops at a step that goes wrong', async () => {

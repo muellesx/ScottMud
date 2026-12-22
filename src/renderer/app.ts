@@ -10130,7 +10130,6 @@ async function main() {
     afterSearch: (since: number) => afterSearch(since),
     stashHerbs: () => stashHerbs(true),
     roomDescribed: id => { const r = mapper.data.rooms[id]; if (r && pictures) void pictures.afterDescribe(r); },
-    paintRoom: id => { const r = mapper.data.rooms[id]; if (r && pictures && !REPLAY) void pictures.paintIfBare(r); },
     sayToPlayer: text => claudePanel.say(text),
     spokeSinceWatch: () => claudePanel.spokeSinceMark,
     startedWatching: () => { claudePanel.spokeSinceMark = false; },

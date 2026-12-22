@@ -252,8 +252,6 @@ export interface AgentDeps {
   ask(cmd: string, verb: string): Promise<'once' | 'always' | 'skip'>;
   /** Claude saved a room's write-up (the describe routine finished it). */
   roomDescribed?(roomId: string): void;
-  /** Exploring, done with a room (moving on, or the run over): paint it, if it has no picture yet (Gemini). */
-  paintRoom?(roomId: string): void;
   /** Before each step of a walk after the first: a moment's pause, and a rest while Scar is worn out. */
   pace?(): Promise<void>;
   /** Claude started or finished walking Scar somewhere (room id, or null when the walk is over). */
@@ -543,20 +541,12 @@ export class Agent {
   /** Exploring a zone (/explore): the only time Claude makes sub-maps. */
   private exploring = false;
   setExploring(on: boolean) {
-    // (the run over: the room it ended in is done too, so its picture is asked for last)
-    if (this.exploring && !on) { const here = this.d.mapper().current; if (here) this.roomDone(here.id); }
-    if (on && !this.exploring) { this.herbSearches.clear(); this.painted.clear(); }
+    // (exploring paints no room pictures: the player's choice, 2026-12-21. An area's one picture still comes when its last room is described)
+    if (on && !this.exploring) this.herbSearches.clear();
     this.exploring = on;
   }
   /** Exploring: the herb searches made in each room this run (how many, and whether one found something). */
   private herbSearches = new Map<string, { n: number; found: boolean }>();
-  /** Exploring: rooms whose picture has been asked for this run. */
-  private painted = new Set<string>();
-  private roomDone(id: string) {
-    if (this.painted.has(id)) return;
-    this.painted.add(id);
-    this.d.paintRoom?.(id);
-  }
   /**
    * Exploring, about to walk on: what herb searching this room still needs. Never searched, it's searched once;
    * a search this run that found herbs, it's searched a second time. Nothing on a ship.
@@ -860,7 +850,6 @@ export class Agent {
       const here = this.d.mapper().current;
       const owed = here ? this.herbsOwed(here) : null;
       if (owed) throw new Error(owed);
-      if (here) this.roomDone(here.id);
     }
     const herbCmd = this.exploring && method === 'send_command' && /^\s*search\b.*\bherbs?\b/i.test(String(p.command ?? ''));
     const herbRoom = herbCmd ? this.d.mapper().current ?? undefined : undefined;
