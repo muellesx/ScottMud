@@ -287,7 +287,6 @@ export interface AgentDeps {
   /** Scar's supplies (the lamp, flasks of oil) and where to buy them. */
   supplies?(): Supplies;
   /** Give every described room of the current domain without a picture one (control only, not an MCP tool). */
-  catchUpPictures?(): Promise<unknown>;
   /** (control only) paint these objects' pictures again. */
   repaintObjects?(names: string[]): Promise<unknown>;
   /** The people (NPCs, not players) seen in a room's contents: each has to be examined while describing it. */
@@ -1693,7 +1692,6 @@ export class Agent {
         const ids = Array.isArray(p.room_ids) ? p.room_ids.map(String) : [];
         return { undescribed: this.d.mapper().undescribe(ids) };
       }
-      case 'catch_up_pictures': return this.d.catchUpPictures ? this.d.catchUpPictures() : { started: false };
       default: throw new Error(`Unknown request "${method}".`);
     }
   }

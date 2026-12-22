@@ -224,8 +224,6 @@ export class SettingsDialog {
       ...this.field('', keyState),
       ...this.field('Model', h('input', { type: 'text', value: p.model, placeholder: 'automatic', spellcheck: false, oninput: (e: Event) => { p.model = (e.target as HTMLInputElement).value.trim(); } }),
         'Leave empty to use the best image model your key offers. Or type a Gemini model id.'),
-      ...this.field('Paint when described', h('input', { type: 'checkbox', checked: p.onDescribe === true, onchange: (e: Event) => { p.onDescribe = (e.target as HTMLInputElement).checked; } }),
-        'Off (recommended): nothing is painted unless you ask (/room repaint, /area repaint missing, /area repaint all). On: Gemini paints a room as soon as Claude finishes describing it (this spends money). Rooms that already have a picture keep it (use New picture to repaint).'),
       ...this.field('Art style', h('textarea', { rows: 5, value: p.style, oninput: (e: Event) => { p.style = (e.target as HTMLTextAreaElement).value; } }),
         'Put in front of every room\'s description. Change it to restyle new pictures: watercolour, pixel art, ink sketch…'),
     ), h('p', {}, h('button', { type: 'button', onclick: () => { this.draft.pictures = structuredClone(DEFAULT_PICTURES); this.render(); } }, 'Reset style and model')));

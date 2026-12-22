@@ -66,7 +66,6 @@
       <!-- top centre: the room's name, and what's going on (painting, grind mode) -->
       <div id="hud-title">
         <h3 id="room-name">—</h3>
-        <button id="paint-banner" hidden title="Pictures being painted in Gemini's batch mode: click for the details"></button>
         <button id="grind-banner" hidden title="Grind mode is on: click to end it (Stop only stops what Claude is doing)"></button>
         <div id="room-picture-status" hidden></div>
       </div>
@@ -171,7 +170,6 @@
             <button id="cc-hint" class="cc-mode" type="button" title="A hint for the quest you're on: Claude reads what just happened (a quest you were just given, something you just found), works out which quest that is, and gives you the one next thing to do. It only reads: Scar doesn't move.">💡 Hint</button>
             <span class="spacer"></span>
             <button id="cc-maintain" type="button">🔧 Maintain</button>
-            <button id="cc-repaint" type="button">🎨 Repaint</button>
             <div id="cc-stack">
               <button id="claude-stop" type="button">Clear</button>
             </div>

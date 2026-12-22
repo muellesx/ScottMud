@@ -651,9 +651,6 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 #grind-banner[hidden] { display: none; }
 
 /* a batch paint under way */
-#paint-banner { display: block; width: 100%; padding: 5px 10px; border: none; border-bottom: 1px solid rgba(255,255,255,0.12); background: linear-gradient(90deg, #2a2350, #3b2f6e); color: #ece8ff; font-size: 12px; text-align: center; cursor: pointer; }
-#paint-banner:hover { background: linear-gradient(90deg, #332a60, #47387f); }
-#paint-banner[hidden] { display: none; }
 
 /* "In this room": cards for who and what is here, from the codices */
 #room-here { margin-top: 8px; }
@@ -797,8 +794,6 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 .cc-q-opt { font-size: 12px; padding: 4px 10px; }
 .cc-q-dismiss { margin-left: auto; font-size: 11px; padding: 2px 7px; opacity: 0.7; }
 #claude-control #agent-ask { padding: 6px 8px; border-radius: 8px; }
-#cc-repaint { font-size: 11.5px; padding: 3px 9px; }
-#cc-repaint:disabled { opacity: 0.4; cursor: default; }
 #input-row #claude-input.armed { border-color: #e0b84c; box-shadow: 0 0 0 1px #e0b84c; }
 #cc-maintain { font-size: 11.5px; padding: 3px 9px; }
 #cc-maintain:disabled { opacity: 0.5; cursor: default; }
@@ -1018,13 +1013,12 @@ button.active, button.active:hover:not(:disabled) {
 #room-other-exits button.hidden-exit { border-color: var(--accent); }
 /* flat ones */
 .ctx-menu button, .inv-menu button, .overlay-close, #room-details-close, .pic-btn,
-#grind-banner, #paint-banner, .overlay-close, #room-details-close { background: none; border: 0; }
+#grind-banner, .overlay-close, #room-details-close { background: none; border: 0; }
 .overlay-close:hover, #room-details-close:hover { background: none !important; }
 .ctx-menu button:hover { background: var(--accent-2); }
 .inv-menu button:hover { background: rgba(255,255,255,0.08); }
 .pic-btn:hover:not(:disabled) { background: rgba(0, 0, 0, 0.65); border-color: rgba(255,255,255,0.25); }
 #grind-banner:hover { background: linear-gradient(90deg, #7d2222, #a03324); }
-#paint-banner:hover { background: linear-gradient(90deg, #332a60, #47387f); }
 
 /* Claude's Stop: the same size and shape as the mode keys beside it, but a push button: it springs back up */
 #cc-stack #claude-stop { font-size: 13px; padding: 7px 16px; border-radius: 8px; font-weight: 500; min-width: 72px; }

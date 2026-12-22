@@ -64,7 +64,7 @@ import { ClaudePanel } from './claudepanel';
 import { QuestBook, questKnowhow } from './quests';
 import { Library } from './library';
 import { LibraryView } from './libraryview';
-import { RoomPictures, artGroup, facingOf, setStretchGroup } from './pictures';
+import { RoomPictures, artGroup, setStretchGroup } from './pictures';
 import { skillGate, staleWhy } from './staleness';
 import { questItemsIn, nounsIn, wantedThings } from './inquiry';
 import { isDetritus, isCoins } from './detritus';
@@ -3341,7 +3341,7 @@ window.setInterval(() => {
 /**
  * /maintain: the regular upkeep, all from what's saved (so it's fine while disconnected). ScottMud's own
  * part first, at once: quest leads synced into links, everything saved scanned for new suggestions, and
- * missing pictures painted (the whole map, reusing near-identical rooms' pictures). Then Claude's part
+ * nothing painted. Then Claude's part
  * (BUILTIN_PROMPTS.maintain): every suggestion settled, open questions, blocked quests, new leads.
  */
 let maintaining = false;
@@ -3622,11 +3622,9 @@ const HELP = `Client commands:
   /clear                 clear the output window
   /describe              Claude fully describes the room you're in (Claude tab)
   /flag <why> | off      mark the selected room as of interest (purple dot on the map)
-  /picture               Gemini paints the room shown in the room panel (Settings → Pictures)
-  /room repaint          paint the selected room's picture (the view for the way Scar came in if missing, else another missing view, else the one shown)
-  /area repaint all      repaint the selected room's whole area (asks first): its pictures are deleted and it's painted again room by room
-  /area repaint missing  paint the views of that area that have no picture yet (asks first; Claude writes its style guide first if needed)
-  /area paint [status | cancel | resume]   how a batch paint is going (also the banner above the map), stop it, or try again after a stop
+  /picture               Gemini paints the room shown its own picture (Settings → Pictures); an area's comes when its last room is described
+  /picture cleanup       delete pictures nothing shows any more (rooms gone, old views: one picture a room)
+  /room repaint          paint the selected room's own picture (again, if it has one)
   /area [<name> | off]   which area the selected room is in; put the selected rooms (box-select several) in an area of that name; or take them out
   /discover              at a quest orb: Claude records every quest and hint, then looks for leads on the map
   /guildtax [pct|auto]   his guild's tax on experience: show it, give the rate, or let ScottMud measure it
@@ -3693,14 +3691,8 @@ function clientCommand(text: string): boolean {
       return true;
     }
     case 'area': {
-      // the batch paint under way
-      if (/^paint(?:\s+status)?$/i.test(rest)) { output.system(pictures?.job ? pictures.jobSummary(pictures.job) : 'No paint under way.'); return true; }
-      if (/^paint\s+cancel$/i.test(rest)) { output.system(pictures?.cancelJob() ? 'Painting cancelled: views already painted stay; batches out with Gemini are left to finish unused.' : 'No paint under way.'); return true; }
-      if (/^paint\s+resume$/i.test(rest)) { output.system(pictures?.resumeStopped() ? 'Trying again.' : 'Nothing stopped to resume.'); return true; }
-      // pictures: the whole area again, or only what's missing
-      if (/^repaint\s+all$/i.test(rest)) { void repaintArea(); return true; }
-      if (/^repaint\s+missing$/i.test(rest)) { paintAreaMissing(); return true; }
-      if (/^repaint\b/i.test(rest)) { output.system('/area repaint all (every picture of the area, painted again) or /area repaint missing (only views with no picture yet).'); return true; }
+      // (batch painting is gone: an area's one picture comes when its last room is described, or from the button on the picture)
+      if (/^(?:paint|repaint)\b/i.test(rest)) { output.system('An area has one picture now: it\'s painted when the last of its rooms is described, or now with the landscape button on the picture. A room\'s own picture: /room repaint, or the paint button.'); return true; }
       // /area: which area this room is in; /area <name>: the selected rooms (box-select several) or this one go in it; /area off: out of any
       const ids = mapView?.multi.size ? [...mapView.multi] : (shownRoom() ? [shownRoom()!.id] : []);
       const r = ids.length ? mapper.data.rooms[ids[0]] : undefined;
@@ -3718,12 +3710,11 @@ function clientCommand(text: string): boolean {
       return true;
     }
     case 'room': {
-      // /room repaint: the selected room's picture (the view for the way Scar came in if it's missing, else another missing view, else the one shown)
+      // /room repaint: the selected room's own picture (painted again if it has one)
       if (!/^repaint$/i.test(rest)) { output.system('Usage: /room repaint   (paints the picture of the room you\'re in, or the one selected)'); return true; }
       const r = mapView?.selected && mapView.selected !== mapper.current?.id ? shownRoom() : mapper.current ?? shownRoom();
       if (!r) output.system('No room selected.');
-      else if (describeFirst([r], `"${roomTitle(r)}"`)) { /* told why */ }
-      else if (pictures) { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it appears under the room's description.`); }
+      else if (pictures) { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it shows once Scar has stood there a while.`); }
       return true;
     }
     case 'assess_supplies': case 'assess': startAssessment(); return true;
@@ -3751,15 +3742,14 @@ function clientCommand(text: string): boolean {
     }
     case 'walk': setWalkMode(/^(?:on|)$/i.test(rest) ? (rest ? true : !walkMode.on) : false); return true;
     case 'picture': case 'pic': {
-      if (/^(missing|catch ?up|all)$/i.test(rest)) { void catchUpPictures(); return true; }
       if (/^(?:cleanup|clean|prune)$/i.test(rest)) {
         void pictures?.prune(desc => !!npcs?.all.some(n => n.descs.includes(desc) || n.name?.toLowerCase() === desc)).then(n => output.system(n ? `${n} picture${n === 1 ? '' : 's'} nothing shows any more deleted from disk.` : 'No unused pictures.'));
         return true;
       }
-      if (/^(?:repaint|area)\b/i.test(rest)) { output.system('Area pictures are /area repaint all or /area repaint missing now; one room is /room repaint.'); return true; }
+      if (/^(?:missing|catch ?up|all|repaint|area)\b/i.test(rest)) { output.system('Rooms are painted one at a time, only when you ask: /picture (or /room repaint) for the room shown. An area\'s picture comes when its last room is described, or from the landscape button.'); return true; }
       const r = shownRoom();
       if (!r) output.system('No room to paint yet.');
-      else if (pictures) { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it appears under the room's description.`); }
+      else if (pictures) { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it shows once Scar has stood there a while.`); }
       return true;
     }
     case 'describe': case 'discover': {
@@ -4397,22 +4387,6 @@ function showRoomOnMap(roomId: string) {
 }
 
 /**
- * The described rooms of the domain you're in: the map you're on (up to the land it's inside), the
- * other pieces of the same continent, and every sub-map inside any of them.
- */
-function domainRooms(): { rooms: Room[]; label: string } | null {
-  let z = mapper.zone((mapper.current ?? shownRoom())?.zone);
-  if (!z) return null;
-  for (let i = 0; z.kind === 'interior' && z.parent && mapper.zone(z.parent) && i < 20; i++) z = mapper.zone(z.parent)!;
-  const all = Object.values(mapper.data.zones ?? {});
-  const top = z.kind === 'land' && z.continent ? all.filter(o => o.kind === 'land' && o.continent?.toLowerCase() === z!.continent!.toLowerCase()) : [z];
-  const ids = new Set(top.map(o => o.id));
-  for (let grew = true; grew;) { grew = false; for (const o of all) if (o.kind === 'interior' && o.parent && ids.has(o.parent) && !ids.has(o.id)) { ids.add(o.id); grew = true; } }
-  const rooms = Object.values(mapper.data.rooms).filter(r => r.zone && ids.has(r.zone) && r.summary?.trim());
-  return { rooms, label: z.kind === 'land' && z.continent ? z.continent : z.name };
-}
-
-/**
  * A stretch's key: the one its style guide was saved under if it has one (any of its rooms: a stretch
  * changes as the map grows and is split, its guide stays with it), else its first room's.
  */
@@ -4441,15 +4415,14 @@ function artGroupName(key: string): string {
 /** An art group's rooms worth a picture (described): a map area's, or a zone's that are in no area. */
 const zoneRooms = (key: string) => Object.values(mapper.data.rooms).filter(r => artGroup(r) === key && (r.desc.trim() || r.name.length > 80));
 
-/** Art groups (map areas, and zones for their rooms in no area) with rooms still without a picture (or with a guide). */
-async function artAreas(): Promise<{ zone: string; name: string; rooms: number; unpainted: number; guide?: string; anchor?: string }[]> {
-  const keys = await mud.imageList().catch(() => [] as string[]);
-  const have = new Set(keys.map(k => k.split('|')[0])); // (a room with any view painted)
+/** Art groups (map areas, stretches, and zones for their rooms in neither) with described rooms: whether a map area has its picture, and its guide. */
+async function artAreas(): Promise<{ zone: string; name: string; rooms: number; picture?: boolean; guide?: string; anchor?: string }[]> {
+  const have = new Set(await mud.imageList().catch(() => [] as string[]));
   mapper.repairAreas();
   const by = new Map<string, Room[]>();
   for (const r of Object.values(mapper.data.rooms)) { const g = artGroup(r); if (g && r.summary?.trim()) by.set(g, [...(by.get(g) ?? []), r]); }
-  return [...by.entries()].map(([zone, rs]) => ({ zone, name: artGroupName(zone), rooms: rs.length, unpainted: rs.filter(r => !have.has(r.id)).length, guide: artStyles.zones[zone]?.guide, anchor: artStyles.zones[zone]?.anchor }))
-    .filter(a => a.unpainted || a.guide).sort((a, b) => b.unpainted - a.unpainted);
+  return [...by.entries()].map(([zone, rs]) => ({ zone, name: artGroupName(zone), rooms: rs.length, ...(zone.startsWith('area:') ? { picture: have.has(zone) } : {}), guide: artStyles.zones[zone]?.guide, anchor: artStyles.zones[zone]?.anchor }))
+    .sort((a, b) => Number(!!a.guide) - Number(!!b.guide) || b.rooms - a.rooms);
 }
 
 /** An art group's rooms for Claude to write its style guide from: titles and descriptions (trimmed), and which are painted. */
@@ -4459,24 +4432,17 @@ async function artArea(zone: string) {
   const st = stretchFor(zone);
   const z = mapper.zone(isArea ? a?.zone : st ? st.zone : zone);
   if (!z || (isArea && !a) || (zone.startsWith('stretch:') && !st)) throw new Error(`No area "${zone}". list_art_areas names them.`);
-  const have = new Set((await mud.imageList().catch(() => [] as string[])).map(k => k.split('|')[0]));
   const rooms = zoneRooms(zone);
   return {
     zone, name: artGroupName(zone), kind: z.kind, parent: z.parent ? mapper.zone(z.parent)?.name : undefined,
     guide: artStyles.zones[zone]?.guide ?? null, anchor: artStyles.zones[zone]?.anchor ?? null,
     zone_guide: isArea || st ? artStyles.zones[z.id]?.guide ?? null : undefined,
     ...(st ? { stretch: 'The rooms between areas: roads, countryside and the places along them. Its guide sets the land they share (terrain, ground, plants, weather, light) and names the places along it that stand out; it is painted from its ends, carrying on from the areas there.', ends: mapper.stretchEnds(st).map(e => ({ area: e.name, guide: artStyles.zones[`area:${e.id}`]?.guide ?? null })) } : {}),
-    rooms: rooms.slice(0, 120).map(r => ({ id: r.id, title: r.short || r.name.slice(0, 80), desc: r.desc.replace(/\s+/g, ' ').trim().slice(0, 400), painted: have.has(r.id) })),
+    rooms: rooms.slice(0, 120).map(r => ({ id: r.id, title: r.short || r.name.slice(0, 80), desc: r.desc.replace(/\s+/g, ' ').trim().slice(0, 400) })),
     more: Math.max(0, rooms.length - 120),
   };
 }
 
-/**
- * /area repaint all: the player's own choice to paint a whole area again. Asked first (it costs a Gemini
- * image a room); then every room's picture in it is deleted and the area is painted room by room from its
- * anchor outward. With no style guide yet, Claude writes one first and the repaint follows.
- */
-let repaintAfterGuide: string | null = null;
 /**
  * Walk mode: the map turns so the way Scar faces points up, and the arrow keys walk him: ↑ goes the way
  * he faces, ← and → turn to the next way out of the room (only ways it has), ↓ turns to the way out
@@ -7048,7 +7014,6 @@ function allSkills(): Skill[] {
     const click = (id: string) => (document.getElementById(id) as HTMLButtonElement | null)?.click();
     out.push({ id: 'job:hint', name: 'Hint', icon: '💡', group: 'Claude', tip: () => (document.getElementById('cc-hint')?.title ?? 'A hint'), state: () => ({ casting: job === 'hint' ? { start: 0, total: null } : undefined, disabled: job === 'hint' }), use: () => click('cc-hint') });
     out.push({ id: 'job:maintain', name: 'Maintain', icon: '🔧', group: 'Claude', tip: () => (document.getElementById('cc-maintain')?.title || 'Maintenance: offline only'), state: () => ({ disabled: connected || (!!job && job !== 'maintain'), active: job === 'maintain' }), use: () => click('cc-maintain') });
-    out.push({ id: 'job:repaint', name: 'Repaint', icon: '🎨', group: 'Claude', tip: () => (document.getElementById('cc-repaint')?.title || 'Repaint: offline only'), state: () => ({ disabled: connected || !!(document.getElementById('cc-repaint') as HTMLButtonElement | null)?.disabled }), use: () => click('cc-repaint') });
   }
   // macros
   for (const m of macros) out.push({ id: m.id, name: m.name, icon: m.icon, group: 'Macros', tip: () => `${m.name} (a macro): ${m.cmds.join(' ; ')}`, state: () => ({ disabled: !connected && m.cmds.some(c => !c.startsWith('/')) }), use: () => void runMacro(m),
@@ -8784,15 +8749,6 @@ function renderClaudeControl() {
     mb.disabled = running || (!!job && !running);
     mb.title = running ? 'Claude is doing maintenance: Stop ends it' : job ? 'Claude is busy: Maintain when it\'s done' : 'Upkeep from what\'s saved: connections, questions, quests, areas, style guides (never paints). Runs until done; Stop ends it early';
   }
-  // Repaint: the area or stretch Scar is standing in (asks first, with the count and how long)
-  const rb = document.getElementById('cc-repaint') as HTMLButtonElement | null;
-  if (rb) {
-    const sr = mapper.current ?? shownRoom(), z = sr ? artGroup(sr) : undefined;
-    const name = z ? artGroupName(z) : '';
-    rb.hidden = connected; // (repainting is for offline, like maintenance)
-    rb.disabled = !z || !!pictures?.job;
-    rb.title = pictures?.job ? `Another paint is under way: ${pictures.jobLine(pictures.job)}` : z ? `Repaint ${name}: every picture of it deleted and painted again in batch mode at half price. Asks first, with how many views and how long it may take.` : 'Stand in (or select) a room to repaint its area';
-  }
 }
 
 /** The people last seen in each room's contents (this session). */
@@ -8864,86 +8820,10 @@ window.setInterval(() => {
   if (cur === entry.roomId) return;
   const from = entry.roomId ? mapper.data.rooms[entry.roomId] : undefined;
   const exit = from ? Object.entries(from.exits).find(([, to]) => to === cur)?.[0] : undefined;
-  entry.prev = entry.roomId; entry.roomId = cur; entry.facing = exit ? facingOf(exit) : undefined;
+  entry.prev = entry.roomId; entry.roomId = cur; entry.facing = exit ? normalizeDir(exit) : undefined;
   if (entry.facing && planarAngle(entry.facing) !== null) { walkMode.heading = entry.facing; if (walkMode.on) applyHeading(); }
   if (pictures && cur && shownRoom()?.id === cur) pictures.show(shownRoom());
 }, 250);
-/** /area repaint missing on an area with no guide: once Claude has written it, its missing pictures are painted. */
-let paintAfterGuide: string | null = null;
-async function repaintArea() { await askBatchPaint(true); }
-/** /area repaint missing: paint the views of the selected room's area that have no picture yet (asks first). */
-function paintAreaMissing() { void askBatchPaint(false); }
-
-/**
- * /area repaint all and /area repaint missing: asked first, with how many views and waves it takes and
- * how long that may be; then (after Claude writes the area's style guide, if it has none) painted in
- * Gemini's batch mode at half price, unattended, a wave at a time from the anchor outward.
- */
-/**
- * Rooms not described yet (Claude's describe routine hasn't been through them: "described", or "nothing"
- * to find): a picture of a room is only as good as what's known of it, so painting waits for that.
- */
-function undescribed(rooms: Room[]): Room[] { return rooms.filter(r => { const st = exploreStatus(r); return st !== 'described' && st !== 'nothing'; }); }
-function describeFirst(rooms: Room[], what: string): boolean {
-  const left = undescribed(rooms);
-  if (!left.length) return false;
-  const names = left.slice(0, 6).map(r => `"${roomTitle(r)}"`).join(', ');
-  output.system(`${what} can't be painted yet: ${left.length} of its ${rooms.length} room${rooms.length === 1 ? ' isn\'t' : 's aren\'t'} fully described (${names}${left.length > 6 ? ', …' : ''}). Describe ${left.length === 1 ? 'it' : 'them'} first (/describe in each, or /explore the area), so the pictures show what's really there.`);
-  return true;
-}
-
-async function askBatchPaint(repaint: boolean) {
-  // the area Scar is standing in (the map remembers it while offline), else the room selected
-  const sr = mapper.current ?? shownRoom(), z = sr ? artGroup(sr) : undefined;
-  if (!z || !pictures) { output.system('Select a room of the area on the map first.'); return; }
-  if (pictures.job) { output.system(`Another paint is under way: ${pictures.jobLine(pictures.job)}. /area paint cancel stops it.`); return; }
-  const zn = artGroupName(z);
-  if (!zoneRooms(z).length) { output.system(`${zn} has no described rooms to paint.`); return; }
-  if (describeFirst(zoneRooms(z), zn)) return;
-  // no style guide yet: Claude writes it first (no cost), and the summary to approve comes after
-  if (!artStyles.zones[z]) {
-    if (claudeBusy()) { output.system(`${zn} has no style guide yet, and Claude is busy. Try again when it's free.`); return; }
-    if (repaint) repaintAfterGuide = z; else paintAfterGuide = z;
-    output.system(`${zn} has no art style guide yet: Claude writes one first (nothing is painted), then you get the summary to approve.`);
-    claudePanel.ask(`Write the art style guide for "${zn}" (art area ${z}): get_art_area, then set_art_style, picking the room that best shows it as its anchor. Send no game commands and paint nothing: the player approves the painting afterwards. Then tell me in two lines what look you chose.`, 'maintain');
-    return;
-  }
-  await confirmBatchPaint(z, repaint);
-}
-
-/**
- * The summary to approve, right before anything goes to Gemini: the rooms and views, the waves, the
- * style guide it's painted to, and how long it may take. Only "Yes" starts it.
- */
-async function confirmBatchPaint(z: string, repaint: boolean) {
-  if (!pictures) return;
-  const pics = pictures;
-  const zn = artGroupName(z);
-  const rooms = zoneRooms(z);
-  if (describeFirst(rooms, zn)) return;
-  const plan = await pics.planBatch(rooms, repaint);
-  if (!plan.items.length) { output.system(`Every view of ${zn} already has a picture.`); return; }
-  const n = plan.items.length, w = plan.waves, rn = new Set(plan.items.map(i => i.roomId)).size;
-  const guide = artStyles.zones[z]?.guide ?? '';
-  const anchor = artStyles.zones[z]?.anchor ? mapper.data.rooms[artStyles.zones[z]!.anchor!] : undefined;
-  const summary = [
-    `${repaint ? `Repaint all of ${zn}` : `Paint the missing views of ${zn}`}: ${n} view${n === 1 ? '' : 's'} of ${rn} room${rn === 1 ? '' : 's'} (one per way in, up to four; one wide view for a room with more)${repaint ? `, after deleting their pictures` : ''}. Near-identical rooms share a picture where they can, so it may be fewer.`,
-    `In ${w} wave${w === 1 ? '' : 's'} from ${anchor ? `"${roomTitle(anchor)}"` : 'its anchor'} outward, each one Gemini batch at half price. A batch is usually back within minutes to a few hours, at most 24 hours: expect roughly ${w <= 1 ? 'an hour or two' : `${Math.max(1, Math.round(w * 0.3))} to ${w * 3} hours`}, up to ${w} day${w === 1 ? '' : 's'} at worst. Leave ScottMud open (connected or not).`,
-    guide ? `Style: ${guide.length > 260 ? `${guide.slice(0, 260)}…` : guide}` : '',
-  ].filter(Boolean).join('\n\n');
-  claudePanel.choices(summary, [
-    { id: 'no', title: repaint ? 'No, keep the pictures' : 'No' },
-    { id: 'yes', title: repaint ? `Yes, repaint ${zn}` : `Yes, paint ${n}` },
-  ], c => { if (c.id === 'yes') void startBatchPaint(z, repaint); else output.system(`Nothing painted in ${zn}.`); });
-}
-async function startBatchPaint(z: string, repaint: boolean) {
-  if (!pictures) return;
-  const problem = await pictures.startBatch(zoneRooms(z), artGroupName(z), repaint);
-  if (problem) output.system(problem);
-  else output.system(`Painting ${artGroupName(z)} in batch mode: the banner above the map shows how it's going (click it for more).`);
-  renderRoom();
-}
-
 /** Claude's style guide for an art group: saved, then its rooms without a picture painted to it (never one that has a picture). */
 async function setArtStyle(zone: string, guide: string, anchor?: string) {
   const name = artGroupName(zone);
@@ -8951,26 +8831,7 @@ async function setArtStyle(zone: string, guide: string, anchor?: string) {
   if (anchor && (!mapper.data.rooms[anchor] || artGroup(mapper.data.rooms[anchor]) !== zone)) throw new Error(`Room ${anchor} isn't in ${name}.`);
   artStyles.zones[zone] = { guide: guide.trim(), anchor: anchor || artStyles.zones[zone]?.anchor, at: new Date().toISOString() };
   saveArtStyles();
-  // painting only when the player asked for it (/area repaint missing or /area repaint all, which may have had Claude write this guide first)
-  // the player asked for painting: now they get the summary to approve (nothing is painted until they say yes)
-  if (repaintAfterGuide === zone || paintAfterGuide === zone) { const repaint = repaintAfterGuide === zone; repaintAfterGuide = paintAfterGuide = null; window.setTimeout(() => void confirmBatchPaint(zone, repaint), 1500); return { saved: true, area: name, note: 'Saved. The player now gets the summary of the painting to approve; you paint nothing.' }; }
-  return { saved: true, area: name, note: 'Saved. Nothing is painted now: pictures are painted only when the player asks (/area repaint missing).' };
-}
-
-async function catchUpPictures(): Promise<{ started: boolean; todo: number; domain?: string }> {
-  const d = domainRooms();
-  if (!d || !pictures) { output.system('Where you are isn\'t on a map yet, so there is no domain to catch up.'); return { started: false, todo: 0 }; }
-  // asked first: it can be a lot of pictures
-  const pics = pictures;
-  if (pics.job) { output.system(`Another paint is under way: ${pics.jobLine(pics.job)}.`); return { started: false, todo: 0, domain: d.label }; }
-  if (describeFirst(d.rooms, d.label)) return { started: false, todo: 0, domain: d.label };
-  const plan = await pics.planBatch(d.rooms, false);
-  const n = plan.items.length, w = plan.waves;
-  if (!n) { output.system(`Every view in ${d.label} already has a picture.`); return { started: false, todo: 0, domain: d.label }; }
-  claudePanel.choices(`Paint ${n} missing view${n === 1 ? '' : 's'} in ${d.label}? Gemini's batch mode, at half price, in ${w} wave${w === 1 ? '' : 's'} per area; each wave is usually back within minutes to a few hours, at most 24 hours (up to ${w} day${w === 1 ? '' : 's'} at worst). Leave ScottMud open.`, [
-    { id: 'no', title: 'No' }, { id: 'yes', title: `Yes, paint ${n}` },
-  ], async c => { if (c.id !== 'yes') return; const problem = await pics.startBatch(d.rooms, d.label, false); output.system(problem ?? `Painting ${d.label} in batch mode: the banner above the map shows how it's going.`); });
-  return { started: false, todo: n, domain: d.label };
+  return { saved: true, area: name, note: 'Saved. Nothing is painted now: an area\'s picture is painted when its last room is described (or by the player); a room\'s, only when the player asks.' };
 }
 
 function shownRoom(): Room | null {
@@ -9653,9 +9514,7 @@ async function main() {
   pictures = new RoomPictures({ mud, release: picUrlDone, settings: () => settings.pictures, shown: shownRoom, notice: t => output.system(t), rooms: () => Object.values(mapper.data.rooms),
     // (the room's picture fills the game panel, behind everything on it: the map, small in its corner, isn't drawn over it)
     background: () => { mapView?.draw(); },
-    room: id => mapper.data.rooms[id], prepare: img => mapView?.prepareBackground(img),
     areaName: id => mapper.area(id)?.name ?? null,
-    facing: r => (mapper.current?.id !== r.id ? undefined : walkMode.on && walkMode.heading ? walkMode.heading : entry.roomId === r.id ? entry.facing : undefined),
     // a map area's own guide, else its zone's (its anchor only from its own)
     // inside a building of an area (a sub-map), the area's guide stands in when the building has none of its own
     area: r => {
@@ -9664,8 +9523,6 @@ async function main() {
       const st = own ?? (r.zone ? artStyles.zones[r.zone] : undefined) ?? (sub ? artStyles.zones[`area:${sub.id}`] : undefined) ?? (door ? artStyles.zones[artGroup(door) ?? ''] : undefined);
       return g && st ? { zone: g, guide: st.guide, anchor: own?.anchor } : undefined;
     },
-    // a stretch is painted from its ends: its rooms that lead into an area
-    starts: (key, rooms) => key.startsWith('stretch:') ? rooms.filter(r => Object.values(r.exits).some(to => to && mapper.data.rooms[to]?.areaId)).map(r => r.id) : [],
   });
   // (an area's one picture: painted once the last of its rooms is described)
   mapper.onExplored = r => { if (r.areaId && pictures && !REPLAY) void pictures.areaDescribed(r.areaId); };
@@ -10107,7 +9964,6 @@ async function main() {
       return id;
     },
     ask: askPlayer,
-    catchUpPictures,
     artAreas, artArea, setArtStyle,
     repaintObjects: async names => { const out: Record<string, boolean> = {}; for (const n of names) out[n] = await repaintObject(n); return out; },
     stale: r => roomStale(r),
@@ -10144,7 +10000,6 @@ async function main() {
     takeHerb: (name: string, count?: number) => takeHerb(name, count),
     afterSearch: (since: number) => afterSearch(since),
     stashHerbs: () => stashHerbs(true),
-    roomDescribed: id => { const r = mapper.data.rooms[id]; if (r && pictures) void pictures.afterDescribe(r); },
     sayToPlayer: text => claudePanel.say(text),
     spokeSinceWatch: () => claudePanel.spokeSinceMark,
     startedWatching: () => { claudePanel.spokeSinceMark = false; },
@@ -10206,10 +10061,7 @@ async function main() {
       { name: '/describe', desc: 'Claude fully describes the room you\'re in' },
       { name: '/explore', desc: 'Claude works through the whole zone: describes every room not done yet and tests every unlinked exit (asks first for anything it should know; Enter to start)' },
       { name: '/discover', desc: 'At a quest orb: Claude records every quest and hint there, then looks for leads' },
-      { name: '/area repaint all', desc: 'Repaint the whole area you\'re in (or the one selected), in batch mode at half price: asks first with the count and how long it may take' },
-      { name: '/area repaint missing', desc: 'Paint the views of the area you\'re in that have no picture yet, in batch mode at half price (asks first)' },
-      { name: '/area paint status', desc: 'How the batch paint under way is going (also the banner above the map); /area paint cancel stops it' },
-      { name: '/room repaint', desc: 'Paint the room you\'re in (or the one selected) now, at the normal price' },
+      { name: '/room repaint', desc: 'Paint the room you\'re in (or the one selected) its own picture, shown once Scar has stood there a while' },
       { name: '/autologin', desc: 'Log in by itself at each connection: /autologin on, then log in by hand once and it\'s kept (encrypted in the macOS keychain); /autologin off forgets it; /autologin alone says what\'s set' },
       { name: '/checks', desc: 'What ScottMud has asked the game for by itself this session (inventory, containers, qlist…), and how many questions it answered from what it already knew' },
       { name: '/catchup', desc: 'Bring the Codex up to Scar\'s skills now: everything he carries, wields or wears is appraised again (if it hasn\'t been at his skill now), and his weapons and armour are compared with others of their kind. A couple of minutes, anywhere' },
@@ -10292,7 +10144,6 @@ async function main() {
   $('claude-control').append($('agent-ask'));
   claudePanel.onQuestion = () => renderClaudeControl();
   startSkillBar(); // (the skill grid: its skills need the Claude panel and his supplies)
-  $('cc-repaint').onclick = () => void repaintArea();
   dropTarget($('room-panel'), GROUND); // (his things dragged onto the room: dropped here)
   $('cc-hint').onclick = () => { requestHint(); window.setTimeout(renderClaudeControl, 50); };
   $('cc-maintain').onclick = () => { void maintain(); window.setTimeout(renderClaudeControl, 50); };
@@ -10302,14 +10153,6 @@ async function main() {
   localStorage.removeItem('claudeCollapsed'); // (the collapse toggle is gone: Claude's messages always in full)
   $('map-walk').onclick = () => setWalkMode(!walkMode.on);
   applyHeading();
-  // the batch paint under way: a banner above the map (click: the whole story)
-  $('paint-banner').onclick = () => { if (pictures?.job) output.system(pictures.jobSummary(pictures.job)); };
-  if (pictures) {
-    const pics = pictures;
-    pics.onJob = job => { const b = $('paint-banner'); b.hidden = !job; if (job) b.textContent = pics.jobLine(job); };
-    void pics.resumeJob();
-    window.setInterval(() => { void pics.tick(); if (pics.job) pics.onJob(pics.job); }, 60_000);
-  }
   const areasBtn = $('map-areas');
   const areasState = () => areasBtn.classList.toggle('active', !!mapView?.showAreas);
   areasBtn.onclick = () => { if (!mapView) return; mapView.showAreas = !mapView.showAreas; localStorage.setItem('mapAreas', mapView.showAreas ? 'on' : 'off'); areasState(); mapView.draw(); };
@@ -10327,8 +10170,6 @@ async function main() {
   if (REPLAY) void runReplay();
   else mud.replaySession(); // after ⌘R the game connection is still up: pick it back up
   window.addEventListener('beforeunload', e => {
-    // a wave of pictures going to Gemini this very moment: closing or reloading now could send it twice (and pay twice)
-    if (pictures?.sending) { e.preventDefault(); e.returnValue = false; output.system('Hold on a few seconds: a wave of pictures is being sent to Gemini right now. Close or reload again once it\'s sent.'); return; }
     mud.saveMap(mapper.data); mud.saveStore('quests', quests.data);
   });
   questView.render();

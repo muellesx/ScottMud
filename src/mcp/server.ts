@@ -488,19 +488,19 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'list_art_areas',
-    description: 'Room pictures by art area: each map area (id "area:a3"), each stretch ("stretch:<room id>": the rooms between areas, such as a road with the places along it) and each zone (its rooms in neither), with rooms still without a picture, or with an art style guide, how many rooms it has and how many are unpainted, and its guide and anchor room if it has them.',
+    description: 'Art areas, for their style guides: each map area (id "area:a3"), each stretch ("stretch:<room id>": the rooms between areas, such as a road with the places along it) and each zone (its rooms in neither) with described rooms: how many rooms it has, whether a map area has its one picture yet, and its guide and anchor room if it has them.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true, title: 'Art areas' },
   },
   {
     name: 'get_art_area',
-    description: 'One area\'s rooms for writing its art style guide: each room\'s id, title and description (trimmed), whether it has a picture, and the area\'s current guide and anchor.',
+    description: 'One area\'s rooms for writing its art style guide: each room\'s id, title and description (trimmed), and the area\'s current guide and anchor.',
     inputSchema: { type: 'object', properties: { zone: { type: 'string', description: 'The art area id from list_art_areas: a map area ("area:a3") or a zone id.' } }, required: ['zone'] },
     annotations: { readOnlyHint: true, title: 'Art area' },
   },
   {
     name: 'set_art_style',
-    description: 'Save an area\'s art style guide, which every room picture in it is painted to match, and its anchor (the room that best shows the area, painted first; the rest are painted outward from it, each with painted neighbours attached as references). Nothing is painted when you save it: pictures are painted only when the player asks (/area repaint missing). Rooms that already have a picture are never repainted (Gemini costs the player money).',
+    description: 'Save an area\'s art style guide, which its pictures are painted to match (the area\'s one picture, and any room\'s the player asks for), and its anchor (the room that best shows the area: its kind of place leads the area picture\'s prompt). Nothing is painted when you save it: an area\'s picture comes when its last room is described; a room\'s only when the player asks (Gemini costs the player money).',
     inputSchema: { type: 'object', properties: {
       zone: { type: 'string' },
       guide: { type: 'string', description: 'A paragraph for the painter, from the rooms\' own descriptions: building materials and architecture; plants, ground and water; weather; a colour palette; ONE time of day and its light for the whole area; the mood. Only what the descriptions support; no room-specific details.' },

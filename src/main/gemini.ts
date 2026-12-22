@@ -137,51 +137,6 @@ export class Gemini {
     fs.writeFileSync(this.imageFile(key), buf);
     return buf;
   }
-
-  /**
-   * Batch mode (half price, results within a day): many pictures in one request to Gemini. Returns the
-   * batch's name to ask after; the results come back in the order sent.
-   */
-  async batchCreate(items: { key: string; prompt: string; refs?: string[]; aspect?: string }[], label: string, model?: string): Promise<{ name: string; model: string }> {
-    const key = this.key();
-    const m = model?.trim() || await this.pickModel(key);
-    const send = (size: 'full' | 'noSize' | 'none') => fetch(`${API}/models/${encodeURIComponent(m)}:batchGenerateContent`, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
-      body: JSON.stringify({ batch: { display_name: label.slice(0, 120), input_config: { requests: { requests: items.map(it => ({ request: this.request(it.prompt, it.refs, it.aspect, size), metadata: { key: it.key } })) } } } }),
-    });
-    let res = await send('full');
-    if (!res.ok && res.status === 400) res = await send('noSize');
-    if (!res.ok) throw new Error(await apiError(res));
-    const body = await res.json() as { name?: string };
-    if (!body.name) throw new Error('Gemini accepted the batch but gave no name for it.');
-    return { name: body.name, model: m };
-  }
-
-  /**
-   * Ask after a batch: its state, and once it's over, each picture saved under its key (in the order sent;
-   * a result's own key when it carries one). Returns what became of each.
-   */
-  async batchGet(name: string, keys: string[]): Promise<{ state: string; done: boolean; results?: { key: string; ok: boolean; error?: string }[] }> {
-    const key = this.key();
-    const res = await fetch(`${API}/${name.startsWith('batches/') ? name : `batches/${name}`}`, { headers: { 'x-goog-api-key': key } });
-    if (!res.ok) throw new Error(await apiError(res));
-    const j = await res.json() as any;
-    const state = String(j?.metadata?.state ?? j?.state ?? j?.metadata?.batchState ?? (j?.done ? 'JOB_STATE_SUCCEEDED' : 'JOB_STATE_RUNNING'));
-    const over = /SUCCEEDED|FAILED|CANCELLED|EXPIRED/.test(state) || j?.done === true;
-    if (!over) return { state, done: false };
-    const list: any[] = j?.response?.inlinedResponses?.inlinedResponses ?? j?.response?.output?.inlinedResponses?.inlinedResponses
-      ?? j?.metadata?.output?.inlinedResponses?.inlinedResponses ?? j?.output?.inlinedResponses?.inlinedResponses ?? j?.dest?.inlinedResponses ?? [];
-    const results = keys.map((k, i) => {
-      const e = list.find(x => x?.metadata?.key === k) ?? list[i];
-      if (!e) return { key: k, ok: false, error: /SUCCEEDED/.test(state) ? 'no result came back for it' : `the batch ended ${state.replace(/^\w+_STATE_/, '').toLowerCase()}` };
-      const err = e.error ?? e.output?.error;
-      if (err) return { key: k, ok: false, error: String(err.message ?? err.code ?? 'failed') };
-      try { this.save(k, (e.response ?? e.output?.response) as GenResponse); return { key: k, ok: true }; }
-      catch (x) { return { key: k, ok: false, error: x instanceof Error ? x.message : String(x) }; }
-    });
-    return { state, done: true, results };
-  }
 }
 
 type GenPart = { text?: string; inlineData?: { mimeType?: string; data?: string }; inline_data?: { mime_type?: string; data?: string } };

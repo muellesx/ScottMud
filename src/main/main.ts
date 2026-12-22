@@ -355,14 +355,6 @@ app.whenReady().then(() => {
     try { return { ok: true, ...(await gemini.generate(String(roomId), String(prompt), model ? String(model) : undefined, aspect ? String(aspect) : undefined, Array.isArray(refs) ? refs.map(String) : undefined, imageSize ? String(imageSize) : undefined)) }; }
     catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }; }
   });
-  ipcMain.handle('image-batch-create', async (_e, items: { key: string; prompt: string; refs?: string[]; aspect?: string }[], label: string, model?: string) => {
-    try { return { ok: true, ...(await gemini.batchCreate(Array.isArray(items) ? items : [], String(label ?? 'ScottMud pictures'), model ? String(model) : undefined)) }; }
-    catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }; }
-  });
-  ipcMain.handle('image-batch-get', async (_e, name: string, keys: string[]) => {
-    try { return { ok: true, ...(await gemini.batchGet(String(name), Array.isArray(keys) ? keys.map(String) : [])) }; }
-    catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }; }
-  });
   }
   ipcMain.handle('loadSettings', () => loadSettings());
   ipcMain.handle('saveSettings', (_e, s: Settings) => writeJsonAtomic(settingsFile(), s));
