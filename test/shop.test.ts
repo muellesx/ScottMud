@@ -45,3 +45,46 @@ test('shop: what to buy a ware by, and prices short', () => {
   assert.equal(coinsShort(1728 + 12), '1p 1s');
   assert.equal(coinsShort(0), 'next to nothing');
 });
+
+// (the shops' own lists, as Scar's transcripts have them)
+test('shop: a boxed table with name, category, quantity and the four coins (Green Oaks)', () => {
+  const t = [
+    '+--------------------------------------------------------------------------+',
+    '|                 Name                     | Category | Qty. |  P  G  S  C |',
+    '|                                          |          |      |             |',
+    '| heavy steel bardiche                     | Axe      |    1 |  0  9  1 10 |',
+    '| old rusty sword                          | Sword    |    4 |  0  0 11 10 |',
+    '| pair of steel bracers                    | Arms     |    2 |  0 11  6  5 |',
+    '| long bastard sword                       | Sword    |    1 |  1  2  6  7 |',
+    '+--------------------------------------------------------------------------+',
+  ].join('\n');
+  const l = parseShopList(t);
+  assert.deepEqual(l.wares.map(w => [w.name, w.count, w.category]), [['heavy steel bardiche', 1, 'Axe'], ['old rusty sword', 4, 'Sword'], ['pair of steel bracers', 2, 'Arms'], ['long bastard sword', 1, 'Sword']]);
+  assert.equal(l.wares[0].cc, 9 * 144 + 12 + 10);
+  assert.equal(l.wares[3].cc, 1728 + 2 * 144 + 6 * 12 + 7);
+});
+
+test('shop: the gem table, short-coin lines, a gem stock list and a stall', () => {
+  const gems = parseShopList('+----+\n| Qty |           Gem Name             |     P   G  S  C    |\n|     |                                |                    |\n|   1 | blue topaz                     |      0  7  2  4    |\n|  13 | golden pyrite                  |      0  0  2  2    |');
+  assert.deepEqual(gems.wares.map(w => [w.name, w.count, w.cc]), [['blue topaz', 1, 7 * 144 + 2 * 12 + 4], ['golden pyrite', 13, 26]]);
+  const short = parseShopList('A black halberd                      1 pc  9 gc  8 sc 10 cc\nA short broad cutlass                2 pc       11 sc  6 cc\nA short broad cutlass                1 pc 11 gc  5 sc  7 cc\nA stout black haversack (open)       1 pc  4 gc  2 sc  3 cc');
+  assert.deepEqual(short.wares.map(w => [w.name, w.count]), [['black halberd', 1], ['short broad cutlass', 2], ['stout black haversack', 1]]);
+  assert.equal(short.wares[1].cc, 1728 + 11 * 144 + 5 * 12 + 7);
+  assert.equal(short.wares[1].maxCc, 2 * 1728 + 11 * 12 + 6);
+  const stock = parseShopList('Spinels         (in stock:    2 ) -  1 pc  1 gc  3 sc 10 cc\nPyrites         (in stock:    4 ) -              2 sc  1 cc');
+  assert.deepEqual(stock.wares.map(w => [w.name, w.count, w.cc]), [['spinels', 2, 1728 + 144 + 36 + 10], ['pyrites', 4, 25]]);
+  const stall = parseShopList('For sale at the pillory store:\n   squashy tomato, 3 cc.');
+  assert.deepEqual(stall.wares.map(w => [w.name, w.cc]), [['squashy tomato', 3]]);
+  // (not a list: a library's answer, someone's compare)
+  assert.equal(parseShopList('List what? <list chapters> perhaps?').wares.length, 0);
+  assert.equal(parseShopList('Falawas is stronger than you.\nFalawas is more agile than you.').wares.length, 0);
+});
+
+test('shop: a herbalist, a food seller, and tables without a coin header', () => {
+  assert.deepEqual(parseShopList('The herbalist says: I have:\n  499 labrador teas for 42 coppers each.\n  359 ronwathes for 56 coppers each.').wares.map(w => [w.name, w.count, w.cc]), [['labrador teas', 499, 42], ['ronwathes', 359, 56]]);
+  assert.deepEqual(parseShopList('I have the following for sale:\n     Round of Cheese  210 coppers\n     Dried Fruit      10 coppers').wares.map(w => [w.name, w.cc]), [['round of cheese', 210], ['dried fruit', 10]]);
+  const ariel = parseShopList('---------\n| 95  | adildra                        |   0 pc |   0 gc |   2 sc |   2 cc |\n| 276 | adillyp weed                   |   0 pc |   1 gc |   2 sc |   7 cc |');
+  assert.deepEqual(ariel.wares.map(w => [w.name, w.count, w.cc]), [['adildra', 95, 26], ['adillyp weed', 276, 144 + 24 + 7]]);
+  const hash = parseShopList('+----+\n| # |                      Item Name                     |     Item Price    |\n+----+\n| 1 | A heavy leather backpack (open)....................| 0 P  5 G 11 S  4 C|');
+  assert.deepEqual(hash.wares.map(w => [w.name, w.count, w.cc]), [['heavy leather backpack', 1, 5 * 144 + 11 * 12 + 4]]);
+});

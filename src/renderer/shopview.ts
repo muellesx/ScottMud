@@ -55,6 +55,8 @@ export class ShopView {
   private listing: ShopListing | null = null;
   private selected: string | null = null;
   private busy = new Set<string>();
+  /** Where the list came from when it isn't fresh ("Last listed 2 h ago"). */
+  private note = '';
 
   constructor(private card: HTMLElement, private d: ShopViewDeps) {
     card.replaceChildren();
@@ -74,9 +76,10 @@ export class ShopView {
   }
 
   /** A shop's list, freshly read. */
-  show(shopName: string, listing: ShopListing) {
+  show(shopName: string, listing: ShopListing, note?: string) {
     this.title.textContent = shopName;
     this.listing = listing;
+    this.note = note ?? '';
     if (this.selected && !listing.wares.some(w => w.name === this.selected)) this.selected = null;
     this.render();
   }
@@ -88,7 +91,7 @@ export class ShopView {
     this.sellBtn.disabled = !ok;
     if (!l) { this.status.textContent = ''; return; }
     const n = l.wares.reduce((a, w) => a + w.count, 0);
-    this.status.textContent = l.empty || !n ? 'Nothing for sale.' : `${n} for sale${l.truncated ? ' (the shop shows only the first 30)' : ''}`;
+    this.status.textContent = `${l.empty || !n ? 'Nothing for sale.' : `${n} for sale${l.truncated ? ' (the shop shows only the first 30)' : ''}`}${this.note ? ` · ${this.note}${ok ? '' : ' (not connected)'}` : ''}`;
     if (!l.wares.length) this.list.append(el('p', 'muted shop-none', l.empty ? 'The store room is empty.' : 'Nothing for sale here.'));
     const E = this.d.equipment();
     for (const w of l.wares) {

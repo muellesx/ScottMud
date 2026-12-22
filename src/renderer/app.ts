@@ -1824,7 +1824,7 @@ function equipFromReply(cmd: string, reply: string) {
   const sh = /^show\s+(.+)$/i.exec(c);
   if (sh && isStoreRoom(mapper.current?.id)) { equipment.appraised(sh[1], reply); return; }
   // (his own "list" in a shop: the Shop panel shows it too)
-  if (/^list$/i.test(c) && !REPLAY && isStoreRoom(mapper.current?.id)) { const l = parseShopList(reply); const r = mapper.current; if (r && (l.wares.length || l.empty)) { shopPanel()?.show(roomTitle(r).replace(/\.$/, ''), l); gamePanels?.toggle('shop', true); } return; }
+  if (/^list$/i.test(c) && !REPLAY && isStoreRoom(mapper.current?.id)) { const l = parseShopList(reply); const r = mapper.current; if (r && (l.wares.length || l.empty)) { if (l.wares.length) keepShopList(r.id, reply); shopPanel()?.show(roomTitle(r).replace(/\.$/, ''), l); gamePanels?.toggle('shop', true); } return; }
   const ex = /^(?:exa|examine|x)\s+(.+)$/i.exec(c);
   if (ex && supplies && equipment) { const owned = (supplies.data.carried ?? []).find(x => x.name.endsWith(ex[1].toLowerCase().split(' ').pop()!)); if (owned) equipment.imbuedSeen(oneOfItem(owned.name), reply); }
   if (ex && supplies && equipment) { const w = ex[1].toLowerCase().split(' ').pop()!; const mine = [...(supplies.data.wielded ?? []), ...(supplies.data.worn ?? [])].find(n => oneOfItem(n).toLowerCase().endsWith(w)); if (mine) ownWear(oneOfItem(mine), reply); }
@@ -2515,7 +2515,7 @@ function isShop(id?: string): boolean {
  *  weapons, armour or light for sale (the map's markers). */
 function isStoreRoom(id?: string): boolean {
   if (!id) return false;
-  if (isShop(id)) return true;
+  if (isShop(id) || savedShopList(id)) return true;
   return !!mapView && (['weaponRooms', 'armourRooms', 'lampRooms', 'torchRooms'] as const).some(k => (mapView![k] as Set<string>).has(id));
 }
 let shopView: ShopView | null = null;
@@ -2535,15 +2535,46 @@ function shopPanel(): ShopView | null {
     canAct: () => connected && !encounter.active,
   });
 }
-/** Walked into a shop: its list asked for (not while he fights, sells or Claude has him); walked out: the panel shut. */
+/** The last list each shop gave (kept, so the panel has something to show offline): ScottMud's own quiet "list"s,
+ *  and failing that the player's own, from the transcripts. */
+const shopLists: Record<string, { at: string; text: string }> = (() => { try { return JSON.parse(localStorage.getItem('shopLists') ?? '{}'); } catch { return {}; } })();
+function keepShopList(id: string, text: string) {
+  shopLists[id] = { at: new Date().toISOString(), text };
+  const ids = Object.keys(shopLists).sort((x, y) => shopLists[y].at.localeCompare(shopLists[x].at));
+  for (const old of ids.slice(200)) delete shopLists[old];
+  localStorage.setItem('shopLists', JSON.stringify(shopLists));
+}
+const shopListScan = new Map<string, { at: string; text: string } | null>();
+function savedShopList(id: string): { at: string; text: string } | null {
+  if (shopLists[id]) return shopLists[id];
+  if (!shopListScan.has(id)) {
+    let best: { at: string; text: string } | null = null;
+    for (const e of transcriber.evidence) if (e.roomId === id && /^list$/i.test(e.cmd.trim()) && (!best || e.at > best.at) && parseShopList(e.reply).wares.length) best = { at: e.at, text: e.reply };
+    shopListScan.set(id, best);
+  }
+  return shopListScan.get(id) ?? null;
+}
+const agoText = (iso: string) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+let shopLive = false;
+/** Walked into a shop: the panel opens with its last list, and asks for the list now (once he can: connected, not
+ *  fighting, not selling, Claude not driving him); walked out: the panel shut. */
 function shopWatch() {
   const id = mapper.current?.id ?? null;
-  if (id === shopSeen) return;
-  shopSeen = id;
-  if (!id || !isStoreRoom(id)) { if (gamePanels?.isOpen('shop')) gamePanels.toggle('shop', false); return; }
-  if (!connected || REPLAY || encounter.active || sellingNow || claudePanel?.running) return;
+  if (id !== shopSeen) {
+    shopSeen = id; shopLive = false;
+    if (!id || !isStoreRoom(id)) { if (gamePanels?.isOpen('shop')) gamePanels.toggle('shop', false); return; }
+    const saved = savedShopList(id), v = shopPanel();
+    if (saved && v) { v.show(roomTitle(mapper.data.rooms[id]).replace(/\.$/, ''), parseShopList(saved.text), `Last listed ${agoText(saved.at)}`); gamePanels?.toggle('shop', true); }
+    else if (gamePanels?.isOpen('shop')) gamePanels.toggle('shop', false); // (nothing to show till the shop answers)
+  }
+  if (!connected) { shopLive = false; return; } // (connecting in a shop lists it then)
+  if (!id || shopLive || !isStoreRoom(id)) return;
+  if (REPLAY || encounter.active || sellingNow || claudePanel?.running) return;
+  shopLive = true;
   shopList(false);
 }
+// (and looked at every few seconds: a fight or a sale ending, or the connection coming up, doesn't redraw the room)
+window.setInterval(() => { if (!REPLAY && mapper && transcriber) shopWatch(); }, 3000);
 /** "list", quietly: read into the panel, which opens (a reply that's no shop list leaves it shut). */
 function shopList(force: boolean) {
   const id = mapper.current?.id;
@@ -2551,6 +2582,7 @@ function shopList(force: boolean) {
   quietly('list', reply => {
     if (mapper.current?.id !== id) return;
     const l = parseShopList(reply);
+    if (l.wares.length) keepShopList(id, reply);
     if (!l.wares.length && !l.empty) { if (force) output.system(`The shop didn't list anything: "${reply.split('\n')[0].trim()}"`); return; }
     const v = shopPanel();
     if (!v) return;
