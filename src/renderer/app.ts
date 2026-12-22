@@ -7138,25 +7138,25 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
   }
   const forText = (f: Set<string>) => [...f].map(n => `${n[0].toUpperCase()}${n.slice(1)}`).join(', ');
   // (only what he has; one marked sellable is in the Sellable category at the bottom)
-  const rows: { sort: string; el: HTMLElement }[] = [];
+  const rows: { sort: string; el: HTMLElement; count: number }[] = [];
   for (const { x, for: f } of have.values()) {
     if (isSellable(x.name)) continue;
     const inJar = x.where === 'qarraba', held = x.where === 'carried';
     const note = inJar ? undefined : held ? 'loose' : x.where === 'gems' ? 'gems' : x.where === 'purse' ? 'purse' : x.where === 'coins' ? 'coins' : `in ${x.where}`;
     const el = herbRow(x.name, x.count, note, (inJar || held) && herbs.has(x.name));
     el.title = `For ${forText(f)}.\n\n${el.title}`;
-    rows.push({ sort: el.querySelector('.herb-name')?.firstChild?.textContent ?? x.name, el });
+    rows.push({ sort: el.querySelector('.herb-name')?.firstChild?.textContent ?? x.name, el, count: x.count });
   }
   for (const g of parts.values()) {
     const total = g.stock.reduce((a, x) => a + x.count, 0);
     const label = pluralWord(g.comp);
     const el = herbRow(label, total, undefined, false);
     el.title = `${label[0].toUpperCase()}${label.slice(1)}: ${total} in all, for ${forText(g.for)}. Any kind does.\n\n${g.stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'loose (going into the qarraba)' : `in the ${x.where}`}`).join('\n')}`;
-    rows.push({ sort: label, el });
+    rows.push({ sort: label, el, count: total });
   }
   if (!rows.length) return [];
   const h = document.createElement('div'); h.className = `herb-group spell-group${shut ? ' shut' : ''}`; h.dataset.group = key;
-  h.textContent = `${shut ? '▸' : '▾'} Spell Components · ${rows.length}`;
+  h.textContent = `${shut ? '▸' : '▾'} Spell Components · ${rows.reduce((t, x) => t + x.count, 0)}`; // (how many in all, not how many kinds)
   h.title = spells.map(s => { const n = spellCasts(s); return `${s.name}: takes ${s.components.join(' and ')} — ${n > 0 ? `ready${n === Infinity ? '' : ` ×${n}`}` : 'missing a component'}${s.components.some(c => none.has(c)) ? ` (none of: ${s.components.filter(c => none.has(c)).join(', ')})` : ''}`; }).join('\n') + `\n\nClick to ${shut ? 'show' : 'hide'} these.`;
   rows.sort((a, b) => a.sort.localeCompare(b.sort));
   // (folded: only one just put away shows, for its flash)
@@ -8270,7 +8270,7 @@ function renderHerbs() {
     { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }
     if (isSellable(name)) { r.classList.add('sellable'); r.title += '\n\n💰 Marked sellable: sold with the rest where herbs are bought (right-click to unmark).'; }
     r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), ...(herbPrice(name) ? [Object.assign(document.createElement('span'), { className: 'herb-price', textContent: priceShort(herbPrice(name)!.each) })] : []), v, c);
-    return { el: r, use: useOf(name), sort: (trueName ?? key), sellable: isSellable(name) };
+    return { el: r, use: useOf(name), sort: (trueName ?? key), sellable: isSellable(name), count };
   };
   const comps = spellComponentRows((name, count, note, usable) => row(name, count, note, usable).el);
   // (two stacks of one name in the qarraba: herbs of two makers that look alike (std/herb.c: a heap merges only with
@@ -8296,8 +8296,8 @@ function renderHerbs() {
     if (!of.length) continue;
     const shut = herbGroupsShut.has(g.use);
     const h = document.createElement('div'); h.className = `herb-group herb-group-${g.use}${shut ? ' shut' : ''}`; h.dataset.group = g.use;
-    h.textContent = `${shut ? '▸' : '▾'} ${g.label} · ${of.length}`;
-    h.title = `${g.about}\n\nRead from the words of each herb's identified description (the game doesn't state an herb's effect): hover an herb for its whole description.\n\nClick to ${shut ? 'show' : 'hide'} these herbs.`;
+    h.textContent = `${shut ? '▸' : '▾'} ${g.label} · ${of.reduce((t, x) => t + x.count, 0)}`; // (how many herbs in all, not how many kinds)
+    h.title = `${of.reduce((t, x) => t + x.count, 0)} herbs of ${of.length} kind${of.length === 1 ? '' : 's'}.\n\n${g.about}\n\nRead from the words of each herb's identified description (the game doesn't state an herb's effect): hover an herb for its whole description.\n\nClick to ${shut ? 'show' : 'hide'} these herbs.`;
     // (folded: only a herb just put away shows, for its flash)
     out.push(h, ...(shut ? of.filter(x => Date.now() - (herbFlashAt.get(x.el.dataset.herb ?? '') ?? 0) < HERB_FLASH_MS + 3000) : of).map(x => x.el));
   }
@@ -8307,7 +8307,7 @@ function renderHerbs() {
     if (of.length) {
       const shut = herbGroupsShut.has('sellable');
       const h = document.createElement('div'); h.className = `herb-group herb-group-sellable${shut ? ' shut' : ''}`; h.dataset.group = 'sellable';
-      h.textContent = `${shut ? '▸' : '▾'} Sellable · ${of.length}`;
+      h.textContent = `${shut ? '▸' : '▾'} Sellable · ${of.reduce((t, x) => t + x.count, 0)}`;
       h.title = `Herbs marked sellable (right-click one to unmark): sold together where herbs are bought.\n\nClick to ${shut ? 'show' : 'hide'} these herbs.`;
       out.push(h, ...(shut ? of.filter(x => Date.now() - (herbFlashAt.get(x.el.dataset.herb ?? '') ?? 0) < HERB_FLASH_MS + 3000) : of).map(x => x.el));
     }
