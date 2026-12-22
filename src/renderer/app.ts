@@ -8445,6 +8445,7 @@ const PANEL_GROUPS: PanelGroup[] = [
   { key: 'backpack', label: 'Backpack', icon: '👝', tip: 'Backpack\nWhat is in the containers Scar carries, a panel for each.\nClick to open or close.', owns: c => c.classList.contains('pack-card') },
   { key: 'herbs', label: 'Herbs', icon: '🌿', tip: 'Herbs\nHis herbs, and the spell components he has.\nClick to open or close.', owns: c => c.id === 'herbs-card' || c.id === 'spells-card' },
   { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests\nThe quests of the area he is in.\nClick to open or close.', owns: c => c.id === 'quests-card' },
+  { key: 'map', label: 'Map', icon: '🗺️', tip: 'Map\nThe map around him (its corner button: the whole map, with its tools).\nClick to open or close.', owns: c => c.id === 'mini' },
 ];
 let gamePanels: GamePanels | null = null;
 function initPanelFolding() {
@@ -8455,6 +8456,8 @@ function initPanelFolding() {
     gamePanels.onChange = card => { if (!card || card.id === 'scar-card') window.requestAnimationFrame(layoutScarCard); mapView?.draw(); };
     document.getElementById('hud-portrait')?.addEventListener('click', () => gamePanels?.toggle('character'));
     gamePanels.setButton('inventory', knapsackIcon());
+    // (the map became a panel: open, as it always was, until the player closes it)
+    if (!localStorage.getItem('mapPanel')) { localStorage.setItem('mapPanel', '1'); gamePanels.toggle('map', true); }
   } else gamePanels.adoptAll();
   void packButton();
 }
@@ -9237,34 +9240,18 @@ function setupLayout() {
     const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.innerHTML = icon(on); btn.setAttribute('aria-label', on ? 'Restore' : 'Maximize'); btn.title = on ? 'Restore: back to the mini-map' : 'Maximize: the whole map, with its tools'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => mapView?.draw()); };
     btn.onclick = e => { e.stopPropagation(); set(!mini.classList.contains('expanded')); };
     if (localStorage.getItem('miniExpanded') === '1') set(true);
-    // minimized: just its bar, where it is. By its button (kept), or while he's fighting: a fight's start (a blow, a foe)
-    // minimizes it, and only "exa me" ends it (the foes' list can't be trusted to empty with several on him): asked
-    // afresh (never the cached answer) once no blow has landed for 5s, again every 10s until it says he's not fighting
-    const minBtn = $('mini-min');
-    let userMin = localStorage.getItem('miniMinimized') === '1', fighting = false, shownThisFight = false, askedAt = 0, asking = false;
-    const showMin = () => {
-      const on = userMin || (fighting && !shownThisFight);
-      mini.classList.toggle('minimized', on);
-      minBtn.innerHTML = on
-        ? '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>'
-        : '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 12.5h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-      minBtn.setAttribute('aria-label', on ? 'Restore' : 'Minimize');
-      minBtn.title = on ? (fighting && !userMin ? 'Restore (minimized while he fights)' : 'Restore: the map again') : 'Minimize: just this bar';
-      window.requestAnimationFrame(() => { if (!on) mapView?.draw(); });
-    };
-    minBtn.onclick = e => {
-      e.stopPropagation();
-      if (mini.classList.contains('expanded')) set(false);
-      if (mini.classList.contains('minimized')) { userMin = false; if (fighting) shownThisFight = true; }
-      else userMin = true;
-      localStorage.setItem('miniMinimized', userMin ? '1' : '0');
-      showMin();
-    };
+    // while he's fighting the map closes (a fight's start: a blow, a foe), and only "exa me" says the fight is over (the
+    // foes' list can't be trusted to empty with several on him): asked afresh (never the cached answer) once no blow
+    // has landed for 5s, again every 10s until it says he's not fighting; then the map opens again if the fight closed it
+    let fighting = false, closedByFight = false, askedAt = 0, asking = false;
     miniCombat = on => {
       if (on === fighting) return;
-      fighting = on; shownThisFight = false;
-      if (on && mini.classList.contains('expanded')) set(false);
-      showMin();
+      fighting = on;
+      if (on) {
+        if (mini.classList.contains('expanded')) set(false);
+        closedByFight = !!gamePanels?.isOpen('map');
+        if (closedByFight) gamePanels?.toggle('map', false);
+      } else if (closedByFight) { closedByFight = false; if (!gamePanels?.isOpen('map')) gamePanels?.toggle('map', true); }
     };
     window.setInterval(() => {
       if (!fighting || asking || !connected || REPLAY || Date.now() - encounter.lastAt < 5000 || Date.now() - askedAt < 10_000) return;
@@ -9272,40 +9259,6 @@ function setupLayout() {
       infoKnown.delete('exa me'); // (the answer now, not one from before the fight)
       quietly('exa me', reply => { asking = false; if (reply) miniCombat?.(fightingInSelfLook(reply)); });
     }, 1000);
-    showMin();
-    // its size: dragged by the grip at its lower left (it's pinned top right, so it grows down and to the left), kept
-    const right = $('right'), grip = $('mini-size');
-    const fit = (n: number) => Math.round(Math.max(160, Math.min(n, right.clientWidth * 0.6, right.clientHeight - 140)));
-    const size = (n: number, keep = false) => { const v = fit(n); mini.style.setProperty('--mini', `${v}px`); if (keep) localStorage.setItem('miniSize', String(v)); };
-    size(Number(localStorage.getItem('miniSize')) || 300);
-    grip.onpointerdown = e => {
-      e.preventDefault(); grip.setPointerCapture(e.pointerId);
-      const x0 = e.clientX, y0 = e.clientY, s0 = mini.getBoundingClientRect().width;
-      grip.onpointermove = m => size(s0 + Math.max(x0 - m.clientX, m.clientY - y0));
-      grip.onpointerup = u => { grip.onpointermove = grip.onpointerup = null; grip.releasePointerCapture(u.pointerId); size(mini.getBoundingClientRect().width, true); };
-    };
-    window.addEventListener('resize', () => { size(Number(localStorage.getItem('miniSize')) || 300); place(); });
-    // its place: dragged by its bar (not while it's the full map); kept as its distance from the panel's top right,
-    // so it stays put when the window changes size and grows down and to the left as before
-    const bar = $('mini-bar');
-    const placeAt = (right: number, top: number, keep = false) => {
-      const W = right0().w, H = right0().h, w = mini.offsetWidth;
-      const r = Math.round(Math.max(0, Math.min(right, W - w))), t = Math.round(Math.max(34, Math.min(top, H - 86 - 40)));
-      mini.style.setProperty('--mini-right', `${r}px`); mini.style.setProperty('--mini-top', `${t}px`);
-      if (keep) localStorage.setItem('miniPlace', JSON.stringify({ right: r, top: t }));
-    };
-    const right0 = () => ({ w: right.clientWidth, h: right.clientHeight });
-    const place = () => { try { const p = JSON.parse(localStorage.getItem('miniPlace') ?? 'null') as { right: number; top: number } | null; if (p) placeAt(p.right, p.top); } catch { /* none kept */ } };
-    place();
-    bar.onpointerdown = e => {
-      if (mini.classList.contains('expanded') || (e.target as HTMLElement).closest('button')) return;
-      e.preventDefault(); bar.setPointerCapture(e.pointerId);
-      const box = mini.getBoundingClientRect(), pr = right.getBoundingClientRect();
-      const r0 = pr.right - box.right, t0 = box.top - pr.top, x0 = e.clientX, y0 = e.clientY;
-      bar.onpointermove = m => placeAt(r0 - (m.clientX - x0), t0 + (m.clientY - y0));
-      bar.onpointerup = u => { bar.onpointermove = bar.onpointerup = null; bar.releasePointerCapture(u.pointerId); const b = mini.getBoundingClientRect(); placeAt(pr.right - b.right, b.top - pr.top, true); };
-    };
-    bar.ondblclick = () => { localStorage.removeItem('miniPlace'); mini.style.removeProperty('--mini-right'); mini.style.removeProperty('--mini-top'); };
   }
   let resizeTimer: number | undefined;
   window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { fitColumns(); sendSize(); }, 200); });
