@@ -50,6 +50,7 @@
 
     <!-- the game panel: the room's picture fills it; everything else sits on top of the picture -->
     <aside id="right">
+      <img id="room-picture-under" alt="" hidden />
       <img id="room-picture-img" alt="" hidden />
       <div id="game-shade"></div>
 
@@ -113,6 +114,7 @@
         </div>
         <div id="room-picture-actions">
           <button id="room-picture-make" class="icon-btn" aria-label="New picture" title="Paint this room with Google Gemini, from its description"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.6 2.4a1.3 1.3 0 0 0-1.9 0L6.6 7.6l1.8 1.8 5.2-5.1a1.3 1.3 0 0 0 0-1.9zM5.7 8.6c-1.6 0-2.6 1.1-2.6 2.6 0 .9-.6 1.6-1.6 1.9 2.6 1.4 6.1.6 6.1-2.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
+          <button id="room-picture-area" class="pic-btn" aria-label="Paint the area's picture" hidden><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1.5 13.5l4-6 3 4 2-2.5 4 4.5zM11 5.2a1.4 1.4 0 1 0 0-.01" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><rect x="1" y="2" width="14" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.1"/></svg></button>
           <button id="room-picture-del" class="pic-btn" aria-label="Delete picture" title="Delete this room's picture" hidden><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.6 6.5v5M9.4 6.5v5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
       </div>

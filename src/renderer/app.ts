@@ -9613,6 +9613,7 @@ async function main() {
     // (the room's picture fills the game panel, behind everything on it: the map, small in its corner, isn't drawn over it)
     background: () => { mapView?.draw(); },
     room: id => mapper.data.rooms[id], prepare: img => mapView?.prepareBackground(img),
+    areaName: id => mapper.area(id)?.name ?? null,
     facing: r => (mapper.current?.id !== r.id ? undefined : walkMode.on && walkMode.heading ? walkMode.heading : entry.roomId === r.id ? entry.facing : undefined),
     // a map area's own guide, else its zone's (its anchor only from its own)
     // inside a building of an area (a sub-map), the area's guide stands in when the building has none of its own
@@ -9625,6 +9626,8 @@ async function main() {
     // a stretch is painted from its ends: its rooms that lead into an area
     starts: (key, rooms) => key.startsWith('stretch:') ? rooms.filter(r => Object.values(r.exits).some(to => to && mapper.data.rooms[to]?.areaId)).map(r => r.id) : [],
   });
+  // (an area's one picture: painted once the last of its rooms is described)
+  mapper.onExplored = r => { if (r.areaId && pictures && !REPLAY) void pictures.areaDescribed(r.areaId); };
   roomDetails = new RoomDetails({ ...cx,
     mapper: () => mapper, quests: () => quests, library: () => library,
     transcript: id => transcriber.forRoom(id, true),

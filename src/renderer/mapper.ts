@@ -2797,6 +2797,8 @@ export class Mapper {
     return true;
   }
 
+  /** A room's write-up saved (described, or marked as having nothing): its area may be all done now. */
+  onExplored?: (r: Room) => void;
   setSummary(roomId: string, summary: string): boolean {
     const r = this.data.rooms[roomId];
     if (!r) return false;
@@ -2804,6 +2806,7 @@ export class Mapper {
     r.summary = summary;
     r.explored = this.exploredNow(r, 'described', 'claude');
     this.onChange();
+    this.onExplored?.(r);
     return true;
   }
 
@@ -2843,6 +2846,7 @@ export class Mapper {
     this.snapshot();
     if (status) r.explored = this.exploredNow(r, status, 'player'); else delete r.explored;
     this.onChange();
+    if (status) this.onExplored?.(r);
     return true;
   }
 

@@ -8,7 +8,7 @@
 
 import type { ClientApi, PictureSettings } from '../shared/types';
 import { DEFAULT_PICTURES } from '../shared/types';
-import { Room, roomTitle, normalizeDir } from './mapper';
+import { Room, roomTitle, normalizeDir, exploreStatus } from './mapper';
 
 export interface PictureDeps {
   /** A picture's link no longer kept here: its bytes can go (app.ts picUrlDone). */
@@ -30,6 +30,8 @@ export interface PictureDeps {
   room?(id: string): Room | undefined;
   /** Get a picture ready to be the map's background (its blurred ground made now, not when it's shown). */
   prepare?(img: HTMLImageElement): void;
+  /** A map area's name (null: no such area any more). */
+  areaName?(id: string): string | null;
   /** The art style guide of the area a room is in (its map area, else its zone; written by Claude in /maintain), keyed by artGroup, and the room that sets its look. */
   area?(r: Room): { zone: string; guide: string; anchor?: string } | undefined;
 }
@@ -50,6 +52,39 @@ export interface PaintContext {
   view?: { from: string; way: string; ref: boolean };
   /** One wide view for a room with many ways in. */
   wide?: boolean;
+}
+
+/**
+ * Areas: each has one picture standing for the whole of it ("area:a3"). While Scar walks, the room panel shows only
+ * his area's picture (the same picture from room to room: nothing to load or redraw); once he has stood in one room
+ * AREA_DWELL_MS, it cross-fades to that room's own picture, where it has one.
+ */
+export const areaKey = (areaId: string) => `area:${areaId}`;
+export const AREA_DWELL_MS = 10_000;
+
+/** The prompt for an area's one picture: a typical scene of it, from what its rooms say (its anchor's first). */
+export function areaPrompt(name: string, rooms: Room[], style: string, guide?: string, anchor?: Room): string {
+  const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
+  const ordered = [...(anchor ? [anchor] : []), ...rooms.filter(r => r !== anchor)];
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  let len = 0;
+  for (const r of ordered) {
+    const text = flat(r.desc) // (the game's own text only: never write-ups or notes).split(/(?<=[.!?])\s+/).slice(0, 3).join(' ');
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    const line = `${roomTitle(r)}: ${text}`;
+    if (len + line.length > 3000) break;
+    lines.push(line); len += line.length;
+  }
+  return [
+    flat(style || DEFAULT_PICTURES.style).replace(/,?\s*\bwide view\b\.?/i, '.').replace(/\.\./g, '.'),
+    guide ? `The look of this whole area: ${flat(guide)}` : '',
+    `This one picture stands for the whole of ${name}: paint the single most typical, recognisable scene of it, what someone walking through it sees most, not any one odd corner.`,
+    'Camera: a first-person view at eye level, eyes about 1.6 metres up, looking straight ahead, not down. The horizon sits near the middle of the picture; the ground starts at the bottom edge. Never a high, overhead, bird\'s-eye, isometric or map-like view.',
+    `Area: ${name}.`,
+    `Places in it:\n${lines.join('\n')}`,
+  ].filter(Boolean).join('\n\n');
 }
 
 /** A picture's key: the room's wide view ("roomId"), or its view for one way in ("roomId|north"). */
@@ -234,11 +269,19 @@ export class RoomPictures {
   private readyRun = 0;
   private $ = (id: string) => document.getElementById(id)!;
   private img = this.$('room-picture-img') as HTMLImageElement;
+  /** The picture beneath, holding the last one while the next fades in. */
+  private under = document.getElementById('room-picture-under') as HTMLImageElement | null;
+  private dwellTimer: number | undefined;
+  /** The room whose dwell is up: its switch from the area's picture to its own fades (once its own is loaded). */
+  private fadeFor: string | null = null;
+  private fadeTimer: number | undefined;
 
   constructor(private d: PictureDeps) {
     this.img.addEventListener('load', () => d.background(this.img.hidden ? null : this.img));
     this.$('room-picture-make').onclick = () => { const r = d.shown(); if (r) void this.make(r); };
     this.$('room-picture-del').onclick = () => { const r = d.shown(); if (r) void this.remove(r); };
+    const ab = document.getElementById('room-picture-area');
+    if (ab) ab.onclick = () => { const r = d.shown(); if (r?.areaId) void this.paintArea(r.areaId); };
   }
 
   /** Where painting a group starts: what the app says (a stretch: from its ends), else its area's anchor. */
@@ -295,24 +338,37 @@ export class RoomPictures {
       this.fast = !!this.lastRoom && now - this.lastMoveAt < RoomPictures.FAST_MS;
       this.lastRoom = id; this.lastMoveAt = now;
       window.clearTimeout(this.settleTimer); window.clearTimeout(this.readyTimer); this.readyRun++;
+      // (stood here long enough: from the area's picture to the room's own, fading)
+      window.clearTimeout(this.dwellTimer); this.fadeFor = null;
+      this.dwellTimer = window.setTimeout(() => { if (this.d.shown()?.id === id) { this.fadeFor = id; this.show(this.d.shown()); } }, AREA_DWELL_MS);
       // (stopped here: show it, and get the rooms next door ready)
       if (this.fast) this.settleTimer = window.setTimeout(() => { this.fast = false; if (this.d.shown()?.id === id) this.show(this.d.shown()); }, RoomPictures.FAST_MS);
     }
-    const key = this.pictured ? this.pick(r) : null;
-    if (key) this.shownKey.set(id, key); else this.shownKey.delete(id);
-    // moving fast: only a picture already got ready shows (it costs nothing now); none is loaded
+    const aKey = r.areaId ? areaKey(r.areaId) : null;
+    const hasArea = !!aKey && !!this.pictured?.has(aKey);
+    const roomKey = this.pictured ? this.pick(r) : null;
+    // walking: the area's picture; stood here AREA_DWELL_MS: the room's own (if it has one)
+    const key = hasArea && (Date.now() - this.lastMoveAt < AREA_DWELL_MS || !roomKey) ? aKey : roomKey;
+    const isArea = !!key && key === aKey;
+    // moving fast: only a picture already got ready shows (it costs nothing now); none is loaded. The area's is the same from room to room.
     const readyImg = key ? this.ready.get(key) : undefined;
-    if (key && !this.cache.has(key) && !this.fast) {
-      this.cache.set(key, null);
-      void this.d.mud.imageLoad(key).then(url => { if (url && !this.cache.get(key)) { this.remember(key, url); if (this.d.shown()?.id === id) this.show(r); } });
+    for (const k of new Set([key, hasArea ? aKey : null])) {
+      if (!k || this.cache.has(k) || (this.fast && k !== aKey)) continue;
+      this.cache.set(k, null);
+      void this.d.mud.imageLoad(k).then(url => { if (url && !this.cache.get(k)) { this.remember(k, url); if (this.d.shown()?.id === id) this.show(r); } });
     }
-    const url = key && (!this.fast || readyImg) ? readyImg?.src ?? this.cache.get(key) ?? null : null;
-    if (url && key) {
-      this.img.hidden = false;
-      this.img.dataset.picKey = key; // (which picture: the map keeps its blurred ground by it)
-      if (this.img.getAttribute('src') !== url) { const was = this.img.getAttribute('src'); this.img.src = url; this.letGo(was); } // the load event hands it to the map
+    let url = key && (!this.fast || readyImg || isArea) ? readyImg?.src ?? this.cache.get(key) ?? null : null;
+    let showKey = key;
+    // (the room's own still loading: the area's stays up meanwhile)
+    if (!url && hasArea && !isArea) { url = this.ready.get(aKey!)?.src ?? this.cache.get(aKey!) ?? null; showKey = aKey; }
+    if (showKey) this.shownKey.set(id, showKey); else this.shownKey.delete(id);
+    if (url && showKey) {
+      const cur = this.img.getAttribute('src');
+      // (the dwell's switch, from the area's picture to the room's own: faded)
+      if (this.fadeFor === id && showKey !== aKey && !this.img.hidden && cur && cur !== url) { this.fadeFor = null; this.fadeTo(url, showKey); }
+      else if (cur !== url) { this.endFade(); this.img.hidden = false; this.img.dataset.picKey = showKey; this.img.src = url; this.letGo(cur); } // the load event hands it to the map
       else if (this.img.complete) this.d.background(this.img);
-    } else { const was = this.img.getAttribute('src'); this.img.hidden = true; this.img.removeAttribute('src'); this.letGo(was); this.d.background(null); }
+    } else { this.endFade(); const was = this.img.getAttribute('src'); this.img.hidden = true; this.img.removeAttribute('src'); this.letGo(was); this.d.background(null); }
     const busy = this.busy.has(id);
     const make = this.$('room-picture-make') as HTMLButtonElement;
     const missing = this.missingViews(r).length;
@@ -320,16 +376,92 @@ export class RoomPictures {
     make.setAttribute('aria-label', busy ? 'Painting' : url ? 'New picture' : 'Picture');
     make.classList.toggle('busy', busy);
     make.disabled = busy || !r.desc.trim() && r.name.length <= 80;
-    (this.$('room-picture-del') as HTMLButtonElement).hidden = !url || busy;
+    const del = this.$('room-picture-del') as HTMLButtonElement;
+    del.hidden = !url || busy;
+    del.title = showKey === aKey ? 'Delete this area\'s picture' : 'Delete this room\'s picture';
+    // (the area's one picture: painted when its last room is described, or now, by hand)
+    const ab = document.getElementById('room-picture-area') as HTMLButtonElement | null;
+    const aBusy = !!aKey && this.busy.has(aKey);
+    const aName = r.areaId ? this.d.areaName?.(r.areaId) ?? 'this area' : '';
+    if (ab) {
+      ab.hidden = !r.areaId || !(this.hasKey || aBusy);
+      ab.disabled = aBusy;
+      ab.classList.toggle('busy', aBusy);
+      ab.title = aBusy ? `Painting the picture of ${aName}…` : hasArea ? `Paint ${aName}'s picture again (Google Gemini): the one shown as you walk through it` : `Paint ${aName}'s picture now (Google Gemini). Otherwise it's painted when the last of its rooms is described.`;
+    }
     make.hidden = !(this.hasKey || busy || this.errors.has(id));
     // (the lower right of the picture: New picture, and Delete when there is one; with no picture, the paint button alone, larger)
     this.$('room-picture-actions').hidden = make.hidden && (!url || busy);
     this.$('room-picture-actions').classList.toggle('no-pic', !url);
     const status = this.$('room-picture-status');
-    status.textContent = busy ? 'Gemini is painting this room (usually 10–30 s). You can keep playing.' : this.errors.get(id) ?? '';
+    status.textContent = busy ? 'Gemini is painting this room (usually 10–30 s). You can keep playing.' : aBusy ? `Gemini is painting ${aName}'s picture. You can keep playing.` : this.errors.get(id) ?? '';
     status.classList.toggle('error', !busy && this.errors.has(id));
     status.hidden = !status.textContent;
     if (!this.fast && this.pictured) { window.clearTimeout(this.readyTimer); this.readyTimer = window.setTimeout(() => void this.readyNextDoor(r), 400); }
+  }
+
+  /** Fade from the picture shown to another: the old one held beneath while the new one comes up over it. */
+  private fadeTo(url: string, key: string) {
+    const under = this.under;
+    const was = this.img.getAttribute('src');
+    if (!under || !was) { this.img.dataset.picKey = key; this.img.src = url; this.letGo(was); return; }
+    this.endFade();
+    under.src = was; under.hidden = false;
+    this.img.style.transition = 'none'; this.img.style.opacity = '0';
+    this.img.dataset.picKey = key; this.img.src = url;
+    void this.img.decode().catch(() => undefined).then(() => requestAnimationFrame(() => { this.img.style.transition = 'opacity 1.2s ease'; this.img.style.opacity = '1'; }));
+    this.fadeTimer = window.setTimeout(() => this.endFade(), 1600);
+  }
+  private endFade() {
+    window.clearTimeout(this.fadeTimer);
+    this.img.style.transition = ''; this.img.style.opacity = '';
+    const u = this.under;
+    if (u && u.getAttribute('src')) { const was = u.getAttribute('src'); u.hidden = true; u.removeAttribute('src'); this.letGo(was); }
+  }
+
+  /** Paint an area's one picture (the player's button, or its last room described). */
+  async paintArea(areaId: string, quiet = false): Promise<boolean> {
+    const key = areaKey(areaId);
+    if (this.busy.has(key)) return false;
+    this.hasKey = await this.d.mud.geminiHasKey();
+    if (!this.hasKey) { if (!quiet) this.d.notice('Add a Gemini API key in Settings → Pictures first.'); return false; }
+    await this.keys();
+    const rooms = this.d.rooms().filter(r => r.areaId === areaId);
+    if (!rooms.length) return false;
+    const name = this.d.areaName?.(areaId) ?? 'this area';
+    const st = this.d.area?.(rooms[0]);
+    const anchor = st?.anchor ? rooms.find(r => r.id === st.anchor) : undefined;
+    // (its look, where some of it is painted already: its anchor's picture, then a couple of its rooms')
+    const refs: string[] = [];
+    for (const r of [...(anchor ? [anchor] : []), ...rooms]) { if (refs.length >= 3) break; const k = this.anyKey(r.id); if (k && !refs.includes(k)) refs.push(k); }
+    const s = { ...DEFAULT_PICTURES, ...(this.d.settings() ?? {}) };
+    this.busy.add(key);
+    this.show(this.d.shown());
+    let ok = false;
+    try {
+      const res = await this.d.mud.imageGenerate(key, areaPrompt(name, rooms, s.style, st?.guide, anchor), s.model, undefined, refs);
+      if (res.ok) {
+        ok = true;
+        const was = this.ready.get(key); this.ready.delete(key); this.remember(key, res.dataUrl); this.letGo(was?.getAttribute('src')); this.pictured?.add(key);
+        if (!quiet) this.d.notice(`Picture of ${name} ready (${res.model}): shown as Scar walks through it.`);
+      } else this.d.notice(`Couldn't paint ${name}'s picture: ${res.error}`);
+    } catch (e) {
+      this.d.notice(`Couldn't paint ${name}'s picture: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      this.busy.delete(key);
+      this.show(this.d.shown());
+    }
+    return ok;
+  }
+
+  /** A room's write-up was saved: if it was its area's last, and the area has no picture yet, paint the area's. */
+  async areaDescribed(areaId: string) {
+    const rooms = this.d.rooms().filter(r => r.areaId === areaId);
+    if (!rooms.length || rooms.some(r => !['described', 'nothing'].includes(exploreStatus(r)))) return;
+    await this.keys();
+    if (this.pictured!.has(areaKey(areaId)) || this.busy.has(areaKey(areaId))) return;
+    if (!(await this.d.mud.geminiHasKey())) return;
+    await this.paintArea(areaId);
   }
 
   /** A picture's data kept (the latest few dozen: each is a whole picture in memory). */
@@ -361,7 +493,8 @@ export class RoomPictures {
       if (!live()) return;
       const t = to ? this.d.room?.(to) : undefined;
       if (!t || t.id === r.id || r.transit?.[ex]) continue;
-      const key = this.pick(t, facingOf(r.implied?.[ex] ?? ex));
+      const ak = t.areaId ? areaKey(t.areaId) : null;
+      const key = ak && this.pictured?.has(ak) ? ak : this.pick(t, facingOf(r.implied?.[ex] ?? ex));
       if (!key || this.ready.has(key)) continue;
       let url = this.cache.get(key) ?? null;
       if (!url) { url = await this.d.mud.imageLoad(key).catch(() => null); if (!url) continue; this.remember(key, url); }
@@ -835,6 +968,8 @@ export class RoomPictures {
     for (const k of keys) {
       if (busy.has(k)) continue;
       // a mob's picture is shown by its description in any fight: only broken ones go (a whole combat line taken for a description)
+      // an area's picture: gone with its area
+      if (k.startsWith('area:')) { if (!ids && this.d.areaName && this.d.areaName(k.slice(5)) === null) gone.push(k); continue; }
       if (k.startsWith('mob:')) { if (!ids && (/,\s*while\b|\balso fighting\b/.test(k) || (mobInUse && false))) gone.push(k); continue; }
       const [id, f] = k.split('|');
       const r = byId.get(id);

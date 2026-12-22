@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { picturePrompt, stockPictureFor, sceneLikeness, STOCK_LIKENESS } from '../src/renderer/pictures';
+import { picturePrompt, stockPictureFor, sceneLikeness, STOCK_LIKENESS, areaPrompt, RoomPictures } from '../src/renderer/pictures';
 import type { Room } from '../src/renderer/mapper';
 
 const base: Room = { id: 'g1', name: 'Berth 4 - Kalaman', desc: 'This is the west pier of Sparkle harbour.', exits: {}, x: 0, y: 0, z: 0, sig: '', visits: 1 };
@@ -86,4 +86,38 @@ test('pictures: batch waves go outward from the anchor, folded into at most six'
   assert.ok([...w.values()].every((x, i, a) => i === 0 || x >= a[i - 1]), 'never earlier than the room before it');
   const short = waveOf(chain.slice(0, 3), 'r1');
   assert.equal(short.get('r1'), 0); assert.equal(short.get('r0'), 1); assert.equal(short.get('r2'), 1);
+});
+
+test('area picture: a typical scene of the area from its rooms\' own text (anchor first), no write-ups or notes', () => {
+  const a: Room = { ...base, id: 'a', name: 'Village square', desc: 'A muddy square with a well.', summary: 'Quests: SECRET', notes: 'MY NOTE', areaId: 'a1' };
+  const b: Room = { ...base, id: 'b', name: 'Lane', desc: 'A narrow lane between huts.', areaId: 'a1' };
+  const p = areaPrompt('Que Shu', [b, a], 'Oil.', 'Plains village of hide huts.', a);
+  assert.match(p, /^Oil\./);
+  assert.match(p, /whole of Que Shu/);
+  assert.match(p, /hide huts/);
+  assert.ok(p.indexOf('muddy square') < p.indexOf('narrow lane'), 'anchor first');
+  for (const leak of ['SECRET', 'MY NOTE']) assert.ok(!p.includes(leak), leak);
+});
+
+test('area picture: painted once the last of its rooms is described, and only once', async () => {
+  const el = (): any => ({ hidden: true, dataset: {}, style: {}, textContent: '', disabled: false, title: '', onclick: null, complete: false,
+    classList: { toggle() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute() { return null; }, decode: async () => {} });
+  const els = new Map<string, any>();
+  (globalThis as any).document = { getElementById: (id: string) => els.get(id) ?? els.set(id, el()).get(id) };
+  (globalThis as any).window = { setTimeout: () => 0, clearTimeout() {} };
+  const rooms: Room[] = [
+    { ...base, id: 'a', areaId: 'a1', explored: { status: 'described' } as any },
+    { ...base, id: 'b', areaId: 'a1' },
+  ];
+  const sent: string[] = [];
+  const mud: any = { geminiHasKey: async () => true, imageList: async () => [], imageLoad: async () => null,
+    imageGenerate: async (key: string) => { sent.push(key); return { ok: true, dataUrl: 'data:x', model: 'm' }; } };
+  const pics = new RoomPictures({ mud, settings: () => undefined, shown: () => null, notice() {}, rooms: () => rooms, background() {}, areaName: () => 'Que Shu' });
+  await pics.areaDescribed('a1');
+  assert.deepEqual(sent, [], 'a room still to describe');
+  rooms[1].explored = { status: 'nothing' } as any;
+  await pics.areaDescribed('a1');
+  assert.deepEqual(sent, ['area:a1']);
+  await pics.areaDescribed('a1');
+  assert.deepEqual(sent, ['area:a1'], 'not again once it has one');
 });
