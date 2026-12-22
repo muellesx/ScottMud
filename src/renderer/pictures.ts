@@ -62,28 +62,38 @@ export interface PaintContext {
 export const areaKey = (areaId: string) => `area:${areaId}`;
 export const AREA_DWELL_MS = 10_000;
 
+/** A room indoors, by its title or the start of its description. */
+const INDOORS = /\b(?:inside|indoors|interior|bedroom|living room|kitchen|room|office|shop|store|bank|post office|tavern|inn|jail(?:house)?|guild|chamber|cellar|attic|smithy|warehouse)\b/i;
+
 /** The prompt for an area's one picture: a typical scene of it, from what its rooms say (its anchor's first). */
 export function areaPrompt(name: string, rooms: Room[], style: string, guide?: string, anchor?: Room): string {
   const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
-  const ordered = [...(anchor ? [anchor] : []), ...rooms.filter(r => r !== anchor)];
-  const seen = new Set<string>();
-  const lines: string[] = [];
-  let len = 0;
-  for (const r of ordered) {
-    const text = flat(r.desc) // (the game's own text only: never write-ups or notes).split(/(?<=[.!?])\s+/).slice(0, 3).join(' ');
-    if (!text || seen.has(text)) continue;
-    seen.add(text);
-    const line = `${roomTitle(r)}: ${text}`;
-    if (len + line.length > 3000) break;
-    lines.push(line); len += line.length;
+  // (the game's own text only: titles and descriptions, never write-ups or notes)
+  // its kinds of places, by title, the commonest first (the anchor's kind leading): what the whole of it is made of
+  const kinds = new Map<string, Room[]>();
+  for (const r of [...(anchor ? [anchor] : []), ...rooms.filter(r => r !== anchor)]) {
+    const t = flat(roomTitle(r)).replace(/\.$/, '');
+    if (t) (kinds.get(t) ?? kinds.set(t, []).get(t)!).push(r);
   }
+  const all = [...kinds.entries()].sort((a, b) => (anchor && a[1].includes(anchor) ? -1 : anchor && b[1].includes(anchor) ? 1 : b[1].length - a[1].length));
+  // (rooms indoors say what's inside a building, not how the place looks: named as its buildings, not described)
+  const order = all.filter(([t, rs]) => !INDOORS.test(`${t} ${rs[0].desc.slice(0, 80)}`));
+  const inside = all.filter(x => !order.includes(x)).map(([t]) => t).filter(t => !/^(?:inside|in the|bedroom|living room)\b|\broom$/i.test(t));
+  const list = order.slice(0, 60).map(([t, rs]) => (rs.length > 1 ? `${t} (${rs.length})` : t)).join('; ');
+  // one short description of each kind; too many for the prompt: kinds picked evenly from all of them (the commonest first),
+  // so no one part (the rooms the map happens to list first) fills it
+  const all2 = order.flatMap(([t, rs]) => { const d = flat(rs.find(r => r.desc.trim())?.desc ?? '').split(/(?<=[.!?])\s+/).slice(0, 2).join(' ').slice(0, 220); return d ? [`${t}: ${d}`] : []; });
+  const fit = Math.max(1, Math.floor(4000 / Math.max(1, all2.reduce((n, l) => n + l.length, 0) / Math.max(1, all2.length))));
+  const lines = all2.length <= fit ? all2 : Array.from({ length: fit }, (_, i) => all2[Math.floor(i * all2.length / fit)]);
   return [
     flat(style || DEFAULT_PICTURES.style).replace(/,?\s*\bwide view\b\.?/i, '.').replace(/\.\./g, '.'),
     guide ? `The look of this whole area: ${flat(guide)}` : '',
-    `This one picture stands for the whole of ${name}: paint the single most typical, recognisable scene of it, what someone walking through it sees most, not any one odd corner.`,
-    'Camera: a first-person view at eye level, eyes about 1.6 metres up, looking straight ahead, not down. The horizon sits near the middle of the picture; the ground starts at the bottom edge. Never a high, overhead, bird\'s-eye, isometric or map-like view.',
+    `This one picture stands for the whole of ${name}, not any one spot in it. Show its main parts together in a single scene, laid out as the places below say they lie, so that someone who knows ${name} would recognise all of it at a glance.`,
+    'Viewpoint: from a rise, hillside, tower or other high ground at its edge, looking out over the whole place in a wide view; near things at the bottom, the far side of it toward the horizon. A painting, not a map: no labels, no plan or diagram, no straight-down view.',
     `Area: ${name}.`,
-    `Places in it:\n${lines.join('\n')}`,
+    list ? `What it is made of (kinds of place, with how many there are): ${list}.` : '',
+    inside.length ? `Buildings in it (seen from outside): ${inside.slice(0, 30).join('; ')}.` : '',
+    lines.length ? `What its parts look like:\n${lines.join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -431,9 +441,8 @@ export class RoomPictures {
     const name = this.d.areaName?.(areaId) ?? 'this area';
     const st = this.d.area?.(rooms[0]);
     const anchor = st?.anchor ? rooms.find(r => r.id === st.anchor) : undefined;
-    // (its look, where some of it is painted already: its anchor's picture, then a couple of its rooms')
+    // (no room's picture as a reference: the model copies it, and the area's picture comes out as that one spot)
     const refs: string[] = [];
-    for (const r of [...(anchor ? [anchor] : []), ...rooms]) { if (refs.length >= 3) break; const k = this.anyKey(r.id); if (k && !refs.includes(k)) refs.push(k); }
     const s = { ...DEFAULT_PICTURES, ...(this.d.settings() ?? {}) };
     this.busy.add(key);
     this.show(this.d.shown());

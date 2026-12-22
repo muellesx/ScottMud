@@ -96,6 +96,18 @@ test('area picture: a typical scene of the area from its rooms\' own text (ancho
   assert.match(p, /whole of Que Shu/);
   assert.match(p, /hide huts/);
   assert.ok(p.indexOf('muddy square') < p.indexOf('narrow lane'), 'anchor first');
+  // a big area: every kind of place is named, and the descriptions are spread over the kinds, not the first rooms
+  const many: Room[] = [
+    ...Array.from({ length: 30 }, (_, i) => ({ ...base, id: `p${i}`, name: 'Pier', desc: `A long wooden pier number ${i}. ${'Gulls cry. '.repeat(20)}`, areaId: 'a1' })),
+    { ...base, id: 's', name: 'Market street', desc: 'Stalls line a busy street.', areaId: 'a1' },
+    { ...base, id: 't', name: 'Town gate', desc: 'A stone gate in the wall.', areaId: 'a1' },
+  ];
+  const q = areaPrompt('Port', many, '');
+  assert.match(q, /Pier \(30\); Market street; Town gate/);
+  assert.match(q, /Stalls line a busy street/);
+  assert.match(q, /A stone gate in the wall/);
+  assert.equal(q.match(/wooden pier/g)!.length, 1, 'one description for each kind');
+  assert.match(q, /whole of Port/);
   for (const leak of ['SECRET', 'MY NOTE']) assert.ok(!p.includes(leak), leak);
 });
 
