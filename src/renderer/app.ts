@@ -5121,7 +5121,21 @@ function renderHere() {
     r2.append(...groups[g]);
     box.append(r2);
   }
+  // (the room panel: only when there's something to show)
+  box.hidden = !box.querySelector('.here-card');
+  placeRoomPanel();
 }
+/**
+ * The room panel's place: its middle halfway between the game panel's middle and its bottom; taller than that
+ * allows (more than three rows of cards), it's kept inside the panel, its bottom above the control bar.
+ */
+function placeRoomPanel() {
+  const box = document.getElementById('room-here'), pane = document.getElementById('room-pane');
+  if (!box || !pane || box.hidden) return;
+  const H = pane.clientHeight, h = box.offsetHeight;
+  box.style.top = `${Math.max(8, Math.min(0.75 * H - h / 2, H - 8 - h))}px`;
+}
+{ const ro = new ResizeObserver(() => placeRoomPanel()); for (const id of ['room-here', 'room-pane']) { const el = document.getElementById(id); if (el) ro.observe(el); } }
 
 /**
  * Codex maintenance (always on): everything examined is followed up, out of sight. Someone living: "compare

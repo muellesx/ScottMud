@@ -659,11 +659,13 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 #room-here { margin-top: 8px; }
 #room-here .here-head, #my-inventory .here-head, #my-equipped .here-head { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #8b95a1); margin-bottom: 4px; }
 #room-here .here-row, #my-inventory .here-row, #my-equipped .here-row, .pack-body.here-row { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; }
-.here-card { display: flex; flex-direction: column; align-items: center; width: 64px; gap: 2px; border-radius: 6px; padding: 3px; }
+/* every codex card one size, people and things alike: a line for its kind (kept free when it has none), the picture, two lines of name */
+:root { --card-w: 72px; --card-h: 104px; --card-gap: 6px; }
+.here-card { display: flex; flex-direction: column; align-items: center; width: var(--card-w); height: var(--card-h); box-sizing: border-box; overflow: hidden; gap: 2px; border-radius: 6px; padding: 17px 3px 3px; }
+.here-card.has-class { padding-top: 3px; }
 .here-card.clickable { cursor: pointer; }
 .here-card.clickable:hover { background: rgba(255,255,255,0.06); }
 .here-card .here-thumb { width: 52px; height: 52px; border-radius: 6px; object-fit: cover; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); display: flex; align-items: center; justify-content: center; font-weight: 600; color: #c9c4b8; }
-.here-object .here-thumb { width: 38px; height: 38px; margin-top: 7px; margin-bottom: 7px; border-radius: 5px; }
 .here-unknown .here-thumb { border-style: dashed; color: #8b95a1; }
 .here-label { font-size: 10.5px; line-height: 1.2; text-align: center; color: #d6d2c8; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
 .here-unknown .here-label { color: #8b95a1; }
@@ -677,7 +679,7 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 /* a corpse: the creature it was, dimmed and crossed out */
 .here-corpse { position: relative; }
 .here-corpse .here-thumb { filter: grayscale(0.8) brightness(0.6); }
-.here-corpse::after { content: ''; position: absolute; left: 9px; top: 3px; width: 46px; height: 52px;
+.here-corpse::after { content: ''; position: absolute; left: 10px; top: 17px; width: 52px; height: 52px;
   background: linear-gradient(45deg, transparent calc(50% - 2px), #d14a4a calc(50% - 2px), #d14a4a calc(50% + 2px), transparent calc(50% + 2px)),
               linear-gradient(-45deg, transparent calc(50% - 2px), #d14a4a calc(50% - 2px), #d14a4a calc(50% + 2px), transparent calc(50% + 2px));
   pointer-events: none; }
@@ -803,7 +805,7 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 
 /* a living card's difficulty meter: five pips across the bottom of its picture, green (trivial) to red (deadly) */
 .here-card { position: relative; }
-.here-diff { position: absolute; left: 7px; right: 7px; top: 46px; height: 6px; display: flex; gap: 1px; padding: 1px; border-radius: 3px; background: rgba(0,0,0,0.65); pointer-events: none; }
+.here-diff { position: absolute; left: 13px; right: 13px; top: 62px; height: 6px; display: flex; gap: 1px; padding: 1px; border-radius: 3px; background: rgba(0,0,0,0.65); pointer-events: none; }
 .here-diff span { flex: 1; border-radius: 1px; background: rgba(255,255,255,0.14); }
 .here-diff.d0 span.on { background: #4caf50; }
 .here-diff.d1 span.on { background: #8bc34a; }
@@ -842,18 +844,9 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 .here-card.here-fixed { opacity: 0.5; }
 
 /* someone living: their broad kind above the portrait */
-.here-card .here-class { order: -1; font-size: 10px; line-height: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #a59f94; max-width: 62px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.here-card.has-class .here-diff { top: 60px; }
-.here-card .here-class.here-pname { color: #fff; font-weight: 700; font-size: 11px; letter-spacing: 0.02em; text-transform: none; max-width: 80px; }
-/* people's cards: wider and further apart, so their descriptions aren't clipped */
-#room-here .here-row { column-gap: 10px; row-gap: 8px; }
-.here-card.has-class { width: 84px; }
-.here-card.has-class .here-label { -webkit-line-clamp: 3; }
-.here-card.has-class .here-diff { left: 16px; right: 16px; }
-#room-here .here-row + .here-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); }
-/* things' cards: narrower and closer together than people's (their names are shorter) */
-.here-card.has-class.thing { width: 68px; }
-#room-here .here-row-item { column-gap: 5px; }
+.here-card .here-class { order: -1; flex: 0 0 12px; font-size: 10px; line-height: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #a59f94; max-width: 66px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.here-card .here-class.here-pname { color: #fff; font-weight: 700; font-size: 11px; letter-spacing: 0.02em; text-transform: none; max-width: 66px; }
+#room-here .here-row { gap: var(--card-gap); }
 .here-card.here-template .here-label { color: #e0c98a; }
 .here-rename { width: 100%; font-size: 10.5px; padding: 1px 3px; box-sizing: border-box; }
 .here-card.here-guessed .here-label::after { content: ' ?'; color: var(--muted); }

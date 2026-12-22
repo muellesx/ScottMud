@@ -95,17 +95,21 @@
 #mini.expanded > #map-tools { display: flex; flex: 0 0 auto; border: none; border-radius: 8px; background: rgba(16,19,23,0.92); }
 #mini.expanded > #mini-nav { display: none; }
 
-/* along the picture's lower edge, above the control bar: who and what is here */
-#right > #room-pane { position: absolute; left: 12px; right: 12px; bottom: 92px; top: auto; height: auto; min-height: 0; z-index: 4; display: block; flex: none !important; background: none; border: none; border-radius: 0; padding: 0; overflow: visible; pointer-events: none; }
+/* the game panel above the control bar: the room panel and the picture's buttons are placed in it */
+#right > #room-pane { position: absolute; left: 0; right: 0; top: 0; bottom: 86px; height: auto; min-height: 0; z-index: 4; display: block; flex: none !important; background: none; border: none; border-radius: 0; padding: 0; overflow: visible; pointer-events: none; }
 #room-pane > * { pointer-events: auto; }
-#room-pane #room-panel { display: block; background: none; padding: 0; overflow: visible; max-height: none; min-height: 0; }
-#room-pane #room-here { margin: 0; display: inline-block; max-width: 100%; }
+#room-pane #room-panel { display: contents; }
+/* the room panel: who and what is here, half the game panel wide, centred, its middle halfway between the panel's
+   middle and its bottom (app.ts placeRoomPanel); three rows of cards tall, growing if more are needed; gone when nothing is here */
+#room-pane #room-here { position: absolute; left: 50%; top: 75%; transform: translateX(-50%); width: 50%; margin: 0; box-sizing: border-box; pointer-events: auto;
+  padding: 8px 10px; background: rgba(8,10,13,0.55); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; backdrop-filter: blur(4px); box-shadow: 0 4px 18px rgba(0,0,0,0.45);
+  min-height: calc(3 * var(--card-h) + 2 * var(--card-gap) + 18px); max-height: calc(100% - 16px); overflow-y: auto; scrollbar-width: thin;
+  display: flex; flex-direction: column; justify-content: center; gap: var(--card-gap); }
 #room-pane #room-here[hidden] { display: none; }
-#room-pane #room-here .here-row { display: inline-flex; max-width: 100%; box-sizing: border-box; flex-wrap: nowrap; overflow-x: auto; gap: 4px; padding: 5px 7px; background: rgba(8,10,13,0.6); border-radius: 10px; backdrop-filter: blur(4px); scrollbar-width: thin; }
 #room-pane #room-here .here-head { display: none; }
-#room-pane #room-here .here-row + .here-row, #room-pane #room-here .here-head + .here-row { margin-top: 4px; }
+#room-pane #room-here .here-row { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--card-gap); margin: 0; padding: 0; border: none; }
 #room-pane #room-here .here-card { flex: 0 0 auto; text-shadow: 0 1px 2px #000; }
-#room-pane #room-picture-actions { position: absolute; right: 0; bottom: 0; }
+#room-pane #room-picture-actions { position: absolute; right: 12px; bottom: 6px; }
 
 /* the panels on the picture: windows the player moves and sizes */
 #character { position: absolute; inset: 0 0 86px 0; z-index: 20; width: auto; min-width: 0; padding: 0; background: none; display: block; pointer-events: none; overflow: hidden; }
@@ -130,7 +134,7 @@
 
 /* inventory, backpack, food: a grid of slots, an object's picture in each */
 #character :is(#my-inventory, .pack-body, #food-body) .here-row, #character .pack-body.here-row, #character #food-body.here-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 4px; padding: 6px; }
-#character :is(#my-inventory, .pack-body, #food-body) .here-card { width: auto; padding: 2px; background: #0b0c0e; border: 1px solid #3a2e1e; border-radius: 4px; }
+#character :is(#my-inventory, .pack-body, #food-body) .here-card { width: auto; height: auto; padding: 2px; background: #0b0c0e; border: 1px solid #3a2e1e; border-radius: 4px; }
 #character :is(#my-inventory, .pack-body, #food-body) .here-card .here-thumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 3px; }
 
 /* ---------------------------------------------------------------- the control bar */
