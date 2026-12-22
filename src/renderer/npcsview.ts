@@ -289,7 +289,7 @@ export class NpcsView {
     const right = el('div', 'eq-head-right');
     const numbers = el('div', 'eq-numbers');
     const big = el('div', 'eq-big');
-    const stat = (label: string, value: string, tip: string, cls = '') => { const b = el('div', `eq-stat ${cls}`); b.append(el('div', 'eq-stat-v', value), el('div', 'eq-stat-l', label)); b.title = tip; big.append(b); return b; };
+    const stat = (label: string, value: string, tip: string, cls = '') => { const b = el('div', `eq-stat ${cls}${label === 'Title' ? ' eq-stat-title' : label === 'Kill/Tick' ? ' eq-stat-nowrap' : ''}`); b.append(el('div', 'eq-stat-v', value), el('div', 'eq-stat-l', label)); b.title = tip; big.append(b); return b; };
     // (its rank among the mobs whose experience a kill is at least 70% sure (RANK_SURE), as up to five stars stacked
     // at a tile's side: the top fifth five, the next four…; best first by `better`)
     const rf = this.d.rankFacts ?? this.d.facts;

@@ -1502,7 +1502,12 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 #npc-dlg-body .npc-numbers .eq-stat { flex: 1 1 0; min-width: 90px; overflow: hidden; display: flex; flex-direction: column; justify-content: center; }
 /* what's in a tile stays in it: a long value (a title, "Great Adventurer") wraps between words and comes down a size */
 #npc-dlg-body .npc-numbers .eq-stat-v { font-size: clamp(14px, 1.6vw, 22px); overflow-wrap: anywhere; hyphens: auto; }
-#npc-dlg-body .npc-numbers .eq-stat-l { overflow-wrap: anywhere; }
+/* (a tile's label never breaks ("Confidence"), nor a figure that's a range ("12–15" Kill/Tick); a tile is at least as wide
+   as its label and figure, and the card wider so they still sit side by side) */
+#npc-dlg-body .npc-numbers .eq-stat-l { white-space: nowrap; }
+#npc-dlg-body .npc-numbers .eq-stat.eq-stat-nowrap .eq-stat-v { white-space: nowrap; overflow-wrap: normal; }
+#npc-dlg-body .npc-numbers .eq-stat:is(.eq-stat-nowrap, :not(.eq-stat-title)) { min-width: max-content; }
+dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 #npc-dlg-body .npc-numbers .eq-stat-l:empty { display: none; }
 #npc-dlg-body .npc-numbers .eq-rank { max-width: none; width: 100%; box-sizing: border-box; }
 #npc-dlg-body .npc-numbers .npc-fit .eq-stat-v { white-space: nowrap; overflow: hidden; overflow-wrap: normal; }
