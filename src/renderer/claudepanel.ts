@@ -79,8 +79,21 @@ export class ClaudePanel {
 
   constructor(private d: ClaudePanelDeps) {
     const $ = (id: string) => document.getElementById(id)!;
-    // Claude writes into the game's own output (one window for both), in turn with the game's lines
-    this.log = $('output');
+    // Claude writes into its own pane above the game text, so its advice isn't scrolled away by the game's lines
+    // (it opens when Claude writes; Clear empties it, ✕ hides it until Claude next writes; its height is dragged)
+    this.log = $('claude-log');
+    const pane = $('claude-console');
+    $('cc-clear').onclick = () => { this.log.replaceChildren(); this.current = null; };
+    $('cc-hide').onclick = () => { pane.hidden = true; };
+    const h = localStorage.getItem('claudeConsoleH');
+    if (h) pane.style.setProperty('--cc-h', h);
+    $('cc-size').addEventListener('mousedown', ev => {
+      ev.preventDefault();
+      const top = pane.getBoundingClientRect().top, col = pane.parentElement!.getBoundingClientRect().height;
+      const move = (e: MouseEvent) => { const px = Math.max(90, Math.min(col * 0.75, e.clientY - top)); pane.style.setProperty('--cc-h', `${Math.round(px)}px`); };
+      const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); localStorage.setItem('claudeConsoleH', pane.style.getPropertyValue('--cc-h')); };
+      document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+    });
     this.input = $('claude-input') as HTMLInputElement;
     // One button beside the input for everything about Claude: Resume when it's paused, Stop while it
     // works, Clear (a fresh session) when it's idle, and Settings when Claude control is off.
@@ -499,8 +512,11 @@ export class ClaudePanel {
     return more;
   }
   private scroll() {
-    // (the output follows the bottom unless the reader scrolled back to read: it decides, see output.ts)
-    this.log.dispatchEvent(new Event('output-grew'));
+    // (its pane shows whenever Claude writes; it follows the bottom unless the reader has scrolled up in it)
+    const pane = document.getElementById('claude-console');
+    if (pane?.hidden) { pane.hidden = false; this.log.scrollTop = this.log.scrollHeight; return; }
+    const near = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 80;
+    if (near || this.log.lastElementChild?.classList.contains('claude-turn')) this.log.scrollTop = this.log.scrollHeight;
   }
 
   /** Exploring and asked to stop after the current room. */

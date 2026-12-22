@@ -29,6 +29,11 @@
         <input id="search-input" placeholder="Search scrollback… (Enter = older, Shift+Enter = newer, Esc = close)" />
         <span id="search-count" class="muted"></span>
       </div>
+      <div id="claude-console" hidden>
+        <div class="cc-head"><span class="cc-title">Claude</span><span class="spacer"></span><button id="cc-clear" type="button" title="Clear Claude's messages from this pane (the conversation itself goes on)">Clear</button><button id="cc-hide" type="button" title="Hide (it comes back when Claude next writes)">✕</button></div>
+        <div id="claude-log" tabindex="-1"></div>
+        <div id="cc-size" title="Drag to make Claude's pane taller or shorter"></div>
+      </div>
       <div id="output-wrap">
         <div id="output" tabindex="-1"></div>
         <div id="tail" hidden></div>
