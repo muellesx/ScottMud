@@ -7528,9 +7528,7 @@ function renderSellableBadge() {
   idb.title = `Show the ${who ?? 'herbalist'} every unidentified herb, one after another: ${unid.map(h => herbKey(h.name)).join(', ')}.`;
   const n = sellableStacks().length, buyer = herbBuyerHere();
   b.hidden = !n;
-  // (what they'd fetch, from what each fetched last: those never sold yet count nothing)
-  const worth = sellableStacks().reduce((t, nm) => t + (herbPrice(nm)?.each ?? 0) * herbStack(nm).count, 0);
-  b.textContent = `${buyer ? `💰 Sell ${n}` : `💰 ${n}`}${worth ? ` · ~${priceShort(worth)}` : ''}`;
+  b.textContent = buyer ? `💰 Sell ${n}` : `💰 ${n}`;
   b.classList.toggle('can-sell', buyer);
   b.disabled = !buyer || herbBusy || !connected;
   b.title = buyer ? `Sell every herb marked sellable here, in one go: ${sellableStacks().map(herbKey).join(', ')}` : `${n} sellable stack${n === 1 ? '' : 's'}: ${sellableStacks().map(herbKey).join(', ')}. Sold in one go at an herbalist.`;
