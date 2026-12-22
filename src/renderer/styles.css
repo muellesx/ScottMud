@@ -473,6 +473,10 @@ dialog#room-details[open] { display: flex; flex-direction: column; }
 .pl-tools input[type=text], .pl-tools input:not([type]) { flex: 1; }
 .pl-split { flex: 1; min-height: 0; display: flex; gap: 12px; }
 .pl-list { width: 260px; flex-shrink: 0; overflow: auto; border-right: 1px solid var(--border); padding-right: 8px; }
+/* the NPC Codex: the domain list at the top of its list, staying there as the list scrolls; its areas beneath */
+.npc-domain-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; margin-bottom: 4px; background: var(--panel, #15181d); border-bottom: 1px solid var(--border); }
+.npc-domain-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #8a8f98); }
+.npc-domain-pick { flex: 1; min-width: 0; }
 .pl-detail { flex: 1; overflow: auto; min-width: 0; }
 .pl-row { padding: 6px 8px; border-radius: 6px; cursor: pointer; }
 .pl-row:hover { background: var(--map-hover, rgba(255,255,255,0.05)); }

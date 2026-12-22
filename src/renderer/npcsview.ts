@@ -18,8 +18,12 @@ export interface NpcsViewDeps {
   showPerson: (id: string) => void;
   /** The domain a room is in ("Krynn", "Sparkle"): the land map it's part of, by its continent. */
   domainOf: (roomId: string) => string | undefined;
-  /** The domain Scar is in now (its group starts open). */
+  /** The domain Scar is in now (the domain list starts on it). */
   hereDomain: () => string | undefined;
+  /** The area a room is in (the mapper's), for the list's groups under a domain. */
+  areaOf: (roomId: string) => string | undefined;
+  /** The area Scar is in now (its group starts open). */
+  hereArea: () => string | undefined;
   /** What an item sells for (a shop's quote), copper; null when no shop has quoted. */
   sellValue?: (item: string) => number | null;
   /** What an item likely sells for from its appraised worth, when no shop has quoted. */
@@ -73,7 +77,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-type Grouping = 'recent' | 'domain' | 'kind' | 'none';
+/** The domain list's "every domain" choice. */
+const ALL = '*';
+const NOWHERE = 'Nowhere on the map', NO_AREA = 'No area';
 
 /** Mobs are ranked by experience a kill only when that experience is at least this sure. */
 const RANK_SURE = 0.7;
@@ -92,7 +98,9 @@ function confidence(f: MobFacts | null | undefined): number {
 export class NpcsView {
   private selected: string | null = null;
   private filter: HTMLInputElement;
-  private grouping: HTMLSelectElement;
+  /** At the top of the list: the domain whose NPCs it shows, by area beneath. */
+  private domainPick: HTMLSelectElement;
+  private domainBar: HTMLElement;
   private showAttention: HTMLInputElement;
   private list: HTMLElement;
   private detail: HTMLElement;
@@ -104,16 +112,18 @@ export class NpcsView {
     const tools = el('div', 'pl-tools');
     this.filter = el('input'); this.filter.placeholder = 'Search names, descriptions, what they said…';
     this.filter.oninput = () => this.render();
-    this.grouping = el('select');
-    for (const [v, t] of [['recent', 'Recently encountered'], ['domain', 'Group by domain'], ['kind', 'Group by kind'], ['none', 'No grouping']]) { const o = el('option', undefined, t); o.value = v; this.grouping.append(o); }
-    this.grouping.value = localStorage.getItem('npcGroup') ?? 'domain';
-    this.grouping.onchange = () => { localStorage.setItem('npcGroup', this.grouping.value); this.render(); };
+    // (a domain picked by hand is kept; otherwise it follows Scar, the one he's in)
+    this.domainPick = el('select', 'npc-domain-pick');
+    this.domainPick.title = 'The domain whose NPCs are listed, by area';
+    this.domainPick.onchange = () => { localStorage.setItem('npcDomain', this.domainPick.value); this.render(); };
+    this.domainBar = el('div', 'npc-domain-bar');
+    this.domainBar.append(el('span', 'npc-domain-label', 'Domain'), this.domainPick);
     const lab = el('label', 'muted'); this.showAttention = el('input'); this.showAttention.type = 'checkbox';
     this.showAttention.checked = localStorage.getItem('npcAttention') === 'on';
     this.showAttention.onchange = () => { localStorage.setItem('npcAttention', this.showAttention.checked ? 'on' : 'off'); this.render(); };
     lab.title = 'People seen but never examined (one examine tells player from NPC)';
     lab.append(this.showAttention, document.createTextNode(' not examined'));
-    tools.append(this.filter, this.grouping, lab);
+    tools.append(this.filter, lab);
     const split = el('div', 'pl-split');
     this.list = el('div', 'pl-list'); this.detail = el('div', 'pl-detail');
     split.append(this.list, this.detail);
@@ -125,7 +135,9 @@ export class NpcsView {
   reveal(id: string, desc?: string) { this.selected = id; this.shownAs = desc ? { id, desc } : null; this.render(); }
 
   /** The domain an NPC belongs to: where it was last seen. */
-  private domain(n: Npc): string { const p = n.places[n.places.length - 1]; return (p && this.d.domainOf(p.roomId)) || 'Nowhere on the map'; }
+  private domain(n: Npc): string { const p = n.places[n.places.length - 1]; return (p && this.d.domainOf(p.roomId)) || NOWHERE; }
+  /** The area it belongs to, also where it was last seen. */
+  private area(n: Npc): string { const p = n.places[n.places.length - 1]; return (p && this.d.areaOf(p.roomId)) || NO_AREA; }
 
   private isOpen(key: string, byDefault: boolean) { return this.opened.get(key) ?? byDefault; }
 
@@ -167,36 +179,41 @@ export class NpcsView {
     const q = this.filter.value.trim();
     const npcs = N.search(q).sort((a, b) => N.label(a).localeCompare(N.label(b)));
     const scrollTop = this.list.scrollTop;
-    this.list.replaceChildren();
+    this.list.replaceChildren(this.domainBar);
     this.list.classList.add('npc-tree');
+    // the domain list: each domain with NPCs in it (Scar's first), and every domain at once
+    const here = this.d.hereDomain();
+    const counts = new Map<string, number>();
+    for (const n of N.all) { const k = this.domain(n); counts.set(k, (counts.get(k) ?? 0) + 1); }
+    const domains = [...counts.keys()].sort((a, b) => Number(b === here) - Number(a === here) || Number(a === NOWHERE) - Number(b === NOWHERE) || a.localeCompare(b));
+    const kept = localStorage.getItem('npcDomain');
+    const pick = kept === ALL || (kept && counts.has(kept)) ? kept : here && counts.has(here) ? here : domains[0] ?? ALL;
+    this.domainPick.replaceChildren(...[[ALL, `All domains (${N.all.length})`], ...domains.map(d => [d, `${d} (${counts.get(d)})`])].map(([v, t]) => { const o = el('option', undefined, t); o.value = v; return o; }));
+    this.domainPick.value = pick;
     const waiting = q || !this.showAttention.checked ? [] : this.d.unexamined();
     if (!npcs.length) this.list.append(el('p', 'muted', N.all.length ? 'None match.' : 'None yet. Every NPC Scar examines (or Claude writes up) is filed here, one entry each, however its description is dressed up.'));
-    const grouping = this.grouping.value as Grouping;
-    // pinned on top in any grouping: the NPCs met in the last two hours, newest first
-    if (grouping !== 'recent' && !q) {
-      const recent = npcs.filter(n => Date.now() - Date.parse(n.lastSeen) < 2 * 3_600_000).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
-      if (recent.length) this.list.append(this.group('pinned-recent', 'Recently encountered', recent.length, true, () => recent.map(n => this.npcRow(N, n, false))));
-    }
-    if (grouping === 'none' || q) for (const n of npcs) this.list.append(this.npcRow(N, n, true));
+    // searching: every match, whatever its domain, in one list
+    if (q) for (const n of npcs) this.list.append(this.npcRow(N, n, true));
     else {
+      // the domain's NPCs by area (the one Scar is in first, and open), "No area" last
+      const inDomain = pick === ALL ? npcs : npcs.filter(n => this.domain(n) === pick);
+      const hereArea = this.d.hereArea();
+      const areaKey = (n: Npc) => (pick === ALL ? `${this.domain(n)}: ${this.area(n)}` : this.area(n));
+      const hereKey = pick === ALL ? `${here}: ${hereArea}` : hereArea;
       const by = new Map<string, Npc[]>();
-      const RECENT = ['In the last hour', 'Today', 'This week', 'Earlier'];
-      const recency = (n: Npc) => { const age = Date.now() - Date.parse(n.lastSeen); return age < 3_600_000 ? RECENT[0] : age < 86_400_000 ? RECENT[1] : age < 7 * 86_400_000 ? RECENT[2] : RECENT[3]; };
-      for (const n of npcs) { const k = grouping === 'recent' ? recency(n) : grouping === 'domain' ? this.domain(n) : n.kind || '?'; const l = by.get(k); if (l) l.push(n); else by.set(k, [n]); }
-      if (grouping === 'recent') for (const l of by.values()) l.sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)); // newest first
-      const here = this.d.hereDomain();
-      const keys = grouping === 'recent' ? RECENT.filter(k => by.has(k))
-        : [...by.keys()].sort((a, b) => Number(b === here) - Number(a === here) || Number(a === 'Nowhere on the map') - Number(b === 'Nowhere on the map') || a.localeCompare(b));
-      // within a domain: NPCs by role, then mobs, then those not yet clear (each under a small heading)
+      for (const n of inDomain) { const k = areaKey(n); (by.get(k) ?? by.set(k, []).get(k)!).push(n); }
+      const last = (k: string) => Number(k.endsWith(NO_AREA) || k.startsWith(NOWHERE));
+      const keys = [...by.keys()].sort((a, b) => Number(b === hereKey) - Number(a === hereKey) || last(a) - last(b) || a.localeCompare(b));
+      if (!keys.length && N.all.length) this.list.append(el('p', 'muted', 'No NPCs filed in this domain yet.'));
+      // within an area: NPCs by role, then mobs, then those not yet clear (each under a small heading)
       const sorted = (list: Npc[]): HTMLElement[] => {
-        if (grouping !== 'domain') return list.map(n => this.npcRow(N, n, false));
         const ORDER = ['innkeeper', 'merchant', 'smith', 'trainer', 'healer', 'scholar', 'official', 'guard', 'citizen'];
         const sub = new Map<string, Npc[]>();
         for (const n of list) { const c = N.classify(n); const key = c.cls === 'npc' ? `NPCs · ${c.role}` : c.cls === 'mob' ? 'Mobs' : 'Not clear yet'; (sub.get(key) ?? sub.set(key, []).get(key)!).push(n); }
         const rank = (key: string) => key.startsWith('NPCs') ? ORDER.indexOf(key.slice(7)) : key === 'Mobs' ? 50 : 60;
         return [...sub.keys()].sort((a, b) => rank(a) - rank(b)).flatMap(key => [el('div', 'npc-sub', `${key} (${sub.get(key)!.length})`), ...sub.get(key)!.map(n => this.npcRow(N, n, false))]);
       };
-      for (const k of keys) this.list.append(this.group(`${grouping}:${k}`, k, by.get(k)!.length, grouping === 'recent' ? k !== 'Earlier' : grouping === 'domain' && k === here, () => sorted(by.get(k)!)));
+      for (const k of keys) this.list.append(this.group(`area:${pick}:${k}`, k, by.get(k)!.length, k === hereKey || keys.length === 1, () => sorted(by.get(k)!)));
     }
     // (at the bottom, closed until opened)
     if (waiting.length) this.list.append(this.group('attention', 'Needs attention: not examined yet', waiting.length, false, () => waiting.slice(0, 60).map(p => {

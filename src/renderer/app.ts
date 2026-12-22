@@ -9543,6 +9543,8 @@ async function main() {
     roomName: id => { const r = mapper.data.rooms[id]; return r ? roomTitle(r) : undefined; }, showRoom: showRoomOnMap,
     showPerson: id => { openPop('players', 'players-dlg'); playersView?.reveal(id); },
     domainOf: id => domainOfRoom(id),
+    areaOf: id => { const r = mapper.data.rooms[id]; return r ? (mapper.area(r.areaId) ?? mapper.submapArea(r.zone))?.name : undefined; },
+    hereArea: () => { const r = mapper.current; return r ? (mapper.area(r.areaId) ?? mapper.submapArea(r.zone))?.name : undefined; },
     sellValue: item => equipment?.sellValue(item) ?? null,
     estimate: item => equipment?.estimatedSellValue(item) ?? null,
     picture: async desc => foePics.get(`mob:${desc}`) ?? mud.imageLoad(`mob:${desc}`).catch(() => null),
