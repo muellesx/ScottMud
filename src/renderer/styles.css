@@ -1679,6 +1679,13 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 .inv-menu.inv-submenu { position: fixed; }
 .inv-menu.inv-submenu[hidden] { display: none; }
 /* the NPC card: the class it belongs to, under its name */
+/* the NPC's title bar (its name) and its area and mortal level beneath, a line each */
+.pl-title.npc-titlebar { margin: 0 0 8px; padding: 8px 12px; font: 600 17px Georgia, serif; letter-spacing: 0.02em; color: #f2e6c4; background: var(--panel-2); border-bottom: 1px solid rgba(201,162,39,0.45); border-radius: 6px; }
+#npc-dlg-body .pl-detail > .pl-title.npc-titlebar { margin: -14px -18px 10px; min-width: calc(100% + 36px); padding: 11px 52px 11px 18px; border-radius: 12px 12px 0 0; }
+.npc-fact-line { display: flex; gap: 8px; align-items: baseline; font-size: 13px; line-height: 1.5; }
+.npc-fact-l { min-width: 92px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.npc-fact-v { color: var(--fg, #e8e3d9); }
+.npc-fact-line + .eq-picture-wrap, .npc-fact-line + .pl-introduced { margin-top: 10px; }
 .npc-class-line { display: flex; gap: 8px; align-items: baseline; margin: -4px 0 8px; font-size: 12px; cursor: help; }
 .npc-class-l { color: #7f7a71; text-transform: uppercase; letter-spacing: 0.05em; font-size: 10px; }
 .npc-class-v { color: #e6dcc6; font-weight: 600; }

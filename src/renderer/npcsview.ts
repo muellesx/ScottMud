@@ -5,7 +5,7 @@
 
 import { TITLES, TITLE_LEVELS, titleFor } from './character';
 import type { Npcs, Npc } from './npcs';
-import { withoutState, RANK_LABELS, spreadText, classOf, className, type StatBands } from './npcs';
+import { withoutState, RANK_LABELS, spreadText, type StatBands } from './npcs';
 import type { Person } from './players';
 
 export interface NpcsViewDeps {
@@ -338,25 +338,6 @@ export class NpcsView {
       const c = Math.round(100 * confidence(f));
       stat('Confidence', `${c}%`, `How sure the experience a kill gives is (the Kill/Tick figure beside this, and nothing else): the chance it's within 15% of the truth${m ? `, from ${m.kills} measured kill${m.kills === 1 ? '' : 's'} (${Math.round(m.xp)} ±${Math.round(m.margin)})` : ', from its size alone so far (no kills measured yet)'}.\n\nMore kills, each read with "stats", sharpen it. Mobs are ranked for experience only at 70% or more.`, c >= 80 ? 'eq-stat-good' : c >= 50 ? 'eq-stat-mid' : 'eq-stat-low');
     }
-    // its classes: copies made at different levels, each by the title a player its size would hold, with its own stats
-    {
-      const cs = N.classes(n);
-      if (cs.length) {
-        const sc = N.scarStats?.() ?? {};
-        const mid = (b?: { lo: number; hi: number }) => (b ? Math.round((b.lo + b.hi) / 2) : '?');
-        const line = (c: typeof cs[number]) => {
-          const d = N.difficulty(n, c.cls);
-          const st = (['strength', 'dexterity', 'constitution'] as const).map(k => `${k.slice(0, 3)} ${mid(c.stats[k])}`).join(', ');
-          return `${c.title[0].toUpperCase()}${c.title.slice(1)}: ${st}; ${d ? d.label : 'not rated'} for Scar now; ${c.kills} kill${c.kills === 1 ? '' : 's'}${c.killMs ? `, about ${Math.round(c.killMs / 1000)} s each` : ''} (${c.readings} reading${c.readings === 1 ? '' : 's'})`;
-        };
-        const cap = (t: string) => t.replace(/\b\w/g, ch => ch.toUpperCase());
-        // (beside its name in the heading, not among the tiles)
-        const t = this.detail.querySelector('h3.pl-title');
-        if (t) { const c = el('span', 'npc-head-class', cs.map(c => (cs.length > 1 ? `${cap(c.title)} ${c.readings + c.fights}` : cap(c.title))).join(' · '));
-          c.title = `${cs.length > 1 ? 'Classes' : 'Class'}: copies of it by level: each sized-up one is classed by the title a player its size would hold (sys/state_desc.h SD_AV_TITLES), and compared against its class's own stats, never another's.${cs.length > 1 ? ' The number after each is how many readings and fights fell in it.' : ''}${Object.keys(sc).length ? '' : ' (Scar\'s own stats aren\'t known yet: Danger can\'t be worked out.)'}\n\n${cs.map(line).join('\n')}`;
-          t.append(c); }
-      }
-    }
     // copies of a kind can roll their own stats: then Danger is the range its fights met, the tooltip how often each
     const sp = N.spread(n);
     const spLevels = sp ? sp.count.map((k, i) => (k ? i : -1)).filter(i => i >= 0) : [];
@@ -387,20 +368,16 @@ export class NpcsView {
     this.detail.replaceChildren();
     if (!n) return;
     this.selected = n.id;
-    this.detail.append(el('h3', 'pl-title', N.label(n)));
-    // the class it belongs to: its kind and place (a mob's name says both; one of many from the same code goes by its
-    // template), and, for the very copy it was opened from, the level that one was made at
+    // a title bar with its name (title case); beneath, on lines of their own, its area and its mortal level
+    const cap = (t: string) => t.replace(/\b\w/g, ch => ch.toUpperCase());
+    this.detail.append(el('h3', 'pl-title npc-titlebar', cap(N.label(n))));
     {
-      const key = N.kindKey(n), cls = key !== n.id ? N.kindLabel(key) : N.label(n);
-      const home = N.home(n);
-      const asDesc = this.shownAs?.id === n.id ? this.shownAs.desc : undefined;
-      const st = asDesc ? this.d.copyStats?.(asDesc) : null;
-      const lvl = st ? classOf(st) : null;
-      const line = el('div', 'npc-class-line');
-      line.append(el('span', 'npc-class-l', 'Class'), el('span', 'npc-class-v', cls.includes(',') || !home ? cls : `${cls}, ${home.name}`));
-      if (lvl !== null) line.append(el('span', 'npc-class-lvl', `this one: ${className(lvl)}`));
-      line.title = `The class: ${key !== n.id ? 'the code many of its kind are made from' : 'its examine (the made-up words aside)'}, in its territory${home ? ` (${home.name})` : ''}. The same code met in another area is another class, with numbers of its own.${lvl !== null ? `\n\nThis one (${asDesc}) was sized up as a ${className(lvl)}: copies of a class can be made at different levels, each compared on its own.` : asDesc ? `\n\nThis one (${asDesc}) hasn't been sized up: "compare stats with" it to see its level.` : ''}`;
-      this.detail.append(line);
+      const area = N.home(n)?.name ?? this.area(n);
+      const f = this.d.facts?.(n);
+      // (its stat average as the title a player that size would hold: sys/state_desc.h SD_AV_LEVELS, as the Title tile)
+      const level = f?.size ? cap(titleFor((f.size.lo + f.size.hi) / 2)) : 'not sized up yet';
+      const row = (label: string, value: string) => { const r = el('div', 'npc-fact-line'); r.append(el('span', 'npc-fact-l', label), el('span', 'npc-fact-v', value)); return r; };
+      this.detail.append(row('Area', area), row('Mortal level', level));
     }
     if (n.title) this.detail.append(el('div', 'pl-introduced', n.title));
     this.head(N, n);
