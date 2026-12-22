@@ -256,6 +256,31 @@ test('the square a move should land on is taken: space is opened instead of a ra
   assert.equal(a.exits.north, n.id);
 });
 
+test('a long road come round onto a mapped town: the new room takes a free square, the town is not split', () => {
+  const m = new Mapper(null, DEFAULT_SETTINGS.mapper);
+  const see = (name: string, exits: string[], dir: string | null = null) => m.roomSeen({ name, desc: name, exits }, dir);
+  // a town: a row T0-T1-T2, west to east
+  see('T0', ['east', 'north']);
+  see('T1', ['west', 'east'], 'east');
+  see('T2', ['west'], 'east');
+  const t0 = Object.values(m.data.rooms).find(r => r.name === 'T0')!;
+  const t1 = Object.values(m.data.rooms).find(r => r.name === 'T1')!, t2 = m.current!;
+  const before = [t0.x, t0.y, t1.x, t1.y, t2.x, t2.y];
+  // a long road out of T0 north, round to the east and back south: its last step lands on T1's square
+  see('T2', ['west'], null);
+  see('T1', ['west', 'east'], 'west'); see('T0', ['east', 'north'], 'west');
+  see('R1', ['south', 'north'], 'north'); see('R2', ['south', 'north'], 'north'); see('R3', ['south', 'north'], 'north');
+  see('R4', ['south', 'east'], 'north'); see('R5', ['west', 'south'], 'east');
+  see('R6', ['north', 'south'], 'south'); see('R7', ['north', 'south'], 'south'); see('R8', ['north', 'south'], 'south');
+  assert.deepEqual([m.current!.x, m.current!.y], [t1.x, t1.y - 1]);
+  see('R9', ['north', 'south'], 'south'); // T1's square, nine steps from it the other way round
+  const r10 = m.current!;
+  assert.deepEqual([t0.x, t0.y, t1.x, t1.y, t2.x, t2.y], before, 'the town stays where it was');
+  assert.equal(r10.exits.north !== undefined, true);
+  assert.notDeepEqual([r10.x, r10.y], [t1.x, t1.y]);
+  assert.equal(Object.values(m.data.rooms).length, new Set(Object.values(m.data.rooms).map(r => `${r.x},${r.y},${r.z}`)).size, 'no two rooms on one square');
+});
+
 test('Arrange untangles a scrambled map and keeps the anchor in place', () => {
   const m = new Mapper(null, DEFAULT_SETTINGS.mapper);
   const see = (name: string, exits: string[], dir: string | null = null) => m.roomSeen({ name, desc: name, exits }, dir);

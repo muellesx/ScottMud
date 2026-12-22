@@ -288,6 +288,10 @@ export function parseExitList(list: string): string[] {
 const OPP8: Record<string, string> = { north: 'south', south: 'north', east: 'west', west: 'east', northeast: 'southwest', southwest: 'northeast', northwest: 'southeast', southeast: 'northwest' };
 const COMPASS8 = new Set(['north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest']);
 /** Which way a place on the game's grid lies from a room (same map section only: each section has its own grid). */
+/** How many steps away (by the exits walked) a room in the way can be and still count as this place's own
+ * crowding, which a row or column opened beside us fixes; farther, it's a loop come round onto mapped ground. */
+const LOCAL_STEPS = 6;
+
 function gridDir(from: { gxy?: [number, number]; sec?: string }, to: [number, number], toSec?: string): string | undefined {
   if (!from.gxy || from.sec !== toSec) return undefined;
   const dx = to[0] - from.gxy[0], dy = to[1] - from.gxy[1];
@@ -2111,12 +2115,20 @@ export class Mapper {
       else if (cur && dir) {
         const v = placeVector(dir);
         pos = v ? [cur.x + v[0], cur.y + v[1], cur.z + v[2]] : this.freeSpotNear(cur.x, cur.y, cur.z, cur.zone);
-        if (v && this.occupied(...pos, cur.zone)) {
-          // The natural spot is taken by a different room (the area isn't a neat grid).
-          // Open up a row/column of space there instead of dumping the room somewhere random.
-          this.makeRoom(cur, v);
-          pos = [cur.x + v[0], cur.y + v[1], cur.z + v[2]];
-          if (this.occupied(...pos, cur.zone)) pos = this.freeSpotNear(...pos, cur.zone); // only if another map fragment is in the way
+        const there = v ? this.occupied(...pos, cur.zone) : undefined;
+        if (v && there) {
+          if (this.stepsApart(cur.id, there.id, LOCAL_STEPS)) {
+            // The natural spot is taken by a room a few steps from here (the area isn't a neat grid).
+            // Open up a row/column of space there instead of dumping the room somewhere random.
+            this.makeRoom(cur, v);
+            pos = [cur.x + v[0], cur.y + v[1], cur.z + v[2]];
+            if (this.occupied(...pos, cur.zone)) pos = this.freeSpotNear(...pos, cur.zone); // only if another map fragment is in the way
+          } else {
+            // Taken by a room far from here by the way walked (a long road has come round to a place already
+            // mapped, Genesis's roads being drawn to no scale): a column opened here would run through that
+            // place and split it. The new room goes on the nearest free square instead, its link drawn long.
+            pos = this.freeSpotNear(...pos, cur.zone);
+          }
         }
         if (this.tileThere(...pos, cur.zone)) pos = this.freeSpotNear(...pos, cur.zone); // not on a sub-map's tile
       } else if (cur) pos = this.freeSpotNear(cur.x + 3, cur.y, cur.z, cur.zone);
@@ -2426,6 +2438,22 @@ export class Mapper {
    * just beyond it. Only rooms connected to `from` move, so other map fragments keep their shape.
    * For diagonals either axis works; we pick the one that stretches fewer links.
    */
+  /** Whether room b is within `max` steps of room a, by the exits mapped (either way). */
+  private stepsApart(a: string, b: string, max: number): boolean {
+    if (a === b) return true;
+    const adj = this.adjacency();
+    let front = [a]; const seen = new Set(front);
+    for (let d = 0; d < max && front.length; d++) {
+      const next: string[] = [];
+      for (const id of front) for (const n of adj.get(id) ?? []) {
+        if (n.id === b) return true;
+        if (!seen.has(n.id)) { seen.add(n.id); next.push(n.id); }
+      }
+      front = next;
+    }
+    return false;
+  }
+
   private makeRoom(from: Room, v: [number, number, number]) {
     const ids = this.componentOf(from.id);
     const rooms = [...ids].map(i => this.data.rooms[i]);
