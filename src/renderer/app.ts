@@ -54,7 +54,7 @@ import { ShopView } from './shopview';
 import { NpcsView } from './npcsview';
 import { PlayersView } from './playersview';
 import { MapView, ScarMarker } from './mapview';
-import { Vitals, vitalFill, vitalLadder, INTOX_LADDER } from './vitals';
+import { Vitals, vitalFill, vitalLadder, INTOX_LADDER, loadColor } from './vitals';
 import { completionText } from './completion';
 import { SettingsDialog } from './settings';
 import { Agent, AgentState } from './agent';
@@ -319,6 +319,20 @@ function renderMapHealth() {
   box.title = `Health: ${word}${g.est < g.shown ? `\nYellow: about ${Math.round((g.shown - g.est) * 100)}% of his hit points taken by blows since, by what they said (a "health" confirms it once that's enough to change the word)` : ''}`;
   const mw = vitals.words().mana, fw = vitals.words().fatigue;
   box.replaceChildren(name, bar, ...(mw ? [manaBar(vitalFill('mana', mw) ?? 0.5, mw)] : []), ...(fw ? [fatigueBar(fw)] : []), ...effectIcons());
+  renderLoadMeter();
+}
+/** His load: the meter left of his portrait, from the game's encumbrance word (with the kilograms, where they're known). */
+function renderLoadMeter() {
+  const m = document.getElementById('hud-load'), fill = m?.firstElementChild as HTMLElement | null;
+  if (!m || !fill) return;
+  const w = vitals.words().encumbrance;
+  m.hidden = !w;
+  if (!w) return;
+  const f = Math.max(0.04, Math.min(1, vitalFill('encumbrance', w) ?? 0));
+  fill.style.height = `${Math.round(f * 100)}%`;
+  fill.style.background = loadColor(f);
+  const l = scarLoad(w);
+  m.title = `Load: ${w}${l ? ` (${l.text})` : ''}${l?.tip ? `\n${l.tip}` : ''}`;
 }
 /** His active effects, a row of small icons under his bars: each with what's left of it as a dial, dimmed and
  *  pulsing once the game warns it's fading. */

@@ -32,7 +32,7 @@ export const HEALTH_PENDING = '#f0c419';
 
 /** The load bar: a colour of its own for each of the 8 load words, greens, then yellows, then reds (no blending). */
 const LOAD_COLORS = ['#1f9d55', '#3cb043', '#7ac143', '#e8d02a', '#f2a922', '#e8632b', '#d9342b', '#a61b1b'];
-const loadColor = (fill: number) => LOAD_COLORS[Math.max(0, Math.min(LOAD_COLORS.length - 1, Math.round(fill * (LOAD_COLORS.length - 1))))];
+export const loadColor = (fill: number) => LOAD_COLORS[Math.max(0, Math.min(LOAD_COLORS.length - 1, Math.round(fill * (LOAD_COLORS.length - 1))))];
 /** The stuffed bar: a colour of its own for each of the 5 hunger words, reds when hungry, yellow, then greens when full. */
 const STUFFED_COLORS = ['#d9342b', '#e8632b', '#e8d02a', '#7ac143', '#1f9d55'];
 const stuffedColor = (fill: number) => STUFFED_COLORS[Math.max(0, Math.min(STUFFED_COLORS.length - 1, Math.round(fill * (STUFFED_COLORS.length - 1))))];
