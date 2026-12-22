@@ -3,6 +3,7 @@
 
 import type { MapperConfig } from '../shared/types';
 import { sectionId, sectionTitle } from '../shared/mapsection';
+import { ROOM_RESET_MIN_MS } from './mechanics';
 
 export interface Room {
   /** Genesis's own grid place (room.info x, y), where the area gives one: which way one room lies from another. */
@@ -2411,7 +2412,11 @@ export class Mapper {
       const gap = h.lastAt ? now - Date.parse(h.lastAt) : Infinity;
       // a find in a room searched past any chance (count 4 or more: a penalty of 80, more than his skill beats) means it
       // reset in between: the wait is no longer than that
-      if (found && (h.count ?? 0) >= 4 && gap < this.herbWait()) this.data.herbResetSeen = gap;
+      // (only when his odds at that count were nil even for the easiest herb, herbImpossible from mechanics.ts: at
+      // journeyman herbalism an easy herb can still turn up at 4, and the room's count is shared by every player who
+      // searches it, so a late find alone proves nothing. A lucky third find 15 s after the second once taught it a
+      // 15 s wait. And never under the soonest any room resets.)
+      if (found && gap < this.herbWait() && gap >= ROOM_RESET_MIN_MS && this.herbImpossible?.(h.count ?? 0)) this.data.herbResetSeen = gap;
       if (gap >= this.herbWait()) h.count = 0;
       h.count = (h.count ?? 0) + (found ? 2 : 1);
       h.lastAt = new Date(now).toISOString();
@@ -2423,7 +2428,9 @@ export class Mapper {
    * a room resets at random between 45 min and 3 h (std/object.c random_reset, at the default rate), so 3 h, unless
    * a room has been seen to come back sooner.
    */
-  herbWait(): number { return Math.min(3 * 3600_000, this.data.herbResetSeen ?? Infinity); }
+  herbWait(): number { const seen = this.data.herbResetSeen; return Math.min(3 * 3600_000, seen && seen >= ROOM_RESET_MIN_MS ? seen : Infinity); }
+  /** Whether a find at this search count was beyond his odds (set by the app, which knows his herbalism and stats). */
+  herbImpossible?: (count: number) => boolean;
   /**
    * Whether a herb spot is worth searching now (std/room/description.c: each search adds searched² × 5 against him):
    * 'fresh'; 'missed', searched once and nothing found (a penalty of 5: still worth another try); 'picked', one find

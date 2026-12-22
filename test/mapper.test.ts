@@ -1668,8 +1668,30 @@ test('herb spots: amber after a find, red once searched out, green again after t
   // two finds and a miss (count 5), then a find 40 minutes on: it reset by then
   m.herbSearched('r1', true, 'orange berry', t + 10_000);
   m.herbSearched('r1', true, undefined, t + 11_000);
+  m.herbImpossible = c => c >= 4; // (as the app says for a low herbalism)
   m.herbSearched('r1', true, 'orange berry', t + 11_000 + 40 * 60_000);
   assert.equal(m.herbWait(), 40 * 60_000);
+});
+
+test('herb reset wait: a lucky late find teaches nothing; never under the soonest a room resets (std/object.c)', () => {
+  const m = new Mapper(null, DEFAULT_SETTINGS.mapper);
+  m.data.rooms.r1 = { id: 'r1', name: 'Path', desc: '', exits: {}, x: 0, y: 0, z: 0 } as any;
+  const t = Date.parse('2026-12-22T21:47:00Z');
+  // two finds, then a third 15 s on (what taught a 15 s wait): his odds weren't nil, so it's luck, not a reset
+  m.herbImpossible = () => false;
+  m.herbSearched('r1', true, 'yellow fruit', t);
+  m.herbSearched('r1', true, 'yellow fruit', t + 10_000);
+  m.herbSearched('r1', true, 'yellow fruit', t + 25_000);
+  assert.equal(m.herbWait(), 3 * 3600_000);
+  assert.equal(m.data.rooms.r1.herbs?.count, 6, 'the count goes on');
+  // even where his odds were nil: not under 22.5 min
+  m.herbImpossible = () => true;
+  m.herbSearched('r1', true, 'yellow fruit', t + 40_000);
+  assert.equal(m.herbWait(), 3 * 3600_000);
+  // and a wait learnt wrongly before is ignored
+  m.data.herbResetSeen = 14_859;
+  assert.equal(m.herbWait(), 3 * 3600_000);
+  assert.equal(m.herbState(m.data.rooms.r1, t + 60_000).state, 'spent');
 });
 
 test('a flee: the arrival put down to a step he had queued is set right, linked only by the way it can have been', () => {

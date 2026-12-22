@@ -273,6 +273,13 @@ export function hitChance(wchit: number, defence: number, term = 0, blind?: { at
 }
 
 /**
+ * The soonest a room can reset (std/object.c random_reset: the mean is 540000 / factor seconds, 90 min at the default
+ * factor 100; enable_reset takes factors 20…200; the wait is held between half and twice the mean). At factor 200 the
+ * mean is 45 min, so no room resets in under 22.5 min.
+ */
+export const ROOM_RESET_MIN_MS = 0.5 * (540_000 / 200) * 1000;
+
+/**
  * The chance a search for herbs finds one (std/room/description.c search_for_herbs, calc_pros, calc_cons): it finds
  * when
  *   herbalism + random(WIS / 3) − cons − (difficulty × 10 − 50) > 0,
