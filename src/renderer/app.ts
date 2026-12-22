@@ -4918,12 +4918,15 @@ function renderHere() {
       shown[i] = merged; tplOf.delete(first); entry.members.push(part); if (guessed) entry.guessed.push(part); if (!entry.known && who) entry.known = who; tplOf.set(merged, entry);
     }
   }
+  // (coins and odds and ends are one card each, put where the game first listed them: room order within each row)
+  let coinSlot: HTMLElement | null = null, litterSlot: HTMLElement | null = null;
+  const slot = () => { const s = document.createElement('span'); row.append(s); return s; };
   for (const part of shown) {
     const c = counted(part);
-    if (isCoins(c.desc)) { coins.push(part); continue; }
+    if (isCoins(c.desc)) { coins.push(part); coinSlot ??= slot(); continue; }
     if (!/^[A-Z][a-z'-]+/.test(part.trim()) || /^(?:A|An|The|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Several|Many)\b/.test(part.trim())) {
       const living = npcs ? npcs.find(c.desc) ?? npcHere(c.desc, r.id) : undefined;
-      if (!living && !/^corpses? of\b/i.test(c.desc) && junk(part)) { litter.push(part); continue; }
+      if (!living && !/^corpses? of\b/i.test(c.desc) && junk(part)) { litter.push(part); litterSlot ??= slot(); continue; }
     }
     const card = document.createElement('div');
     const thumb = document.createElement('div'); thumb.className = 'here-thumb';
@@ -5073,11 +5076,13 @@ function renderHere() {
     })();
   }
   lumpCard(row, '🪙', 'coins', coins);
+  if (coinSlot) coinSlot.replaceWith(row.lastElementChild!);
   lumpCard(row, '🦴', `odds and ends ×${lumpCount(litter)}`, litter);
-  // players on a row of their own at the top, then NPCs, then things (each in the order the game listed them)
+  if (litterSlot) litterSlot.replaceWith(row.lastElementChild!);
+  // players on a row of their own at the top, then NPCs (anything else living), then things; each in the order the game listed them
   const groups: Record<'player' | 'npc' | 'item', HTMLElement[]> = { player: [], npc: [], item: [] };
   for (const el of [...row.children] as HTMLElement[]) {
-    const g = el.classList.contains('here-player') ? 'player' : el.classList.contains('here-npc') || (el.classList.contains('here-unknown') && el.classList.contains('has-class') && el.dataset.living === '1') ? 'npc' : 'item';
+    const g = el.classList.contains('here-player') ? 'player' : el.classList.contains('here-npc') || el.dataset.living === '1' ? 'npc' : 'item';
     groups[g].push(el);
   }
   row.remove();
