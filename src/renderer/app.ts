@@ -7048,6 +7048,12 @@ function allSkills(): Skill[] {
     out.push({ id: 'job:hint', name: 'Hint', icon: '💡', group: 'Claude', tip: () => (document.getElementById('cc-hint')?.title ?? 'A hint'), state: () => ({ casting: job === 'hint' ? { start: 0, total: null } : undefined, disabled: job === 'hint' }), use: () => click('cc-hint') });
     out.push({ id: 'job:maintain', name: 'Maintain', icon: '🔧', group: 'Claude', tip: () => (document.getElementById('cc-maintain')?.title || 'Maintenance: offline only'), state: () => ({ disabled: connected || (!!job && job !== 'maintain'), active: job === 'maintain' }), use: () => click('cc-maintain') });
   }
+  // the herb run (a skill to put on the bar if he wants it: no button of its own)
+  { const r = mapper.current; const spots = r ? Object.values(mapper.data.rooms).filter(x => x.zone === r.zone && x.herbs?.spot === 'spot').length : 0;
+    out.push({ id: 'job:herbrun', name: 'Herb run', icon: '🌱', group: 'Modes',
+      tip: () => (herbRun ? 'Herb run: going. A click stops it.' : `Herb run: walk the herb spots of this area worth searching (${spots} known here), always the nearest next, search each while the odds hold, and stop when none is left, for a fight, or a step that fails.${spots < 2 ? '\nFewer than two herb spots known in this area.' : ''}`),
+      state: () => ({ active: !!herbRun, disabled: !connected || (!herbRun && spots < 2) }),
+      use: () => void startHerbRun() }); }
   // macros
   for (const m of macros) out.push({ id: m.id, name: m.name, icon: m.icon, group: 'Macros', tip: () => `${m.name} (a macro): ${m.cmds.join(' ; ')}`, state: () => ({ disabled: !connected && m.cmds.some(c => !c.startsWith('/')) }), use: () => void runMacro(m),
     menu: () => [{ label: 'Edit this macro…', run: () => editMacro(m) }, { label: 'Delete this macro', run: () => { const i = macros.indexOf(m); if (i >= 0) { macros.splice(i, 1); saveMacros(); } } }] });
@@ -9000,18 +9006,7 @@ function renderPad() {
     const mid = document.createElement('div'); mid.className = 'pad-mid';
     mid.append(btn('up', 'u', '▲', 'half'), btn('down', 'd', '▼', 'half'));
     return mid;
-  }));  // (the herb run: shown while there's a herb spot worth searching in this zone, or while one is going)
-  const hr = document.getElementById('room-herb-run') as HTMLButtonElement | null;
-  if (hr) {
-    const spots = r ? Object.values(mapper.data.rooms).filter(x => x.zone === r.zone && x.herbs?.spot === 'spot').length : 0;
-    hr.hidden = !herbRun && spots < 2;
-    hr.classList.toggle('running', !!herbRun);
-    hr.textContent = herbRun ? '■ Stop herb run' : `🧭 Herb run (${spots} spots)`;
-    hr.title = herbRun ? 'Stop the herb run.' : 'Walk the herb spots of this area worth searching, always the nearest next, search each while the odds hold, and stop when none is left, for a fight, or a step that fails.';
-    hr.disabled = !connected;
-    hr.onclick = () => void startHerbRun();
-  }
-  // (a room known to grow herbs: a search for them, under the pad, as if typed (herbSearchCommand reads it))
+  }));  // (a room known to grow herbs: a search for them, under the pad, as if typed (herbSearchCommand reads it))
   const hs = document.getElementById('room-herb-search') as HTMLButtonElement | null;
   if (hs) {
     const h = r?.herbs;
