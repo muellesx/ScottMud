@@ -39,6 +39,9 @@ test('room picture: painted only when asked, with its area\'s picture attached; 
   const els = new Map<string, any>();
   (globalThis as any).document = { getElementById: (id: string) => els.get(id) ?? els.set(id, el()).get(id) };
   (globalThis as any).window = { setTimeout: () => 0, clearTimeout() {} };
+  // (its picture switched on: painting it is painting it again. Switched off, it would be switched back on instead)
+  const store = new Map<string, string>([['roomPicsOn', '["r"]']]);
+  (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
   const room: Room = { ...base, id: 'r', areaId: 'a1', exits: { north: 'n' } };
   const keys = ['r|north', 'r|south', 'area:a1', 'obj:a lamp', 'gone|west'];
   const sent: { key: string; refs?: string[] }[] = [], deleted: string[] = [];
@@ -108,6 +111,8 @@ test('picture buttons: no paint button once the room has a picture, no area butt
   const $ = (id: string) => els.get(id) ?? els.set(id, el()).get(id);
   (globalThis as any).document = { getElementById: $ };
   (globalThis as any).window = { setTimeout: () => 0, clearTimeout() {} };
+  const store = new Map<string, string>([['roomPicsOn', '["r"]']]); // (the room's own picture switched on)
+  (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
   const room: Room = { ...base, id: 'r', areaId: 'a1' };
   const keys = ['r', 'area:a1'];
   const deleted: string[] = [];
@@ -131,4 +136,36 @@ test('picture buttons: no paint button once the room has a picture, no area butt
   assert.deepEqual(deleted, ['r', 'area:a1'], 'then the area\'s');
   assert.equal($('room-picture-area').hidden, false);
   assert.equal($('room-picture-del').hidden, true, 'nothing left to delete');
+});
+
+test('room pictures switched off: kept, not shown; "paint this room" switches it back on without painting', async () => {
+  const el = (): any => { const e: any = { hidden: false, dataset: {}, style: {}, textContent: '', disabled: false, title: '', onclick: null, complete: false,
+    classList: { toggle() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute() { return null; }, decode: async () => {} }; return e; };
+  const els = new Map<string, any>();
+  const $ = (id: string) => els.get(id) ?? els.set(id, el()).get(id);
+  (globalThis as any).document = { getElementById: $ };
+  (globalThis as any).window = { setTimeout: () => 0, clearTimeout() {} };
+  const store = new Map<string, string>(); // (nothing switched on: every room's own picture off)
+  (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
+  const room: Room = { ...base, id: 'r', areaId: 'a1' };
+  const keys = ['r', 'area:a1'];
+  const loaded: string[] = [], painted: string[] = [], deleted: string[] = [];
+  const mud: any = { geminiHasKey: async () => true, imageList: async () => [...keys], imageLoad: async (k: string) => { loaded.push(k); return null; },
+    imageGenerate: async (k: string) => { painted.push(k); return { ok: false, error: 'x' }; }, imageDelete: async (k: string) => { deleted.push(k); } };
+  const pics = new RoomPictures({ mud, settings: () => undefined, shown: () => room, notice() {}, rooms: () => [room], background() {}, areaName: () => 'Que Shu' });
+  pics.show(room);
+  await new Promise(r => setTimeout(r, 5));
+  pics.show(room);
+  assert.ok(!loaded.includes('r'), 'its own picture not loaded: switched off');
+  assert.equal($('room-picture-make').hidden, false, 'the paint button shows');
+  assert.match($('room-picture-make').title, /again/);
+  assert.match($('room-picture-del').title, /area's picture/, 'Delete would take the area\'s, never the switched-off one');
+  await pics.prune();
+  assert.deepEqual(deleted, [], 'a switched-off picture is never pruned');
+  await $('room-picture-make').onclick();
+  await new Promise(r => setTimeout(r, 5));
+  assert.deepEqual(painted, [], 'nothing painted: switched back on');
+  assert.deepEqual(JSON.parse(store.get('roomPicsOn')!), ['r']);
+  assert.ok(loaded.includes('r'), 'its own picture shown now');
+  assert.equal($('room-picture-make').hidden, true);
 });

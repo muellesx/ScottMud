@@ -5,6 +5,9 @@
 //   described, or earlier by the player's button. While Scar walks, it's the only picture shown.
 // - a room's own picture ("roomId"), painted only when the player asks (the paint button, /room repaint, /picture),
 //   for a room he spends time in. It fades in over the area's once he has stood in the room AREA_DWELL_MS.
+// A room's own picture shows only once it's switched on (2026-12-23, the player's wish: every room's own picture was
+// switched off, none deleted). Painting one switches it on; "paint this room" where a room has one switched off
+// switches it back on rather than painting it again. Kept in localStorage 'roomPicsOn'.
 // (Rooms painted before this may still have their old views, "roomId|north": one of them is shown as the room's
 // picture; /picture cleanup leaves each room one.)
 
@@ -142,7 +145,17 @@ export class RoomPictures {
   /** Every picture key of a room: its own ("roomId"), and any old views ("roomId|north"). */
   private roomKeys(id: string): string[] { return [...(this.pictured ?? [])].filter(k => k === id || k.startsWith(`${id}|`)).sort(); }
 
-  /** The room's own picture: "roomId", else one of its old views. */
+  /** Rooms whose own picture is switched on (the rest are kept, not shown). */
+  private on: Set<string> = (() => { try { return new Set(JSON.parse(localStorage.getItem('roomPicsOn') ?? '[]') as string[]); } catch { return new Set<string>(); } })();
+  private setOn(id: string, v: boolean) {
+    if (v) this.on.add(id); else this.on.delete(id);
+    try { localStorage.setItem('roomPicsOn', JSON.stringify([...this.on])); } catch { /* (no storage: tests) */ }
+  }
+  /** It has a picture of its own, switched off (painting it switches it back on). */
+  isOff(r: Room): boolean { return !this.on.has(r.id) && !!this.pictured && !!this.pick(r); }
+  /** The room's own picture, if it has one and it's switched on. */
+  private shownPick(r: Room): string | null { return this.on.has(r.id) ? this.pick(r) : null; }
+  /** The room's own picture (switched on or not): "roomId", else one of its old views. */
   private pick(r: Room): string | null {
     const all = this.roomKeys(r.id);
     return all.includes(r.id) ? r.id : all[0] ?? null;
@@ -173,7 +186,7 @@ export class RoomPictures {
     }
     const aKey = r.areaId ? areaKey(r.areaId) : null;
     const hasArea = !!aKey && !!this.pictured?.has(aKey);
-    const roomKey = this.pictured ? this.pick(r) : null;
+    const roomKey = this.pictured ? this.shownPick(r) : null;
     // walking: the area's picture; stood here AREA_DWELL_MS: the room's own (if it has one)
     const key = hasArea && (Date.now() - this.lastMoveAt < AREA_DWELL_MS || !roomKey) ? aKey : roomKey;
     const isArea = !!key && key === aKey;
@@ -196,7 +209,8 @@ export class RoomPictures {
     } else { this.endFade(); const was = this.img.getAttribute('src'); this.img.hidden = true; this.img.removeAttribute('src'); this.letGo(was); this.d.background(null); }
     const busy = this.busy.has(id);
     const make = this.$('room-picture-make') as HTMLButtonElement;
-    make.title = busy ? 'Painting…' : 'Paint this room\'s own picture (Google Gemini): shown once Scar has stood here a while';
+    const off = !!this.pictured && !roomKey && !!this.pick(r);
+    make.title = busy ? 'Painting…' : off ? 'Show this room\'s own picture again (it has one, switched off: nothing is painted)' : 'Paint this room\'s own picture (Google Gemini): shown once Scar has stood here a while';
     make.setAttribute('aria-label', busy ? 'Painting' : 'Paint this room');
     make.classList.toggle('busy', busy);
     make.disabled = busy || !r.desc.trim() && r.name.length <= 80;
@@ -216,7 +230,7 @@ export class RoomPictures {
       ab.title = aBusy ? `Painting the picture of ${aName}…` : `Paint ${aName}'s picture now (Google Gemini). Otherwise it's painted when the last of its rooms is described.`;
     }
     // (none once the room has a picture of its own: Delete it to paint another)
-    make.hidden = !(busy || this.errors.has(id) || (this.hasKey && !roomKey));
+    make.hidden = !(busy || this.errors.has(id) || ((this.hasKey || off) && !roomKey));
     // (the lower right of the picture: paint the room, paint the area, Delete; with no picture, the paint button larger)
     this.$('room-picture-actions').hidden = make.hidden && (!ab || ab.hidden) && del.hidden;
     this.$('room-picture-actions').classList.toggle('no-pic', !url);
@@ -310,6 +324,15 @@ export class RoomPictures {
   /** The player's own "paint this room": its one picture, painted (again, if it had one). */
   async make(r: Room, quiet = false): Promise<boolean> {
     if (this.busy.has(r.id)) return false;
+    // (it has a picture of its own, switched off: switched back on, nothing painted)
+    await this.keys();
+    if (!this.on.has(r.id) && this.pick(r)) {
+      this.setOn(r.id, true);
+      this.lastMoveAt = 0; // (shown now, not after the dwell)
+      if (!quiet) this.d.notice(`The picture of "${roomTitle(r)}" is shown again.`);
+      this.show(this.d.shown());
+      return true;
+    }
     this.hasKey = await this.d.mud.geminiHasKey();
     if (!this.hasKey) {
       this.errors.set(r.id, 'Add a Gemini API key in Settings → Pictures first.');
@@ -327,7 +350,7 @@ export class RoomPictures {
       const refs = ctx.areaRef && r.areaId ? [areaKey(r.areaId)] : undefined;
       const res = await this.d.mud.imageGenerate(r.id, picturePrompt(r, s.style, ctx), s.model, undefined, refs);
       if (res.ok) {
-        ok = true; this.remember(r.id, res.dataUrl); this.pictured?.add(r.id);
+        ok = true; this.remember(r.id, res.dataUrl); this.pictured?.add(r.id); this.setOn(r.id, true);
         if (!quiet) this.d.notice(`Picture of "${roomTitle(r)}" ready (${res.model}).`);
         void this.prune(undefined, [r.id]); // (its old views, if it had any: it has its one picture now)
       } else this.errors.set(r.id, res.error);
@@ -376,7 +399,7 @@ export class RoomPictures {
   /** What Delete deletes: the room's own picture if it has one, else its area's. */
   private deleteKey(r: Room): string | null {
     if (!this.pictured) return null;
-    const own = this.pick(r);
+    const own = this.shownPick(r);
     if (own) return own;
     const a = r.areaId ? areaKey(r.areaId) : null;
     return a && this.pictured.has(a) ? a : null;

@@ -3930,7 +3930,7 @@ function clientCommand(text: string): boolean {
       if (!/^repaint$/i.test(rest)) { output.system('Usage: /room repaint   (paints the picture of the room you\'re in, or the one selected)'); return true; }
       const r = mapView?.selected && mapView.selected !== mapper.current?.id ? shownRoom() : mapper.current ?? shownRoom();
       if (!r) output.system('No room selected.');
-      else if (pictures) { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it shows once Scar has stood there a while.`); }
+      else if (pictures) { if (pictures.isOff(r)) void pictures.make(r); else { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it shows once Scar has stood there a while.`); } }
       return true;
     }
     case 'assess_supplies': case 'assess': startAssessment(); return true;
@@ -3965,7 +3965,7 @@ function clientCommand(text: string): boolean {
       if (/^(?:missing|catch ?up|all|repaint|area)\b/i.test(rest)) { output.system('Rooms are painted one at a time, only when you ask: /picture (or /room repaint) for the room shown. An area\'s picture comes when its last room is described, or from the landscape button.'); return true; }
       const r = shownRoom();
       if (!r) output.system('No room to paint yet.');
-      else if (pictures) { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it shows once Scar has stood there a while.`); }
+      else if (pictures) { if (pictures.isOff(r)) void pictures.make(r); else { void pictures.make(r); output.system(`Painting "${r.short || r.name.slice(0, 60)}"… it shows once Scar has stood there a while.`); } }
       return true;
     }
     case 'describe': case 'discover': {
