@@ -1710,7 +1710,13 @@ const itemWord = (name: string) => itemNounAdj(name.replace(STATE_WORDS, ''));
 /** Is this thing something an open quest is after (then it's never detritus)? */
 function questWants(name: string): boolean {
   const n = name.toLowerCase();
-  return quests.all.some(q => wantedThings(q).some(w => n.includes(w) || w.includes(oneOfItem(n))));
+  return allWanted().some(w => n.includes(w) || w.includes(oneOfItem(n)));
+}
+/** What open quests are after, all together: worked out once a couple of seconds, not once per thing he carries. */
+let questWantCache: { at: number; list: string[] } | null = null;
+function allWanted(): string[] {
+  if (!questWantCache || Date.now() - questWantCache.at > 2000) questWantCache = { at: Date.now(), list: [...new Set(quests.all.flatMap(q => wantedThings(q)))] };
+  return questWantCache.list;
 }
 /** Litter (bones, rocks, rags, broken leavings) unless something marks it out or a quest wants it. */
 const junk = (name: string) => isDetritus(name, n => questWants(n) || isSpellComponent(n));
@@ -9416,8 +9422,17 @@ function renderMiniTitle(r: Room | null) {
   el.textContent = area && domain ? `${domain}: ${area}` : area ?? domain;
   el.title = el.textContent;
 }
+/**
+ * Redraw the room panel and what hangs off it (inventory, exits, the pad): once a frame, however many things ask for it
+ * in one go. A step asked several times over (the map changing, the room's contents, the prompt), and each redrew the
+ * inventory too (profiled live 2026-12-23).
+ */
+let roomFrame = 0;
 function renderRoom() {
-  if (REPLAY) return;
+  if (REPLAY || roomFrame) return;
+  roomFrame = requestAnimationFrame(() => { roomFrame = 0; renderRoomNow(); });
+}
+function renderRoomNow() {
   renderPad();
   updateMapButtons();
   renderShipBar();

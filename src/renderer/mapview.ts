@@ -720,6 +720,7 @@ export class MapView {
    * so rooms and links always sit on a calm, dark ground.
    */
   private drawBackground(bg: HTMLImageElement, w: number, h: number, dpr: number, bgColor: string, shape: (m: CanvasRenderingContext2D) => void) {
+    if (!w || !h || !bg.naturalWidth || !bg.naturalHeight) return;
     const ctx = this.ctx;
     const k = Math.max(w / bg.naturalWidth, h / bg.naturalHeight);
     const bw = bg.naturalWidth * k, bh = bg.naturalHeight * k, bx = (w - bw) / 2, by = (h - bh) / 2;
@@ -734,7 +735,9 @@ export class MapView {
 
   /** The calm ground (the picture blurred and darkened, feathered at the edges) under whatever `shape` traces. */
   private groundUnder(shape: (m: CanvasRenderingContext2D) => void, dpr: number) {
-    if (!this.blurCache) return;
+    // (nothing to draw onto at no size: the map hidden or folded away. A canvas of no size can't be drawn from, and
+    // it threw on every draw)
+    if (!this.blurCache || !this.blurCache.w || !this.blurCache.h) return;
     const ctx = this.ctx;
     const W = this.blurCache.w, H = this.blurCache.h;
     // the mask: where the map is, feathered
@@ -927,7 +930,7 @@ export class MapView {
         if (ta <= 0.01) continue;
         add(a.id, { gx: t.x, gy: t.y, x: ox + t.x * cell, y: oy + t.y * cell }, ta);
       }
-      if (spots.size) {
+      if (spots.size && this.canvas.width && this.canvas.height) {
         // (drawn whole on a canvas of its own, then laid on the map blurred and see-through: one even tint per area,
         // however its discs and bridges overlap)
         const dpr = window.devicePixelRatio || 1;

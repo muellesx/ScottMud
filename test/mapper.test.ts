@@ -1797,3 +1797,25 @@ test('typed ahead: a slow reply is waited for while more commands queue behind i
   assert.ok(!rooms.g1.blocked?.north, 'the slow step not taken for a refusal');
   t.mock.timers.reset();
 });
+
+test('undo keeps only what each change altered, and goes back step by step to exactly the map before it', () => {
+  const { m } = mk();
+  const states: string[] = [];
+  // (as JSON with keys in order: what's in the map, not the order its keys were put back in)
+  const canon = (v: unknown): unknown => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon((v as Record<string, unknown>)[k])])) : Array.isArray(v) ? v.map(canon) : v;
+  const json = () => JSON.stringify(canon(m.data));
+  const keep = () => states.push(json());
+  room(m, 'A', 'There are two obvious exits: north and east.');
+  keep(); m.noteCommand('n'); room(m, 'B', 'There are two obvious exits: south and east.');
+  keep(); m.noteCommand('e'); room(m, 'C', 'There are two obvious exits: west and south.');
+  keep(); m.noteCommand('s'); room(m, 'D', 'There are two obvious exits: north and west.');
+  keep(); m.noteCommand('w'); room(m, 'A', 'There are two obvious exits: north and east.');
+  const undoBack = (m as unknown as { undoBack: { rooms: Map<string, unknown> }[] }).undoBack;
+  assert.ok(undoBack.every(b => b.rooms.size <= 3), 'a step records the rooms it touched, not the whole map');
+  // (each undo goes back one snapshot: a step may take more than one, so walk back until each earlier map turns up)
+  for (const want of states.reverse()) {
+    let ok = false;
+    for (let i = 0; i < 4 && !ok; i++) { assert.ok(m.undo()); ok = json() === want; }
+    assert.ok(ok, 'the map as it was');
+  }
+});

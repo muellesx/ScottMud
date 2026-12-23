@@ -415,7 +415,6 @@ export class Mapper {
   private promptsWork = false;
   private lastRefused: { p: Pending; fromId: string; at: number } | null = null;
   private heldText: { seen: SeenRoom; dir: string | null; p: Pending | null; timer: ReturnType<typeof setTimeout> } | null = null;
-  private undoStack: string[] = [];
   /** Lines the game sent on its own (not in answer to a command), recently. */
   private unprompted: { line: string; at: number; seq: number; roomId: string }[] = [];
   private seq = 0;
@@ -983,7 +982,7 @@ export class Mapper {
     if (!fa || Date.now() - fa.at > 5000 || !fa.fromId) return null;
     this.data = JSON.parse(fa.before) as MapData;
     this.ensureZones();
-    if (this.undoStack.length > fa.undoLen) this.undoStack.length = fa.undoLen;
+    while (this.undoDepth > fa.undoLen) this.undoDrop();
     const from = this.data.rooms[fa.fromId];
     const to = fa.toId ? this.data.rooms[fa.toId] : undefined;
     let dir: string | null = null;
@@ -2152,7 +2151,7 @@ export class Mapper {
     }
     // (in a fight, the map as it was before this arrival, and the arrival itself: if he turns out to have fled
     // (the game says so only after the new room), it's put right: fled())
-    if (this.inFight() && !this.refleeing) this.fightArrival = { at: Date.now(), before: JSON.stringify(this.data), undoLen: this.undoStack.length, seen, fromId: cur?.id ?? null, toId: seen.gmcpId };
+    if (this.inFight() && !this.refleeing) this.fightArrival = { at: Date.now(), before: JSON.stringify(this.data), undoLen: this.undoDepth, seen, fromId: cur?.id ?? null, toId: seen.gmcpId };
     this.snapshot();
     /** boarding or leaving a ship: this move goes to another zone */
     const tk = p?.transit ?? (dir ? transitKind(dir) : null);
@@ -2941,17 +2940,53 @@ export class Mapper {
 
   /** Set in a replay (REPLAY.md): the map isn't kept from one, so nothing is held for undoing. */
   noUndo = false;
+  /**
+   * Undo keeps what each change altered, not the whole map: the map as it was at the last snapshot, room by room as
+   * JSON (`undoBase`, the rest of the map in `undoRest`), and for each snapshot before it the rooms that differed and
+   * what they were. A copy of the whole map per step (12 MB, twice that in memory, 50 kept) held 1.2 GB and took a
+   * stringify of the lot on every step it walked (profiled live, 2026-12-23).
+   */
+  private undoBase: Map<string, string> | null = null;
+  private undoRest = '';
+  /** Going back a snapshot: the rooms to set (null: one that wasn't there) and the rest of the map then. */
+  private undoBack: { rooms: Map<string, string | null>; rest: string }[] = [];
+  /** How many snapshots can be gone back to (the last one, in undoBase, and those in undoBack). */
+  private get undoDepth() { return this.undoBase ? this.undoBack.length + 1 : 0; }
+  private restJson(): string { const { rooms: _r, ...rest } = this.data; return JSON.stringify(rest); }
+  /** The rooms that differ from undoBase now, with what they were there (null: added since). */
+  private undoDiff(now: Map<string, string>): Map<string, string | null> {
+    const base = this.undoBase!, out = new Map<string, string | null>();
+    for (const [id, j] of now) { const b = base.get(id); if (b !== j) out.set(id, b ?? null); }
+    for (const [id, j] of base) if (!now.has(id)) out.set(id, j);
+    return out;
+  }
+  private roomsJson(): Map<string, string> { const m = new Map<string, string>(); for (const [id, r] of Object.entries(this.data.rooms)) m.set(id, JSON.stringify(r)); return m; }
   private snapshot() {
     if (this.noUndo) return;
-    this.undoStack.push(JSON.stringify(this.data));
-    if (this.undoStack.length > 50) this.undoStack.shift();
+    const now = this.roomsJson(), rest = this.restJson();
+    if (this.undoBase) {
+      const rooms = this.undoDiff(now);
+      this.undoBack.push({ rooms, rest: this.undoRest });
+      if (this.undoBack.length > 49) this.undoBack.shift();
+    }
+    this.undoBase = now; this.undoRest = rest;
+  }
+  /** Back to the snapshot before the last one, in undo's own record only (the map isn't touched). */
+  private undoDrop() {
+    const back = this.undoBack.pop();
+    if (!back) { this.undoBase = null; this.undoRest = ''; return; }
+    for (const [id, j] of back.rooms) { if (j === null) this.undoBase!.delete(id); else this.undoBase!.set(id, j); }
+    this.undoRest = back.rest;
   }
 
   /** Revert the last change to the map. Returns false when there is nothing to undo. */
   undo(): boolean {
-    const prev = this.undoStack.pop();
-    if (!prev) return false;
-    this.data = JSON.parse(prev) as MapData;
+    if (!this.undoBase) return false;
+    const changed = this.undoDiff(this.roomsJson());
+    const rooms = this.data.rooms;
+    for (const [id, j] of changed) { if (j === null) delete rooms[id]; else rooms[id] = JSON.parse(j) as Room; }
+    this.data = { ...(JSON.parse(this.undoRest) as Omit<MapData, 'rooms'>), rooms } as MapData;
+    this.undoDrop();
     this.ensureZones();
     this.lastRefused = null;
     this.onChange();
