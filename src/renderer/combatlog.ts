@@ -246,7 +246,15 @@ export class CombatLog {
   /** When each open record's first and last blow came. */
   private times = new Map<FightRecord, [number, number]>();
   private lastAt = 0;
+  /**
+   * Bumped at every change: what's worked out from the fights (each foe's armour where blows land, the records by foe
+   * and by weapon) is kept until the next one. Without it every estimate rescanned every fight, once per fight it was
+   * asked about, which grew with the square of the fights recorded.
+   */
+  private rev = 0;
+  private idx: { rev: number; fights: FightRecord[]; len: number; byFoe: Map<string, FightRecord[]>; byGear: Map<string, FightRecord[]>; ac: Map<string, Record<string, { ac: number; blows: number }>> } | null = null;
   constructor(raw: unknown, private changed: () => void = () => {}, private clock: () => string = () => new Date().toISOString()) {
+    { const outer = this.changed; this.changed = () => { this.rev++; outer(); }; }
     // (only a store of this version is read: there is no carrying older ones over)
     const d = (raw as Partial<CombatLogData> | null)?.version === 2 ? raw as Partial<CombatLogData> : null;
     this.data = { version: 2, ...(d?.specialHurt ? { specialHurt: d.specialHurt } : {}), ...(d?.mySamples ? { mySamples: d.mySamples } : {}), ...(d?.spellLines ? { spellLines: d.spellLines } : {}), fights: Array.isArray(d?.fights) ? d!.fights : [], hits: d?.hits ?? {}, ...(d?.hitSamples ? { hitSamples: d.hitSamples } : {}), specials: d?.specials ?? {}, foeArmour: d?.foeArmour ?? {}, traits: d?.traits ?? {} };
@@ -259,6 +267,17 @@ export class CombatLog {
     this.dropSpellLines();
     for (const smp of this.data.mySamples ?? []) for (const k of Object.keys(smp.c)) { const key = k.split('|')[1]; if (key && NOT_SPECIAL.test(key)) delete smp.c[k]; }
   }
+  /** The fight records by foe and by weapon, and what's memoised from them, as of the last change. */
+  private view() {
+    const f = this.data.fights;
+    if (this.idx && this.idx.rev === this.rev && this.idx.fights === f && this.idx.len === f.length) return this.idx;
+    const byFoe = new Map<string, FightRecord[]>(), byGear = new Map<string, FightRecord[]>();
+    const push = (m: Map<string, FightRecord[]>, k: string, r: FightRecord) => { const l = m.get(k); if (l) l.push(r); else m.set(k, [r]); };
+    for (const r of f) { push(byFoe, r.foe, r); push(byGear, r.gear, r); }
+    return (this.idx = { rev: this.rev, fights: f, len: f.length, byFoe, byGear, ac: new Map() });
+  }
+  private ofFoe(foe: string): FightRecord[] { return this.view().byFoe.get(foe) ?? []; }
+  private ofGear(gear: string): FightRecord[] { return this.view().byGear.get(gear) ?? []; }
   /** Set while fights are being rebuilt from session logs: what such a record can't know, kept on it (FightRecord.limited). */
   limitedNote?: string;
   /** How many older records were rolled into others as the store was read (the app saves it then). */
@@ -569,7 +588,7 @@ export class CombatLog {
   record(gear: string, dir: 'out' | 'in' | 'foe', halfLifeDays = 14, now = Date.now()): { foe: string; blows: number; hitRate?: number; perHit: number; absorbed: number; perMinute?: number; margin: number; fights: number; unlearnt: number }[] {
     const g = gear.toLowerCase();
     const by = new Map<string, { swings: number; hits: number; absorbed: number; dmg: number; secs: number; fights: number; sq: number; missSwings: number; missHits: number; unknown: number }>();
-    for (const r of this.data.fights) {
+    for (const r of this.ofGear(g)) {
       if (r.dir !== dir || r.gear !== g || !r.hits) continue;
       const w = 0.5 ** ((now - Date.parse(r.at)) / 86_400_000 / halfLifeDays);
       const a = by.get(r.foe) ?? { swings: 0, hits: 0, absorbed: 0, dmg: 0, secs: 0, fights: 0, sq: 0, missSwings: 0, missHits: 0, unknown: 0 };
@@ -615,7 +634,7 @@ export class CombatLog {
     const g = gear.toLowerCase();
     let w = 0, sum = 0, sq = 0, blows = 0;
     const share = (pen: number, skill: number, str: number) => { const full = k.penMod(pen, pen); return full > 0 ? (k.penMod(pen, skill) / full) * (k.strFactor(str) / 100) : 1; };
-    for (const r of this.data.fights) {
+    for (const r of this.ofGear(g)) {
       if (r.dir !== 'out' || r.gear !== g || !r.hits) continue;
       const hp = k.foeMaxHp(r.foe, g);
       if (!hp) continue;
@@ -652,7 +671,7 @@ export class CombatLog {
   hitsWith(gear: string): number {
     const g = gear.toLowerCase();
     let n = 0;
-    for (const r of this.data.fights) if (r.dir === 'out' && r.gear === g) n += r.hits ?? 0;
+    for (const r of this.ofGear(g)) if (r.dir === 'out') n += r.hits ?? 0;
     return n;
   }
   /** How many blows have landed on Scar where he wore this piece (alone or with others there): its fights. */
@@ -675,10 +694,13 @@ export class CombatLog {
   }
 
   foeAcAt(foe: string): Record<string, { ac: number; blows: number }> {
+    const v = this.view(), hit = v.ac.get(foe);
+    if (hit) return hit;
     const by: Record<string, { n: number; stops: number }> = {};
-    for (const r of this.data.fights) if (r.dir === 'out' && r.foe === foe) for (const [w, x] of Object.entries(r.locs ?? {})) { const a = (by[w] ??= { n: 0, stops: 0 }); a.n += x.n; a.stops += x.stops; }
+    for (const r of this.ofFoe(foe)) if (r.dir === 'out') for (const [w, x] of Object.entries(r.locs ?? {})) { const a = (by[w] ??= { n: 0, stops: 0 }); a.n += x.n; a.stops += x.stops; }
     const out: Record<string, { ac: number; blows: number }> = {};
     for (const [w, a] of Object.entries(by)) if (a.stops) out[w] = { ac: Math.min(100, 200 * a.stops / a.n), blows: a.n };
+    v.ac.set(foe, out);
     return out;
   }
 
@@ -703,7 +725,7 @@ export class CombatLog {
   }): { hp: number; margin: number; blows: number; weapons: number } | null {
     let expHp = 0, pct = 0, blows = 0, penVar = 0;
     const weapons = new Map<string, number>();
-    for (const r of this.data.fights) {
+    for (const r of this.ofFoe(foe)) {
       if (r.dir !== 'out' || r.foe !== foe || !r.hits || r.gear === k.except) continue;
       const str = r.ctx?.str ?? k.scar?.str;
       if (str === undefined) continue;
@@ -764,7 +786,7 @@ export class CombatLog {
     return out;
   }
   /** The weapons a kind of foe has used on Scar. */
-  weaponsOf(foe: string): string[] { return [...new Set(this.data.fights.filter(r => r.dir === 'foe' && r.foe === foe).map(r => r.gear))]; }
+  weaponsOf(foe: string): string[] { return [...new Set(this.ofFoe(foe).filter(r => r.dir === 'foe').map(r => r.gear))]; }
 
   /** What a foe has shown that isn't a move ("lacks the discipline to attack"), and how often. */
   traitsOf(foeKey: string): [string, number][] { return Object.entries(this.data.traits?.[foeKey] ?? {}).sort((a, b) => b[1] - a[1]); }

@@ -67,7 +67,17 @@ export class Output {
   private partial: HTMLDivElement | null = null;
   private atBottom = true;
   private tailLines = 14;
+  /** The scrollback, in lines: what the reader can scroll (or search) back through. */
   maxLines = 20000;
+  /**
+   * How many of those are in the page at once while following the bottom. Every line in the page costs style and
+   * layout at every frame something changes, so a long session's scrollback made walking lag more and more (measured
+   * in the preview, 2026-12-23: a 6-second walk dropped 2.7–3.7 s of frames at 20 000 lines, 0.24 s at 5 000).
+   * The older ones wait in `held`, out of the page, and come back as the reader scrolls up to them or searches.
+   */
+  liveLines = 3000;
+  private held: HTMLElement[] = [];
+  private static CHUNK = 500;
   private searchHits: HTMLElement[] = [];
   private searchIdx = -1;
 
@@ -96,9 +106,11 @@ export class Output {
     el.addEventListener('scroll', () => { if (Date.now() - this.userAt > 1500) return; el.classList.add('scrolling'); window.clearTimeout(fade); fade = window.setTimeout(() => el.classList.remove('scrolling'), 900); });
     el.addEventListener('scroll', () => {
       const bottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
-      if (bottom) this.atBottom = true;
+      if (bottom) { if (!this.atBottom) { this.atBottom = true; this.trim(); } }
       else if (Date.now() - this.userAt < 1500) this.atBottom = false;
       else if (this.atBottom) { el.scrollTop = el.scrollHeight; return; } // (the layout moved: back to the bottom)
+      // reading up near the top of what's in the page: the lines before it come back
+      if (!this.atBottom && this.held.length && el.scrollTop < el.clientHeight && Date.now() - this.userAt < 1500) this.restore(Output.CHUNK);
       this.updateTail();
     });
     // things that grow without a line being added: Claude's words, pictures loading, the pane resizing
@@ -145,10 +157,35 @@ export class Output {
     } else this.append([{ text, style: { fg: '#c5a3ff' } }], null, 'echo');
   }
 
+  /**
+   * Keep the page small: following the bottom, the oldest lines past `liveLines` (a chunk at a time) are taken out
+   * of the page and held; scrolled up, nothing moves under the reader until the page holds the whole scrollback.
+   * Held and shown together never pass `maxLines`.
+   */
   private trim() {
-    let extra = this.el.childElementCount - this.maxLines;
-    while (extra-- > 0 && this.el.firstElementChild) this.el.firstElementChild.remove();
+    const n = this.el.childElementCount;
+    const limit = this.atBottom ? Math.min(this.maxLines, this.liveLines) + Output.CHUNK : this.maxLines;
+    if (n > limit) {
+      const out = n - (this.atBottom ? Math.min(this.maxLines, this.liveLines) : this.maxLines);
+      const before = this.atBottom ? 0 : this.el.scrollHeight;
+      for (let i = 0; i < out && this.el.firstElementChild; i++) { const c = this.el.firstElementChild as HTMLElement; c.remove(); this.held.push(c); }
+      if (!this.atBottom) this.el.scrollTop -= before - this.el.scrollHeight; // (what the reader is looking at stays put)
+    }
+    const over = this.held.length + this.el.childElementCount - this.maxLines;
+    if (over > 0) this.held.splice(0, over);
   }
+  /** Bring back the `k` held lines just before the page's first (or all of them from `from` on), keeping the view where it is. */
+  private restore(k: number, from = Math.max(0, this.held.length - k)) {
+    const back = this.held.splice(from);
+    if (!back.length) return;
+    const before = this.el.scrollHeight;
+    this.el.prepend(...back);
+    this.el.scrollTop += this.el.scrollHeight - before;
+  }
+  /** Empty it (the /clear command): shown and held alike. */
+  clear() { this.held = []; this.clearPartial(); this.el.replaceChildren(); this.clearSearch(); }
+  /** How many lines there are to scroll back through, in the page and held. */
+  get lineCount() { return this.held.length + this.el.childElementCount; }
 
   /**
    * After lines are added: follow the bottom, or refresh the tail. Once a frame, not once a line: reading scrollHeight
@@ -206,7 +243,8 @@ export class Output {
     for (const h of this.searchHits) h.classList.remove('hit', 'hit-current');
     if (!q) { this.searchHits = []; return 0; }
     const ql = q.toLowerCase();
-    const hits = Array.from(this.el.children).filter(c => (c.textContent ?? '').toLowerCase().includes(ql)) as HTMLElement[];
+    // (the held lines too: the whole scrollback is searched)
+    const hits = [...this.held, ...Array.from(this.el.children) as HTMLElement[]].filter(c => (c.textContent ?? '').toLowerCase().includes(ql));
     const same = hits.length === this.searchHits.length && hits.every((h, i) => h === this.searchHits[i]);
     this.searchHits = hits;
     hits.forEach(h => h.classList.add('hit'));
@@ -214,6 +252,7 @@ export class Output {
     if (!same || this.searchIdx < 0) this.searchIdx = hits.length - 1;
     else this.searchIdx = (this.searchIdx + (backwards ? -1 : 1) + hits.length) % hits.length;
     const cur = hits[this.searchIdx];
+    if (!cur.isConnected) { const i = this.held.indexOf(cur); if (i >= 0) { this.atBottom = false; this.restore(0, i); } }
     cur.classList.add('hit-current');
     this.userAt = Date.now(); this.atBottom = false;
     cur.scrollIntoView({ block: 'center' });

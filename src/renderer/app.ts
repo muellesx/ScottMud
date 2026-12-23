@@ -3864,7 +3864,7 @@ function clientCommand(text: string): boolean {
     case 'help': HELP.split('\n').forEach(l => output.system(l)); return true;
     case 'connect': connect(args[0], args[1] ? Number(args[1]) : undefined); return true;
     case 'disconnect': quitting(); mud.disconnect(); return true;
-    case 'clear': $('output').replaceChildren(); return true;
+    case 'clear': output.clear(); return true;
     case 'log': mud.logNote(rest); output.system('Noted in log.'); return true;
     case 'gmcp': {
       const [pkg, ...json] = args;
@@ -4592,7 +4592,10 @@ function libraryChanged() {
   librarySaveTimer = window.setTimeout(() => mud.saveStore('library', library.data), 500);
 }
 
+/** Bumped whenever the quest book changes, so what's worked out from it (the inventory's quest texts) is kept till then. */
+let questsRev = 0;
 function questsChanged() {
+  questsRev++;
   correlator?.invalidate();
   renderQuestPanel(true);
   links?.syncLeads(quests.all);
@@ -5322,8 +5325,10 @@ function renderHere() {
   }
   // (the room panel: only when there's something to show)
   box.hidden = !box.querySelector('.here-card');
-  placeRoomPanel();
+  // (at the next frame, once: reading its height here forced a layout of the whole window at every room render)
+  if (!placeFrame) placeFrame = requestAnimationFrame(() => { placeFrame = 0; placeRoomPanel(); });
 }
+let placeFrame = 0;
 /**
  * The room panel's place: its bottom half a card's height above the game panel's bottom (the control bar), growing
  * upward as rows are added; never above the top bar.
@@ -8894,6 +8899,7 @@ function layoutScarCard() {
 }
 let inventoryTimer = 0;
 let loadLabelShown = '';
+let questTextCache: { rev: number; at: number; texts: { quest: string; text: string }[] } | null = null;
 function renderInventory() {
   renderSlots();
   renderHerbs();
@@ -8912,9 +8918,19 @@ function renderInventory() {
   const permanentNames = new Set(carried.filter(c => whyOf(c.name, c.category)).map(c => c.name));
   const WHY: Record<string, string> = { yours: 'you marked it permanent', refused: 'the game won\'t let him part with it', 'every login': 'it has come back with him at every login, and he never bought, looted or picked it up' };
   // quest items (the iron ring the fortune teller gave, Carlsan's checklist): see permanent.ts
-  const questTexts = quests ? quests.all.filter(q => q.status !== 'solved').map(q => ({ quest: q.name ?? q.alias ?? `quest ${q.number ?? q.id}`,
-    text: [q.summary ?? '', ...q.leads.flatMap(l => [l.text, l.evidence ?? '']), ...(q.blocked ?? []).map(b => `${b.what ?? ''} ${b.reason ?? ''}`)].join(' \n ') })) : [];
+  // (kept until the quest book changes, or ten seconds: built from every open quest's text, it was redone at each room)
+  if (!questTextCache || questTextCache.rev !== questsRev || Date.now() - questTextCache.at > 10_000) questTextCache = { rev: questsRev, at: Date.now(), texts: quests ? quests.all.filter(q => q.status !== 'solved').map(q => ({ quest: q.name ?? q.alias ?? `quest ${q.number ?? q.id}`,
+    text: [q.summary ?? '', ...q.leads.flatMap(l => [l.text, l.evidence ?? '']), ...(q.blocked ?? []).map(b => `${b.what ?? ''} ${b.reason ?? ''}`)].join(' \n ') })) : [] };
+  const questTexts = questTextCache.texts;
+  const questSeen = new Map<string, ReturnType<typeof questWhy>>();
   const questOf = (name: string, category: string) => {
+    const k = `${name}\u0000${category}`;
+    if (questSeen.has(k)) return questSeen.get(k)!;
+    const v = questOfNow(name, category);
+    questSeen.set(k, v);
+    return v;
+  };
+  const questOfNow = (name: string, category: string) => {
     if (permanentNames.has(name)) return null;
     const srcs = equipment?.find(name)?.sources ?? [];
     const givenBy = /^(?:food|drinks?)$/i.test(category) ? [] : srcs.filter(x => x.how === 'given' && x.from && players?.find(x.from)?.status !== 'player').map(x => x.from!);

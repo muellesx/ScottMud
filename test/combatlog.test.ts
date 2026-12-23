@@ -411,3 +411,22 @@ test('combatlog: the foe striking him mid-cast is never the spell; hydrokine is 
   at(`Ice begins to form at your fingertips and gradually grows into large icicles. You direct them towards the ${orc}.`);
   assert.equal(c.data.hits!['hydrokine: water']?.n, 2);
 });
+
+test('combat log: what\'s worked out from the fights (armour where blows land, by foe) is kept till the next change, then redone', () => {
+  const c = new CombatLog(null, () => {}, () => new Date().toISOString());
+  const sctx = { ...ctx, fight: () => ({ str: 50, skill: () => 30 }) };
+  let t = 20_000_000;
+  for (let i = 0; i < 8; i++) c.line('You beat the orcish runt\'s body with your wicked steel morningstar.', sctx, (t += 2000));
+  for (let i = 0; i < 2; i++) c.line('You swing at the orcish runt\'s body with your wicked steel morningstar, but his crude leather vest protects him.', sctx, (t += 2000));
+  c.flush();
+  const first = c.foeAcAt('orcish runt');
+  assert.deepEqual(first, { body: { ac: 40, blows: 10 } });
+  assert.equal(c.foeAcAt('orcish runt'), first, 'asked again with nothing new: the same answer, not worked out again');
+  t += 600_000;
+  for (let i = 0; i < 10; i++) c.line('You swing at the orcish runt\'s body with your wicked steel morningstar, but his crude leather vest protects him.', sctx, (t += 2000));
+  c.flush();
+  assert.deepEqual(c.foeAcAt('orcish runt'), { body: { ac: 100, blows: 20 } }, 'a new fight: redone');
+  assert.equal(c.rekey('orcish runt', 'npc7'), 2);
+  assert.deepEqual(c.foeAcAt('orcish runt'), {}, 'moved to its entry');
+  assert.deepEqual(c.foeAcAt('npc7'), { body: { ac: 100, blows: 20 } });
+});

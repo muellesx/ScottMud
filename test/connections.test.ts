@@ -131,3 +131,26 @@ test('quest leads that point at a room are kept as links: added once, updated wi
   links.syncLeads(quests.all);
   assert.equal(links.forRef('quest:sparkle-1').length, 0, 'gone with its lead');
 });
+
+test('correlator: kept up to date by what changed, it answers exactly as one built afresh (texts edited, a name added and dropped, a room gone)', () => {
+  const w = world();
+  const fresh = () => new Correlator({ map: () => w.mapper.data, quests: () => w.quests, library: () => w.library, links: () => w.links });
+  const refs = () => [`room:${w.home.id}`, 'quest:sparkle-1', 'quest:sparkle-2', ...w.library.all.map(b => `book:${b.id}`)];
+  const same = (why: string) => {
+    w.cor.invalidate();
+    const f = fresh();
+    for (const r of refs()) assert.deepEqual(w.cor.suggest(r), f.suggest(r), `${why}: ${r}`);
+    for (const r of refs()) assert.deepEqual(w.cor.namesIn(r).sort(), f.namesIn(r).sort(), `${why}: names in ${r}`);
+    assert.deepEqual(w.cor.name('belching orc bar'), f.name('belching orc bar'), why);
+  };
+  same('at first');
+  const b = w.library.save({ title: 'Orc Lore', domain: 'Sparkle', keywords: ['Belching Orc Bar', 'figurine'], pages: ['The orcs of the fortress drink at the Belching Orc Bar.\n\nEvery orc mother keeps a carved figurine of her children; losing one is a great shame.'] });
+  same('a book added (new names)');
+  w.quests.save({ zone: 'Sparkle', number: '2', name: 'Duck Sacrifice', hint: 'The orc mother at the Belching Orc Bar wants a duck for her figurine shrine.' });
+  same('a quest\'s text edited');
+  w.mapper.addFinding(w.home.id, { item: 'carved figurine shelf', kind: 'feature', description: 'An empty shelf where a figurine stood.' });
+  same('a finding added (a new name, mentioned in old texts too)');
+  w.library.remove(b.id);
+  delete w.mapper.data.rooms.f3;
+  same('a book and a room gone');
+});

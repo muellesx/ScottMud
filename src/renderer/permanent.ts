@@ -99,6 +99,9 @@ const words = (t: string) => t.toLowerCase().replace(/[^a-z' -]+/g, ' ');
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Is it a quest item, and why. `givenBy`: NPCs (not players) that handed it over; `bought`: he paid for it; `questTexts`: each unsolved quest's text, with its name. */
+/** Each quest text normalised once, however many carried items are checked against it (it was per item, per render). */
+const normed = new WeakMap<object, string>();
+const normedText = (q: { text: string }) => { let t = normed.get(q); if (t === undefined) { t = words(q.text); normed.set(q, t); } return t; };
 export function questWhy(p: PermanentData, name: string, givenBy: string[], bought: boolean, questTexts: { quest: string; text: string }[]): { why: QuestWhy; quest?: string } | null {
   const mk = key(p.quest ?? {}, name);
   if (mk) return p.quest![mk] ? { why: 'yours' } : null;
@@ -107,7 +110,7 @@ export function questWhy(p: PermanentData, name: string, givenBy: string[], boug
   const n = words(name).trim();
   if (n.length < 4) return null;
   const re = new RegExp(`(?:^|[^a-z])${esc(n)}s?(?![a-z])`);
-  const hit = questTexts.find(q => re.test(words(q.text)));
+  const hit = questTexts.find(q => re.test(normedText(q)));
   return hit ? { why: 'named', quest: hit.quest } : null;
 }
 

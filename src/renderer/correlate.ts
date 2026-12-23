@@ -33,21 +33,29 @@ const PARTNERS: Record<DocKind, DocKind[]> = {
 const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
 
 export class Correlator {
-  private docs: Map<string, Doc> | null = null;
-  private df = new Map<string, number>();
-  private nameDf = new Map<string, number>();
-  /** Which documents have each word / name (so a match is looked for only among those sharing one). */
-  private byTerm = new Map<string, Doc[]>();
-  private byName = new Map<string, Doc[]>();
+  /**
+   * The documents, kept from one build to the next: a document whose text hasn't changed keeps its words and names
+   * (working those out for everything was the slow part, and it grew with every write-up, quest and book), and the
+   * indexes below are updated by what changed rather than rebuilt.
+   */
+  private docs = new Map<string, Doc & { norm: string }>();
+  private stale = true;
+  /** The known names as of the last build (a change to them touches only the documents mentioning what came or went). */
+  private names = new Set<string>();
+  /** Which documents have each word / name (so a match is looked for only among those sharing one); a set's size is how many. */
+  private byTerm = new Map<string, Set<Doc>>();
+  private byName = new Map<string, Set<Doc>>();
+  private df = { get: (t: string) => this.byTerm.get(t)?.size };
+  private nameDf = { get: (n: string) => this.byName.get(n)?.size };
 
   constructor(private s: CorrelateSources) {}
 
-  /** Something changed: rebuild on next use. */
-  invalidate() { this.docs = null; }
+  /** Something changed: brought up to date on next use. */
+  invalidate() { this.stale = true; }
 
   private build() {
-    const docs = new Map<string, Doc>();
-    const add = (ref: string, kind: DocKind, title: string, text: string) => docs.set(ref, { ref, kind, title, text, terms: new Set(), names: new Set() });
+    const fresh = new Map<string, { kind: DocKind; title: string; text: string }>();
+    const add = (ref: string, kind: DocKind, title: string, text: string) => fresh.set(ref, { kind, title, text });
     const rooms = this.s.map().rooms;
     const nameSet = new Set<string>();
     const addName = (n?: string) => { const t = normName(n ?? ''); if (t.length >= 4 && t.split(' ').length <= 5 && !/^\d+$/.test(t)) nameSet.add(t); };
@@ -74,23 +82,39 @@ export class Correlator {
     for (const q of lk.questions) if (q.status === 'open') add(q.id, 'question', q.text, q.text);
     for (const l of lk.all) for (const r of [l.a, l.b]) if (refKind(r) === 'name') addName(refId(r));
 
-    this.df.clear(); this.nameDf.clear(); this.byTerm.clear(); this.byName.clear();
-    const push = (m: Map<string, Doc[]>, k: string, d: Doc) => { const l = m.get(k); if (l) l.push(d); else m.set(k, [d]); };
-    for (const d of docs.values()) {
+    const put = (m: Map<string, Set<Doc>>, k: string, d: Doc) => { const l = m.get(k); if (l) l.add(d); else m.set(k, new Set([d])); };
+    const take = (m: Map<string, Set<Doc>>, k: string, d: Doc) => { const l = m.get(k); if (l) { l.delete(d); if (!l.size) m.delete(k); } };
+    const unindex = (d: Doc) => { for (const t of d.terms) take(this.byTerm, t, d); for (const n of d.names) take(this.byName, n, d); };
+    // the names that came and went since the last build
+    const added = [...nameSet].filter(n => !this.names.has(n)), gone = [...this.names].filter(n => !nameSet.has(n));
+    this.names = nameSet;
+    for (const [ref, d] of this.docs) if (!fresh.has(ref)) { unindex(d); this.docs.delete(ref); }
+    for (const [ref, x] of fresh) {
+      const old = this.docs.get(ref);
+      if (old && old.text === x.text) {
+        old.kind = x.kind; old.title = x.title;
+        for (const n of gone) if (old.names.delete(n)) take(this.byName, n, old);
+        for (const n of added) if (old.norm.includes(` ${n} `)) { old.names.add(n); put(this.byName, n, old); }
+        continue;
+      }
+      if (old) unindex(old);
+      const norm = normName(x.text);
+      const d: Doc & { norm: string } = { ref, ...x, terms: new Set(), names: new Set(), norm: ` ${norm} ` };
       for (const t of terms(d.text)) if (t.length >= 4 && !/^\d+$/.test(t)) d.terms.add(t);
       // known names (up to five words) in the text: every run of one to five words, looked up
-      const w = normName(d.text).split(' ');
+      const w = norm.split(' ');
       for (let i = 0; i < w.length; i++) {
         let run = '';
         for (let k = 0; k < 5 && i + k < w.length; k++) { run = k ? `${run} ${w[i + k]}` : w[i]; if (nameSet.has(run)) d.names.add(run); }
       }
-      for (const t of d.terms) { this.df.set(t, (this.df.get(t) ?? 0) + 1); push(this.byTerm, t, d); }
-      for (const n of d.names) { this.nameDf.set(n, (this.nameDf.get(n) ?? 0) + 1); push(this.byName, n, d); }
+      for (const t of d.terms) put(this.byTerm, t, d);
+      for (const n of d.names) put(this.byName, n, d);
+      this.docs.set(ref, d);
     }
-    this.docs = docs;
+    this.stale = false;
   }
 
-  private all(): Map<string, Doc> { if (!this.docs) this.build(); return this.docs!; }
+  private all(): Map<string, Doc & { norm: string }> { if (this.stale) this.build(); return this.docs; }
 
   /** A short label for any ref (also refs that aren't documents, like books and names). */
   title(ref: string): string {
@@ -155,11 +179,13 @@ export class Correlator {
         if (sharedNames.length ? score < min : (sharedTerms.length < 4 || score < min * 2)) continue;
         const prev = best.get(d.ref);
         if (prev && prev.score >= score) continue;
-        const shared = [...sharedNames, ...sharedTerms.sort((a, b) => (this.df.get(a) ?? 0) - (this.df.get(b) ?? 0))].slice(0, 8);
+        // (rarest first, then alphabetical: the same however the index was built up)
+        const rare = (df: { get: (k: string) => number | undefined }) => (a: string, b: string) => (df.get(a) ?? 0) - (df.get(b) ?? 0) || (a < b ? -1 : a > b ? 1 : 0);
+        const shared = [...sharedNames.sort(rare(this.nameDf)), ...sharedTerms.sort(rare(this.df))].slice(0, 8);
         best.set(d.ref, { ref: d.ref, kind: d.kind, title: d.title, score: Math.round(score * 10) / 10, shared, snippet: snippetFor(d.text, shared), from: src.ref });
       }
     }
-    return [...best.values()].sort((a, b) => b.score - a.score).slice(0, opts.limit ?? 8);
+    return [...best.values()].sort((a, b) => b.score - a.score || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)).slice(0, opts.limit ?? 8);
   }
 
   /** Known names that appear in a thing's text. */
@@ -168,7 +194,7 @@ export class Correlator {
   /** Every known name with where it's mentioned (the names index). */
   name(name: string): { name: string; mentions: { ref: string; title: string }[] } {
     const n = normName(name);
-    const mentions = [...this.all().values()].filter(d => d.names.has(n) || ` ${normName(d.text)} `.includes(` ${n} `)).map(d => ({ ref: d.ref, title: d.title }));
+    const mentions = [...this.all().values()].filter(d => d.names.has(n) || d.norm.includes(` ${n} `)).map(d => ({ ref: d.ref, title: d.title }));
     return { name: n, mentions };
   }
 }
