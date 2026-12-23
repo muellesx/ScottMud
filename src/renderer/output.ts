@@ -150,10 +150,20 @@ export class Output {
     while (extra-- > 0 && this.el.firstElementChild) this.el.firstElementChild.remove();
   }
 
+  /**
+   * After lines are added: follow the bottom, or refresh the tail. Once a frame, not once a line: reading scrollHeight
+   * lays out the whole scrollback (thousands of lines) again, and a room's arrival adds a dozen lines in one go, which
+   * made walking lag (profiled live 2026-12-23: a third of the renderer's busy time).
+   */
   private afterAppend() {
-    if (this.atBottom) this.el.scrollTop = this.el.scrollHeight;
-    else this.updateTail();
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      if (this.atBottom) this.el.scrollTop = this.el.scrollHeight;
+      else this.updateTail();
+    });
   }
+  private frame = 0;
 
   scrollToBottom() { this.el.scrollTop = this.el.scrollHeight; this.atBottom = true; this.updateTail(); }
   page(dir: number) { this.userAt = Date.now(); this.el.scrollTop += dir * (this.el.clientHeight - 40); }
