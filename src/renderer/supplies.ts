@@ -754,8 +754,8 @@ export function foodPlaces(rooms: Iterable<{ id: string; name: string; short?: s
 }
 
 
-const WEAPON_WORD = /\b(?:swords?|shortswords?|longswords?|broadswords?|sabres?|sabers?|scimitars?|cutlass(?:es)?|rapiers?|falchions?|katanas?|blades?|daggers?|knives|knife|dirks?|stilettos?|axes?|hatchets?|cleavers?|carvers?|maces?|clubs?|hammers?|morningstars?|flails?|spears?|lances?|pikes?|halberds?|glaives?|polearms?|tridents?|staffs?|staves|bows?|crossbows?|slings?|whips?)\b/i;
-const ARMOUR_WORD = /\b(?:armou?rs?|(?:chain|ring|scale|plate|splint)? ?mail|hauberks?|breastplates?|cuirass(?:es)?|plate (?:armou?r|mail)|helms?|helmets?|coifs?|shields?|bucklers?|greaves|leggings|boots|gauntlets|gloves|bracers|vests?|jerkins?|brigandines?)\b/i;
+export const WEAPON_WORD = /\b(?:swords?|shortswords?|longswords?|broadswords?|sabres?|sabers?|scimitars?|cutlass(?:es)?|rapiers?|falchions?|katanas?|blades?|daggers?|knives|knife|dirks?|stilettos?|axes?|hatchets?|cleavers?|carvers?|maces?|clubs?|hammers?|morningstars?|flails?|spears?|lances?|pikes?|halberds?|glaives?|polearms?|tridents?|staffs?|staves|bows?|crossbows?|slings?|whips?)\b/i;
+export const ARMOUR_WORD = /\b(?:armou?rs?|(?:chain|ring|scale|plate|splint)? ?mail|hauberks?|breastplates?|cuirass(?:es)?|plate (?:armou?r|mail)|helms?|helmets?|coifs?|shields?|bucklers?|greaves|leggings|boots|gauntlets|gloves|bracers|vests?|jerkins?|brigandines?)\b/i;
 /** A price on a line: digits, or a coin word. */
 const PRICED = /\d|\b(?:copper|silver|gold|platinum|cc|sc|gc|pc)\b/i;
 

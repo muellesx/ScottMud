@@ -239,6 +239,10 @@
 #shop-card .shop-price { flex: 0 0 auto; font: 600 12.5px -apple-system, sans-serif; color: #f2d77a; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #shop-card .shop-buy { flex: 0 0 auto; padding: 4px 14px; font-weight: 600; }
 #shop-card .shop-none { padding: 10px; }
+#character > #shop-card > .shop-sort { flex: 0 0 auto; overflow: visible; display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid #3a2e1e; background: rgba(0,0,0,0.2); }
+#shop-card .shop-sort-label { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: #a59f94; margin-right: 4px; }
+#shop-card .shop-sort-btn { padding: 2px 10px; font-size: 11.5px; border-radius: 10px; }
+#shop-card .shop-sort-btn.on { background: #6f5a2a; border-color: #e0b050; color: #fff3c4; }
 #character > #shop-card > .shop-foot { flex: 0 0 auto; overflow: visible; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid #5c4a22; background: rgba(0,0,0,0.25); }
 #shop-card .shop-status { font-size: 11.5px; color: #a59f94; }
 #shop-card .shop-foot .spacer { flex: 1 1 auto; }

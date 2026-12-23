@@ -88,3 +88,30 @@ test('shop: a herbalist, a food seller, and tables without a coin header', () =>
   const hash = parseShopList('+----+\n| # |                      Item Name                     |     Item Price    |\n+----+\n| 1 | A heavy leather backpack (open)....................| 0 P  5 G 11 S  4 C|');
   assert.deepEqual(hash.wares.map(w => [w.name, w.count, w.cc]), [['heavy leather backpack', 1, 5 * 144 + 11 * 12 + 4]]);
 });
+
+test('shop panel: sort by hit/pen shows weapons only, best first; AC armour only; price cheapest first; unmeasured last', async () => {
+  const { sortWares } = await import('../src/renderer/shopview');
+  const w = (name: string, cc: number, category?: string) => ({ name, count: 1, cc, maxCc: cc, category });
+  const wares = [w('sharp longsword', 900), w('rusty dagger', 120), w('chainmail', 1500), w('leather helm', 300), w('torch', 10), w('odd blade', 500), w('iron axe', 700, 'Axe')];
+  const nums: Record<string, import('../src/renderer/shopview').WareNumbers> = {
+    'sharp longsword': { kind: 'weapon', hit: 30, pen: 28 }, 'rusty dagger': { kind: 'weapon', hit: 12, pen: 10 },
+    chainmail: { kind: 'armour', ac: 25 }, 'leather helm': { kind: 'armour', ac: 8 }, torch: { kind: 'other' },
+    'odd blade': { kind: null }, 'iron axe': { kind: 'weapon' },
+  };
+  const names = (s: 'shop' | 'hitpen' | 'ac' | 'price') => sortWares(wares, s, x => nums[x.name]).map(x => x.name);
+  assert.deepEqual(names('hitpen'), ['sharp longsword', 'rusty dagger', 'odd blade', 'iron axe']);
+  assert.deepEqual(names('ac'), ['chainmail', 'leather helm', 'odd blade']);
+  assert.deepEqual(names('price'), ['torch', 'rusty dagger', 'leather helm', 'odd blade', 'iron axe', 'sharp longsword', 'chainmail']);
+  assert.deepEqual(names('shop'), wares.map(x => x.name));
+});
+
+test('shop panel: a ware not in the Codex is told weapon or armour by its name or the shop\'s category', async () => {
+  const { wareNumbers } = await import('../src/renderer/shopview');
+  const w = (name: string, category?: string) => ({ name, count: 1, cc: 1, maxCc: 1, category });
+  assert.equal(wareNumbers(undefined, w('impressive axe')).kind, 'weapon');
+  assert.equal(wareNumbers(undefined, w('dwarven iron platemail')).kind, 'armour');
+  assert.equal(wareNumbers(undefined, w('pair of copper leggings')).kind, 'armour');
+  assert.equal(wareNumbers(undefined, w('thing', 'Helmet')).kind, 'armour');
+  assert.equal(wareNumbers(undefined, w('oil flask', 'Light')).kind, 'other');
+  assert.equal(wareNumbers(undefined, w('odd trinket')).kind, null);
+});

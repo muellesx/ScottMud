@@ -5,6 +5,7 @@
 
 import type { Equipment, Item } from './equipment';
 import { coinsShort, type ShopListing, type ShopWare } from './shop';
+import { WEAPON_WORD, ARMOUR_WORD } from './supplies';
 
 export interface ShopViewDeps {
   equipment: () => Equipment | undefined;
@@ -26,6 +27,51 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** What the Codex knows of a ware as numbers, for sorting: weapon, armour or other (null: not in the Codex), its
+ *  to-hit and penetration or its armour class. */
+export interface WareNumbers { kind: 'weapon' | 'armour' | 'other' | null; hit?: number; pen?: number; ac?: number }
+export function wareNumbers(E: Equipment | undefined, ware: ShopWare): WareNumbers {
+  const it: Item | undefined = E?.find(ware.name) ?? undefined;
+  if (!E || !it) {
+    // (not in the Codex: the shop's own category, where its table has one, or the ware's name says which it is;
+    // when neither does, it's left unknown rather than called "other")
+    const c = ware.category ?? '';
+    if (WEAPON_CATEGORY.test(c)) return { kind: 'weapon' };
+    if (ARMOUR_CATEGORY.test(c)) return { kind: 'armour' };
+    if (WEAPON_WORD.test(ware.name)) return { kind: 'weapon' };
+    if (ARMOUR_WORD.test(ware.name)) return { kind: 'armour' };
+    return { kind: c && !/^general$/i.test(c) ? 'other' : null };
+  }
+  if (it.slot === 'weapon') {
+    const w = E.worth(it);
+    if (!w) return { kind: 'weapon' };
+    const even = Math.sqrt(Math.max(0, w.cc - 20)), split = E.weaponSplit(it);
+    return { kind: 'weapon', hit: split?.hit ?? even, pen: split?.pen ?? even };
+  }
+  if (it.slot === 'armour') { const cb = E.combat(it); return { kind: 'armour', ac: cb ? cb.value : undefined }; }
+  return { kind: 'other' };
+}
+const WEAPON_CATEGORY = /\b(?:weapons?|swords?|axes?|knives|knife|daggers?|clubs?|maces?|polearms?|spears?|halberds?|bows?|missiles?)\b/i;
+const ARMOUR_CATEGORY = /\b(?:armou?rs?|helms?|helmets?|shields?|gloves?|gauntlets?|boots?|greaves?|bracers?|mail|robes?|cloaks?)\b/i;
+
+/** How the list is ordered: as the shop lists it, best weapons first (others hidden), best armour first (others hidden),
+ *  or cheapest first. */
+export type ShopSort = 'shop' | 'hitpen' | 'ac' | 'price';
+/**
+ * The wares to show, in order. Hit/pen shows only weapons, best first by to-hit + penetration; AC only armour, highest
+ * first. Wares the Codex hasn't measured (and whose kind the shop's category doesn't rule out) come last, in the shop's
+ * order, since they may well be what's wanted.
+ */
+export function sortWares(wares: ShopWare[], sort: ShopSort, num: (w: ShopWare) => WareNumbers): ShopWare[] {
+  if (sort === 'shop') return wares;
+  if (sort === 'price') return [...wares].sort((a, b) => a.cc - b.cc);
+  const want = sort === 'hitpen' ? 'weapon' : 'armour';
+  const score = (n: WareNumbers) => sort === 'hitpen' ? (n.hit !== undefined && n.pen !== undefined ? n.hit + n.pen : undefined) : n.ac;
+  const rows = wares.map(w => ({ w, n: num(w) })).filter(r => r.n.kind === want || r.n.kind === null);
+  const known = rows.filter(r => score(r.n) !== undefined).sort((a, b) => score(b.n)! - score(a.n)! || a.w.cc - b.w.cc);
+  return [...known, ...rows.filter(r => score(r.n) === undefined)].map(r => r.w);
+}
 
 /** What the Codex makes of a ware, in a line or two: how good it is, and what it's worth. */
 export function wareStats(E: Equipment | undefined, name: string): { good: string; value: string; known: boolean } {
@@ -57,10 +103,25 @@ export class ShopView {
   private busy = new Set<string>();
   /** Where the list came from when it isn't fresh ("Last listed 2 h ago"). */
   private note = '';
+  private sort: ShopSort = (localStorage.getItem('shopSort') as ShopSort | null) ?? 'shop';
+  private sortBar: HTMLElement;
 
   constructor(private card: HTMLElement, private d: ShopViewDeps) {
     card.replaceChildren();
     const head = el('div', 'panel-head'); this.title = el('span', 'shop-title', 'Shop'); head.append(this.title);
+    this.sortBar = el('div', 'shop-sort');
+    this.sortBar.append(el('span', 'shop-sort-label', 'Sort'));
+    const sorts: [ShopSort, string, string][] = [
+      ['shop', 'As listed', 'In the shop\'s own order'],
+      ['hitpen', 'Hit/Pen', 'Weapons only, best first (to-hit + penetration, as the Codex reckons them)'],
+      ['ac', 'AC', 'Armour only, highest armour class first'],
+      ['price', 'Price', 'Cheapest first'],
+    ];
+    for (const [k, label, tip] of sorts) {
+      const b = el('button', 'shop-sort-btn', label); b.type = 'button'; b.title = tip; b.dataset.sort = k;
+      b.onclick = () => { this.sort = k; localStorage.setItem('shopSort', k); this.render(); };
+      this.sortBar.append(b);
+    }
     const body = el('div', 'shop-body');
     this.list = el('div', 'shop-list');
     this.pane = el('div', 'shop-detail'); this.pane.hidden = true;
@@ -72,7 +133,7 @@ export class ShopView {
     this.sellBtn.title = 'Sell all: the Sell macro (everything in his pack that isn\'t kept, as /sell does)';
     this.sellBtn.onclick = () => this.d.sellAll();
     foot.append(this.status, el('span', 'spacer'), again, this.sellBtn);
-    card.append(head, body, foot);
+    card.append(head, this.sortBar, body, foot);
   }
 
   /** A shop's list, freshly read. */
@@ -94,7 +155,11 @@ export class ShopView {
     this.status.textContent = `${l.empty || !n ? 'Nothing for sale.' : `${n} for sale${l.truncated ? ' (the shop shows only the first 30)' : ''}`}${this.note ? ` · ${this.note}${ok ? '' : ' (not connected)'}` : ''}`;
     if (!l.wares.length) this.list.append(el('p', 'muted shop-none', l.empty ? 'The store room is empty.' : 'Nothing for sale here.'));
     const E = this.d.equipment();
-    for (const w of l.wares) {
+    for (const b of this.sortBar.querySelectorAll<HTMLElement>('.shop-sort-btn')) b.classList.toggle('on', b.dataset.sort === this.sort);
+    const shown = sortWares(l.wares, this.sort, w => wareNumbers(E, w));
+    if (l.wares.length && !shown.length) this.list.append(el('p', 'muted shop-none', this.sort === 'hitpen' ? 'No weapons for sale here.' : 'No armour for sale here.'));
+    else if (shown.length < l.wares.length) this.status.textContent += ` · showing ${this.sort === 'hitpen' ? 'weapons' : 'armour'} only`;
+    for (const w of shown) {
       const row = el('div', `shop-row${w.name === this.selected ? ' sel' : ''}`);
       const thumb = el('div', 'shop-thumb', w.name.charAt(0).toUpperCase());
       void this.d.picture(E?.find(w.name)?.name ?? w.name).then(url => { if (!url) return; const img = el('img', 'shop-thumb'); img.src = url; img.alt = ''; thumb.replaceWith(img); });
