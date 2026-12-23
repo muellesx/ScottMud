@@ -108,9 +108,17 @@ export class GamePanels {
     }
     if (!card.querySelector(':scope > .panel-size')) {
       const h = document.createElement('div'); h.className = 'panel-size'; h.title = 'Drag to resize (double-click: as big as what\'s in it)';
-      h.addEventListener('mousedown', e => this.drag(e, card, 'size'));
+      h.addEventListener('mousedown', e => this.drag(e, card, 'size', 'se'));
       h.addEventListener('dblclick', () => { const p = (this.saved.place[keyOf(card)] ??= {}); delete p.w; delete p.h; this.save(); this.place(card, 0); this.onChange(card); });
       card.append(h);
+    }
+    // (every edge and corner sizes it too: thin grab zones just inside the border)
+    if (!card.querySelector(':scope > .panel-edge')) {
+      for (const dir of ['n', 's', 'e', 'w', 'ne', 'nw', 'sw']) {
+        const g = document.createElement('div'); g.className = `panel-edge panel-edge-${dir}`;
+        g.addEventListener('mousedown', e => this.drag(e, card, 'size', dir));
+        card.append(g);
+      }
     }
     if (head.dataset.win) return;
     head.dataset.win = '1';
@@ -169,7 +177,7 @@ export class GamePanels {
   }
   private clampAll() { for (const c of this.cards()) this.clamp(c); }
 
-  private drag(e: MouseEvent, card: HTMLElement, what: 'move' | 'size') {
+  private drag(e: MouseEvent, card: HTMLElement, what: 'move' | 'size', dir = 'se') {
     if (e.button !== 0) return;
     e.preventDefault();
     this.front(card);
@@ -180,7 +188,13 @@ export class GamePanels {
       const dx = m.clientX - sx, dy = m.clientY - sy;
       if (what === 'move') { card.style.left = `${x0 + dx}px`; card.style.top = `${y0 + dy}px`; this.clamp(card); }
       else {
-        card.style.width = `${Math.max(160, w0 + dx)}px`; card.style.height = `${Math.max(80, h0 + dy)}px`;
+        // (a west or north edge moves the panel's corner as well as its size; the far edge stays put)
+        if (dir.includes('e')) card.style.width = `${Math.max(160, w0 + dx)}px`;
+        if (dir.includes('w')) { const w = Math.max(160, w0 - dx); card.style.width = `${w}px`; card.style.left = `${x0 + w0 - w}px`; }
+        if (dir.includes('s')) card.style.height = `${Math.max(80, h0 + dy)}px`;
+        if (dir.includes('n')) { const h = Math.max(80, h0 - dy); card.style.height = `${h}px`; card.style.top = `${Math.max(0, y0 + h0 - h)}px`; }
+        if (!dir.includes('e') && !dir.includes('w')) card.style.width = `${w0}px`;
+        if (!dir.includes('n') && !dir.includes('s')) card.style.height = `${h0}px`;
         card.classList.add('sized');
         this.onChange(card);
       }

@@ -107,7 +107,7 @@
 #character > #mini.expanded > #map-wrap { flex: 1 1 auto; height: auto; background: rgba(10,12,16,0.82); }
 #character > #mini.expanded > #map-tools { display: flex; flex: 0 0 auto; overflow: visible; border: none; border-radius: 0; background: rgba(16,19,23,0.92); }
 #character > #mini.expanded > #mini-nav { display: none; }
-#character > #mini.expanded > .panel-size { display: none; }
+#character > #mini.expanded > :is(.panel-size, .panel-edge) { display: none; }
 
 /* the game panel above the control bar: the room panel and the picture's buttons are placed in it */
 #right > #room-pane { position: absolute; left: 0; right: 0; top: 0; bottom: 86px; height: auto; min-height: 0; z-index: 4; display: block; flex: none !important; background: none; border: none; border-radius: 0; padding: 0; overflow: visible; pointer-events: none; }
@@ -131,10 +131,10 @@
 
 /* the panels on the picture: windows the player moves and sizes */
 #character { position: absolute; inset: 34px 0 86px 0; z-index: 20; width: auto; min-width: 0; padding: 0; background: none; display: block; pointer-events: none; overflow: hidden; }
-#character > .side-card { position: absolute; display: none; flex-direction: column; min-width: 160px; min-height: 60px; max-width: min(560px, 92%); max-height: 86%; background: rgba(16,19,23,0.94); border: 1px solid #5c4a22; border-radius: 8px; box-shadow: 0 0 0 1px #000, 0 8px 28px rgba(0,0,0,0.75); overflow: hidden; pointer-events: auto; flex: none !important; }
+#character > .side-card { position: absolute; display: none; flex-direction: column; min-width: 160px; min-height: 60px; max-width: min(560px, 92%); max-height: 86%; background: rgba(16,19,23,0.94); border: 2px solid #5c4a22; border-radius: 8px; box-shadow: 0 0 0 1px #000, 0 8px 28px rgba(0,0,0,0.75); overflow: hidden; pointer-events: auto; flex: none !important; }
 #character > .side-card.open, #character > .side-card.open[hidden] { display: flex; }
 #character > .side-card.sized { max-width: none; max-height: none; }
-#character > .side-card > :not(:first-child):not(.panel-size) { flex: 1 1 auto; min-height: 0; overflow: auto; max-height: none; }
+#character > .side-card > :not(:first-child):not(.panel-size):not(.panel-edge) { flex: 1 1 auto; min-height: 0; overflow: auto; max-height: none; }
 #character > #scar-card { width: 300px; }
 #character > #quests-card, #character > #stats-card, #character > #finances-card { width: 300px; }
 #character > #inventory-card, #character > .pack-card { width: 318px; }
@@ -147,6 +147,14 @@
 .panel-x { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); z-index: 3; width: 20px; height: 18px; padding: 0; font: 600 11px/16px -apple-system, sans-serif; color: #e8dcc0; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.18); border-radius: 4px; cursor: pointer; }
 .panel-x:hover { background: #8a2f22; color: #fff; }
 .panel-size { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; z-index: 4; cursor: nwse-resize; flex: none !important; background: linear-gradient(135deg, transparent 50%, rgba(201,162,39,0.75) 50%, rgba(201,162,39,0.75) 60%, transparent 60%, transparent 72%, rgba(201,162,39,0.75) 72%, rgba(201,162,39,0.75) 82%, transparent 82%); }
+.panel-edge { position: absolute; z-index: 4; flex: none !important; }
+.panel-edge-n { top: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.panel-edge-s { bottom: 0; left: 10px; right: 16px; height: 5px; cursor: ns-resize; }
+.panel-edge-e { right: 0; top: 10px; bottom: 16px; width: 5px; cursor: ew-resize; }
+.panel-edge-w { left: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.panel-edge-ne { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+.panel-edge-nw { top: 0; left: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+.panel-edge-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: nesw-resize; }
 #character #side-filler { display: none !important; }
 
 /* inventory, backpacks: a grid of slots, an object's picture in each */
