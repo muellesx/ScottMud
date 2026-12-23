@@ -394,6 +394,8 @@ test('exploring: walk_to waits for the room\'s herb search (twice after a find);
   (agent as unknown as { d: { paintRoom(id: string): void } }).d.paintRoom = id => painted.push(id);
   agent.setExploring(true);
   await assert.rejects(agent.handle('walk_to', { room_id: b }), /searched for herbs/);
+  // (a trip the player asked for, "take me to…", isn't held for it: a follow-up after an explore runs as one)
+  await agent.handle('take_me_to', { room_id: b }).catch((e: Error) => assert.doesNotMatch(e.message, /herbs/));
   // (the game's answer, as the app files it while the search runs: a find)
   const search = () => { setTimeout(() => mapper.herbSearched(a, true, 'attanar'), 1); return agent.handle('send_command', { command: 'search here for herbs' }); };
   await search();

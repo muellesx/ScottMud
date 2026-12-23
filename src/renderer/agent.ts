@@ -844,7 +844,9 @@ export class Agent {
     const hereNow = this.d.mapper().current;
     const stepping = method === 'send_command' && !!hereNow && (isStdDir(normalizeDir(stepCmd)) || stepCmd in hereNow.exits || isEnterCmd(stepCmd))
       && ['described', 'nothing'].includes(exploreStatus(hereNow));
-    const walkingOn = this.exploring && (method === 'walk_to' || method === 'take_me_to' || stepping);
+    // (take_me_to is the player's own errand, "take me to…", never the explorer's walking: a follow-up after an explore
+    // still runs as one, and holding the trip for a herb search had Claude searching a house in Gont Port, 2026-12-23)
+    const walkingOn = this.exploring && (method === 'walk_to' || stepping);
     if (walkingOn) {
       const here = this.d.mapper().current;
       const owed = here ? this.herbsOwed(here) : null;
