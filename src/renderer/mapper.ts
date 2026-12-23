@@ -355,6 +355,7 @@ export interface MapperEvents {
 const NO_EVENTS: MapperEvents = { responded() {}, recovered() {}, notice() {} };
 const RESPONSE_TIMEOUT = 4000; // no prompt at all after a command
 const QUIET_TIMEOUT = 1500;    // response lines stopped arriving
+const TYPED_AHEAD_LIMIT = 20_000; // with commands waiting behind it: how long a reply's prompt is waited for
 /** A portal: arriving somewhere else this long after a command that wasn't a move ("move me" to the statues:
  *  the spell takes a few seconds, the command's own reply is long over by then). */
 const PORTAL_WINDOW = 60_000;
@@ -408,6 +409,8 @@ export class Mapper {
   answering(): number | null { return this.pending[0]?.id ?? null; }
   private nextPendingId = 1;
   private headTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the oldest command still waiting for its reply became the oldest. */
+  private headSince = 0;
   /** True once we've seen the server end a response with a prompt. */
   private promptsWork = false;
   private lastRefused: { p: Pending; fromId: string; at: number } | null = null;
@@ -601,7 +604,7 @@ export class Mapper {
     else if (!p.dir && ACTION_RE.test(cmd.trim())) { this.actionsHere.push(cmd.trim()); this.movesSinceAction = []; if (this.actionsHere.length > 5) this.actionsHere.shift(); }
     else if (p.dir) this.movesSinceAction.push(p.dir);
     this.pending.push(p);
-    if (this.pending.length === 1) this.armHead(RESPONSE_TIMEOUT);
+    if (this.pending.length === 1) { this.headSince = Date.now(); this.armHead(RESPONSE_TIMEOUT); }
     if (this.pending.length > 100) this.pending.shift();
     return p.id;
   }
@@ -610,7 +613,16 @@ export class Mapper {
     if (this.headTimer) clearTimeout(this.headTimer);
     this.headTimer = null;
     if (!this.pending.length) return;
-    const t = setTimeout(() => { this.headTimer = null; this.closeHead(); }, ms);
+    const t = setTimeout(() => {
+      this.headTimer = null;
+      // The game answers every command with exactly one prompt (Scar's raw log of 2026-12-23: 1134 prompts for 1135
+      // commands, the odd one his password). So with more commands typed ahead, a reply that's slow or goes quiet is
+      // still coming: giving up on it would let its prompt close the next command, and every step after would be
+      // filed a command late. Waited for, up to a safety limit, for a prompt really lost.
+      const h = this.pending[0];
+      if (h && this.promptsWork && this.pending.length > 1 && Date.now() - this.headSince < TYPED_AHEAD_LIMIT) { this.armHead(Math.min(ms, 1000)); return; }
+      this.closeHead();
+    }, ms);
     (t as unknown as { unref?: () => void }).unref?.();
     this.headTimer = t;
   }
@@ -618,6 +630,7 @@ export class Mapper {
   /** The current command's response is complete: decide whether a move worked. */
   private closeHead() {
     const p = this.pending.shift();
+    this.headSince = Date.now();
     this.armHead(RESPONSE_TIMEOUT);
     if (!p) return;
     this.ev.closed?.(p.id);
@@ -1000,10 +1013,11 @@ export class Mapper {
    * Links that the game's grid says go another way (filed under a neighbouring command when commands outran the
    * game), where the room back links the grid's way: unlinked, and the grid's way linked if it wasn't.
    */
-  fixGridLinks(): number {
+  fixGridLinks(only?: (string | null)[]): number {
     const rooms = this.data.rooms;
     let n = 0;
-    for (const r of Object.values(rooms)) {
+    const list = only ? [...new Set(only)].flatMap(id => id && rooms[id] ? [rooms[id]] : []) : Object.values(rooms);
+    for (const r of list) {
       if (!r.gxy) continue;
       for (const [d, t] of Object.entries(r.exits)) {
         const to = t ? rooms[t] : undefined;
@@ -2059,6 +2073,15 @@ export class Mapper {
   roomSeen(seen: SeenRoom, dir: string | null = null) { this.applyRoom(seen, dir, null); }
 
   private applyRoom(seen: SeenRoom, attributedDir: string | null, p: Pending | null) {
+    const before = this.data.currentId;
+    this.applyRoomStep(seen, attributedDir, p);
+    // (a link filed the wrong way out, by a reply matched to the wrong command, put right now by the game's grid
+    // rather than at the next start: the room left and the room reached)
+    const after = this.data.currentId;
+    const n = this.fixGridLinks([before, after]);
+    if (n) this.ev.notice(`(map: ${n} link${n === 1 ? '' : 's'} filed under the wrong way out put right by the game's grid)`);
+  }
+  private applyRoomStep(seen: SeenRoom, attributedDir: string | null, p: Pending | null) {
     // Too dark to see: the game names it "A dark room." and lists no exits. A room already known by its
     // real name keeps its name, text and exits; either way it's remembered as dark (needs a light).
     const darkSeen = DARK_NAME.test(seen.name.trim());

@@ -1776,3 +1776,24 @@ test('a room walked into goes in its map section\'s area (GMCP room.map), over t
   assert.equal(m.area(m.current!.areaId)!.name, 'Plains of Abanasinia');
   assert.notEqual(m.current!.areaId, town);
 });
+
+test('typed ahead: a slow reply is waited for while more commands queue behind it, so every step is filed under its own command', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { m } = mk();
+  const R = (num: number, exits: Record<string, number>) => m.gmcpRoomInfo({ num, name: `R${num}`, exits });
+  // (rooms open every way: a step filed a command late looks as plausible as the right one)
+  R(1, { north: 2, east: 5 }); m.feedLine('> ', true);
+  // three steps sent at once: north, east, east
+  m.noteCommand('north'); m.noteCommand('east'); m.noteCommand('east');
+  // the first answer is slow: 6 s with nothing (past the 4 s a lone command is given)
+  t.mock.timers.tick(6000);
+  R(2, { south: 1, east: 3, west: 6 }); m.feedLine('> ', true);
+  R(3, { west: 2, east: 4, south: 7 }); m.feedLine('> ', true);
+  R(4, { west: 3, south: 8 }); m.feedLine('> ', true);
+  const rooms = m.data.rooms;
+  assert.equal(rooms.g1.exits.north, 'g2');
+  assert.equal(rooms.g2.exits.east, 'g3', 'the second step filed as east, not slid onto the first');
+  assert.equal(rooms.g3.exits.east, 'g4');
+  assert.ok(!rooms.g1.blocked?.north, 'the slow step not taken for a refusal');
+  t.mock.timers.reset();
+});
