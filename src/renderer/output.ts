@@ -116,7 +116,7 @@ export class Output {
     // things that grow without a line being added: Claude's words, pictures loading, the pane resizing
     el.addEventListener('output-grew', () => this.afterAppend());
     el.addEventListener('load', () => this.afterAppend(), true);
-    new ResizeObserver(() => { if (this.atBottom) el.scrollTop = el.scrollHeight; }).observe(el);
+    new ResizeObserver(() => { if (this.atBottom) this.stick(); }).observe(el);
   }
   /** When the reader last scrolled by hand. */
   private userAt = 0;
@@ -196,13 +196,25 @@ export class Output {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
-      if (this.atBottom) this.el.scrollTop = this.el.scrollHeight;
+      if (this.atBottom) this.stick();
       else this.updateTail();
     });
   }
   private frame = 0;
+  /**
+   * To the bottom, and again over the next frames until it holds. Lines out of sight skip layout with a guessed
+   * height (content-visibility in styles.css); the newest ones get their real height only once scrolled into view,
+   * a frame later, and a wrapped one is taller than the guess, so one scroll stopped a line or so short (seen live
+   * 2026-12-23: 17 px short while following).
+   */
+  private stick(tries = 6) {
+    const el = this.el;
+    el.scrollTop = el.scrollHeight;
+    if (!tries) return;
+    requestAnimationFrame(() => { if (this.atBottom && el.scrollTop + el.clientHeight < el.scrollHeight - 1) this.stick(tries - 1); });
+  }
 
-  scrollToBottom() { this.el.scrollTop = this.el.scrollHeight; this.atBottom = true; this.updateTail(); }
+  scrollToBottom() { this.atBottom = true; this.stick(); this.updateTail(); }
   page(dir: number) { this.userAt = Date.now(); this.el.scrollTop += dir * (this.el.clientHeight - 40); }
 
   private updateTail() {
