@@ -844,7 +844,7 @@ export class MapView {
     const css = getComputedStyle(document.documentElement);
     const colors = new Map<string, string>();
     const col = (n: string) => { let c = colors.get(n); if (c === undefined) { c = css.getPropertyValue(n).trim(); colors.set(n, c); } return c; };
-    if (this.onPicture) { ctx.clearRect(0, 0, w, h); ctx.fillStyle = 'rgba(10, 12, 16, 0.5)'; ctx.fillRect(0, 0, w, h); }
+    if (this.onPicture) ctx.clearRect(0, 0, w, h); // (the panel behind it gives the tint: ui2.css #mini)
     else { ctx.fillStyle = col('--map-bg'); ctx.fillRect(0, 0, w, h); }
     const bg = this.background && this.background.complete && this.background.naturalWidth ? this.background : null;
     const { ox, oy } = this.origin();
