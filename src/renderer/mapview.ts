@@ -976,8 +976,9 @@ export class MapView {
     // links
     const linkCol = col('--map-link');
     const stubCol = col('--map-stub');
-    // links: one device pixel thicker than they used to be (the smallest step that shows)
-    const linkWidth = Math.max(1, 1.5 * this.scale) + 1 / dpr;
+    // links: bright and a little heavier, so they stand out on the picture behind the see-through map (a dark halo
+    // was tried: each room draws its own half of a link, and the halves' halos left a notch in the middle)
+    const linkWidth = Math.max(1.6, 2.2 * this.scale) + 1 / dpr;
     ctx.lineWidth = linkWidth;
     // A non-obvious exit (works, but the game doesn't list it) is dotted. Each room draws its own half of
     // a two-way link, so a way that's obvious from one side only is half solid, half dotted.

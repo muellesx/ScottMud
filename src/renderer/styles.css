@@ -2,7 +2,7 @@
   --bg: #090b0e; --panel: #1b2029; --panel-2: #262c37; --border: #323a46;
   --fg: #d7dde4; --muted: #8b95a1; --accent: #e0a526; --accent-2: #4a90e2; --error: #f14c4c;
   --map-bg: #0d1014; --map-room: #3b4654; --map-hover: #59687a; --map-border: #6c7a8a;
-  --map-link: #6c7a8a; --map-stub: #4a5462; --map-mark: #d7dde4; --map-blocked: #e05252; --st-described: #4cd07d; --st-partial: #9fd8b4; --st-nothing: #8b95a1;
+  --map-link: #c3cdd8; --map-stub: #7d8896; --map-mark: #d7dde4; --map-blocked: #e05252; --st-described: #4cd07d; --st-partial: #9fd8b4; --st-nothing: #8b95a1;
   --st-described-fill: #9fd4ae; --map-mark-dark: #1d2630; --map-interest: #c678dd;
   --font-mono: "SF Mono", Menlo, Monaco, Consolas, monospace;
   --font-size: 14px;
