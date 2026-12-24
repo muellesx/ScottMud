@@ -5010,8 +5010,17 @@ function renderSellBtn() {
   b.hidden = !n && !sellingNow;
   if (b.hidden) return;
   const shop = isShop(mapper.current?.id);
-  b.textContent = sellingNow ? '🪙 Selling…' : `🪙 Sell (${n})`;
-  b.title = `${n} thing${n === 1 ? '' : 's'} in the ${pack}: ${inPack.map(c => (c.count > 1 ? `${c.count} × ${c.name}` : c.name)).join(', ')}.\n${shop ? 'Sold here, as /sell does.' : 'As /sell does: Claude takes him to a shop first.'}`;
+  // what it should fetch, in platinum (1728 copper): shops' quotes where there are some, else the Codex's estimate;
+  // "≈" when any of it is estimated or can't be priced yet
+  let cc = 0, guessed = false, unpriced = 0;
+  for (const c of inPack) {
+    const name = oneOfItem(c.name), k = c.count || 1;
+    const q = equipment?.sellValue(name) ?? null, e = q === null ? equipment?.estimatedSellValue(name) ?? null : null;
+    if (q !== null) cc += q * k; else if (e !== null) { cc += e * k; guessed = true; } else unpriced += k;
+  }
+  const pc = (cc / 1728).toFixed(1);
+  b.textContent = sellingNow ? '🪙 Selling…' : `🪙 Sell (${guessed || unpriced ? '≈' : ''}${pc} pc)`;
+  b.title = `${n} thing${n === 1 ? '' : 's'} in the ${pack}: ${inPack.map(c => (c.count > 1 ? `${c.count} × ${c.name}` : c.name)).join(', ')}.\nWorth about ${pc} platinum (${Math.round(cc)} copper) at the shops${guessed ? ', partly estimated from appraisals' : ''}${unpriced ? `; ${unpriced} not priced yet` : ''}.\n${shop ? 'Sold here, as /sell does.' : 'As /sell does: Claude takes him to a shop first.'}`;
   b.disabled = !connected || sellingNow || encounter.active;
   b.onclick = () => void sellRun();
 }
