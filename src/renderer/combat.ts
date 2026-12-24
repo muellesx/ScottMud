@@ -96,6 +96,16 @@ export const YOU_HIT = /^You (?:[\w-]+ ){1,4}?the ([a-z][\w' -]{2,60}?)'s\b/;
 /** The reply to "health <it>": "The lethargic male kobold is feeling very well." */
 export const HEALTH_REPLY = /^The ([a-z][\w' -]{2,60}?) (?:is|seems to be|looks) (.+?)\.?$/;
 
+/**
+ * A mob's name without its gender word. The game lists a group of mobs by the plural the mob was given, which for
+ * many drops the gender ("Two nasty orcs."), but names one alone, and every one in a fight, by its short ("a nasty male
+ * orc", "You attack the nasty male orc."): std/object.c plural_short, sys/global/composite.c desc_same. Seen live
+ * 2026-12-24 in the orc camp by the Sarn Ford.
+ */
+export const ungender = (d: string) => d.replace(/\b(?:male|female) /g, '');
+/** A description from the room's list and one from the fight's words: the same mob. */
+export const sameMob = (a: string, b: string) => a === b || ungender(a) === ungender(b);
+
 export class Encounter {
   list: Foe[] = [];
   private lastDeath: { desc: string; kind: 'killed' | 'died'; at: number } | null = null;
@@ -113,7 +123,7 @@ export class Encounter {
   aim(desc: string, copy: number) { this.aimed = { desc: the(desc), copy, at: Date.now() }; }
   private takeAim(d: string): number | undefined {
     const a = this.aimed;
-    if (!a || a.desc !== d || Date.now() - a.at > 10_000) return undefined;
+    if (!a || ungender(a.desc) !== ungender(d) || Date.now() - a.at > 10_000) return undefined;
     this.aimed = null;
     return a.copy;
   }

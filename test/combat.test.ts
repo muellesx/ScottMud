@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Encounter } from '../src/renderer/combat';
+import { Encounter, sameMob } from '../src/renderer/combat';
 
 test('encounter: the aggro list: attacked on top, joiners at the bottom, a new attack on top, the next one after a kill', () => {
   const e = new Encounter();
@@ -252,4 +252,16 @@ test('encounter: turning from one look-alike to another (2026-12-24, two watchin
   e.onLine('You killed the watching small male orc.');
   assert.deepEqual(e.list, [first], 'the one left is the hurt one, not a fresh foe');
   assert.equal(first.word, 'terribly hurt');
+});
+
+test('encounter: a group listed without its gender ("Two nasty orcs.") is the "nasty male orc" of the fight (2026-12-24, Sarn Ford orc camp)', () => {
+  assert.ok(sameMob('nasty orc', 'nasty male orc'));
+  assert.ok(sameMob('scary male orc', 'scary male orc'));
+  assert.ok(!sameMob('nasty orc', 'scary male orc'));
+  const e = new Encounter();
+  e.onLine('The scary male orc attacks you!');
+  e.aim('nasty orc', 1); // ("kill orc": the room's first that answers, of "Two nasty orcs and a scary male orc.")
+  e.onLine('You attack the nasty male orc.');
+  assert.deepEqual(e.list.map(f => f.desc), ['nasty male orc', 'scary male orc']);
+  assert.equal(e.focus?.copy, 1, 'the aim, named by the room\'s word, still marks the copy');
 });

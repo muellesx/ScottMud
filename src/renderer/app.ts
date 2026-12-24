@@ -36,7 +36,7 @@ import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
 import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
-import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted } from './combat';
+import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob } from './combat';
 import { Team, type Mate } from './team';
 import { GamePanels, type PanelGroup } from './panels';
 import { EncounterView, healthFill, manaBar, vitalBar, type RosterMob } from './encounterview';
@@ -789,11 +789,11 @@ function fightRoster(): RosterMob[] {
   // cards keep their order as he turns from one to the other; the rest in the places left, the one he's on first)
   foes.sort((a, b) => (b === encounter.focus ? 1 : 0) - (a === encounter.focus ? 1 : 0));
   if (id) for (const [desc, n] of livingCounts(id)) {
-    const fighting = encounter.list.some(f => f.desc === desc);
+    const fighting = encounter.list.some(f => sameMob(desc, f.desc));
     if (!fighting && !isMobDesc(desc, id)) continue;
     const slots: (Foe | null)[] = Array.from({ length: n }, () => null);
-    for (const f of foes.filter(x => x.desc === desc && x.copy && x.copy <= n && !slots[x.copy - 1])) slots[f.copy! - 1] = f;
-    for (const f of foes.filter(x => x.desc === desc && !slots.includes(x))) { const i = slots.indexOf(null); if (i < 0) break; slots[i] = f; }
+    for (const f of foes.filter(x => sameMob(desc, x.desc) && x.copy && x.copy <= n && !slots[x.copy - 1])) slots[f.copy! - 1] = f;
+    for (const f of foes.filter(x => sameMob(desc, x.desc) && !slots.includes(x))) { const i = slots.indexOf(null); if (i < 0) break; slots[i] = f; }
     for (const f of slots) if (f) foes.splice(foes.indexOf(f), 1);
     slots.forEach((f, k) => out.push({ desc, copy: k + 1, foe: f, picture: mobPicture(desc) }));
   }
@@ -830,7 +830,7 @@ function aimFromCommand(cmd: string) {
       // (the one he's on, of this description: the copy its card shows, so the tracker can tell a turn to another
       // from an attack on the same one; alone of its kind in the room, the first)
       const top = encounter.focus;
-      if (top && top.desc === desc && top.copy === undefined) top.copy = n === 1 ? 1 : fightRoster().find(r => r.foe === top)?.copy;
+      if (top && sameMob(desc, top.desc) && top.copy === undefined) top.copy = n === 1 ? 1 : fightRoster().find(r => r.foe === top)?.copy;
       encounter.aim(desc, nth);
       return;
     }
@@ -925,7 +925,10 @@ function initHudCrop() {
 }
 /** The mini-map's combat state (set up with the mini-map): true when he's fighting, false when "exa me" says he isn't. */
 let miniCombat: ((fighting: boolean) => void) | null = null;
-encounter.onFoe = (desc, what, ms) => npcFight(desc, what, ms);
+encounter.onFoe = (desc, what, ms) => {
+  if (what === 'killed' && mapper.current) { fallen.push({ roomId: mapper.current.id, desc, at: Date.now() }); if (fallen.length > 50) fallen.shift(); }
+  npcFight(desc, what, ms);
+};
 const foePics = new Map<string, string | null>();
 const foePainting = new Set<string>();
 let healthAsk: { desc: string; at: number } | null = null;
@@ -4456,8 +4459,17 @@ function livingCounts(roomId: string): Map<string, number> {
   if (!seen) return out;
   const living = seen.living ?? [];
   for (const p of seen.parts) { if (/\bcorpses?\b/i.test(p)) continue; const c = counted(p); if (living.includes(c.desc)) out.set(c.desc, (out.get(c.desc) ?? 0) + c.n); }
+  // (one he's killed since the room was last looked at isn't there any more: "Two nasty orcs" with one dead is one)
+  const since = Date.parse(seen.at);
+  for (const f of fallen) {
+    if (f.roomId !== roomId || !(f.at > since)) continue;
+    const k = [...out.keys()].find(d => sameMob(d, f.desc));
+    if (k) { const n = out.get(k)! - 1; if (n > 0) out.set(k, n); else out.delete(k); }
+  }
   return out;
 }
+/** The mobs he's killed and where (newest last): taken off a room's count until it's next looked at. */
+const fallen: { roomId: string; desc: string; at: number }[] = [];
 function rosterSync(roomId: string, counts: Map<string, number>) {
   const sig = [...counts].map(([d, k]) => `${d}×${k}`).sort().join('|');
   if (sizedHere.roomId !== roomId) { sizedHere.roomId = roomId; sizedHere.roster = sig; sizedHere.copies.clear(); sizedHere.tried.clear(); return; }
