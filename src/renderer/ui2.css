@@ -36,7 +36,7 @@
 #hud { position: absolute; left: 12px; top: calc(var(--gbar) + 10px); z-index: 5; display: grid; grid-template-columns: 10px 90px 250px; column-gap: 10px; row-gap: 6px; align-items: start; }
 #hud-portrait { grid-row: 1; grid-column: 2; width: 84px; height: 84px; border-radius: 50%; padding: 0; cursor: pointer; border: 3px solid #c9a227; box-shadow: 0 0 0 2px #000, 0 2px 10px rgba(0,0,0,0.8); background: #20242b 24% 1% / 400% no-repeat; /* (his picture is the whole figure: shown here is his head and shoulders, the top quarter) */ color: #c9a227; font: 700 34px Georgia, serif; }
 #hud-portrait:hover { border-color: #ffd84a; }
-#hud-portrait[style*="background-image"] { cursor: grab; } /* (his picture can be dragged to crop it: app.ts initHudCrop) */
+#hud-portrait.shift-pan { cursor: grab; } /* (Shift held: his picture can be dragged to crop it, app.ts initHudCrop) */
 /* in combat (combat.ts Encounter): a red glow from his portrait, even all round, pulsing slowly */
 #hud-portrait.in-combat { border-color: #c0301c; animation: combat-glow 5s ease-in-out infinite; }
 @keyframes combat-glow {
@@ -90,6 +90,30 @@
 #hud-fight .enc-card { flex: 0 0 44px; width: 44px; gap: 2px; }
 #hud-fight .enc-thumb { width: 44px; height: 44px; font-size: 18px; border-radius: 50%; border-color: #b3402e; }
 #hud-fight .enc-bar { height: 5px; }
+/* In a fight (encounterview.ts mobCard): the room's mobs down the right side, in the room's order. Each a card: its name
+   and health bar, its round portrait at the right. The one he's attacking glows red as his own portrait does, crossed
+   swords over it; the others fighting him glow red; a click on any other turns his attack on it (the sword cursor). */
+#hud-fight { left: auto; right: 12px; bottom: 12px; width: 280px; align-items: flex-start; }
+#hud-fight .enc { width: 100%; max-height: 100%; }
+.enc-col { display: flex; flex-direction: column; gap: 12px; width: 100%; padding: 14px 0; box-sizing: border-box; } /* (not scrolled: a scroller would clip the glow) */
+.enc-mob { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 10px; border-radius: 12px; background: rgba(8, 6, 6, 0.5); }
+.enc-mob-side { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.enc-mob-name { font: 700 13px Georgia, serif; color: #f2e6c4; text-shadow: 0 1px 3px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
+.enc-mob.foe .enc-mob-name, .enc-mob.focus .enc-mob-name { color: #ffd9c9; }
+.enc-mob-bar { position: relative; display: flex; justify-content: flex-end; height: 12px; border-radius: 6px; overflow: hidden; background: rgba(0,0,0,0.55); border: 1px solid rgba(0,0,0,0.8); box-shadow: 0 0 0 1px rgba(255,255,255,0.1); }
+.enc-mob-bar .enc-word { font-size: 9.5px; line-height: 12px; }
+.enc-mob-bar.idle { opacity: 0.55; }
+.enc-mob .enc-stats { position: static; display: flex; flex-wrap: wrap; gap: 1px 8px; padding: 1px 0 0; background: none; border: none; backdrop-filter: none; font-size: 10px; }
+.enc-mob .enc-stat { display: inline-flex; gap: 3px; }
+.enc-mob-frame { position: relative; flex: 0 0 auto; border-radius: 50%; }
+.enc-mob-pic { width: 56px; height: 56px; font-size: 22px; border: 3px solid #6a5a3a; box-shadow: 0 0 0 2px #000; object-position: 50% 15%; }
+.enc-mob.foe .enc-mob-pic, .enc-mob.focus .enc-mob-pic { border-color: #c0301c; animation: combat-glow 5s ease-in-out infinite; }
+.enc-mob.focus .enc-mob-pic { width: 66px; height: 66px; }
+.enc-swords { position: absolute; inset: 15px; opacity: 0.9; pointer-events: none; background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><g stroke='%23111' stroke-width='2' stroke-linejoin='round'><path d='M8 6 L14 6 L42 34 L36 40 L8 12 Z' fill='%23eef2f5'/><path d='M56 6 L50 6 L22 34 L28 40 L56 12 Z' fill='%23eef2f5'/><path d='M32 44 L44 32 L48 36 L36 48 Z' fill='%23d4ac2b'/><path d='M32 44 L20 32 L16 36 L28 48 Z' fill='%23d4ac2b'/></g><g stroke-linecap='round'><path d='M44 44 L54 54' stroke='%23111' stroke-width='7'/><path d='M44 44 L54 54' stroke='%236b4420' stroke-width='4'/><path d='M20 44 L10 54' stroke='%23111' stroke-width='7'/><path d='M20 44 L10 54' stroke='%236b4420' stroke-width='4'/></g></svg>") center / contain no-repeat; filter: drop-shadow(0 1px 2px #000) drop-shadow(0 0 3px rgba(0,0,0,0.8)); }
+.enc-mob-frame.strike, .enc-mob-frame.strike * { cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><path d='M2 2 L6 2 L21 17 L17 21 L2 6 Z' fill='%23e8edf2' stroke='%23111' stroke-width='1.2'/><path d='M4 4 L19 19' stroke='%2390a0b0' stroke-width='1'/><path d='M15 23 L23 15 L25 17 L17 25 Z' fill='%23c9a227' stroke='%23111' stroke-width='1.2'/><path d='M21 21 L27 27' stroke='%235a3a1a' stroke-width='3.2' stroke-linecap='round'/><circle cx='28.5' cy='28.5' r='2' fill='%23c9a227' stroke='%23111' stroke-width='1'/></svg>") 2 2, crosshair; }
+.enc-mob-frame.strike:hover .enc-mob-pic { border-color: #ff6a4a; }
+.enc-mob .enc-repaint { right: -4px; bottom: -4px; width: 20px; height: 20px; font-size: 11px; }
+.enc-mob-frame:hover .enc-repaint { opacity: 1; }
 
 /* upper right: the minimap, its tools (the whole map only), the ways out under it */
 /* the map: a panel like the rest (panels.ts moves, sizes, opens and closes it); the map square until it's sized by hand,

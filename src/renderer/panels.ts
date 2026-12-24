@@ -50,10 +50,31 @@ export class GamePanels {
 
   private cards(): HTMLElement[] { return [...this.layer.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('side-card')); }
   private groupOf(card: HTMLElement): PanelGroup | undefined { return this.groups.find(g => g.owns(card)); }
-  private save() { this.store.setItem('gamePanels', JSON.stringify(this.saved)); }
+  /** The panels put away while he fights (each comes back when the fight is over), not as closed by the player. */
+  private stowed = new Set<string>();
+  // (saved as they were before the fight: quitting mid-fight keeps them open next time)
+  private save() { const open = { ...this.saved.open }; for (const k of this.stowed) open[k] = true; this.store.setItem('gamePanels', JSON.stringify({ ...this.saved, open })); }
+  /** A fight began: every open panel put away. */
+  stow() {
+    let any = false;
+    for (const g of this.groups) if (this.saved.open[g.key]) { this.stowed.add(g.key); this.saved.open[g.key] = false; any = true; }
+    if (!any) return;
+    this.adoptAll();
+    this.onChange(null);
+  }
+  /** The fight is over: the panels put away for it, back (unless he opened or closed one himself meanwhile). */
+  unstow() {
+    if (!this.stowed.size) return;
+    for (const k of this.stowed) this.saved.open[k] = true;
+    this.stowed.clear();
+    this.save();
+    this.adoptAll();
+    this.onChange(null);
+  }
 
   isOpen(group: string): boolean { return !!this.saved.open[group]; }
   toggle(group: string, open = !this.isOpen(group)) {
+    this.stowed.delete(group); // (his own choice, mid-fight: kept after it)
     this.saved.open[group] = open;
     this.save();
     this.adoptAll();
@@ -68,6 +89,7 @@ export class GamePanels {
     if (tip) b.dataset.tip = tip;
   }
   closeAll() {
+    this.stowed.clear();
     for (const g of this.groups) this.saved.open[g.key] = false;
     this.save();
     this.adoptAll();

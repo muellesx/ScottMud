@@ -36,6 +36,21 @@ export interface EncounterDeps {
   assist?(i: number): void;
   /** Whether he joins a teammate's fight by himself, and the switch. */
   autoAssist?(): { on: boolean; toggle(): void } | null;
+  /** The room's mobs, in the room's order, each with the foe it is if it's fighting him (the fight's other foes after). */
+  roster?(): RosterMob[];
+  /** Turn his attack on this one ("kill <it>"). */
+  strike?(m: RosterMob): void;
+}
+
+/** A mob in the room he's fighting in: a card in the column down the right. */
+export interface RosterMob {
+  desc: string;
+  /** Which copy of its description, counted in the room's order (1 = the first). */
+  copy: number;
+  /** The foe it is, when it's fighting him. */
+  foe: Foe | null;
+  /** Its picture, when it has one. */
+  picture: string | null;
 }
 
 export interface TeamRow {
@@ -96,15 +111,6 @@ export class EncounterView {
     wrap.append(this.box);
   }
 
-  /** A small bar under a foe's portrait. */
-  private bar(f: Foe): HTMLElement {
-    const b = el('div', 'enc-bar');
-    const g = f.gauge?.bar ?? { shown: 1, est: 1 };
-    b.append(...healthFill(g.shown, g.est, 'left', 'enc-fill'));
-    b.title = (f.word ?? 'health not known yet') + (g.est < g.shown ? `\nYellow: about ${Math.round((g.shown - g.est) * 100)}% of its hit points taken since, by what Scar's blows said` : '');
-    return b;
-  }
-
   /** A round portrait (a foe's, a teammate's), or its initial while there's no picture. */
   private round(url: string | null, label: string, cls: string): HTMLElement {
     if (url) { const i = el('img', `enc-round ${cls}`); i.src = url; i.alt = label; return i; }
@@ -154,54 +160,63 @@ export class EncounterView {
     this.d.shown?.(visible);
     this.box.replaceChildren();
     if (!visible) return;
-    const [focus, ...rest] = list;
+    const focus = this.enc.focus ?? list[0];
+    // the room's mobs down the right, in the room's order (the fight's foes not among them after): the one he's on
+    // glowing red under crossed swords, the others fighting him glowing red; a click on one turns his attack on it
+    const roster = this.d.roster?.() ?? list.map((f, i) => ({ desc: f.desc, copy: i + 1, foe: f, picture: this.d.picture(f) }));
+    const col = el('div', 'enc-col');
+    for (const m of roster) col.append(this.mobCard(m, m.foe === focus));
+    this.box.append(col);
+  }
 
-    // the foe with his focus: its bar draining toward the right, its round portrait at the right end
-    const target = el('div', 'enc-target');
-    const side = el('div', 'enc-top-side right');
-    const label = el('div', 'enc-top-name', this.d.label(focus));
-    const b = el('div', 'enc-top-bar');
-    const h = focus.gauge?.shown ?? focus.health ?? 1, est = focus.gauge?.est;
-    b.append(...healthFill(h, est ?? h, 'right', 'enc-top-fill'), el('span', 'enc-word', focus.word ?? '…'));
-    if (est !== undefined && est < h) b.title = `About ${Math.round((h - est) * 100)}% of its hit points taken by blows since the game last said (yellow), by what they said`;
-    side.append(label, b);
-    // lifetime kills, average loot a kill (in platinum, gold, silver, copper), how long a kill takes
-    const kills = this.d.kills?.(focus), worth = this.d.worth?.(focus), kt = this.d.killTime?.(focus);
-    if ((kills !== null && kills !== undefined) || worth) {
-      const ppm = worth && kt ? (worth.cc / 1728) / (kt / 60_000) : null;
-      const line = el('div', 'enc-stats');
-      line.title = 'Kills: how many of this mob Scar has killed (since fights were kept). Kill: how long a kill takes on average, counting only the time it had his focus. Loot: what a corpse is worth on average, its coins plus what shops offer for its loot (partly from appraised worth where no shop has quoted; +: some of it not valued at all). ppm: platinum per minute, its average loot over its average kill time.';
-      const bit = (k: string, v: string) => { const x = el('span', 'enc-stat'); x.append(el('span', 'enc-stat-k', k), el('span', 'enc-stat-v', v)); return x; };
-      line.append(bit('Kills', kills === null || kills === undefined ? '?' : String(kills)));
-      line.append(bit('Loot', worth ? `${coins(worth.cc)}${worth.partial ? '+' : ''}` : '?'));
-      line.append(bit('Kill', kt ? (kt >= 60_000 ? `${Math.floor(kt / 60_000)}m ${Math.round((kt % 60_000) / 1000)}s` : `${Math.round(kt / 1000)}s`) : '?'));
-      if (ppm !== null) line.append(bit('ppm', ppm >= 10 ? ppm.toFixed(0) : ppm >= 1 ? ppm.toFixed(1) : ppm.toFixed(2)));
-      side.append(line);
+  /** One mob's card: its name and health bar, its round portrait at the right. */
+  private mobCard(m: RosterMob, focused: boolean): HTMLElement {
+    const f = m.foe;
+    const label = f ? this.d.label(f) : m.desc;
+    const card = el('div', `enc-mob${focused ? ' focus' : f ? ' foe' : ''}`);
+    const side = el('div', 'enc-mob-side');
+    side.append(el('div', 'enc-mob-name', label));
+    const b = el('div', 'enc-mob-bar');
+    if (f) {
+      const h = f.gauge?.shown ?? f.health ?? 1, est = f.gauge?.est;
+      b.append(...healthFill(h, est ?? h, 'right', 'enc-top-fill'), el('span', 'enc-word', f.word ?? '…'));
+      b.title = (f.word ?? 'health not known yet') + (est !== undefined && est < h ? `\nYellow: about ${Math.round((h - est) * 100)}% of its hit points taken by blows since the game last said` : '');
+    } else { b.classList.add('idle'); b.append(el('span', 'enc-word', 'not fighting')); b.title = 'Not fighting Scar'; }
+    side.append(b);
+    if (focused && f) {
+      // lifetime kills, average loot a kill (in platinum, gold, silver, copper), how long a kill takes
+      const kills = this.d.kills?.(f), worth = this.d.worth?.(f), kt = this.d.killTime?.(f);
+      if ((kills !== null && kills !== undefined) || worth) {
+        const ppm = worth && kt ? (worth.cc / 1728) / (kt / 60_000) : null;
+        const line = el('div', 'enc-stats');
+        line.title = 'Kills: how many of this mob Scar has killed (since fights were kept). Kill: how long a kill takes on average, counting only the time it had his focus. Loot: what a corpse is worth on average, its coins plus what shops offer for its loot (partly from appraised worth where no shop has quoted; +: some of it not valued at all). ppm: platinum per minute, its average loot over its average kill time.';
+        const bit = (k: string, v: string) => { const x = el('span', 'enc-stat'); x.append(el('span', 'enc-stat-k', k), el('span', 'enc-stat-v', v)); return x; };
+        line.append(bit('Kills', kills === null || kills === undefined ? '?' : String(kills)));
+        line.append(bit('Loot', worth ? `${coins(worth.cc)}${worth.partial ? '+' : ''}` : '?'));
+        line.append(bit('Kill', kt ? (kt >= 60_000 ? `${Math.floor(kt / 60_000)}m ${Math.round((kt % 60_000) / 1000)}s` : `${Math.round(kt / 1000)}s`) : '?'));
+        if (ppm !== null) line.append(bit('ppm', ppm >= 10 ? ppm.toFixed(0) : ppm >= 1 ? ppm.toFixed(1) : ppm.toFixed(2)));
+        side.append(line);
+      }
     }
-    const frame = el('div', 'enc-frame');
-    const url = this.d.picture(focus), err = this.d.error?.(focus);
-    const pic = this.round(url, this.d.label(focus), 'enc-target-pic');
-    if (!url) { if (this.d.painting(focus)) { pic.textContent = '…'; pic.title = 'Painting its picture…'; } else if (err) pic.title = `Couldn't paint it: ${err}. It's tried again next fight.`; }
+    const frame = el('div', 'enc-mob-frame');
+    const pic = this.round(m.picture, label, 'enc-mob-pic');
+    if (f && !m.picture) { const err = this.d.error?.(f); if (this.d.painting(f)) { pic.textContent = '…'; pic.title = 'Painting its picture…'; } else if (err) pic.title = `Couldn't paint it: ${err}. It's tried again next fight.`; }
     frame.append(pic);
-    if (this.d.repaint && !this.d.painting(focus)) {
+    if (focused) {
+      frame.append(el('div', 'enc-swords'));
+      frame.title = `Scar is attacking the ${label}`;
+    } else if (this.d.strike) {
+      frame.classList.add('strike');
+      frame.title = `Attack the ${label}${f ? '' : ' (it isn\'t fighting Scar yet)'}`;
+      frame.addEventListener('click', () => this.d.strike!(m));
+    }
+    if (focused && f && this.d.repaint && !this.d.painting(f)) {
       const again = el('button', 'enc-repaint', '↻');
       again.title = 'Paint this picture again (if it is bad or wrong)';
-      again.onclick = () => this.d.repaint!(focus);
+      again.onclick = e => { e.stopPropagation(); this.d.repaint!(f); };
       frame.append(again);
     }
-    target.append(side, frame);
-    this.box.append(target);
-    // the others, in aggro order: small, each with its own bar
-    if (rest.length) {
-      const strip = el('div', 'enc-strip');
-      for (const f of rest) {
-        const c = el('div', 'enc-card');
-        const p = this.round(this.d.picture(f), this.d.label(f), 'enc-thumb');
-        c.title = `${this.d.label(f)}${f.word ? `: ${f.word}` : ''}`;
-        c.append(p, this.bar(f));
-        strip.append(c);
-      }
-      this.box.append(strip);
-    }
+    card.append(side, frame);
+    return card;
   }
 }

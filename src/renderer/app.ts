@@ -39,7 +39,7 @@ import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, ran
 import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted } from './combat';
 import { Team, type Mate } from './team';
 import { GamePanels, type PanelGroup } from './panels';
-import { EncounterView, healthFill, manaBar, vitalBar } from './encounterview';
+import { EncounterView, healthFill, manaBar, vitalBar, type RosterMob } from './encounterview';
 import { LOOTED, DEPOSITED, parseLoot, coinWords } from './loot';
 import { XpMeter } from './xpmeter';
 import { CombatLog, isMissLine, blowShare } from './combatlog';
@@ -765,7 +765,53 @@ function onLampEvent(ev: NonNullable<ReturnType<Supplies['onLine']>>) {
 // fights it (never ahead of time: most mobs are never fought). Health comes from "health <it>", asked
 // now and then while the fight lasts.
 let encounterView: EncounterView | undefined;
-const encounter = new Encounter(() => { encounterView?.render(); for (const f of encounter.list) void foePicture(f); if (encounter.active) miniCombat?.(true); renderCombatHalo(); });
+const encounter = new Encounter(() => { encounterView?.render(); for (const f of encounter.list) void foePicture(f); if (encounter.active) miniCombat?.(true); renderCombatHalo(); fightPanels(); });
+/** In a fight the game panel's panels are put away (the mobs' column down the right takes their place); a few seconds
+ *  after it's over they come back (not between one kill and the next foe turning on him). */
+let fightStowed = false, unstowT = 0;
+function fightPanels() {
+  const on = connected && encounter.active;
+  if (on) { window.clearTimeout(unstowT); unstowT = 0; if (!fightStowed) { fightStowed = true; gamePanels?.stow(); } return; }
+  if (fightStowed && !unstowT) unstowT = window.setTimeout(() => { unstowT = 0; if (encounter.active) return; fightStowed = false; gamePanels?.unstow(); }, 4000);
+}
+/** Whether the Codex counts this description as a mob (not an NPC that's only maybe one, never a player). */
+function isMobDesc(desc: string, roomId: string): boolean {
+  if (players?.find(desc) || !npcs) return false;
+  const n = npcs.find(desc) ?? npcHere(desc, roomId) ?? copyOfMob(desc);
+  return !!n && npcs.classify(n).cls === 'mob';
+}
+/** The room's mobs in the room's order, each with the foe it is if it's fighting him; then the fight's other foes. */
+function fightRoster(): RosterMob[] {
+  const id = mapper.current?.id, out: RosterMob[] = [];
+  const foes = [...encounter.list];
+  const take = (desc: string) => { const i = foes.findIndex(f => f.desc === desc); return i < 0 ? null : foes.splice(i, 1)[0]; };
+  // (two of a description: the one he's on given to the first copy; which copy it is, the game doesn't say)
+  foes.sort((a, b) => (b === encounter.focus ? 1 : 0) - (a === encounter.focus ? 1 : 0));
+  if (id) for (const [desc, n] of livingCounts(id)) {
+    const fighting = encounter.list.some(f => f.desc === desc);
+    if (!fighting && !isMobDesc(desc, id)) continue;
+    for (let k = 1; k <= n; k++) out.push({ desc, copy: k, foe: take(desc), picture: mobPicture(desc) });
+  }
+  for (const f of foes) out.push({ desc: f.desc, copy: out.filter(m => m.desc === f.desc).length + 1, foe: f, picture: mobPicture(f.desc) });
+  return out;
+}
+/** A mob's kept picture (by description, as a foe's is), loaded once; none painted for one not fighting him. */
+function mobPicture(desc: string): string | null {
+  const key = `mob:${desc}`;
+  if (foePics.has(key)) return foePics.get(key) ?? null;
+  if (!foeLoading.has(key)) {
+    foeLoading.add(key);
+    void mud.imageLoad(key).catch(() => null).then(url => { foeLoading.delete(key); if (!foePics.has(key)) foePics.set(key, url); if (url) encounterView?.render(); });
+  }
+  return null;
+}
+/** A click on a mob's portrait: his attack turned on it (cmd/live/social.c kill: in a fight, it changes his target). */
+function strikeMob(m: RosterMob) {
+  if (!connected) return;
+  const id = mapper.current?.id, here = id ? livingCounts(id) : undefined;
+  const w = here?.has(m.desc) ? sizeUpWord(m.desc, m.copy, here) : npcWord(m.desc); // (an ordinal over all that answer to its words)
+  sendCommand(`kill ${w}`);
+}
 /** Scar in combat (combat.ts: a blow either way, an attack, the game naming his fight; until the last foe is gone, he
  *  leaves it, or the game says he's fighting no one): a red halo round his portrait. */
 function renderCombatHalo() {
@@ -773,11 +819,11 @@ function renderCombatHalo() {
   if (!p) return;
   const on = connected && encounter.active;
   p.classList.toggle('in-combat', on);
-  p.title = (on ? `Scar is in combat with ${encounter.list.map(f => `the ${f.desc}`).join(', ')}` : 'Scar') + ': click for the Character panel; drag to move his picture, scroll to zoom, right-click to reset';
+  p.title = (on ? `Scar is in combat with ${encounter.list.map(f => `the ${f.desc}`).join(', ')}` : 'Scar') + ': click for the Character panel; Shift-drag to move his picture, Shift-scroll to zoom, right-click to reset';
 }
 /**
- * The crop of his round portrait in the game panel, set by the player: drag it to move the picture, scroll to zoom,
- * right-click to put it back. Kept per portrait (the picture's own key), so a new painting starts from the default
+ * The crop of his round portrait in the game panel, set by the player: with Shift held, drag it to move the picture and
+ * scroll to zoom; right-click puts it back. (Without Shift it's a plain button: the standard pointer, a click.) Kept per portrait (the picture's own key), so a new painting starts from the default
  * (his head and shoulders, the top quarter of his whole figure: ui2.css).
  */
 type HudCrop = { x: number; y: number; z: number };
@@ -801,11 +847,15 @@ function hudCropUrl(url: string | null) {
 function initHudCrop() {
   const p = document.getElementById('hud-portrait');
   if (!p) return;
-  p.title = 'Scar: click for the Character panel; drag to move his picture, scroll to zoom, right-click to reset';
+  p.title = 'Scar: click for the Character panel; Shift-drag to move his picture, Shift-scroll to zoom, right-click to reset';
+  // (the grab hand only while Shift is held over it)
+  const shiftCursor = (e: KeyboardEvent | MouseEvent) => p.classList.toggle('shift-pan', e.shiftKey && !!p.style.backgroundImage);
+  window.addEventListener('keydown', shiftCursor); window.addEventListener('keyup', shiftCursor); p.addEventListener('mousemove', shiftCursor);
+  window.addEventListener('blur', () => p.classList.remove('shift-pan'));
   let start: { x: number; y: number; c: HudCrop } | null = null;
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
   p.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || !p.style.backgroundImage) return;
+    if (e.button !== 0 || !e.shiftKey || !p.style.backgroundImage) return;
     start = { x: e.clientX, y: e.clientY, c: hudCrop() };
     hudDragged = false;
     try { p.setPointerCapture(e.pointerId); } catch { /* (no such pointer) */ }
@@ -826,10 +876,11 @@ function initHudCrop() {
   p.addEventListener('pointerup', end);
   p.addEventListener('pointercancel', end);
   p.addEventListener('wheel', e => {
-    if (!p.style.backgroundImage) return;
+    if (!e.shiftKey || !p.style.backgroundImage) return;
     e.preventDefault();
     const c = hudCrop();
-    c.z = Math.round(clamp(c.z * Math.exp(-e.deltaY * 0.002), 100, 1000));
+    // (macOS turns a Shift-scroll sideways: its delta comes as deltaX)
+    c.z = Math.round(clamp(c.z * Math.exp(-(e.deltaY || e.deltaX) * 0.002), 100, 1000));
     applyHudCrop(c);
     localStorage.setItem(hudCropKey(), JSON.stringify(c));
   }, { passive: false });
@@ -9666,18 +9717,14 @@ function setupLayout() {
     const set = (on: boolean) => { mini.classList.toggle('expanded', on); btn.innerHTML = icon(on); btn.setAttribute('aria-label', on ? 'Restore' : 'Maximize'); btn.title = on ? 'Restore: back to the mini-map' : 'Maximize: the whole map, with its tools'; localStorage.setItem('miniExpanded', on ? '1' : '0'); window.requestAnimationFrame(() => mapView?.draw()); };
     btn.onclick = e => { e.stopPropagation(); set(!mini.classList.contains('expanded')); };
     if (localStorage.getItem('miniExpanded') === '1') set(true);
-    // while he's fighting the map closes (a fight's start: a blow, a foe), and only "exa me" says the fight is over (the
-    // foes' list can't be trusted to empty with several on him): asked afresh (never the cached answer) once no blow
-    // has landed for 5s, again every 10s until it says he's not fighting; then the map opens again if the fight closed it
-    let fighting = false, closedByFight = false, askedAt = 0, asking = false;
+    // while he's fighting, "exa me" is asked afresh (never the cached answer) once no blow has landed for 5s, again
+    // every 10s until it says he's not fighting (the foes' list can't be trusted to empty with several on him)
+    let fighting = false, askedAt = 0, asking = false;
     miniCombat = on => {
       if (on === fighting) return;
       fighting = on;
-      if (on) {
-        if (mini.classList.contains('expanded')) set(false);
-        closedByFight = !!gamePanels?.isOpen('map');
-        if (closedByFight) gamePanels?.toggle('map', false);
-      } else if (closedByFight) { closedByFight = false; if (!gamePanels?.isOpen('map')) gamePanels?.toggle('map', true); }
+      // (the map, like every panel, is put away for the fight and back after it: fightPanels)
+      if (on && mini.classList.contains('expanded')) set(false);
     };
     window.setInterval(() => {
       if (!fighting || asking || !connected || REPLAY || Date.now() - encounter.lastAt < 5000 || Date.now() - askedAt < 10_000) return;
@@ -10115,6 +10162,8 @@ async function main() {
     assist: i => { const m = team.mates[i]; if (m) assistMate(m, true); },
     autoAssist: () => team.active ? { on: autoAssist, toggle: () => { autoAssist = !autoAssist; localStorage.setItem('autoAssist', autoAssist ? 'on' : 'off'); output.system(`Team: auto-assist ${autoAssist ? 'on: Scar joins a teammate\'s fight by himself when idle' : 'off: click a teammate\'s foe to join them'}.`); encounterView?.render(); } } : null,
     picture: f => foePics.get(foeKey(f)) ?? null,
+    roster: fightRoster,
+    strike: strikeMob,
     label: f => foeNpc(f)?.name ?? f.desc,
     painting: f => foePainting.has(foeKey(f)),
     repaint: f => { void repaintFoe(f.desc); },
