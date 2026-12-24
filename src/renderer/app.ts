@@ -5650,9 +5650,9 @@ function keepMenu(ev: MouseEvent, raw: string) {
   window.addEventListener('mousedown', away, true);
 }
 /** How many of a thing the room holds, as a badge on its card's picture (none for one). */
-function hereCount(card: HTMLElement, n: number) {
-  if (n <= 1) return;
-  const b = document.createElement('span'); b.className = 'here-count'; b.textContent = `×${n}`;
+function hereCount(card: HTMLElement, n: number, atLeast = false) {
+  if (n <= 1 && !atLeast) return;
+  const b = document.createElement('span'); b.className = 'here-count'; b.textContent = `×${n}${atLeast ? '+' : ''}`;
   // (right after the picture, once the card is built: CSS lays it over the picture's bottom-right corner; a picture
   // that arrives later takes the placeholder's place, so the badge stays beside it)
   queueMicrotask(() => { const t = card.querySelector('.here-thumb'); if (t) t.after(b); else card.append(b); });
@@ -8988,7 +8988,8 @@ function renderInventory() {
     const c = document.createElement('div');
     c.className = `here-card here-object${using.has(name) ? ' here-using' : ''}${rarityClass(rawName)}`;
     const thumb = document.createElement('div'); thumb.className = 'here-thumb'; thumb.textContent = (name[0] ?? '?').toUpperCase();
-    const label = document.createElement('div'); label.className = 'here-label'; label.textContent = `${obj?.name ?? name}${count > 1 || atLeast ? ` ×${count}${atLeast ? '+' : ''}` : ''}`;
+    // (how many: a badge on its picture, as the room panel's, not in its name)
+    const label = document.createElement('div'); label.className = 'here-label'; label.textContent = obj?.name ?? name;
     const why = note ? null : whyOf(rawName, category);
     const qw = note || why ? null : questOf(rawName, category);
     const QWHY = { yours: 'you marked it one', given: `${qw?.quest ?? 'an NPC'} gave it to him`, named: `${qw?.quest ?? 'a quest'} (not solved yet) is about it` };
@@ -9022,6 +9023,7 @@ function renderInventory() {
       c.title += note ? '\nDrag onto the inventory (or another container) to take it out.' : '\nDrag onto a container\'s panel to put it in.';
     }
     c.append(thumb, label);
+    hereCount(c, count, atLeast);
     if (isKeptItem(rawName)) { c.append(keepLock()); c.title += '\nKept (marked with keep): the shops won\'t buy it.'; }
     (into ?? row).append(c);
     if (obj) void herePic(`obj:${obj.name}`).then(url => { if (url) { const img = document.createElement('img'); img.className = 'here-thumb'; img.src = url; img.alt = ''; thumb.replaceWith(img); } });
