@@ -111,14 +111,15 @@ test('encounter: a kill\'s time is the time the foe had Scar\'s focus (waiting i
 
 test('encounter: Scar\'s own blows say who has his focus', () => {
   const e = new Encounter();
-  e.onLine('An ugly male orc is fighting you.');
+  // (in a fight, "is fighting you" is another foe joining; alone it starts none: see the test on the game's proof)
   e.onLine('The angry male uruk attacks you!');
-  assert.equal(e.focus?.desc, 'ugly male orc');
-  e.onLine("You stab the angry male uruk's body with your short broad cutlass.");
+  e.onLine('An ugly male orc is fighting you.');
   assert.equal(e.focus?.desc, 'angry male uruk');
-  assert.equal(e.list.length, 2);
-  e.onLine('You killed the angry male uruk.');
+  e.onLine("You stab the ugly male orc's body with your short broad cutlass.");
   assert.equal(e.focus?.desc, 'ugly male orc');
+  assert.equal(e.list.length, 2);
+  e.onLine('You killed the ugly male orc.');
+  assert.equal(e.focus?.desc, 'angry male uruk');
 });
 
 test('encounter: two foes of the same description are two foes', () => {
@@ -178,4 +179,47 @@ test('encounter: assisting a teammate is attacking their foe', () => {
   const e = new Encounter();
   e.onLine('You assist Drorik and attack the savage big orc.');
   assert.deepEqual(e.list.map(f => f.desc), ['savage big orc']);
+});
+
+test('encounter: in combat only on the game\'s proof of a fight, and out of it on the game\'s word (std/combat/cbase.c, std/living/description.c)', () => {
+  // a foe's attack pointer still on him after he walked away: shown on arrival, no blow struck (a troll, 2026-12-13)
+  const e = new Encounter();
+  e.onLine('A troll is fighting you.');
+  assert.equal(e.active, false, '"is fighting you" alone starts no fight');
+  // a missed blow at him is a fight, known or not ("strikes at your legs …, but you easily dodge his attack.")
+  e.onLine('The fierce male orc strikes at your legs with his right foot, but you easily dodge his attack.');
+  assert.deepEqual(e.list.map(f => f.desc), ['fierce male orc']);
+  e.onLine('You are not fighting anyone.');
+  assert.equal(e.active, false, 'the game says he fights no one: over');
+  // his own blow, hit or miss, names the one he fights
+  e.onLine('You swing at the dangerous-looking brigand\'s body with your deadly steel broadsword, but she easily dodges your attack.');
+  assert.deepEqual(e.list.map(f => f.desc), ['dangerous-looking brigand']);
+  // walking off: the ones who don't follow hunt him, and he's out of the fight with them
+  e.onLine('You are now hunted by a dangerous-looking brigand.');
+  assert.equal(e.active, false);
+  // "You are fighting X" (it isn't fighting back) and a teammate assisting
+  e.onLine('You are fighting the fierce male orc, assisted by Drorik.');
+  assert.deepEqual(e.list.map(f => f.desc), ['fierce male orc']);
+  e.onLine('Your legs run away with you!');
+  assert.equal(e.active, false, 'panicked out of the room');
+});
+
+test('encounter: team combat with Drorik (2026-12-21): his assist starts it, her kill ends it, her song is no foe', () => {
+  const e = new Encounter();
+  e.onLine('You assist Drorik and attack the malevolent red-eyed orc.');
+  e.onLine('You rake the malevolent red-eyed orc\'s legs with your black-steel sabre.');
+  e.onLine('Drorik begins performing an uplifting melody.');
+  e.onLine('> The uplifting melody astoundingly refreshes your body and soul.');
+  e.onLine('The malevolent red-eyed orc swings at Drorik\'s legs with his long bastard sword, but Drorik deftly twists away from the attack.');
+  assert.deepEqual(e.list.map(f => f.desc), ['malevolent red-eyed orc'], 'the melody isn\'t a foe; a blow at Drorik isn\'t one at him');
+  e.onLine('> Drorik rakes the malevolent red-eyed orc\'s body with her sybarun falcata.');
+  e.onLine('The malevolent red-eyed orc died.');
+  e.onLine('Drorik killed him.');
+  assert.equal(e.active, false, 'killed by her: the fight is over');
+  // a mob fighting Drorik and not him: he isn't in combat
+  e.onLine('The raging fanged orc charges Drorik!');
+  assert.equal(e.active, false);
+  // the scarecrow's flop is the scarecrow's
+  e.onLine('The raggedy scarecrow tries to kick you and falls to the ground.');
+  assert.deepEqual(e.list.map(f => f.desc), ['raggedy scarecrow']);
 });

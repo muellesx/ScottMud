@@ -16,6 +16,7 @@ import type { Mapper, Room, Finding } from './mapper';
 import type { Supplies } from './supplies';
 import type { Npcs, Npc } from './npcs';
 import { expOnKill } from './mechanics';
+import { blowWho } from './combatlog';
 import { shopKnowledge, foodPlaces, packPlaces, sellPlaces } from './supplies';
 import { specialExitFor, dirVector } from './mapper';
 import { Daytime, regionOf, closesAtNight, isNight, shopBuys } from './daytime';
@@ -184,10 +185,13 @@ export function isScenery(line: string, roomDesc?: string | null): boolean {
   return (t.match(/[.!?](?:\s|$)/g) ?? []).length >= 3;
 }
 
-/** A line saying Scar is being attacked (hit, hurt, attacked), or fled or died. */
+/** A blow at Scar in the game's combat words, landed or not ("… swings at your legs …, but you dodge his attack."):
+ *  combat has started, even when the first blow missed (combatlog.ts blowWho, from std/combat/cbase.c). */
+export const isBlowAtScar = (line: string) => blowWho(line)?.dir === 'in';
+/** A line saying Scar is being attacked (hit, hurt, attacked, or swung at), or fled or died. */
 export function isAttackLine(line: string): boolean {
   const t = line.replace(/^(?:>\s*)+/, '').trim();
-  return [EVENT_RES[0], EVENT_RES[1], EVENT_RES[3], EVENT_RES[4]].some(re => re.test(t));
+  return [EVENT_RES[0], EVENT_RES[1], EVENT_RES[3], EVENT_RES[4]].some(re => re.test(t)) || isBlowAtScar(t);
 }
 
 /** Genesis's pager prompt: "-- More -- 30/204 -- (<cr> t b r n a <num> q x !<cmd> h ?) --". */
@@ -772,7 +776,7 @@ export class Agent {
     // Claude waits on, and nothing in it stops Claude unless it's a real event (an attack, a tell)
     const head = this.d.mapper().answering();
     if (head !== null && this.observerIds.has(head) && !isPrompt) {
-      if (line.trim() && this.active && this.state !== 'off' && EVENT_RES.some(r => r.test(line.trim()))) this.pause(`the game said "${line.trim().slice(0, 120)}".`);
+      if (line.trim() && this.active && this.state !== 'off' && (EVENT_RES.some(r => r.test(line.trim())) || isBlowAtScar(line))) this.pause(`the game said "${line.trim().slice(0, 120)}".`);
       return;
     }
     // While the pager waits for a key, anything that arrives isn't part of the page: it's something happening.
@@ -789,7 +793,7 @@ export class Agent {
       // Solace's inn, not an attack. A line of several sentences, or one the room's own description holds, is scenery;
       // the game's event lines are one sentence each)
       const scenery = isScenery(line, this.d.mapper().current?.desc);
-      const hit = scenery ? undefined : content ? EVENT_RES.find(r => r.test(line.trim())) : this.stopRes.find(r => r.test(line));
+      const hit = scenery ? undefined : (content ? EVENT_RES.find(r => r.test(line.trim())) : this.stopRes.find(r => r.test(line))) ?? (isBlowAtScar(line) ? /combat/ : undefined); // (a blow at him, even a miss: a fight)
       const npcReply = !!this.talk && Date.now() < this.talk.until && isConversationReply(line, this.talk.target);
       // (a room's set greeting to whoever walks through, not someone turning to him: "As you pass the gate, the wise
       // magical male human tells you:" at Gelan's gate, every time, 2026-12-20)

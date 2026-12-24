@@ -145,6 +145,21 @@ const IN_MISS = /^(.+?) (?:swings|thrusts|strikes) at your ([\w ]+?) with (?:his
 const IN_ABSORB = /^(.+?) (?:swings|thrusts|strikes) at your ([\w ]+?) with (?:his|her|its) (.+?), but your (.+?) protects you\.$/i;
 
 /**
+ * Any blow between Scar and a foe, landed or not (a hit, a dodge or parry, armour that stopped it), in the game's own
+ * words (std/combat/cbase.c cb_did_hit): which way and who the other one is ("the grey wolf"). Unlike the loose
+ * "You … the X's …" these never match a room description or an emote, so one is proof of a fight.
+ */
+export function blowWho(raw: string): { dir: 'out' | 'in'; who: string } | null {
+  const l = raw.replace(/^(?:>\s*)+/, '').trim();
+  let m: RegExpExecArray | null;
+  if ((m = OUT_HIT.exec(l))) return { dir: 'out', who: m[2] };
+  if ((m = OUT_MISS.exec(l)) || (m = OUT_ABSORB.exec(l))) return { dir: 'out', who: m[1] };
+  if ((m = OUT_OWN_STOP.exec(l))) return { dir: 'out', who: m[2] };
+  if ((m = IN_HIT.exec(l)) || (m = IN_MISS.exec(l)) || (m = IN_ABSORB.exec(l))) return { dir: 'in', who: m[1] };
+  return null;
+}
+
+/**
  * One landed blow, his or a foe's on him: who it was (as the game names it: "the grey wolf"), which way, and
  * how much it took, as the middle of its band in % of the target's maximum hit points (cb_did_hit's pdam).
  */

@@ -10,7 +10,7 @@
 
 import { HEALTH_LADDER } from './vitals';
 import { singular } from './plural';
-import { blowShare } from './combatlog';
+import { blowShare, blowWho } from './combatlog';
 import { HealthGauge } from './healthgauge';
 
 export interface Foe {
@@ -56,7 +56,7 @@ const the = (s: string) => s.trim().replace(/^(?:the|an?)\s+/i, '').replace(/[.!
  * strikes you, but the impact seems to be deadened…" (his stoneskin taking a hit, 2026-12-21) is the orc's, not a foe
  * called "attack from the wicked yellow-eyed orc".
  */
-export const attacker = (d: string) => d.replace(/^(?:attack|blow|strike|swing|charge|assault|hit)s? (?:from|of|by) (?:the |an? )?/i, '');
+export const attacker = (d: string) => d.replace(/^(?:attack|blow|strike|swing|charge|assault|hit)s? (?:from|of|by) (?:the |an? )?/i, '').replace(/ (?:tries|tried|manages|attempts) to$/i, ''); // ("The raggedy scarecrow tries to kick you and falls to the ground.")
 
 /** Joining a teammate's fight (cmd/live/social.c assist): "You assist Drorik and attack the savage big orc." */
 export const YOU_ASSIST = /^You assist .+? and attack ([^,.!]+?)[.!]?$/;
@@ -68,13 +68,22 @@ export const ATTACKS_YOU = /^(?:The |An? )?([a-z][\w' -]{2,60}?) attacks you!?$/
 export const HITS_YOU = /^The ((?:(?! you\b)[a-z\w' -]){3,61}?) (?:hits?|hurts?|kicks?|bites?|claws?|stabs?|slashes|smashes|strikes?|wounds?|tackles?|punches?|misses|swings? at) you\b/;
 export const YOU_KILLED = /^You killed (.+?)\.?$/;
 export const IT_DIED = /^The (.+?) died\.?$/;
-export const SCAR_GONE = /^You (?:flee|panic and flee|die|are dead)\b/i;
+export const SCAR_GONE = /^(?:You (?:flee|panic and flee|die|are dead)\b|Your legs run away with you!)/i; // (the last: his panic took him out of the room, std/combat/cbase.c)
+/** He left, and these didn't follow (std/combat/cbase.c): he's out of the fight with them ("You are now hunted by a dirty guard."). */
+export const HUNTED_BY = /^You are now hunted by (.+?)\.?$/;
 /** A foe running off or leaving: "The half-frozen male kobold panics and flees northwest." */
 export const FOE_GONE = /^The ([a-z][\w' -]{2,60}?) (?:panics and flees|flees|runs away|escapes|leaves|has left|disappears)\b/;
 /** In a room's contents, or on looking: "A puny male kobold is fighting you." / "You are in combat with the stunted male kobold." */
 export const FIGHTING_YOU = /^(?:The |An? )?([a-z][\w' -]{2,60}?) is fighting you\.?$/;
-/** "You are in combat with the lethargic male kobold, while a meager male kobold and a puny male kobold are also fighting you." */
-export const IN_COMBAT_WITH = /^You are in combat with ([^,.]+?)(?:, while (.+?) (?:is|are) also fighting you)?\.?$/;
+/** "You are in combat with the lethargic male kobold, while a meager male kobold and a puny male kobold are also fighting you."
+ *  (", assisted by Drorik" when a teammate fights it too: std/living/description.c) */
+export const IN_COMBAT_WITH = /^You are in combat with ([^,.]+?)(?:, assisted by [^,]+?)?(?:, while (.+?) (?:is|are) also fighting you)?\.?$/;
+/** Scar attacking one that isn't fighting back (std/living/description.c): "You are fighting the fierce male orc." */
+export const YOU_ARE_FIGHTING = /^You are fighting (?!anyone)([^,.]+?)(?:, assisted by [^,]+?)?(?:, while .+? (?:is|are) also fighting you)?\.?$/;
+/** The game's answer when he has no one to fight (cmd/live/state.c, "compare stats with enemy", "health enemy"…): out of combat. */
+export const NOT_FIGHTING = /^You are not fighting anyone\.?$/;
+/** Leaving with foes that cling on (std/combat/cbase.c): they come along, and the fight goes on in the next room. */
+export const DRAGGED = /^As you try to leave, you can not get rid of /;
 /** After a kill, Scar turns to the next one: "You turn to attack the lethargic male kobold." */
 export const TURN_TO = /^You turn to attack ([^,.!]+?)[.!]?$/;
 /** Any blow on Scar by a foe ("The puny male kobold barely scrapes your body…", "… lightly bruises your head…"): it's fighting him. */
@@ -89,6 +98,8 @@ export class Encounter {
   private lastDeath: { desc: string; kind: 'killed' | 'died'; at: number } | null = null;
   /** The last time anything was said about the fight (it's over when nothing has been for a while). */
   lastAt = 0;
+  /** When foes last clung on as he left ("you can not get rid of"): the room change that follows doesn't end the fight. */
+  draggedAt = 0;
 
   constructor(private changed: () => void = () => {}) {}
 
@@ -137,8 +148,36 @@ export class Encounter {
     const l = raw.replace(/^(?:>\s*)+/, '').trim();
     if (!l) return false;
     let m: RegExpExecArray | null;
+    if (NOT_FIGHTING.test(l)) return this.end(); // (the game's own word: nobody is fighting him)
+    if (DRAGGED.test(l)) { this.draggedAt = Date.now(); this.lastAt = Date.now(); return false; }
+    if ((m = HUNTED_BY.exec(l))) {
+      // the ones left behind: out of his fight (each "a dirty guard", "two thin male orcs" as many as it says)
+      let gone = false;
+      for (const part of m[1].split(/,\s*|\s+and\s+/)) {
+        const { n, desc } = counted(part);
+        for (let i = 0; i < n; i++) { const f = this.list.find(x => x.desc === desc); if (!f) break; this.list = this.list.filter(x => x !== f); this.onFoe(f.desc, 'escaped'); gone = true; }
+      }
+      if (!gone) return false;
+      this.refocus();
+      this.changed();
+      return true;
+    }
     if ((m = YOU_ATTACK.exec(l))) return this.attack(m[1]);
     if ((m = YOU_ASSIST.exec(l))) return this.attack(m[1]);
+    if ((m = YOU_ARE_FIGHTING.exec(l))) { const f = this.find(m[1]); if (f && this.list[0] === f) { f.active = Date.now(); this.lastAt = Date.now(); return false; } return this.attack(m[1]); }
+    // a blow either way, hit or miss, in the game's combat words: a fight, whether or not one was known
+    const bw = blowWho(l);
+    if (bw) {
+      this.lastAt = Date.now();
+      const who = attacker(the(bw.who));
+      const f = this.find(who);
+      if (f) { f.active = Date.now(); if (bw.dir === 'in' || this.list[0] === f) return false; }
+      if (bw.dir === 'out') return this.attack(who); // (his blows name the one he's fighting: on top)
+      this.add(who);
+      this.refocus();
+      this.changed();
+      return true;
+    }
     if ((m = IN_COMBAT_WITH.exec(l))) {
       // what the game says Scar is fighting: that one has his focus; the others named are on the list too
       let changed = false;
@@ -188,7 +227,24 @@ export class Encounter {
       this.changed();
       return true;
     }
-    if ((m = HITS_YOU.exec(l)) || (m = FIGHTING_YOU.exec(l)) || (this.list.length && (m = BLOWS_YOU.exec(l)))) {
+    // "X is fighting you." in a room's description: only its attack pointer, still on Scar after a fight he walked out
+    // of (it hunts him): seen on arrival again and again with no blow struck and the game saying "You are not
+    // fighting anyone" (a troll, 2026-12-13; orcs, 2026-12-12 and 14). It starts no fight; in one, it's another foe joining.
+    if ((m = FIGHTING_YOU.exec(l))) {
+      const who = attacker(m[1]), f = this.find(who);
+      if (f) { f.active = Date.now(); this.lastAt = Date.now(); return false; }
+      if (!this.list.length) return false;
+      this.lastAt = Date.now();
+      this.add(who);
+      this.refocus();
+      this.changed();
+      return true;
+    }
+    // the loose "The X …s your …": in all the logs nearly always not a blow ("The road hinders your…", "The uplifting
+    // melody astoundingly refreshes your body", a teammate's song, made a foe of the melody, 2026-12-21): it keeps a
+    // known foe in the fight, it adds none (real blows are blowWho's, above)
+    if ((m = BLOWS_YOU.exec(l))) { const f = this.find(attacker(m[1])); if (f) { f.active = Date.now(); this.lastAt = Date.now(); } return false; }
+    if ((m = HITS_YOU.exec(l))) {
       this.lastAt = Date.now();
       const who = attacker(m[1]);
       const had = this.find(who);

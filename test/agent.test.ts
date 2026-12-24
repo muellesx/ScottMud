@@ -1196,6 +1196,11 @@ test('attack lines (the alarm) are told apart from other interruptions', async (
   assert.ok(isAttackLine('You panic and flee south.'));
   assert.ok(!isAttackLine('Bob tells you: hello there'));
   assert.ok(!isAttackLine('When a monster hits you, you lose health.'));
+  // a fight that opens with a miss is a fight (std/combat/cbase.c), and a teammate's fight isn't his
+  assert.ok(isAttackLine('The fierce male orc strikes at your legs with his right foot, but you easily dodge his attack.'));
+  assert.ok(isAttackLine('The dirty guard cuts your left arm with his blood-stained halberd.'));
+  assert.ok(!isAttackLine("The malevolent red-eyed orc swings at Drorik's legs with his long bastard sword, but Drorik deftly twists away from the attack."));
+  assert.ok(!isAttackLine('The uplifting melody astoundingly refreshes your body and soul.'));
 });
 
 test('set_room_summary: a room nothing was examined in is not described yet', async () => {

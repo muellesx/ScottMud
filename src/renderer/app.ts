@@ -765,7 +765,16 @@ function onLampEvent(ev: NonNullable<ReturnType<Supplies['onLine']>>) {
 // fights it (never ahead of time: most mobs are never fought). Health comes from "health <it>", asked
 // now and then while the fight lasts.
 let encounterView: EncounterView | undefined;
-const encounter = new Encounter(() => { encounterView?.render(); for (const f of encounter.list) void foePicture(f); if (encounter.active) miniCombat?.(true); });
+const encounter = new Encounter(() => { encounterView?.render(); for (const f of encounter.list) void foePicture(f); if (encounter.active) miniCombat?.(true); renderCombatHalo(); });
+/** Scar in combat (combat.ts: a blow either way, an attack, the game naming his fight; until the last foe is gone, he
+ *  leaves it, or the game says he's fighting no one): a red halo round his portrait. */
+function renderCombatHalo() {
+  const p = document.getElementById('hud-portrait');
+  if (!p) return;
+  const on = connected && encounter.active;
+  p.classList.toggle('in-combat', on);
+  p.title = on ? `Scar is in combat with ${encounter.list.map(f => `the ${f.desc}`).join(', ')}: click for the Character panel` : 'Scar: click for the Character panel';
+}
 /** The mini-map's combat state (set up with the mini-map): true when he's fighting, false when "exa me" says he isn't. */
 let miniCombat: ((fighting: boolean) => void) | null = null;
 encounter.onFoe = (desc, what, ms) => npcFight(desc, what, ms);
@@ -913,8 +922,10 @@ function askFoeHealth(f: Foe) {
   mud.send(`health ${w}`, false);
 }
 window.setInterval(() => {
-  if (encounter.active && Date.now() - encounter.lastAt > 60_000) encounter.end(); // nothing for a minute: the fight is over
-  else if (encounter.active && encounter.prune(40_000)) encounterView?.render(); // a foe silent this long has left the fight
+  // nothing said about it for 20 s: over. Both sides swing every round, five seconds by default and never under two
+  // (std/combat/cbase.c speed), and his misses are shown, so four rounds of silence is no fight (it died unseen, or left)
+  if (encounter.active && Date.now() - encounter.lastAt > 20_000) encounter.end();
+  else if (encounter.active && encounter.prune(30_000)) { encounterView?.render(); renderCombatHalo(); } // a foe silent this long has left the fight
   if (!encounter.active) compared.clear();
 }, 5000);
 
@@ -3989,6 +4000,8 @@ function setStatus(isConnected: boolean, message: string) {
   const b = $('btn-connect');
   b.textContent = isConnected ? 'Disconnect' : 'Connect';
   b.classList.toggle('primary', !isConnected);
+  if (!isConnected) encounter.end(); // (out of the game: in no fight)
+  renderCombatHalo();
   if (!isConnected) { setSecret(false); mapper.gmcpAvailable = false; mapper.gmcpRooms = false; mapper.clearPendingMoves(); mapper.forgetAct(); walk.stop(false); } // (cut off: nothing sent before it took him anywhere)
 }
 
@@ -4148,7 +4161,9 @@ function mapChanged() {
   const cur = mapper.current?.id ?? null;
   if (lastCurrent !== undefined && cur !== lastCurrent && mapView && !mapView.multi.size) mapView.selected = null;
   if (lastCurrent !== undefined && cur !== lastCurrent && mapper.current) {
-    encounter.end(); // (left the room: fled, or walked off after the fight)
+    // (left the room: fled, or walked off after the fight; the foes that don't follow stop fighting him, cbase.c. Not
+    // when they clung on as he left: they came along and the fight goes on)
+    if (Date.now() - encounter.draggedAt > 5000) encounter.end();
     lampOnArrival(mapper.current);
     const was = lastCurrent ? mapper.data.rooms[lastCurrent] : undefined, now = mapper.current;
     if (was && was.zone === now.zone && (was.x !== now.x || was.y !== now.y)) lastMove = { dx: now.x - was.x, dy: now.y - was.y };
