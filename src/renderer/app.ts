@@ -458,7 +458,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); herbSearchLine(e.line); spellLine(e.line); effectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); hotSignLine(e.line); herbSearchLine(e.line); spellLine(e.line); effectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -8208,7 +8208,32 @@ function herbResists(): { herb: string; type: string; at: number }[] {
   return out.sort((a, b) => a.at - b.at);
 }
 /** Whether any herb's effect is on (the icons are redrawn while one is). */
-function herbEffectsOn(): boolean { try { return statRaises.some(x => Date.now() - x.at < STAT_RAISE_MAX_MS) || herbResists().length > 0; } catch { return false; } }
+function herbEffectsOn(): boolean { try { return statRaises.some(x => Date.now() - x.at < STAT_RAISE_MAX_MS) || herbResists().length > 0 || herbHeals().length > 0; } catch { return false; } }
+// A heal over time from a herb (skunk berries: what the player was told on 2026-12-20, filed in herbTold as "heals over
+// time"). A domain's herb, not the mudlib's (lib/herb_support.c heals at once): how long it lasts is from the logs. Its
+// side effects ("How rude, farting!", "Excuse yourself! You burp rudely.") came for 4.4–4.6 and 4.0–5.6 min after he ate
+// them (2026-12-20, 19:40 and 19:57: the last of them between two room changes the GMCP log timed), and then stopped.
+// So it's shown for 5 min, held on while its side effects keep coming.
+const HOT_MS = 5 * 60_000, HOT_SIGN = /^(?:How rude, farting!|Excuse yourself! You burp rudely\.)/;
+let hotSignAt = 0;
+function hotSignLine(raw: string) {
+  if (!HOT_SIGN.test(raw.replace(/^(?:>\s*)+/, '').trim())) return;
+  hotSignAt = Date.now();
+  if (herbHeals().length) renderMapHealth();
+}
+/** The herbs whose healing over time is on now: each eaten within HOT_MS (or with its side effects still coming). */
+function herbHeals(): { herb: string; at: number; until: number }[] {
+  const out: { herb: string; at: number; until: number }[] = [];
+  for (const [herb, told] of Object.entries(supplies?.data.herbTold ?? {})) {
+    if (told.use !== 'healing' || !/over time/i.test(told.text ?? '')) continue;
+    const u = (supplies?.data.herbUses?.[herb] ?? []).at(-1);
+    if (!u) continue;
+    const at = Date.parse(u.at);
+    const until = Math.max(at + HOT_MS, hotSignAt > at ? hotSignAt + 60_000 : 0);
+    if (Date.now() < until) out.push({ herb, at, until });
+  }
+  return out;
+}
 /** The icons: a stat raised (or lowered) for now, a resistance; the ring is the most it can have left. */
 function herbEffectIcons(): HTMLElement[] {
   const out: HTMLElement[] = [];
@@ -8229,6 +8254,13 @@ function herbEffectIcons(): HTMLElement[] {
       `${x.stat[0].toUpperCase()}${x.stat.slice(1)} ${x.sign > 0 ? 'raised' : 'lowered'} by ${by} point${by === '1' ? '' : 's'}${x.herb ? `: ${herbName(x.herb)}` : ''}`,
       `Taken ${mins(age)} ago. It lasts as long as the herb's strength makes it, at most 10 min (lib/herb_support.c do_tmp_stat); the game doesn't say when it ends: at most ${mins(STAT_RAISE_MAX_MS - age)} left.`,
       x.lo !== undefined ? 'By how much: measured by meditating before and after.' : 'By how much isn\'t known: the game raises it 1 to 3.',
+    ].join('\n')));
+  }
+  for (const h of herbHeals()) {
+    const age = Date.now() - h.at, left = h.until - Date.now();
+    out.push(icon('❤️‍🩹', left / HOT_MS, 'heal', [
+      `Healing over time: ${herbName(h.herb)}`,
+      `Eaten ${mins(age)} ago. Its side effects (farting, burping) have lasted about 4 to 5½ min after eating, timed twice: about ${mins(left)} left${hotSignAt > h.at ? `, the last of them ${mins(Date.now() - hotSignAt)} ago` : ''}.`,
     ].join('\n')));
   }
   for (const r of herbResists()) {

@@ -202,13 +202,14 @@ export class EncounterView {
     const pic = this.round(m.picture, label, 'enc-mob-pic');
     if (f && !m.picture) { const err = this.d.error?.(f); if (this.d.painting(f)) { pic.textContent = '…'; pic.title = 'Painting its picture…'; } else if (err) pic.title = `Couldn't paint it: ${err}. It's tried again next fight.`; }
     frame.append(pic);
+    // (the one he's attacking: crossed swords to the left of its card; any other card, a click on it turns his attack on it)
     if (focused) {
-      frame.append(el('div', 'enc-swords'));
-      frame.title = `Scar is attacking the ${label}`;
+      card.append(el('div', 'enc-swords'));
+      card.title = `Scar is attacking the ${label}`;
     } else if (this.d.strike) {
-      frame.classList.add('strike');
-      frame.title = `Attack the ${label}${f ? '' : ' (it isn\'t fighting Scar yet)'}`;
-      frame.addEventListener('click', () => this.d.strike!(m));
+      card.classList.add('strike');
+      card.title = `Attack the ${label}${f ? '' : ' (it isn\'t fighting Scar yet)'}`;
+      card.addEventListener('click', () => this.d.strike!(m));
     }
     if (focused && f && this.d.repaint && !this.d.painting(f)) {
       const again = el('button', 'enc-repaint', '↻');
