@@ -773,7 +773,72 @@ function renderCombatHalo() {
   if (!p) return;
   const on = connected && encounter.active;
   p.classList.toggle('in-combat', on);
-  p.title = on ? `Scar is in combat with ${encounter.list.map(f => `the ${f.desc}`).join(', ')}: click for the Character panel` : 'Scar: click for the Character panel';
+  p.title = (on ? `Scar is in combat with ${encounter.list.map(f => `the ${f.desc}`).join(', ')}` : 'Scar') + ': click for the Character panel; drag to move his picture, scroll to zoom, right-click to reset';
+}
+/**
+ * The crop of his round portrait in the game panel, set by the player: drag it to move the picture, scroll to zoom,
+ * right-click to put it back. Kept per portrait (the picture's own key), so a new painting starts from the default
+ * (his head and shoulders, the top quarter of his whole figure: ui2.css).
+ */
+type HudCrop = { x: number; y: number; z: number };
+const HUD_CROP_DEFAULT: HudCrop = { x: 24, y: 1, z: 400 };
+let hudDragged = false, hudAspect = 1; // (the picture's height / width, from the image itself)
+const hudCropKey = () => `hudCrop:${portraitKey()}`;
+function hudCrop(): HudCrop { try { const c = JSON.parse(localStorage.getItem(hudCropKey()) ?? 'null'); if (c && [c.x, c.y, c.z].every(Number.isFinite)) return c; } catch { /* default */ } return { ...HUD_CROP_DEFAULT }; }
+function applyHudCrop(c = hudCrop()) {
+  const p = document.getElementById('hud-portrait');
+  if (!p) return;
+  p.style.backgroundPosition = `${c.x}% ${c.y}%`;
+  p.style.backgroundSize = `${c.z}%`;
+}
+function hudCropUrl(url: string | null) {
+  applyHudCrop();
+  if (!url) return;
+  const im = new Image();
+  im.onload = () => { if (im.naturalWidth) hudAspect = im.naturalHeight / im.naturalWidth; };
+  im.src = url;
+}
+function initHudCrop() {
+  const p = document.getElementById('hud-portrait');
+  if (!p) return;
+  p.title = 'Scar: click for the Character panel; drag to move his picture, scroll to zoom, right-click to reset';
+  let start: { x: number; y: number; c: HudCrop } | null = null;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  p.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !p.style.backgroundImage) return;
+    start = { x: e.clientX, y: e.clientY, c: hudCrop() };
+    hudDragged = false;
+    try { p.setPointerCapture(e.pointerId); } catch { /* (no such pointer) */ }
+  });
+  p.addEventListener('pointermove', e => {
+    if (!start) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (!hudDragged && Math.hypot(dx, dy) < 4) return; // (a click, not a drag)
+    hudDragged = true;
+    p.style.cursor = 'grabbing';
+    // with percent positions the picture moves by (box − picture) × p: so a drag of d px is d / (picture − box) of it
+    const box = p.clientWidth, w = box * start.c.z / 100, h = w * hudAspect;
+    const c = { ...start.c, x: w > box ? clamp(start.c.x - dx / (w - box) * 100, 0, 100) : start.c.x, y: h > box ? clamp(start.c.y - dy / (h - box) * 100, 0, 100) : start.c.y };
+    applyHudCrop(c);
+    localStorage.setItem(hudCropKey(), JSON.stringify(c));
+  });
+  const end = (e: PointerEvent) => { if (!start) return; start = null; p.style.cursor = ''; try { p.releasePointerCapture(e.pointerId); } catch { /* gone */ } };
+  p.addEventListener('pointerup', end);
+  p.addEventListener('pointercancel', end);
+  p.addEventListener('wheel', e => {
+    if (!p.style.backgroundImage) return;
+    e.preventDefault();
+    const c = hudCrop();
+    c.z = Math.round(clamp(c.z * Math.exp(-e.deltaY * 0.002), 100, 1000));
+    applyHudCrop(c);
+    localStorage.setItem(hudCropKey(), JSON.stringify(c));
+  }, { passive: false });
+  p.addEventListener('contextmenu', e => {
+    if (!p.style.backgroundImage) return;
+    e.preventDefault();
+    localStorage.removeItem(hudCropKey());
+    applyHudCrop();
+  });
 }
 /** The mini-map's combat state (set up with the mini-map): true when he's fighting, false when "exa me" says he isn't. */
 let miniCombat: ((fighting: boolean) => void) | null = null;
@@ -6132,7 +6197,7 @@ function renderCharacter() {
     // his portrait, once painted, is the whole panel's background (behind the doll and his titles), not a tile in it
     const card = document.getElementById('scar-card');
     // (and round, in the game panel's upper left corner, beside his bars)
-    { const hp = document.getElementById('hud-portrait'); if (hp) { hp.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : ''; hp.textContent = url ? '' : 'S'; } }
+    { const hp = document.getElementById('hud-portrait'); if (hp) { hp.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : ''; hp.textContent = url ? '' : 'S'; hudCropUrl(url ?? null); } }
     card?.classList.toggle('scar-has-bg', !!url);
     // (a portrait in his gear: his whole figure stands at the left of it, so the panel shows it from its left edge)
     card?.classList.toggle('scar-bg-full', !!url && !!localStorage.getItem(gearPromptKey()));
@@ -8802,7 +8867,8 @@ function initPanelFolding() {
   if (!gamePanels) {
     gamePanels = new GamePanels(layer, bar, PANEL_GROUPS);
     gamePanels.onChange = card => { if (!card || card.id === 'scar-card') window.requestAnimationFrame(layoutScarCard); mapView?.draw(); };
-    document.getElementById('hud-portrait')?.addEventListener('click', () => gamePanels?.toggle('character'));
+    document.getElementById('hud-portrait')?.addEventListener('click', () => { if (hudDragged) { hudDragged = false; return; } gamePanels?.toggle('character'); });
+    initHudCrop();
     gamePanels.setButton('inventory', knapsackIcon());
     // (the map became a panel: open, as it always was, until the player closes it)
     if (!localStorage.getItem('mapPanel')) { localStorage.setItem('mapPanel', '1'); gamePanels.toggle('map', true); }
