@@ -223,3 +223,33 @@ test('encounter: team combat with Drorik (2026-12-21): his assist starts it, her
   e.onLine('The raggedy scarecrow tries to kick you and falls to the ground.');
   assert.deepEqual(e.list.map(f => f.desc), ['raggedy scarecrow']);
 });
+
+test('encounter: turning from one look-alike to another (2026-12-24, two watching orcs): each keeps its own card and health', () => {
+  const e = new Encounter();
+  const orc = 'watching small male orc';
+  e.aim(orc, 1); // ("kill first watching orc")
+  e.onLine('You attack the watching small male orc.');
+  e.onLine('The watching small male orc strikes at your right arm with his left foot, but you dodge his attack.');
+  e.onLine("You seriously stab the watching small male orc's legs with your black two-handed sword.");
+  e.health(orc, 'The watching small male orc is terribly hurt.');
+  e.onLine('The watching small male orc shouts: Help! Intruders!');
+  const first = e.focus!;
+  assert.equal(first.copy, 1);
+  // "kill second watching orc": the game says "Yes, yes." to the one he's on (cmd/live/social.c), so this is the other
+  e.aim(orc, 2);
+  e.onLine('You attack the watching small male orc.');
+  assert.equal(e.list.length, 2);
+  assert.notEqual(e.focus, first);
+  assert.equal(e.focus?.copy, 2);
+  e.health(orc, 'The watching small male orc is feeling very well.');
+  assert.equal(e.focus?.word, 'feeling very well');
+  assert.equal(first.word, 'terribly hurt', 'the one he left keeps its health');
+  // both strike at him; his blows are on his new one
+  e.onLine('The watching small male orc batters your body with his right foot.');
+  e.onLine("You cut the watching small male orc's head with your black two-handed sword.");
+  assert.equal(e.list[0].copy, 2);
+  e.onLine('The watching small male orc died.');
+  e.onLine('You killed the watching small male orc.');
+  assert.deepEqual(e.list, [first], 'the one left is the hurt one, not a fresh foe');
+  assert.equal(first.word, 'terribly hurt');
+});

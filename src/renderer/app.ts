@@ -701,6 +701,7 @@ function claudeSend(cmd: string) {
   if (lampLast.cmd === cmd && Date.now() - lampLast.at < 2500) return; // once is enough
   lampLast = { cmd, at: Date.now() };
   echoCmd(`[Claude] ${cmd}`);
+  aimFromCommand(cmd);
   notePlay({ cmd });
   mapper.noteCommand(cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
   mud.send(cmd, false);
@@ -784,13 +785,17 @@ function isMobDesc(desc: string, roomId: string): boolean {
 function fightRoster(): RosterMob[] {
   const id = mapper.current?.id, out: RosterMob[] = [];
   const foes = [...encounter.list];
-  const take = (desc: string) => { const i = foes.findIndex(f => f.desc === desc); return i < 0 ? null : foes.splice(i, 1)[0]; };
-  // (two of a description: the one he's on given to the first copy; which copy it is, the game doesn't say)
+  // (two of a description: each foe at its own copy's place when it's known, from the ordinal he attacked it by, so the
+  // cards keep their order as he turns from one to the other; the rest in the places left, the one he's on first)
   foes.sort((a, b) => (b === encounter.focus ? 1 : 0) - (a === encounter.focus ? 1 : 0));
   if (id) for (const [desc, n] of livingCounts(id)) {
     const fighting = encounter.list.some(f => f.desc === desc);
     if (!fighting && !isMobDesc(desc, id)) continue;
-    for (let k = 1; k <= n; k++) out.push({ desc, copy: k, foe: take(desc), picture: mobPicture(desc) });
+    const slots: (Foe | null)[] = Array.from({ length: n }, () => null);
+    for (const f of foes.filter(x => x.desc === desc && x.copy && x.copy <= n && !slots[x.copy - 1])) slots[f.copy! - 1] = f;
+    for (const f of foes.filter(x => x.desc === desc && !slots.includes(x))) { const i = slots.indexOf(null); if (i < 0) break; slots[i] = f; }
+    for (const f of slots) if (f) foes.splice(foes.indexOf(f), 1);
+    slots.forEach((f, k) => out.push({ desc, copy: k + 1, foe: f, picture: mobPicture(desc) }));
   }
   for (const f of foes) out.push({ desc: f.desc, copy: out.filter(m => m.desc === f.desc).length + 1, foe: f, picture: mobPicture(f.desc) });
   return out;
@@ -804,6 +809,33 @@ function mobPicture(desc: string): string | null {
     void mud.imageLoad(key).catch(() => null).then(url => { foeLoading.delete(key); if (!foePics.has(key)) foePics.set(key, url); if (url) encounterView?.render(); });
   }
   return null;
+}
+/**
+ * A kill command he (or Claude) sends: which of the room's living it names, as the game's parser picks it (the n-th of
+ * everything its words fit, in the room's order: "kill second watching orc"; no ordinal, the first), so that when the
+ * game says "You attack the watching small male orc." the tracker knows which of two of them it is.
+ */
+function aimFromCommand(cmd: string) {
+  const m = /^\s*(?:kill|attack)\s+(?:the\s+)?(.+?)!?\s*$/i.exec(cmd);
+  const id = mapper.current?.id;
+  if (!m || !id) return;
+  let words = m[1].toLowerCase().split(/\s+/), nth = 1;
+  const o = ORDINALS.indexOf(words[0]), num = /^(\d+)(?:st|nd|rd|th)?$/.exec(words[0]);
+  if (o >= 0) { nth = o + 1; words = words.slice(1); } else if (num && words.length > 1) { nth = +num[1]; words = words.slice(1); }
+  if (!words.length) return;
+  for (const [desc, n] of livingCounts(id)) {
+    const dw = desc.toLowerCase().split(/\s+/);
+    if (!words.every(w => dw.includes(w))) continue;
+    if (nth <= n) {
+      // (the one he's on, of this description: the copy its card shows, so the tracker can tell a turn to another
+      // from an attack on the same one; alone of its kind in the room, the first)
+      const top = encounter.focus;
+      if (top && top.desc === desc && top.copy === undefined) top.copy = n === 1 ? 1 : fightRoster().find(r => r.foe === top)?.copy;
+      encounter.aim(desc, nth);
+      return;
+    }
+    nth -= n;
+  }
 }
 /** A click on a mob's portrait: his attack turned on it (cmd/live/social.c kill: in a fight, it changes his target). */
 function strikeMob(m: RosterMob) {
@@ -3412,6 +3444,7 @@ function sendCommand(cmd: string, echo = true): number {
   if (REPLAY) return -1;
   if (!connected) { if (!offlineWalk(cmd)) output.system('Not connected. Click Connect or type /connect. (Offline, directions and room exits walk the map, and "look" shows the room.)'); return -1; }
   if (/^\s*quit\s*$/i.test(cmd)) quitting();
+  aimFromCommand(cmd);
   minimizeBeforeDeposit(cmd);
   // A prompt still sitting unfinished on screen belongs to earlier output: close it before this command.
   if (buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer))) onPrompt();

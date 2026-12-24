@@ -30,6 +30,9 @@ export interface Foe {
   focusSince?: number;
   /** It announced itself ("The X attacks you!"): a second announcement under the same description is a second foe. */
   announced?: boolean;
+  /** Which of the room's look-alikes it is (1 = the first of its description in the room's order), when known: from the
+   *  ordinal Scar attacked it by ("kill second watching orc"). Shifts down when one before it dies. */
+  copy?: number;
   /** "compare stats with <it>": the game's words, and what they add up to. */
   compare?: string;
   size?: 'weaker' | 'even' | 'stronger';
@@ -101,7 +104,21 @@ export class Encounter {
   /** When foes last clung on as he left ("you can not get rid of"): the room change that follows doesn't end the fight. */
   draggedAt = 0;
 
+  /** The look-alike his last kill command named ("kill second watching orc": its description and copy). */
+  private aimed: { desc: string; copy: number; at: number } | null = null;
+
   constructor(private changed: () => void = () => {}) {}
+
+  /** He's about to attack this copy of a description (a click on its card, or "kill <ordinal> <words>" typed). */
+  aim(desc: string, copy: number) { this.aimed = { desc: the(desc), copy, at: Date.now() }; }
+  private takeAim(d: string): number | undefined {
+    const a = this.aimed;
+    if (!a || a.desc !== d || Date.now() - a.at > 10_000) return undefined;
+    this.aimed = null;
+    return a.copy;
+  }
+  /** Every foe of a description seen still in it (a blow at him from "the watching small male orc": either of two). */
+  private touch(d: string) { const t = Date.now(); for (const f of this.list) if (f.desc === d) f.active = t; }
 
   /** A foe joined the fight, or left it and how: killed, fled (it ran), lost (Scar died), escaped (Scar fled). */
   onFoe: (desc: string, what: 'joined' | 'killed' | 'fled' | 'lost' | 'escaped', focusMs?: number) => void = () => {};
@@ -162,7 +179,7 @@ export class Encounter {
       this.changed();
       return true;
     }
-    if ((m = YOU_ATTACK.exec(l))) return this.attack(m[1]);
+    if ((m = YOU_ATTACK.exec(l))) return this.attackAnew(m[1]);
     if ((m = YOU_ASSIST.exec(l))) return this.attack(m[1]);
     if ((m = YOU_ARE_FIGHTING.exec(l))) { const f = this.find(m[1]); if (f && this.list[0] === f) { f.active = Date.now(); this.lastAt = Date.now(); return false; } return this.attack(m[1]); }
     // a blow either way, hit or miss, in the game's combat words: a fight, whether or not one was known
@@ -171,6 +188,7 @@ export class Encounter {
       this.lastAt = Date.now();
       const who = attacker(the(bw.who));
       const f = this.find(who);
+      if (f && bw.dir === 'in') this.touch(f.desc); // (which of its look-alikes struck, the words don't say)
       if (f) { f.active = Date.now(); if (bw.dir === 'in' || this.list[0] === f) return false; }
       if (bw.dir === 'out') return this.attack(who); // (his blows name the one he's fighting: on top)
       this.add(who);
@@ -215,7 +233,7 @@ export class Encounter {
       return this.attack(m[1]);
     }
     // any line of a foe doing something to Scar ("The skinny male kobold lightly bruises your legs…"): still in it
-    if (/^The /.test(l) && /\byour?\b/i.test(l)) { const f = this.list.find(x => l.toLowerCase().startsWith(`the ${x.desc} `)); if (f && !ATTACKS_YOU.test(l) && !HITS_YOU.test(l)) { f.active = Date.now(); this.lastAt = Date.now(); return false; } }
+    if (/^The /.test(l) && /\byour?\b/i.test(l)) { const f = this.list.find(x => l.toLowerCase().startsWith(`the ${x.desc} `)); if (f && !ATTACKS_YOU.test(l) && !HITS_YOU.test(l)) { this.touch(f.desc); this.lastAt = Date.now(); return false; } }
     if ((m = ATTACKS_YOU.exec(l))) {
       // "The thin male orc attacks you!": one not yet announced under that description is this one; if all have, it's another
       this.lastAt = Date.now();
@@ -262,6 +280,8 @@ export class Encounter {
       const f = this.find(m[1]);
       if (!f) return false;
       this.list = this.list.filter(x => x !== f); // the next one down has your focus now
+      // (a look-alike after it in the room's order is one place further up now)
+      if (f.copy) for (const x of this.list) if (x.desc === f.desc && x.copy && x.copy > f.copy) x.copy--;
       this.onFoe(f.desc, 'killed', this.focusTime(f));
       this.refocus();
       this.lastAt = Date.now();
@@ -282,6 +302,35 @@ export class Encounter {
   }
 
   /** You attacked it: on top (moving whoever was there down one). */
+  /**
+   * "You attack the X.": he turned on X. The game says "Yes, yes." to an attack on the one he's already fighting
+   * (cmd/live/social.c kill), so when X is the description of the one he's on, it can be another of its look-alikes:
+   * taken as one only with something to show for it, an attack aimed at another copy than his ("kill second watching
+   * orc", his on the first) or another of them already fighting him. Otherwise it's the same one: the game's word
+   * comes when the fight it was in had ended unseen too ("You are in combat with the half-frozen male kobold." then
+   * "You attack the half-frozen male kobold.", alone in the room, 2026-12-12).
+   */
+  private attackAnew(desc: string): boolean {
+    const d = the(desc), copy = this.takeAim(d), top = this.list[0];
+    if (top?.desc !== d) {
+      const r = this.attack(d);
+      if (copy !== undefined && this.list[0]) this.list[0].copy = copy;
+      return r;
+    }
+    const others = this.list.filter(f => f !== top && f.desc === d);
+    const another = copy !== undefined && top.copy !== undefined ? copy !== top.copy : copy === undefined ? others.length > 0 : others.some(x => x.copy === undefined || x.copy === copy);
+    if (!another) { const r = this.attack(d); if (copy !== undefined) top.copy = copy; return r; }
+    const f = (copy !== undefined ? others.find(x => x.copy === copy) : undefined) ?? others.find(x => x.copy === undefined || x.copy === copy) ?? others[0]
+      ?? (() => { const n: Foe = { desc: d, since: Date.now(), active: Date.now() }; this.onFoe(d, 'joined'); return n; })();
+    if (copy !== undefined) f.copy = copy;
+    f.active = top.active = Date.now();
+    this.list = [f, ...this.list.filter(x => x !== f)];
+    this.refocus();
+    this.lastAt = Date.now();
+    this.changed();
+    return true;
+  }
+
   attack(desc: string): boolean {
     const d = the(desc);
     const had = this.find(d);
