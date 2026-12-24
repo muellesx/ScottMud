@@ -1916,7 +1916,23 @@ let sellStage: SellStage = 'none';
 /** The time of day per region, from the game's descriptions: which shops are closed now (daytime.ts). */
 const daytime = new Daytime();
 let sellStoppedExplore = false;
-function setSellStage(s: SellStage) { sellStage = s; if (s !== 'waiting') sellStoppedExplore = false; renderClaudeControl(); }
+function setSellStage(s: SellStage) { sellStage = s; if (s !== 'waiting') sellStoppedExplore = false; renderClaudeControl(); renderGrindChoice(); }
+/**
+ * Grinding, once a sale is over (the shop run's, /sell's or the Sell button's: the stage is "back"): two buttons in the
+ * room panel's row, Continue grind (back to the room he left from, as Resume Grind on the Loot button) and End grind.
+ */
+function renderGrindChoice() {
+  const go = document.getElementById('room-grind-continue') as HTMLButtonElement | null, end = document.getElementById('room-grind-end') as HTMLButtonElement | null;
+  if (!go || !end) return;
+  go.hidden = end.hidden = !(grind.active && sellStage === 'back');
+  if (go.hidden) return;
+  const room = grind.returnTo ? mapper.data.rooms[grind.returnTo] : grind.home ? mapper.data.rooms[grind.home] : undefined;
+  go.title = room ? `Walk back to ${roomTitle(room)} and grind on` : 'Grind on from here';
+  go.disabled = !connected;
+  go.onclick = () => sellButton();
+  end.title = 'Turn grind mode off here';
+  end.onclick = () => { setSellStage('none'); grindStop(); };
+}
 /** The Loot button pressed while it stands for the sale. */
 function sellButton() {
   if (sellStage === 'due') { setSellStage('waiting'); sellTick(); return; }
@@ -1979,6 +1995,7 @@ function grindStop() {
   sellStage = 'none';
   exploreGrind.explore = false; exploreGrind.resume = false;
   renderGrindBanner();
+  renderGrindChoice();
   output.system('Grind mode off.');
   mapView?.draw();
 }
@@ -2074,7 +2091,7 @@ function grindLine(line: string) {
   const t = line.replace(/^(?:>\s*)+/, '').trim();
   if (/^You killed\b/.test(t)) {
     lootHeavy = false;
-    // Loot (its own toggle, grinding or not): the corpse emptied, what isn't worth its weight left, the rest packed;
+    // Loot (its own toggle, grinding or not): the corpse emptied and packed;
     // then Grind (its own toggle): the next mob, and a shop run offered when he's loaded
     const next = () => { if (grind.active) { window.setTimeout(attackNext, 300); window.setTimeout(grindAssess, 1200); } };
     // (a draconian gone to stone: the weapon back in hand before anything else: stoneLine)
@@ -2087,50 +2104,17 @@ function grindLine(line: string) {
   if (/\b(?:too heavy|can(?:no|')t carry|carrying too much|you are (?:too )?(?:heavily )?(?:loaded|encumbered)|is too much for you to carry)\b/i.test(t)) lootHeavy = true;
 }
 
-// ------------------------------------------------------------------ worth carrying
-// Loot is judged by what it sells for per kilogram (the Codex's sale price, else its estimate; its weight), against a
-// line that rises with his load: light, only the very worst is left (under 40 copper a kg); over half his capacity,
-// anything under the middle of what he already carries; near over taxed, only what beats the worst thing he has,
-// which is then dropped to make room. Weight costs more than shop runs: the encumbrance comes off every swing's to-hit
-// (std/combat/cbase.c cb_tohit). Never left: imbued or kept things, anything that looks better than his own, and
-// anything the Codex can't weigh or price yet (its first sale is what teaches it).
-const WORTH_FLOOR = 40;
-/** Copper a kilogram it sells for, or null if the Codex can't say (no weight, or no price). */
-function worthPerKg(name: string): number | null {
-  const it = equipment?.find(name);
-  const w = it ? equipment!.weight(it)?.kg : null;
-  if (!w || w <= 0.05) return null;
-  const cc = equipment!.sellValue(name) ?? equipment!.estimatedSellValue(name);
-  return cc && cc > 0 ? cc / w : null;
-}
-const neverLeave = (name: string) => isImbued(name) || !!supplies?.isKept(name) || tradeHold.has(name) || PACK.test(name) || HERB_BOX.test(name);
-/** How full he is, 0-1, by the load word (the middle of its eighth). */
-function loadShare(): number { const b = encBand(vitalWord('encumbrance') ?? ''); return b ? (b[0] + b[1]) / 2 : 0; }
-/** What he carries and has in his pack, by worth a kilogram (those the Codex can price and weigh), worst first. */
-function carriedWorth(): { name: string; perKg: number; inPack: string | null }[] {
-  const out: { name: string; perKg: number; inPack: string | null }[] = [];
-  const using = new Set([...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])]);
-  for (const c of supplies?.data.carried ?? []) { const n = oneOfItem(c.name.replace(/\s*\(.*?\)\s*$/, '')); if (using.has(n) || neverLeave(n) || /^(?:food|herbs?|torches)$/i.test(c.category)) continue; const v = worthPerKg(n); if (v !== null) out.push({ name: n, perKg: v, inPack: null }); }
-  const pack = supplies?.data.pack?.name;
-  for (const c of (pack ? supplies?.data.containers?.[pack]?.contents : null) ?? []) { const n = oneOfItem(c.name); if (neverLeave(n)) continue; const v = worthPerKg(n); if (v !== null) for (let i = 0; i < Math.min(c.count, 5); i++) out.push({ name: n, perKg: v, inPack: pack! }); }
-  return out.sort((a, b) => a.perKg - b.perKg);
-}
-/** The line now: what a thing must sell for per kilogram to be worth carrying, and why. */
-function worthLine(): { floor: number; why: string; worst?: { name: string; perKg: number; inPack: string | null } } {
-  const share = loadShare(), have = carriedWorth();
-  if (share >= 0.7 && have.length) return { floor: Math.max(WORTH_FLOOR, have[0].perKg), why: `he's nearly over taxed: only what beats the worst he has (the ${have[0].name}, ${Math.round(have[0].perKg)} cc/kg)`, worst: have[0] };
-  if (share >= 0.5 && have.length) { const mid = have[Math.floor(have.length / 2)].perKg; return { floor: Math.max(WORTH_FLOOR, mid), why: `he's over half loaded: the middle of what he carries` }; }
-  return { floor: WORTH_FLOOR, why: 'he\'s lightly loaded: only the very worst is left' };
-}
+// ------------------------------------------------------------------ looting
+// Loot is taken whole: no rule of worth by weight (what it sells for a kilogram against his load) leaves anything
+// behind any more; the player asked for that rule to go (2026-12-23). The pack and the shop run handle the weight.
 /** Things on the ground here that wouldn't come up ("can not be taken", too heavy…): not tried again. */
 const groundRefused = new Set<string>();
 /** Names the game answered "The X cannot be taken." (part of a room's scenery, or a creature by that name): never tried again, anywhere. */
 const cantTake = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('cantTake') ?? '[]') as string[]; } catch { return []; } })());
 let groundAt = '';
 /**
- * Loot on, Scar comes into a room with things lying about and no other player there: he picks up what's worth its
- * weight, by the same line as a corpse's loot (worthLine), coins always, anything the Codex can't weigh or price yet
- * (its first sale teaches it), never the room's fixed things or litter; then packs it. Not in a fight, and not while
+ * Loot on, Scar comes into a room with things lying about and no other player there: he picks it all up, coins too,
+ * never the room's fixed things or litter; then packs it. Not in a fight, and not while
  * travel is walking him somewhere (it'd get in the walk's way).
  */
 async function groundLoot(roomId: string, parts: string[], living: string[]) {
@@ -2143,8 +2127,7 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
   if (key === groundAt) return; // (the same room as just looked at: once)
   groundAt = key;
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
-  const line = worthLine();
-  const took: string[] = [], skipped: string[] = [];
+  const took: string[] = [];
   for (const shown of parts) {
     const part = shown.replace(/^\[(.*)\]\.?$/, '$1'); // ("[a shortsword]": the brackets aren't part of its name)
     const c = counted(part);
@@ -2152,8 +2135,6 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
     if (isCoins(c.desc)) { const r = await step('get coins'); if (/^You (?:get|take|pick up)\b/im.test(r)) took.push(part); continue; }
     const name = oneOfItem(c.desc);
     if (junk(part) || groundRefused.has(`${roomId}|${name}`) || cantTake.has(name)) continue;
-    const v = worthPerKg(name);
-    if (v !== null && v < line.floor && !isImbued(name)) { skipped.push(`${name} (${Math.round(v)} cc/kg)`); continue; }
     for (let i = 0; i < Math.min(c.n, 5); i++) {
       const r = await itemCmd(step, n_ => `get ${n_}`, name);
       if (!/^You (?:get|take|pick up)\b/im.test(r)) { groundRefused.add(`${roomId}|${name}`); if (/\bcannot be taken\b/i.test(r)) { cantTake.add(name); localStorage.setItem('cantTake', JSON.stringify([...cantTake])); } break; }
@@ -2162,50 +2143,24 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
   }
   if (took.length) { const pc = supplies?.packCommands(); if (pc) await step(pc.fill); }
   // (said only when something came up: what he left lying, the room shows anyway)
-  if (took.length) output.system(`Loot here: ${`picked up ${took.join(', ')}`}${skipped.length ? `; left ${skipped.join(', ')} (not worth the weight: under ${Math.round(line.floor)} cc/kg)` : ''}.`);
+  if (took.length) output.system(`Loot here: picked up ${took.join(', ')}.`);
 }
-/** A kill looted: everything off the corpse, what isn't worth its weight dropped (and, near full, the worst he had to make room), the rest packed. */
+/** A kill looted: everything off the corpse, packed. */
 async function lootKill() {
   if (!connected || sellStage !== 'none') return; // (time to sell, or selling: corpses are left alone)
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   const full = (n: string) => n.replace(/^(?:an?|the)\s+/i, '').toLowerCase();
-  const line = worthLine();
-  let got: string[] = [];
   if (stone.drops.length && Date.now() - stone.diedAt < 15000) {
-    // (turned to stone: no corpse; what it had lies on the floor. Coins always; the rest by the worth line; the weapon stuck in it is back in hand already)
+    // (turned to stone: no corpse; what it had lies on the floor, all of it taken; the weapon stuck in it is back in hand already)
     const drops = stone.drops.splice(0);
     const mine = new Set((supplies?.data.wielded ?? []).map(w => w.toLowerCase()));
     for (const d of drops) {
       if (isCoins(d)) { await step('get coins'); continue; }
       const name = oneOfItem(counted(d).desc);
       if (mine.has(full(name))) continue;
-      const v = worthPerKg(name);
-      if (v !== null && v < line.floor && !neverLeave(name)) continue; // (left lying: not worth its weight)
-      const r = await itemCmd(step, n_ => `get ${n_}`, name);
-      if (/You (?:get|take|pick up)\b/i.test(r)) got.push(name);
+      await itemCmd(step, n_ => `get ${n_}`, name);
     }
-  } else {
-    const reply = await step('get all from corpse');
-    const m = reply.split('\n').map(l => LOOTED.exec(l.replace(/^(?:>\s*)+/, '').trim())).find(Boolean);
-    got = m ? parseLoot(m[1]).items.map(x => oneOfItem(x)) : [];
-  }
-  const left: string[] = [];
-  let beat = false;
-  for (const name of got) {
-    if (neverLeave(name)) continue;
-    const v = worthPerKg(name);
-    if (v === null) continue; // (the Codex can't weigh or price it yet: kept, so its sale can teach it)
-    if (v < line.floor) { const r = await itemCmd(step, n_ => `drop ${n_}`, name); if (/^You drop\b/im.test(r)) left.push(`${name} (${Math.round(v)} cc/kg)`); }
-    else if (line.worst && v > line.worst.perKg) beat = true;
-  }
-  // near full and something better came: the worst he had makes room
-  if (beat && line.worst) {
-    const w = line.worst;
-    if (w.inPack) { const box = w.inPack.split(' ').pop(); await itemCmd(step, n_ => `get ${n_} from ${box}`, w.name); }
-    const r = await itemCmd(step, n_ => `drop ${n_}`, w.name);
-    if (/^You drop\b/im.test(r)) left.push(`${w.name} (${Math.round(w.perKg)} cc/kg, to make room)`);
-  }
-  if (left.length) output.system(`Left behind: ${left.join(', ')}. Not worth the weight: under ${Math.round(line.floor)} cc/kg (${line.why}).`);
+  } else await step('get all from corpse');
   const pc = supplies?.packCommands();
   if (pc) await step(pc.fill);
 }
