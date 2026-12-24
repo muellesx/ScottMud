@@ -93,7 +93,7 @@
 /* In a fight (encounterview.ts mobCard): the room's mobs down the right side, in the room's order. Each a card: its name
    and health bar, its round portrait at the right. The one he's attacking glows red as his own portrait does, crossed
    swords over it; the others fighting him glow red; a click on any other turns his attack on it (the sword cursor). */
-#hud-fight { left: auto; right: 12px; bottom: 12px; width: 280px; /* (room at its left for the swords) */ padding-left: 48px; align-items: flex-start; }
+#hud-fight { left: auto; right: 12px; bottom: 12px; width: 380px; /* (room at its left for the swords) */ padding-left: 48px; align-items: flex-start; }
 #hud-fight .enc { width: 100%; max-height: 100%; }
 .enc-col { display: flex; flex-direction: column; gap: 12px; width: 100%; padding: 14px 0; box-sizing: border-box; } /* (not scrolled: a scroller would clip the glow) */
 .enc-mob { position: relative; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 10px; border-radius: 12px; background: rgba(8, 6, 6, 0.5); }
@@ -109,7 +109,13 @@
 .enc-mob-pic { width: 56px; height: 56px; font-size: 22px; border: 3px solid #6a5a3a; box-shadow: 0 0 0 2px #000; object-position: 50% 15%; }
 .enc-mob.foe .enc-mob-pic, .enc-mob.focus .enc-mob-pic { border-color: #c0301c; animation: combat-glow 5s ease-in-out infinite; }
 .enc-mob.focus .enc-mob-pic { width: 66px; height: 66px; }
-.enc-swords { position: absolute; left: -46px; top: 50%; width: 38px; height: 38px; margin-top: -19px; pointer-events: none; background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><g stroke='%23111' stroke-width='2' stroke-linejoin='round'><path d='M8 6 L14 6 L42 34 L36 40 L8 12 Z' fill='%23eef2f5'/><path d='M56 6 L50 6 L22 34 L28 40 L56 12 Z' fill='%23eef2f5'/><path d='M32 44 L44 32 L48 36 L36 48 Z' fill='%23d4ac2b'/><path d='M32 44 L20 32 L16 36 L28 48 Z' fill='%23d4ac2b'/></g><g stroke-linecap='round'><path d='M44 44 L54 54' stroke='%23111' stroke-width='7'/><path d='M44 44 L54 54' stroke='%236b4420' stroke-width='4'/><path d='M20 44 L10 54' stroke='%23111' stroke-width='7'/><path d='M20 44 L10 54' stroke='%236b4420' stroke-width='4'/></g></svg>") center / contain no-repeat; filter: drop-shadow(0 1px 2px #000) drop-shadow(0 0 3px rgba(0,0,0,0.8)); }
+.enc-swords { position: absolute; left: -46px; top: 50%; width: 38px; height: 38px; margin-top: -19px; pointer-events: none; border-radius: 50%; background: rgba(160, 20, 10, 0.25); animation: swords-glow 5s ease-in-out infinite; }
+.enc-swords::after { content: ''; position: absolute; inset: 0; background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><g stroke='%23111' stroke-width='2' stroke-linejoin='round'><path d='M8 6 L14 6 L42 34 L36 40 L8 12 Z' fill='%23eef2f5'/><path d='M56 6 L50 6 L22 34 L28 40 L56 12 Z' fill='%23eef2f5'/><path d='M32 44 L44 32 L48 36 L36 48 Z' fill='%23d4ac2b'/><path d='M32 44 L20 32 L16 36 L28 48 Z' fill='%23d4ac2b'/></g><g stroke-linecap='round'><path d='M44 44 L54 54' stroke='%23111' stroke-width='7'/><path d='M44 44 L54 54' stroke='%236b4420' stroke-width='4'/><path d='M20 44 L10 54' stroke='%23111' stroke-width='7'/><path d='M20 44 L10 54' stroke='%236b4420' stroke-width='4'/></g></svg>") center / contain no-repeat; filter: drop-shadow(0 1px 2px #000) drop-shadow(0 0 3px rgba(0,0,0,0.8)); }
+/* (behind the swords, the red glow his portrait has in a fight, pulsing with it) */
+@keyframes swords-glow {
+  0%, 100% { box-shadow: 0 0 10px 3px rgba(220, 30, 15, 0.45), 0 0 26px 10px rgba(180, 0, 0, 0.25); }
+  50% { box-shadow: 0 0 18px 7px rgba(240, 40, 20, 0.8), 0 0 44px 20px rgba(200, 0, 0, 0.45); }
+}
 .enc-mob.strike, .enc-mob.strike * { cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><path d='M2 2 L6 2 L21 17 L17 21 L2 6 Z' fill='%23e8edf2' stroke='%23111' stroke-width='1.2'/><path d='M4 4 L19 19' stroke='%2390a0b0' stroke-width='1'/><path d='M15 23 L23 15 L25 17 L17 25 Z' fill='%23c9a227' stroke='%23111' stroke-width='1.2'/><path d='M21 21 L27 27' stroke='%235a3a1a' stroke-width='3.2' stroke-linecap='round'/><circle cx='28.5' cy='28.5' r='2' fill='%23c9a227' stroke='%23111' stroke-width='1'/></svg>") 2 2, crosshair; }
 .enc-mob.strike:hover { background: rgba(60, 14, 10, 0.6); }
 .enc-mob.strike:hover .enc-mob-pic { border-color: #ff6a4a; }
