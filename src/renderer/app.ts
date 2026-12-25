@@ -399,7 +399,7 @@ function steedCardLine(t: string) {
 }
 function steedBagSoon() {
   window.clearTimeout(steedBagT);
-  steedBagT = window.setTimeout(() => { if (connected && supplies?.data.steed) quietly('hpack', steedBagRead); }, 1500);
+  steedBagT = window.setTimeout(() => { if (connected && supplies?.data.steed) quietly('hpack', steedBagRead, false, postBattleFold()); }, 1500);
 }
 function steedBagRead(reply: string) {
   if (!supplies) return;
@@ -763,7 +763,7 @@ function processLine(raw: string, isPrompt: boolean) {
   { const b = blowShare(plain); if (b?.dir === 'in') { scarHealth.hit(b.pct); vitals.refresh(); if (encounter.active) encounterView?.render(); if (scarHealth.shouldAsk()) askScarHealth(); } }
   { const h = HEALTH_SELF.exec(plain.replace(/^(?:>\s*)+/, '').trim()); if (h && scarHealth.confirm(h[1])) { vitals.feedGmcp({ health: h[1].trim().toLowerCase() }); if (encounter.active) encounterView?.render(); } }
   // (the game's own line wrapping is off: every event comes on one line)
-  if (!isPrompt && /^(?:>\s*)*You killed\b/.test(plain)) window.setTimeout(() => xpStatsCheck(true), 1500);
+  if (!isPrompt && /^(?:>\s*)*You killed\b/.test(plain)) { postBattle = { at: Date.now(), roomId: mapper.current?.id }; window.setTimeout(() => xpStatsCheck(true), 1500); }
   if (!isPrompt) { loginLine(plain.replace(/^(?:>\s*)+/, '').trim()); const rk = supplies?.recoveredLine(plain); if (rk?.length) rekeepSoon(rk); }
   if (!isPrompt) { overheard(plain); contentsEvent(plain); if (supplies?.onItemEvent(plain)) window.setTimeout(keepImbued, 400); }
   // a skill standing in the way here, in reply to a command just sent: the room is due another look once Scar trains it
@@ -1693,6 +1693,17 @@ function rekeepSoon(names: string[]) {
 }
 
 let xpStatsAt = 0;
+/**
+ * After a kill, the checks that follow ("stats" for the experience, "hpack" for the saddlebag after the loot went in,
+ * "exa me" to see whether he's still fighting) under one "Post-battle assessment" fold: made with the first of them,
+ * for 30 s after the kill while he's in the same room. Otherwise none (each check as it was).
+ */
+let postBattle: { at: number; roomId?: string; fold?: ReturnType<Output['fold']> } | null = null;
+function postBattleFold(): ReturnType<Output['fold']> | undefined {
+  const p = postBattle;
+  if (!p || Date.now() - p.at > 30_000 || p.roomId !== mapper.current?.id) return undefined;
+  return (p.fold ??= gagFold('Post-battle assessment'));
+}
 function xpStatsCheck(afterKill: boolean) {
   if (!xpMeter || !connected || Date.now() < replayingUntil) return;
   // after every kill: "stats" (the experience counter read fresh each time, so the combat analysis is never behind),
@@ -1703,12 +1714,13 @@ function xpStatsCheck(afterKill: boolean) {
     if (due !== 'confirm' || Date.now() - xpStatsAt < 120_000) return; // (a count begun while recovering: the next kill's stats sees if that's over)
   }
   xpStatsAt = Date.now();
+  const fold = afterKill ? postBattleFold() : undefined;
   quietly('stats', () => window.setTimeout(() => {
     if (!xpMeter?.recoveryOver) return;
     xpMeter.recoveryOver = false;
     output.system('Experience: the recovery from the death is over, so the progress counter is reset for a clean count (the combat analyzer can use it from here).');
     quietly('stats reset', () => quietly('stats', () => {}));
-  }, 600));
+  }, 600), false, fold);
 }
 
 /** Commands sent quietly, one at a time: their replies are read, not shown. */
@@ -1737,12 +1749,13 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (c === 'hglance') return /^Your (?:steed|horse|pony|mount)\b/i.test(t) || !!steedNeedLine(t) || /^You (?:are not|aren't) (?:riding|leading)\b|^You have no\b/i.test(t);
   if (/^(?:get|fill|empty|put|store|cut|look in|open|close|i)\b/.test(c) && (/\b(?:attacks? you|your attack|dodges?|parr(?:y|ies))\b|\bwith (?:his|her|its|your|their) [\w' -]+\.$/i.test(t) || isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims)\b.*:/i.test(t))) return false;
   if (c === 'health all' || /^health\b/.test(c)) return !!HEALTH_SELF.exec(t) || HEALTH_REPLY.test(t) || HEALTH_NAMED.test(t) || /^You (?:are not fighting|cannot see|can only determine|would be feeling)\b|^Determine whose\b/.test(t);
+  if (c === 'hpack') return /^[|+]/.test(t) || /\bsaddlebag\b|^You (?:are not|aren't|have no)\b/i.test(t);
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
   // (an examine is about it: "He is wielding…". A line of his own ("You close your eyes and focus…", a blow of his) or
   // a blow at him, come in mid-fight, isn't: blows end "with his scimitar.", or tell of a dodge or a parry)
-  if (/^exa(?:mine)?\b/.test(c) && (/^You\b/.test(t) || /\b(?:attacks? you|your attack|dodges?|parr(?:y|ies)|with (?:his|her|its|your|their) [\w' -]+\.$)/i.test(t))) return false;
+  if ((/^exa(?:mine)?\b/.test(c) || c === 'stats') && ((/^You\b/.test(t) && !/^exa(?:mine)? me$|^stats$/.test(c)) || /\b(?:attacks? you|your attack|dodges?|parr(?:y|ies)|with (?:his|her|its|your|their) [\w' -]+\.$)/i.test(t))) return false;
   if (settings.mapper.exitsRegex.some(x => { try { return new RegExp(x).test(t); } catch { return false; } })) return false;
   return true;
 }
@@ -10106,7 +10119,7 @@ function setupLayout() {
       if (!fighting || asking || !connected || REPLAY || Date.now() - encounter.lastAt < 5000 || Date.now() - askedAt < 10_000) return;
       asking = true; askedAt = Date.now();
       infoKnown.delete('exa me'); // (the answer now, not one from before the fight)
-      quietly('exa me', reply => { asking = false; if (reply) miniCombat?.(fightingInSelfLook(reply)); });
+      quietly('exa me', reply => { asking = false; if (reply) miniCombat?.(fightingInSelfLook(reply)); }, false, postBattleFold());
     }, 1000);
   }
   let resizeTimer: number | undefined;
