@@ -92,7 +92,7 @@ function imbuedSellGuard(cmd: string): boolean {
   const done = new Set<string>();
   for (const n of [...(supplies.data.carried ?? []).map(c => c.name), ...inside]) {
     const w = itemWord(oneOfItem(n.replace(/\s*\(.*?\)\s*$/, '')));
-    if (isImbued(n) && !supplies.isKept(n) && !done.has(w)) { done.add(w); window.mud.send(`keep ${w}`, false); }
+    if (isImbued(n) && !supplies.isKept(n) && !done.has(w)) { done.add(w); if (settings.echoCommands) echoCmd(`[ScottMud] keep ${w}`); window.mud.send(`keep ${w}`, false); }
   }
   return false;
 }
@@ -113,7 +113,7 @@ function keepImbued() {
   for (const n of (supplies.data.carried ?? []).map(c => c.name)) {
     if (!isImbued(n) || supplies.isKept(n) || Date.now() - (imbuedKeepAsked.get(n) ?? 0) < 60_000) continue;
     imbuedKeepAsked.set(n, Date.now());
-    window.mud.send(`keep ${itemWord(oneOfItem(n.replace(/\s*\(.*?\)\s*$/, '')))}`, false);
+    { const c = `keep ${itemWord(oneOfItem(n.replace(/\s*\(.*?\)\s*$/, '')))}`; if (settings.echoCommands) echoCmd(`[ScottMud] ${c}`); window.mud.send(c, false); }
   }
 }
 /**
@@ -289,6 +289,7 @@ function askScarHealth() {
   selfHealthAt = Date.now();
   mapper.noteCommand('health', true);
   expectGag(HEALTH_SELF); // (a check: its reply isn't shown)
+  if (settings.echoCommands) echoCmd('[ScottMud] health'); // (shown, as its reply is)
   mud.send('health', false);
 }
 vitals.gauge = key => (key === 'health' && scarHealth.word ? scarHealth.bar : null);
@@ -680,25 +681,26 @@ function processLine(raw: string, isPrompt: boolean) {
   if (plain.trim()) lastLine = plain;
   const segs = ansi.parse(raw);
   const trig = automation.matchTriggers(plain);
-  // ScottMud's own checks (the inventory, qlist, a look in a container, appraisals, stats, health…) and their replies
-  // are gagged: read for what they need, never shown. Its actions (a sale, a put, a wear) still show.
-  const gagged = checkGag(plain, isPrompt);
+  // ScottMud's own checks (the inventory, qlist, a look in a container, appraisals, stats, health…): their replies are
+  // read for what they need, and shown like everything else: nothing the game sends is hidden (the player's wish,
+  // 2026-12-25). checkGag still runs for the quiet queue's reading of the reply.
+  checkGag(plain, isPrompt);
   if (isPrompt) gameVerbs?.prompt(); else gameVerbs?.line(plain);
   const look = isPrompt && !plain.replace(/^(?:>\s*)+/, '').trim() ? undefined : lineLook(plain);
   // misses (the game's gagmisses is off so the combat log can count them): read, not shown
   // misses: never in the main console; the combat console shows them when there is one. Any other line a console's
   // filter takes goes there instead of the main console (consoles.ts).
   // (panic back to nothing, std/combat/cbase.c cb_add_panic: every few rounds of a fight, and the Panic bar shows it)
-  const calm = !isPrompt && /^(?:>\s*)*You feel calm again\.\s*$/.test(plain);
   // (he panicked and ran, cmd/live and std/combat/cbase.c run_away: where he ends up is no portal of the last command)
   // (std/combat/cbase.c cb_run_away: he's sent out of random exits until one takes him, the new room shown, and only
   // then "Your legs run away with you!": the arrival is put right as a flee, mapper.ts fled())
   if (!isPrompt && /^(?:>\s*)*Your legs run away with you!/.test(plain)) { const d = mapper.fled(); if (d !== null) output.system(`(map: he fled ${d}: the step put on the map as he ran is set right)`); }
-  if (!gagged && !trig.gag && !calm) {
+  {
+    // (every line shown: in a console whose filter takes it (a miss in the combat console), else in the main one)
     const miss = !isPrompt && isMissLine(plain), cls = [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined;
     const t0 = plain.replace(/^(?:>\s*)+/, '').trim();
     const taken = !isPrompt && consoles.route(t0, o => o.append(segs, trig.highlight, cls), miss || foeLine(t0));
-    if (!taken && !miss) output.append(segs, trig.highlight, cls);
+    if (!taken) output.append(segs, trig.highlight, cls);
   }
   agent?.onLine(plain, isPrompt);
   transcriber?.line(plain, isPrompt);
@@ -1183,6 +1185,7 @@ function askFoeHealth(f: Foe) {
   const w = target(f);
   mapper.noteCommand(`health ${w}`, true);
   expectGag(HEALTH_REPLY); // (a check: its reply isn't shown)
+  if (settings.echoCommands) echoCmd(`[ScottMud] health ${w}`);
   mud.send(`health ${w}`, false);
 }
 window.setInterval(() => {
@@ -1775,7 +1778,7 @@ function nextQuiet() {
   mapper.noteCommand(q.cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
   finances?.onCommand(q.cmd);
   supplies?.onCommand(q.cmd); // (an "i" is read for the inventory, hidden or not)
-  if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands && !isCheckCmd(q.cmd) && !(statWatching && /^(?:meditate|rise)$/.test(q.cmd))) echoCmd(`[ScottMud] ${q.cmd}`);
+  if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands) echoCmd(`[ScottMud] ${q.cmd}`); // (its checks too: their replies show)
   mud.send(q.cmd, false);
 }
 function finishQuiet() {
