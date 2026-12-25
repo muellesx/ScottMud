@@ -7,6 +7,7 @@ import { Consoles } from './consoles';
 import { herbFindChance } from './mechanics'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
 import { isPasserBy, movedLine } from './passerby';
+import { parseSaddlebag } from './steed';
 import { SkillBar, type Skill, type SkillState } from './skillbar';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, isShard, SHARD_BOX, isShatterSpell, gemMakes, shatterLine, nothingToShatter, type Spell } from './spells';
@@ -321,6 +322,7 @@ function renderMapHealth() {
   const mw = vitals.words().mana, fw = vitals.words().fatigue;
   box.replaceChildren(name, bar, ...(mw ? [manaBar(vitalFill('mana', mw) ?? 0.5, mw)] : []), ...(fw ? [fatigueBar(fw)] : []), ...effectIcons());
   renderLoadMeter();
+  try { renderSteed(); } catch { /* (declared further down: not while this file is still loading) */ }
 }
 /** His load: the meter left of his portrait, from the game's encumbrance word (with the kilograms, where they're known). */
 function renderLoadMeter() {
@@ -334,6 +336,115 @@ function renderLoadMeter() {
   fill.style.background = loadColor(f);
   const l = scarLoad(w);
   m.title = `Load: ${w}${l ? ` (${l.text})` : ''}${l?.tip ? `\n${l.tip}` : ''}`;
+}
+// ---- his steed's card, under his own: a smaller portrait, its health, its fatigue, and its saddlebag's load.
+// The steed and its commands are a domain's (Bree's stable), not the mudlib's: "hpack" lists the saddlebag as a boxed
+// table ("| augmented mail hauberk | Torso | 2 |"), or "The leather saddlebag (open) is empty."; "health <it>" answers in
+// the mudlib's health words. "hglance" ("See your steed's vitals") hadn't been seen when this was written: its reply is
+// read for the health and fatigue words (sys/state_desc.h SD_HEALTH, SD_FATIGUE) wherever they are in it.
+let steedAskAt = 0, steedGlanceNoHealth = false, steedBagT = 0;
+let steedRefused: { extra: number; at: number } | null = null;
+/** Whether he rides or leads it, or left it somewhere ("You stop leading the …" with no mount after it: where he was then). */
+let steedWith: { state: 'with' | 'left'; roomId?: string } = { state: 'with' };
+function steedHere(): boolean {
+  const s = supplies?.data.steed?.name, id = mapper.current?.id;
+  if (!s) return false;
+  if (steedWith.state === 'with') return true;
+  return !!id && (id === steedWith.roomId || (lastContents.get(id)?.parts ?? []).some(p => counted(p).desc.toLowerCase() === s));
+}
+function longestWord(text: string, ladder: string[]): string | undefined {
+  const t = text.toLowerCase();
+  return [...ladder].sort((a, b) => b.length - a.length).find(w => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(t));
+}
+function steedVitals(health?: string, fatigue?: string) {
+  if (!supplies || (!health && !fatigue)) return;
+  const v = supplies.data.steedVitals ?? { at: '' };
+  supplies.data.steedVitals = { health: health ?? v.health, fatigue: fatigue ?? v.fatigue, at: new Date().toISOString() };
+  supplies.touch();
+  renderSteed();
+}
+/** A line of the game's about his steed: its health ("The haughty sorrel horse is feeling very well."), its bag filled or emptied. */
+function steedCardLine(t: string) {
+  const s = supplies?.data.steed?.name;
+  if (!s) return;
+  const h = HEALTH_REPLY.exec(t);
+  if (h && h[1].toLowerCase() === s) { const w = longestWord(h[2], vitalLadder('health')); if (w) steedVitals(w); }
+  // (anything put in or taken from the saddlebag: the bag listed again, a moment later)
+  if (/^You .*\bsaddlebag\b/i.test(t)) steedBagSoon();
+  const lc = t.toLowerCase();
+  if (lc === `you mount the ${s}.` || lc === `you start leading the ${s}.` || lc === `you are riding a ${s}.` || lc.includes(' with you riding on ')) { steedWith = { state: 'with' }; renderSteed(); }
+  else if (lc === `you stop leading the ${s}.`) { steedWith = { state: 'left', roomId: mapper.current?.id }; window.setTimeout(renderSteed, 1500); }
+}
+function steedBagSoon() {
+  window.clearTimeout(steedBagT);
+  steedBagT = window.setTimeout(() => { if (connected && supplies?.data.steed) quietly('hpack', steedBagRead); }, 1500);
+}
+function steedBagRead(reply: string) {
+  if (!supplies) return;
+  const p = parseSaddlebag(reply);
+  if (!p) return;
+  const was = supplies.data.steedBag;
+  supplies.data.steedBag = { bag: p.bag ?? was?.bag ?? 'leather saddlebag', contents: p.contents, at: new Date().toISOString() };
+  // (it refused something as he filled it: it holds about what's in it now, and less than that and the refused thing)
+  if (steedRefused && Date.now() - steedRefused.at < 15_000) {
+    const bag = supplies.data.steedBag.bag, kg = packLoad(bag).kg, caps = (supplies.data.packCaps ??= {}), w = caps[bag];
+    if (kg > 0) caps[bag] = { lo: Math.max(w?.lo ?? 0, kg), hi: Math.max(kg, Math.min(w?.hi ?? Infinity, kg + steedRefused.extra)), at: new Date().toISOString() };
+    steedRefused = null;
+  }
+  supplies.touch();
+  renderSteed();
+}
+/** Its vitals asked now and then while it's with him: every 90 s in a fight, 5 min otherwise. */
+function steedAsk() {
+  const s = supplies?.data.steed?.name;
+  if (!s || !connected || !steedHere() || quiet || quietQueue.length || claudeBusy() || sellingNow) return;
+  if (!supplies!.data.steedBag) steedBagSoon(); // (its bag not listed yet: once)
+  if (Date.now() - steedAskAt < (encounter.active ? 90_000 : 300_000)) return;
+  steedAskAt = Date.now();
+  const noun = s.split(' ').pop()!;
+  if (steedGlanceNoHealth) { quietly(`health ${noun}`, r => { const h = HEALTH_REPLY.exec(r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).find(l => HEALTH_REPLY.test(l)) ?? ''); if (h) steedVitals(longestWord(h[2], vitalLadder('health'))); }); return; }
+  quietly('hglance', r => {
+    const health = longestWord(r, vitalLadder('health')), fatigue = longestWord(r, vitalLadder('fatigue'));
+    if (!health) steedGlanceNoHealth = true; // (not its words, or not riding: "health <it>" from now on)
+    steedVitals(health, fatigue);
+  });
+}
+window.setInterval(steedAsk, 20_000);
+/** The steed's card: under Scar's, smaller; health, then fatigue, then the saddlebag's load. */
+function renderSteed() {
+  const box = document.getElementById('hud-steed');
+  const s = supplies?.data.steed;
+  if (!box) return;
+  box.hidden = !s;
+  if (!s) return;
+  const v = supplies!.data.steedVitals, bag = supplies!.data.steedBag;
+  const here = steedHere();
+  box.classList.toggle('away', !here);
+  // the load: what's in the bag by the Codex's weights, against what it's been learnt to hold
+  const { kg, unweighed, capKg } = bag ? packLoad(bag.bag) : { kg: 0, unweighed: 0, capKg: null };
+  const load = document.createElement('div'); load.className = 'steed-load';
+  const lf = document.createElement('div'); lf.className = 'hud-load-fill';
+  const f = capKg ? Math.max(0.04, Math.min(1, kg / capKg)) : bag?.contents.length ? 0.5 : 0.04;
+  lf.style.height = `${Math.round(f * 100)}%`; lf.style.background = loadColor(f);
+  load.append(lf);
+  const n = (bag?.contents ?? []).reduce((a, c) => a + c.count, 0);
+  load.title = bag ? `Saddlebag: ${n ? `${n} thing${n === 1 ? '' : 's'}, about ${kg.toFixed(1)} kg${unweighed ? ` (and ${unweighed} not weighed yet)` : ''}` : 'empty'}${capKg ? ` of about ${capKg.toFixed(0)} kg` : n ? '\nWhat it holds isn\'t known yet (learnt when it refuses something): the bar is a guess' : ''}${n ? `\n${bag.contents.map(c => `${c.count > 1 ? `${c.count} × ` : ''}${c.name}`).join(', ')}` : ''}` : 'Saddlebag: not listed yet ("hpack")';
+  const pic = document.createElement('div'); pic.className = 'steed-portrait';
+  const url = mobPicture(s.name);
+  if (url) pic.style.backgroundImage = `url("${url}")`; else pic.textContent = '🐎';
+  pic.title = `${s.name}${here ? '' : ' (not here)'}`;
+  const side = document.createElement('div'); side.className = 'steed-vitals';
+  const name = document.createElement('div'); name.className = 'enc-top-name'; name.textContent = s.name.replace(/\b\w/g, c => c.toUpperCase());
+  side.append(name);
+  const hw = v?.health;
+  const hb = document.createElement('div'); hb.className = 'enc-top-bar';
+  const hf = hw ? vitalFill('health', hw) ?? 1 : 1;
+  hb.append(...healthFill(hf, hf, 'left', 'enc-top-fill'));
+  const w = document.createElement('span'); w.className = 'enc-word'; w.textContent = hw ?? 'health not known yet'; hb.append(w);
+  hb.title = `Health: ${hw ?? 'not read yet'}${v?.at ? ` (read ${new Date(v.at).toLocaleTimeString()})` : ''}`;
+  side.append(hb);
+  side.append(v?.fatigue ? fatigueBar(v.fatigue) : vitalBar(0, 'fatigue not known yet', '#e0a526', 'Fatigue: read from "hglance" when it says'));
+  box.replaceChildren(load, pic, side);
 }
 /** His active effects, a row of small icons under his bars: each with what's left of it as a dial, dimmed and
  *  pulsing once the game warns it's fading. */
@@ -458,7 +569,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); supplies?.steedLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); hotSignLine(e.line); herbSearchLine(e.line); spellLine(e.line); effectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); supplies?.steedLine(e.line.replace(/^(?:>\s*)+/, '').trim()); steedCardLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); hotSignLine(e.line); herbSearchLine(e.line); spellLine(e.line); effectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -8914,7 +9025,8 @@ function scarLoad(word: string): { text: string; tip: string } | null {
 }
 function packLoad(cn: string): { kg: number; unweighed: number; capKg: number | null } {
   let kg = 0, unweighed = 0;
-  for (const c of supplies?.data.containers?.[cn]?.contents ?? []) {
+  const sb = supplies?.data.steedBag;
+  for (const c of (sb && sb.bag === cn ? sb.contents : supplies?.data.containers?.[cn]?.contents) ?? []) {
     const it = equipment?.find(c.name.replace(/\s*\(.*?\)\s*$/, ''));
     const w = it ? equipment!.weight(it) : null;
     if (w) kg += w.kg * c.count; else unweighed += c.count;
@@ -8932,10 +9044,12 @@ function packCapacityLine(line: string) {
   const t = line.replace(/^(?:>\s*)+/, '').trim();
   const m = /^The (.+?) (?:is|are) too (?:heavy|big)\.$/.exec(t);
   if (!m || Date.now() - packPutAt > 4000 || !packPutBox || !supplies) return;
-  const load = packLoad(packPutBox);
-  if (!load.kg) return;
   const it = equipment?.find(m[1]);
   const extra = it ? equipment!.weight(it)?.kg ?? 1 : 1;
+  // (the saddlebag: what it holds now is known once it's listed again, a moment later)
+  if (supplies.data.steedBag && packPutBox === supplies.data.steedBag.bag) { steedRefused = { extra, at: Date.now() }; steedBagSoon(); return; }
+  const load = packLoad(packPutBox);
+  if (!load.kg) return;
   const caps = (supplies.data.packCaps ??= {});
   const was = caps[packPutBox];
   caps[packPutBox] = { lo: Math.max(was?.lo ?? 0, load.kg), hi: Math.max(load.kg, Math.min(was?.hi ?? Infinity, load.kg + extra)), at: new Date().toISOString() };
@@ -8945,6 +9059,8 @@ function packPutCommand(cmd: string) {
   const c = cmd.trim().toLowerCase();
   const pack = supplies?.data.pack?.name;
   const fill = supplies?.packCommands()?.fill;
+  const sfill = supplies?.steedCommands()?.fill;
+  if (sfill && c === sfill) { packPutAt = Date.now(); packPutBox = supplies?.data.steedBag?.bag ?? 'leather saddlebag'; return; }
   if ((fill && c === fill) || /^fillpack\b/.test(c)) { packPutAt = Date.now(); packPutBox = pack ?? ''; return; }
   const m = /^(?:put|store)\s+.+?\s+(?:in|into)\s+(?:the\s+|my\s+)?(.+)$/.exec(c);
   if (m) { const box = Object.keys(supplies?.data.containers ?? {}).find(k => k === m[1] || k.endsWith(` ${m[1]}`)); if (box) { packPutAt = Date.now(); packPutBox = box; } }

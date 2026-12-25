@@ -55,7 +55,18 @@
 /* (his active effects: a stack lined up under his last bar) */
 #hud #map-health .effect-row { flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 #hud #map-health .effect-icon { width: 28px; height: 28px; font-size: 16px; }
-#hud-team { grid-row: 2; grid-column: 1 / -1; }
+#hud-team { grid-row: 3; grid-column: 1 / -1; }
+/* his steed, under him: the same columns, smaller (its bag's load, its portrait, its health and fatigue) */
+#hud-steed { grid-row: 2; grid-column: 1 / -1; display: grid; grid-template-columns: 10px 90px 180px; column-gap: 10px; align-items: center; }
+#hud-steed[hidden] { display: none; }
+#hud-steed.away { opacity: 0.5; }
+#hud-steed .steed-load { position: relative; width: 8px; height: 52px; margin-left: 1px; border-radius: 4px; overflow: hidden; background: rgba(0,0,0,0.6); border: 1px solid #000; box-shadow: 0 0 0 1px rgba(201,162,39,0.5), 0 2px 6px rgba(0,0,0,0.7); }
+#hud-steed .steed-load .hud-load-fill { position: absolute; left: 0; right: 0; bottom: 0; }
+#hud-steed .steed-portrait { justify-self: center; width: 54px; height: 54px; border-radius: 50%; border: 2px solid #8a7a4a; box-shadow: 0 0 0 2px #000, 0 2px 8px rgba(0,0,0,0.8); background: #20242b 30% 10% / 300% no-repeat; display: flex; align-items: center; justify-content: center; font-size: 26px; }
+#hud-steed .steed-vitals { display: flex; flex-direction: column; gap: 3px; }
+#hud-steed .enc-top-name { font: 700 12px Georgia, serif; color: #e4d8b4; text-shadow: 0 1px 3px #000; }
+#hud-steed .enc-top-bar { height: 11px; border-radius: 6px; background: rgba(0,0,0,0.55); border: 1px solid rgba(0,0,0,0.8); box-shadow: 0 0 0 1px rgba(255,255,255,0.1); }
+#hud-steed .enc-word { font-size: 9px; }
 #hud-team[hidden] { display: none; }
 #hud-team { min-width: 0; }
 #hud-team .enc-team { margin-left: 8px; max-width: 100%; }

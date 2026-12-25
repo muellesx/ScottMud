@@ -12,3 +12,17 @@ test('steed (2026-12-25): its arrival is a movement, not someone in the room; ri
   assert.deepEqual(splitContents('A haughty sorrel horse with you riding on her and a grouchy dirty male orc.'), ['A haughty sorrel horse', 'a grouchy dirty male orc']);
   assert.deepEqual(splitContents('A haughty sorrel horse with you riding on her, a fierce broad-shouldered guard and a proud old guard.'), ['A haughty sorrel horse', 'a fierce broad-shouldered guard', 'a proud old guard']);
 });
+
+import { parseSaddlebag } from '../src/renderer/steed';
+test('steed: "hpack" read, the table and the empty bag (2026-12-25)', () => {
+  const table = `+-----------------------------------------------------------------------+
+|                 Name                               | Category  | Qty. |
+|                                                    |           |      |
+| augmented mail hauberk                             | Torso     |    2 |
+| curved scimitar                                    | Sword     |    1 |
++-----------------------------------------------------------------------+
+> `;
+  assert.deepEqual(parseSaddlebag(table), { bag: undefined, contents: [{ name: 'augmented mail hauberk', count: 2 }, { name: 'curved scimitar', count: 1 }] });
+  assert.deepEqual(parseSaddlebag('  The leather saddlebag (open) is empty.\n> '), { bag: 'leather saddlebag', contents: [] });
+  assert.equal(parseSaddlebag('What?'), null);
+});

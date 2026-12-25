@@ -146,6 +146,10 @@ export interface SupplyData {
   pack?: { name: string; help?: string } | null;
   /** The steed he rides, with its saddlebag ("haughty sorrel horse"), from "You mount the …" / "You are riding a …". */
   steed?: { name: string; at: string } | null;
+  /** What's in its saddlebag ("hpack"), and the bag's name ("leather saddlebag"). */
+  steedBag?: { bag: string; contents: { name: string; count: number }[]; at: string };
+  /** Its health and fatigue in the game's words, last read ("hglance", "health horse"). */
+  steedVitals?: { health?: string; fatigue?: string; at: string };
 }
 
 const EMPTY: SupplyData = { version: 1, lamp: null, lit: false, flasks: null, empties: 0, low: false, suppliers: [], food: null, foods: {} };
