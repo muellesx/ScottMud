@@ -7410,7 +7410,14 @@ function spellHelpSoon() {
   for (const s of Object.values(sp)) {
     if (s.target) continue;
     const topic = spellHelpTopic.get(s.name) ?? s.help ?? (prefix ? `${prefix} ${s.name}` : s.name);
-    quietly(`help ${topic}`, r => spellsFromReply(`help ${topic}`, r));
+    // (a topic the guild has no scroll on, "help academic strength" for the egg's strength spell: never asked again,
+    // where it was asked at every login)
+    const none = new Set<string>(JSON.parse(localStorage.getItem('spellHelpNone') ?? '[]'));
+    if (none.has(topic) || /^(?:\w+ )?strength$/i.test(topic)) continue;
+    quietly(`help ${topic}`, r => {
+      if (/can't seem to find any scrolls|no help (?:available|on)|^\s*(?:>\s*)*No help\b/im.test(r)) { none.add(topic); localStorage.setItem('spellHelpNone', JSON.stringify([...none])); }
+      spellsFromReply(`help ${topic}`, r);
+    });
   }
 }
 /**
