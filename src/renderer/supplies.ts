@@ -148,8 +148,8 @@ export interface SupplyData {
   steed?: { name: string; at: string } | null;
   /** What's in its saddlebag ("hpack"), and the bag's name ("leather saddlebag"). */
   steedBag?: { bag: string; contents: { name: string; count: number }[]; at: string };
-  /** Its health and fatigue in the game's words, last read ("hglance", "health horse"). */
-  steedVitals?: { health?: string; fatigue?: string; at: string };
+  /** Its needs in the game's words, last read ("hglance": "very thirsty", "not tired"). */
+  steedVitals?: { tired?: string; thirsty?: string; hungry?: string; at: string };
 }
 
 const EMPTY: SupplyData = { version: 1, lamp: null, lit: false, flasks: null, empties: 0, low: false, suppliers: [], food: null, foods: {} };

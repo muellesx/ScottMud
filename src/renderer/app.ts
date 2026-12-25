@@ -7,7 +7,7 @@ import { Consoles } from './consoles';
 import { herbFindChance } from './mechanics'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
 import { isPasserBy, movedLine } from './passerby';
-import { parseSaddlebag } from './steed';
+import { parseSaddlebag, steedNeedLine, steedNeedFill, STEED_NEEDS, type SteedNeed } from './steed';
 import { SkillBar, type Skill, type SkillState } from './skillbar';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, isShard, SHARD_BOX, isShatterSpell, gemMakes, shatterLine, nothingToShatter, type Spell } from './spells';
@@ -337,12 +337,11 @@ function renderLoadMeter() {
   const l = scarLoad(w);
   m.title = `Load: ${w}${l ? ` (${l.text})` : ''}${l?.tip ? `\n${l.tip}` : ''}`;
 }
-// ---- his steed's card, under his own: a smaller portrait, its health, its fatigue, and its saddlebag's load.
+// ---- his steed's card, under his own: a smaller portrait, how tired, thirsty and hungry it is, and its saddlebag's load.
 // The steed and its commands are a domain's (Bree's stable), not the mudlib's: "hpack" lists the saddlebag as a boxed
-// table ("| augmented mail hauberk | Torso | 2 |"), or "The leather saddlebag (open) is empty."; "health <it>" answers in
-// the mudlib's health words. "hglance" ("See your steed's vitals") hadn't been seen when this was written: its reply is
-// read for the health and fatigue words (sys/state_desc.h SD_HEALTH, SD_FATIGUE) wherever they are in it.
-let steedAskAt = 0, steedGlanceNoHealth = false, steedBagT = 0;
+// table ("| augmented mail hauberk | Torso | 2 |"), or "The leather saddlebag (open) is empty."; "hglance" says
+// "Your steed is very thirsty." / "…hungry." / "…not tired." (steed.ts).
+let steedAskAt = 0, steedBagT = 0;
 let steedRefused: { extra: number; at: number } | null = null;
 /** Whether he rides or leads it, or left it somewhere ("You stop leading the …" with no mount after it: where he was then). */
 let steedWith: { state: 'with' | 'left'; roomId?: string } = { state: 'with' };
@@ -352,14 +351,10 @@ function steedHere(): boolean {
   if (steedWith.state === 'with') return true;
   return !!id && (id === steedWith.roomId || (lastContents.get(id)?.parts ?? []).some(p => counted(p).desc.toLowerCase() === s));
 }
-function longestWord(text: string, ladder: string[]): string | undefined {
-  const t = text.toLowerCase();
-  return [...ladder].sort((a, b) => b.length - a.length).find(w => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(t));
-}
-function steedVitals(health?: string, fatigue?: string) {
-  if (!supplies || (!health && !fatigue)) return;
+function steedNeed(need: SteedNeed, word: string) {
+  if (!supplies) return;
   const v = supplies.data.steedVitals ?? { at: '' };
-  supplies.data.steedVitals = { health: health ?? v.health, fatigue: fatigue ?? v.fatigue, at: new Date().toISOString() };
+  supplies.data.steedVitals = { ...v, [need]: word, at: new Date().toISOString() };
   supplies.touch();
   renderSteed();
 }
@@ -367,8 +362,8 @@ function steedVitals(health?: string, fatigue?: string) {
 function steedCardLine(t: string) {
   const s = supplies?.data.steed?.name;
   if (!s) return;
-  const h = HEALTH_REPLY.exec(t);
-  if (h && h[1].toLowerCase() === s) { const w = longestWord(h[2], vitalLadder('health')); if (w) steedVitals(w); }
+  const nl = steedNeedLine(t);
+  if (nl) steedNeed(nl.need, nl.word); // ("hglance", typed or asked quietly)
   // (anything put in or taken from the saddlebag: the bag listed again, a moment later)
   if (/^You .*\bsaddlebag\b/i.test(t)) steedBagSoon();
   const lc = t.toLowerCase();
@@ -401,13 +396,8 @@ function steedAsk() {
   if (!supplies!.data.steedBag) steedBagSoon(); // (its bag not listed yet: once)
   if (Date.now() - steedAskAt < (encounter.active ? 90_000 : 300_000)) return;
   steedAskAt = Date.now();
-  const noun = s.split(' ').pop()!;
-  if (steedGlanceNoHealth) { quietly(`health ${noun}`, r => { const h = HEALTH_REPLY.exec(r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).find(l => HEALTH_REPLY.test(l)) ?? ''); if (h) steedVitals(longestWord(h[2], vitalLadder('health'))); }); return; }
-  quietly('hglance', r => {
-    const health = longestWord(r, vitalLadder('health')), fatigue = longestWord(r, vitalLadder('fatigue'));
-    if (!health) steedGlanceNoHealth = true; // (not its words, or not riding: "health <it>" from now on)
-    steedVitals(health, fatigue);
-  });
+  // (a quiet command's reply may not pass the line reader: read here too)
+  quietly('hglance', r => { for (const l of r.split('\n')) { const nl = steedNeedLine(l); if (nl) steedNeed(nl.need, nl.word); } });
 }
 window.setInterval(steedAsk, 20_000);
 /** The steed's card: under Scar's, smaller; health, then fatigue, then the saddlebag's load. */
@@ -436,14 +426,13 @@ function renderSteed() {
   const side = document.createElement('div'); side.className = 'steed-vitals';
   const name = document.createElement('div'); name.className = 'enc-top-name'; name.textContent = s.name.replace(/\b\w/g, c => c.toUpperCase());
   side.append(name);
-  const hw = v?.health;
-  const hb = document.createElement('div'); hb.className = 'enc-top-bar';
-  const hf = hw ? vitalFill('health', hw) ?? 1 : 1;
-  hb.append(...healthFill(hf, hf, 'left', 'enc-top-fill'));
-  const w = document.createElement('span'); w.className = 'enc-word'; w.textContent = hw ?? 'health not known yet'; hb.append(w);
-  hb.title = `Health: ${hw ?? 'not read yet'}${v?.at ? ` (read ${new Date(v.at).toLocaleTimeString()})` : ''}`;
-  side.append(hb);
-  side.append(v?.fatigue ? fatigueBar(v.fatigue) : vitalBar(0, 'fatigue not known yet', '#e0a526', 'Fatigue: read from "hglance" when it says'));
+  // (tired, thirsty, hungry, top to bottom: each full when it's not at all, draining as the need grows)
+  const COLOR: Record<SteedNeed, string> = { tired: '#e0a526', thirsty: '#4aa3d9', hungry: '#b9853e' };
+  const when = v?.at ? ` (hglance, ${new Date(v.at).toLocaleTimeString()})` : '';
+  for (const need of STEED_NEEDS) {
+    const w = v?.[need];
+    side.append(w ? vitalBar(steedNeedFill(w), w, COLOR[need], `${need[0].toUpperCase()}${need.slice(1)}: ${w}${when}`) : vitalBar(0, `${need}: not known yet`, COLOR[need], `Read from "hglance" (asked every few minutes while it's with him)`));
+  }
   box.replaceChildren(load, pic, side);
 }
 /** His active effects, a row of small icons under his bars: each with what's left of it as a dial, dimmed and

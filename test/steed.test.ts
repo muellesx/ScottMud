@@ -26,3 +26,15 @@ test('steed: "hpack" read, the table and the empty bag (2026-12-25)', () => {
   assert.deepEqual(parseSaddlebag('  The leather saddlebag (open) is empty.\n> '), { bag: 'leather saddlebag', contents: [] });
   assert.equal(parseSaddlebag('What?'), null);
 });
+
+import { steedNeedLine, steedNeedFill } from '../src/renderer/steed';
+test('steed: "hglance" levels (2026-12-25): its needs and how far gone', () => {
+  assert.deepEqual(steedNeedLine('Your steed is very thirsty.'), { need: 'thirsty', word: 'very thirsty' });
+  assert.deepEqual(steedNeedLine('> Your steed is hungry.'), { need: 'hungry', word: 'hungry' });
+  assert.deepEqual(steedNeedLine('Your steed is not tired.'), { need: 'tired', word: 'not tired' });
+  assert.deepEqual(steedNeedLine('Your steed is extremely tired.'), { need: 'tired', word: 'extremely tired' });
+  assert.equal(steedNeedLine('Your steed is a haughty sorrel horse.'), null);
+  const f = ['not thirsty', 'a bit thirsty', 'thirsty', 'very thirsty', 'extremely thirsty'].map(steedNeedFill);
+  assert.ok(f.every((x, i) => i === 0 || x < f[i - 1]), 'each worse than the one before');
+  assert.equal(f[0], 1);
+});
