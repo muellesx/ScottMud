@@ -304,7 +304,11 @@ function askHealth(f: Foe | null) {
   if (foe) healthAsk = { desc: foe.desc, at: Date.now() };
   const cmd = foe && alike ? `health ${target(foe)}` : 'health all';
   // (one fold for the fight's checks, or for a check out of a fight, while he stays where he is)
-  if (!healthFold || healthFold.roomId !== mapper.current?.id || Date.now() - healthFold.at > (encounter.active ? 60_000 : 5_000)) healthFold = { fold: gagFold('Assessing Health'), roomId: mapper.current?.id, at: Date.now() };
+  // ("Monitoring battle with the grim male orc", every foe of the fight named as they join it)
+  const foes = [...new Set(encounter.list.map(x => x.desc))];
+  const caption = foes.length ? `Monitoring battle with ${foes.length < 3 ? foes.join(' and ') : `${foes.slice(0, -1).join(', ')}, and ${foes.at(-1)}`}` : 'Assessing Health';
+  if (!healthFold || healthFold.roomId !== mapper.current?.id || Date.now() - healthFold.at > (encounter.active ? 60_000 : 5_000)) healthFold = { fold: gagFold(caption), roomId: mapper.current?.id, at: Date.now() };
+  else if (foes.length) healthFold.fold.title(caption);
   healthFold.at = Date.now();
   quietly(cmd, () => {}, false, healthFold.fold);
   // (ahead of whatever else waits: a fight's bars go by it)
