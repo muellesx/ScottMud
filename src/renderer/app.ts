@@ -405,7 +405,7 @@ function steedAsk() {
   if (Date.now() - steedAskAt < (encounter.active ? 90_000 : 300_000)) return;
   steedAskAt = Date.now();
   // (a quiet command's reply may not pass the line reader: read here too)
-  quietly('hglance', r => { for (const l of r.split('\n')) { const nl = steedNeedLine(l); if (nl) steedNeed(nl.need, nl.word); } });
+  quietly('hglance', r => { for (const l of r.split('\n')) { const nl = steedNeedLine(l); if (nl) steedNeed(nl.need, nl.word); } }, false, gagFold(`Assessing the ${s.replace(/^(?:an?|the) /i, '')}`));
 }
 window.setInterval(steedAsk, 20_000);
 /** The steed's card: under Scar's, smaller; health, then fatigue, then the saddlebag's load. */
@@ -1720,6 +1720,7 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (!t) return true; // (a blank line or the prompt that ends it)
   if (askedIn !== mapper.current?.id) return false;
   const c = cmd.trim().toLowerCase();
+  if (c === 'hglance') return /^Your (?:steed|horse|pony|mount)\b/i.test(t) || !!steedNeedLine(t) || /^You (?:are not|aren't) (?:riding|leading)\b|^You have no\b/i.test(t);
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
