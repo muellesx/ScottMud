@@ -1554,6 +1554,9 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 .skill-slot .skill-cd { position: absolute; inset: 0; background: conic-gradient(transparent 0 var(--cool), rgba(0, 0, 0, 0.68) var(--cool) 360deg);
   animation: skill-cool 10s linear forwards; }
 @keyframes skill-cool { from { --cool: 0deg; } to { --cool: 360deg; } }
+/* a herb's: the icon greyed and dimmed, a full-colour copy over it uncovered by a clockwise sweep */
+.skill-slot .skill-icon.greyed { filter: grayscale(1) brightness(0.55); }
+.skill-slot .skill-icon.skill-recolor { -webkit-mask-image: conic-gradient(#000 0 var(--cool), transparent var(--cool) 360deg); mask-image: conic-gradient(#000 0 var(--cool), transparent var(--cool) 360deg); animation: skill-cool 10s linear forwards; }
 .skill-slot .skill-cd.unknown { animation: skill-unknown 1.2s ease-in-out infinite alternate; --cool: 0deg; }
 .skill-slot .skill-badge { position: absolute; right: 2px; bottom: 1px; font: 700 10px/1 -apple-system, sans-serif; color: #f2ead8; text-shadow: 0 0 2px #000, 0 0 2px #000; }
 .skill-slot.missing { background: repeating-linear-gradient(45deg, #1a1212 0 4px, #120d0d 4px 8px); }

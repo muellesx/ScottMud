@@ -8703,8 +8703,16 @@ function herbSkills(): Skill[] {
     out.push({
       id: `herb:${k}`, name: label[0].toUpperCase() + label.slice(1), icon: (on.has(`herb:${k}`) ? herbPic(k) : null) ?? HERB_VERBS[verb] ?? '🌿', group: 'Herbs',
       tip: () => `${trueName ? `${trueName} (${k})` : k}: a click takes one ${st?.loose ? 'from his hands' : 'out of the qarraba'} and ${verb}s it, as in the Herbs panel.\n${st ? `${st.count} left.` : 'None left.'}${st && herbToldOf(st.raw)?.text ? `\nYou said: ${herbToldOf(st.raw)!.text}.` : ''}`,
-      state: () => ({ disabled: !connected || herbBusy || !st, badge: st ? `${st.count}` : undefined }),
-      use: () => { if (st) void useHerb(st.raw, st.loose); },
+      state: () => {
+        // (between herbs: greyed, the colour sweeping back as the cooldown runs out)
+        const cool = herbReadyAt > Date.now() && herbCooldownMs > 0;
+        return { disabled: !connected || herbBusy || !st, badge: st ? `${st.count}` : undefined, ...(cool ? { cooldown: { start: herbReadyAt - herbCooldownMs, total: herbCooldownMs }, greyCool: true } : {}) };
+      },
+      use: () => {
+        if (!st) return;
+        if (herbReadyAt > Date.now()) { output.system(`Herbs are cooling down: the next in ${Math.ceil((herbReadyAt - Date.now()) / 1000)} s.`); return; }
+        void useHerb(st.raw, st.loose);
+      },
     });
   }
   return out;

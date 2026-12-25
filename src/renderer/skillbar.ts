@@ -22,6 +22,8 @@ export interface SkillState {
   queued?: boolean;
   /** Cooling down: since when, and how long it takes (ms; null: not known yet). */
   cooldown?: Timer;
+  /** The cooldown drawn as the icon greyed, its colour coming back in a clockwise sweep (a herb's), not a dark one. */
+  greyCool?: boolean;
   /** A small count in the corner (casts his components allow). */
   badge?: string;
   /** Cast by itself whenever it's ready (the special): a gold mark. */
@@ -120,7 +122,7 @@ export class SkillBar {
     this.cells.forEach((c, i) => {
       const id = this.slots[i], sk = id ? all.get(id) : undefined;
       const st = sk?.state() ?? {};
-      const sig = sk ? `${sk.id}|${sk.icon}|${st.disabled ? 1 : 0}|${st.active ? 1 : 0}|${st.fading ? 1 : 0}|${st.casting ? `${st.casting.start}:${st.casting.total}` : ''}|${st.queued ? 1 : 0}|${st.cooldown ? `${st.cooldown.start}:${st.cooldown.total}` : ''}|${st.badge ?? ''}|${st.auto ? 1 : 0}` : id ? `missing:${id}` : '';
+      const sig = sk ? `${sk.id}|${sk.icon}|${st.disabled ? 1 : 0}|${st.active ? 1 : 0}|${st.fading ? 1 : 0}|${st.casting ? `${st.casting.start}:${st.casting.total}` : ''}|${st.queued ? 1 : 0}|${st.cooldown ? `${st.cooldown.start}:${st.cooldown.total}` : ''}|${st.badge ?? ''}|${st.auto ? 1 : 0}|${st.greyCool ? 1 : 0}` : id ? `missing:${id}` : '';
       if (c.dataset.sig === sig) { if (c.matches(':hover')) this.tipFor(i); return; }
       c.dataset.sig = sig;
       c.draggable = !!id;
@@ -151,7 +153,11 @@ export class SkillBar {
       }
       if (st.cooldown) {
         // (a dark sweep running clockwise off the icon)
-        const cd = document.createElement('span'); cd.className = 'skill-cd'; run(cd, st.cooldown); c.append(cd);
+        if (st.greyCool) {
+          // (a herb's: its icon greyed, and a full-colour copy over it uncovered by a clockwise sweep as the cooldown runs)
+          icon.classList.add('greyed');
+          const col = icon.cloneNode(true) as HTMLElement; col.classList.remove('greyed'); col.classList.add('skill-recolor'); run(col, st.cooldown); c.append(col);
+        } else { const cd = document.createElement('span'); cd.className = 'skill-cd'; run(cd, st.cooldown); c.append(cd); }
       }
       if (st.badge) { const b = document.createElement('span'); b.className = 'skill-badge'; b.textContent = st.badge; c.append(b); }
       if (c.matches(':hover')) this.tipFor(i);
