@@ -8588,7 +8588,6 @@ function herbalismImproved() {
   if (!supplies) return;
   supplies.data.herbalismRev = (supplies.data.herbalismRev ?? 0) + 1;
   supplies.touch();
-  herbCheckSoon();
 }
 /**
  * Where what's known of a herb is kept (Supplies herbInfo): by how it looks, its short name; but two herbs can look
@@ -8606,66 +8605,7 @@ function herbInfoKey(name: string, trueName?: string): string {
 }
 /** What's known of this herb, the one its listing names (herbInfoKey). */
 function herbInfoOf(name: string) { return supplies?.data.herbInfo?.[herbInfoKey(name)]; }
-/** Herbs held with nothing known, or not identified at an older herbalism, or that the qarraba now names. */
-function herbsDue(): { name: string; loose: boolean }[] {
-  if (!supplies) return [];
-  const rev = supplies.data.herbalismRev ?? 0, info = supplies.data.herbInfo ?? {};
-  // (in the qarraba, its listing says whether it's identified: a bracket with a name the examine hasn't given yet is due,
-  // and one without a bracket counts as unidentified whatever an older reading of its description took it for)
-  const due = (n: string, boxed = false) => {
-    const i = info[herbInfoKey(n)], br = bracketName(n)?.toLowerCase();
-    if (!i) return true;
-    if (i.told && !br) return false; // (named by someone who knows: his own look would only say he doesn't)
-    if (br) return i.trueName !== br || !i.text.toLowerCase().includes(br.split(/\s+/).pop()!);
-    return (!i.identified || boxed) && i.rev < rev;
-  };
-  return [...(supplies.data.containers?.qarraba?.contents ?? []).filter(h => due(h.name, true)).map(h => ({ name: h.name, loose: false })), ...supplies.looseHerbs().filter(h => due(h.name)).map(h => ({ name: h.name, loose: true }))];
-}
-let herbCheckT = 0;
-const herbTried = new Map<string, number>(); // herb → the herbalism revision it was last tried at (once each)
-function herbCheckSoon() {
-  if (REPLAY || !connected) return;
-  window.clearTimeout(herbCheckT);
-  herbCheckT = window.setTimeout(() => void herbCheck(), 4000);
-}
-/**
- * Examines the herbs that are due (herbsDue), quietly: loose ones where they are; those in the qarraba taken out one
- * at a time and put back, the jar opened once and closed after (as eating one does). Never in a fight, on the move,
- * while Claude works or while another herb errand is under way; tried again a little later then.
- */
-async function herbCheck() {
-  if (!supplies || !connected || REPLAY) return;
-  const rev = supplies.data.herbalismRev ?? 0;
-  const due = herbsDue().filter(h => herbTried.get(herbKey(h.name)) !== rev).slice(0, 15);
-  if (!due.length) return;
-  if (herbBusy || encounter.active || walk.active || claudePanel?.running || sizingUp || Date.now() < searchingUntil) { herbCheckT = window.setTimeout(() => void herbCheck(), 15_000); return; }
-  herbBusy = true; renderHerbs();
-  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
-  output.system(`Herbalism: examining ${due.length} herb${due.length === 1 ? '' : 's'} not identified yet.`);
-  try {
-    for (const h of due.filter(x => x.loose)) { herbTried.set(herbKey(h.name), rev); herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbWord(h.name)), h.name); }
-    // (one he can identify is examined where it is, by its true name: the game looks into the closed qarraba for it)
-    for (const h of due.filter(x => !x.loose && bracketName(x.name))) { if (encounter.active) break; herbTried.set(herbKey(h.name), rev); herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbWord(h.name)), h.name); }
-    const boxed = due.filter(x => !x.loose && !bracketName(x.name));
-    if (boxed.length) {
-      await step('open qarraba');
-      for (const h of boxed) {
-        if (encounter.active) break;
-        herbTried.set(herbKey(h.name), rev);
-        const g = await itemCmd(step, w => `get ${w} from qarraba`, herbWord(h.name));
-        if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) continue;
-        herbFromExamine('', await itemCmd(step, w => `exa ${w}`, herbWord(h.name)), h.name);
-        await itemCmd(step, w => `put ${w} in qarraba`, herbWord(h.name));
-      }
-      await step('close qarraba');
-    }
-  } finally {
-    herbBusy = false;
-    if (supplies.herbBox()) await step('qlist');
-    renderHerbs();
-  }
-}
-
+// (herbs aren't examined of ScottMud's own accord to identify them any more: the player's wish, 2026-12-25)
 /**
  * The Herbs panel: grouped by what each is for (herbs.ts: healing, curing, enhancing, other, poisonous, not
  * identified), each with its true name once known and the sentence its use was read from.
@@ -8777,7 +8717,6 @@ function renderHerbs() {
   card.hidden = !jar && !loose.length && !inBox.length && !Object.values(supplies.data.spells ?? {}).some(s => s.components.length);
   renderSellableBadge();
   renderSpells(false);
-  if (herbsDue().some(h => herbTried.get(herbKey(h.name)) !== (supplies!.data.herbalismRev ?? 0))) herbCheckSoon();
   // (one in the qarraba listed without a bracketed true name isn't identified: the listing is the game's own word on it,
   // and outranks a reading of its description that took "This is a very large berry" for a name)
   const stored = supplies.data.herbInfo ?? {};
