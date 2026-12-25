@@ -37,7 +37,7 @@ import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
 import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
-import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob } from './combat';
+import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob, ungender } from './combat';
 import { Team, type Mate } from './team';
 import { GamePanels, type PanelGroup } from './panels';
 import { EncounterView, healthFill, manaBar, vitalBar, type RosterMob } from './encounterview';
@@ -1212,12 +1212,13 @@ function compareFoe(f: Foe) {
   compared.add(f.desc);
   compareAsk = { desc: f.desc, at: Date.now(), lines: [], timer: 0, closed: true, word: target(f) };
   // quietly (its reply kept, not shown), and only then the examine, so each reply goes with its own command
+  const fold = sizingFold([f.desc]);
   quietly(`compare stats with ${target(f)}`, reply => {
     if (compareAsk) compareAsk.lines = reply.split('\n').filter(l => /^You (?:are|seem)\b|\bthan (?:you|the)\b|\b(?:equal|same|comparable)\b/i.test(l));
     // never examined: examine it now (its Codex entry fills, and its picture shows what it really carries)
-    if (!foeNpc(f)?.looks.length) quietly(`exa ${target(f)}`, exa => { npcFromReply(`exa ${foeWord(f)}`, exa, mapper.current?.id); finishCompare(); });
+    if (!foeNpc(f)?.looks.length) quietly(`exa ${target(f)}`, exa => { npcFromReply(`exa ${foeWord(f)}`, exa, mapper.current?.id); finishCompare(); }, false, fold);
     else finishCompare();
-  });
+  }, false, fold);
 }
 function finishCompare() {
   const c = compareAsk;
@@ -1726,6 +1727,9 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
+  // (an examine is about it: "He is wielding…". A line of his own ("You close your eyes and focus…", a blow of his) or
+  // a blow at him, come in mid-fight, isn't: blows end "with his scimitar.", or tell of a dodge or a parry)
+  if (/^exa(?:mine)?\b/.test(c) && (/^You\b/.test(t) || /\b(?:attacks? you|your attack|dodges?|parr(?:y|ies)|with (?:his|her|its|your|their) [\w' -]+\.$)/i.test(t))) return false;
   if (settings.mapper.exitsRegex.some(x => { try { return new RegExp(x).test(t); } catch { return false; } })) return false;
   return true;
 }
@@ -4672,6 +4676,23 @@ function sizeUpSoon() {
   // (as soon as he's in: not on a walk through, sizeUpRoom)
   sizeUpT = window.setTimeout(sizeUpRoom, 300);
 }
+/**
+ * The room's one "Sizing up X, Y, and Z" fold: every sizing up here, on walking in, when a fight starts (compareFoe)
+ * and Codex maintenance's again, goes under it while he stays in the room; a new name added to its caption.
+ */
+let roomSizing: { roomId: string; names: string[]; fold: ReturnType<Output['fold']> } | null = null;
+const sizingCaption = (names: string[]) => `Sizing up ${names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}`}`;
+function sizingFold(names: string[]): ReturnType<Output['fold']> {
+  const roomId = mapper.current?.id ?? '';
+  if (roomSizing?.roomId === roomId) {
+    const had = roomSizing.names.map(n => ungender(n.toLowerCase()));
+    for (const n of names) if (!had.some(h => h === ungender(n.toLowerCase()) || h.endsWith(` ${ungender(n.toLowerCase())}`))) roomSizing.names.push(n);
+    roomSizing.fold.title(sizingCaption(roomSizing.names));
+    return roomSizing.fold;
+  }
+  roomSizing = { roomId, names: [...names], fold: gagFold(sizingCaption(names)) };
+  return roomSizing.fold;
+}
 function sizeUpRoom() {
   const roomId = mapper.current?.id;
   if (!roomId || !npcs || sizingUp || !connected) return;
@@ -4694,7 +4715,7 @@ function sizeUpRoom() {
   sizingUp = true;
   // (the whole run, its examines and compares and their replies, under one line: "Sizing up X, Y, and Z", which opens)
   const names = due.slice(0, 8).map(d => (d.of > 1 ? `${ORDINALS[d.k - 1] ?? d.k} ${d.desc}` : d.desc));
-  const fold = gagFold(`Sizing up ${names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}`}`);
+  const fold = sizingFold(names);
   const go = (i: number) => {
     if (i >= Math.min(due.length, 8) || mapper.current?.id !== roomId || encounter.active || !connected) { sizingUp = false; renderHere(); return; }
     const d = due[i];
@@ -4850,14 +4871,15 @@ function reappraiseNote(n: import('./npcs').Npc | undefined) {
     const d = n.descs[0]?.split(' ') ?? [];
     const word = d.length >= 2 ? `${d[0]} ${d[d.length - 1]}` : n.called ?? n.kind;
     const roomId = mapper.current?.id;
-    output.system(`Codex maintenance: ${npcs.label(n)} was sized up before Scar's own stats were known; comparing stats again to work out its own.`);
-    describing = describing.then(async () => { const reply = await q(`compare stats with ${word}`); if (!USELESS.test(reply.trim())) fileCompare(reply, roomId, n, word); });
+    const fold = sizingFold([n.descs[0] ?? word]);
+    fold.add([{ text: `[ScottMud] ${npcs.label(n)} was sized up before Scar's own stats were known: comparing stats again to work out its own.`, style: {} }], null, 'echo');
+    describing = describing.then(async () => { const reply = await q(`compare stats with ${word}`, fold); if (!USELESS.test(reply.trim())) fileCompare(reply, roomId, n, word); });
     return;
   }
   if (!npcs.needsReappraisal(n) || reappraiseTold.has(n.id)) return;
   reappraiseTold.add(n.id);
   const d = n.descs[0]?.split(' ') ?? [];
-  output.system(`Codex: ${npcs.label(n)} was sized up before Scar's appraise enemy improved; "compare stats with ${d.length >= 2 ? `${d[0]} ${d[d.length - 1]}` : n.called ?? n.kind}" again for a truer measure.`);
+  sizingFold([n.descs[0] ?? n.kind]).add([{ text: `[ScottMud] ${npcs.label(n)} was sized up before Scar's appraise enemy improved; "compare stats with ${d.length >= 2 ? `${d[0]} ${d[d.length - 1]}` : n.called ?? n.kind}" again for a truer measure.`, style: {} }], null, 'echo');
 }
 
 /**
@@ -5683,7 +5705,7 @@ function placeRoomPanel() {
  * refreshed. Always on (Gemini's price is no object for the Codex; a picture already painted is never painted again).
  */
 /** A quiet command and its reply; never waits more than 10 s (a lost reply mustn't stall what follows). */
-const q = (cmd: string) => new Promise<string>(res => { let done = false; const t = window.setTimeout(() => { if (!done) { done = true; res(''); } }, 10_000); quietly(cmd, r => { if (!done) { done = true; window.clearTimeout(t); res(r); } }); });
+const q = (cmd: string, fold?: ReturnType<Output['fold']>) => new Promise<string>(res => { let done = false; const t = window.setTimeout(() => { if (!done) { done = true; res(''); } }, 10_000); quietly(cmd, r => { if (!done) { done = true; window.clearTimeout(t); res(r); } }, false, fold); });
 // (whole words: "There is nothing lovely about…" is a description, not "There is no breastplate here")
 const USELESS = /^(?:you find no\b|you see no\b|there is no\b|there are no\b|examine what|read what|what\?|you cannot read|you can't read|appraise what)/i;
 let describing: Promise<void> = Promise.resolve();
@@ -5717,7 +5739,8 @@ function describeFollow(e: { cmd: string; reply: string; roomId: string; by: str
     const key = n?.id ?? target.toLowerCase();
     if (comparedThisSession.has(key)) return;
     comparedThisSession.add(key);
-    describing = describing.then(async () => { const reply = await q(`compare stats with ${target}`); fileCompare(reply, e.roomId, n, target); });
+    const fold = sizingFold([n?.descs[0] ?? target]);
+    describing = describing.then(async () => { const reply = await q(`compare stats with ${target}`, fold); fileCompare(reply, e.roomId, n, target); });
     return;
   }
   // an object: only one Scar carries or that lies in the room (not the room's fixed features)
