@@ -8029,7 +8029,7 @@ function stashFoundHerb(name: string, tries = 0, fold?: ReturnType<Output['fold'
       }
     } finally {
       herbBusy = false;
-      if (supplies.herbBox()) await new Promise<string>(res => quietly('qlist', res)); // (its own fold: Checking Qarraba)
+      if (supplies.herbBox()) await step('qlist'); // (in the herb spot's fold too, not a Checking Qarraba of its own)
       renderHerbs();
       flashHerb(name);
     }
