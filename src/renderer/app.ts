@@ -642,7 +642,7 @@ function expectGag(re: RegExp) { gagExpect.push({ re, until: Date.now() + 3000 }
 function checkGag(plain: string, isPrompt: boolean): boolean {
   const q = quiet;
   const absorbed = quietLine(plain, isPrompt);
-  foldNow = absorbed && q?.fold ? q.fold : null;
+  foldNow = absorbed && q?.fold && foldTakes(q.cmd, plain.replace(/^(?:>\s*)+/, '').trim(), q.askedIn) ? q.fold : null;
   const t = plain.replace(/^(?:>\s*)+/, '').trim();
   if (absorbed && q && !q.mine && (isCheckCmd(q.cmd) || (statWatching && /^(?:meditate|rise)$/.test(q.cmd)))) { gagPromptNext = !isPrompt; return true; }
   if (isPrompt) { const g = gagPromptNext && !t; gagPromptNext = false; return g; }
@@ -1700,13 +1700,32 @@ function xpStatsCheck(afterKill: boolean) {
 }
 
 /** Commands sent quietly, one at a time: their replies are read, not shown. */
-const quietQueue: { cmd: string; done: (reply: string) => void; mine?: boolean; tries?: number }[] = [];
-let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; mine?: boolean; tries?: number; fold?: ReturnType<Output['fold']> } | null = null;
+const quietQueue: { cmd: string; done: (reply: string) => void; mine?: boolean; tries?: number; fold?: ReturnType<Output['fold']> }[] = [];
+let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; mine?: boolean; tries?: number; fold?: ReturnType<Output['fold']>; askedIn?: string } | null = null;
 /**
  * ScottMud's own checks shown folded: the command and its whole reply out of sight under one line that opens to show
  * them (the player's wish, 2026-12-25: "qlist" as "Checking Qarraba"). More can be added here.
  */
 const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }];
+/**
+ * Whether a line read while a folded check waits is that check's reply, to go in its fold. The quiet queue takes every
+ * line until the prompt as the reply, and lines that only came meanwhile (an NPC's emote, the room he walked into, a
+ * search's find) were folded away with it (2026-12-25). What each check answers in:
+ *  - qlist: the qarraba's table, or the game refusing ("You are busy with other things right now", searching);
+ *  - compare stats: "You are stronger than…" / "The X is braver than you." / "Compare <whom/what>…?" / "You find no…";
+ *  - an examine: anything but what plainly is something else (someone coming or going, speech, the exits of a room).
+ * Nothing once he's in another room than the one it was asked in.
+ */
+function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean {
+  if (!t) return true; // (a blank line or the prompt that ends it)
+  if (askedIn !== mapper.current?.id) return false;
+  const c = cmd.trim().toLowerCase();
+  if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
+  if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
+  if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
+  if (settings.mapper.exitsRegex.some(x => { try { return new RegExp(x).test(t); } catch { return false; } })) return false;
+  return true;
+}
 /** The fold the line just read belongs in (a folded check's reply), set by checkGag. */
 let foldNow: ReturnType<Output['fold']> | null = null;
 /**
@@ -1721,7 +1740,7 @@ function searchBusyLine(raw: string) {
 }
 const BUSY = /^\s*(?:>\s*)*You are busy with other things right now\b/m;
 /** mine: a step Claude is seen taking (the sell routine): echoed as Claude's, not ScottMud's. */
-function quietly(cmd: string, done: (reply: string) => void, mine = false) {
+function quietly(cmd: string, done: (reply: string) => void, mine = false, fold?: ReturnType<Output['fold']>) {
   if (REPLAY) return; // (a replay asks the game nothing: what was asked then is in the session, and read as typed)
   // a question whose answer is already known (asked since anything of his changed, in the last minute), or already
   // waiting to be asked: answered from that, not asked of the game again
@@ -1732,7 +1751,7 @@ function quietly(cmd: string, done: (reply: string) => void, mine = false) {
     const waiting = quietQueue.find(x => x.cmd && infoKey(x.cmd) === k) ?? (quiet && infoKey(quiet.cmd) === k ? quiet : undefined);
     if (waiting) { infoSaved++; const first = waiting.done; waiting.done = r => { first(r); done(r); }; return; }
   }
-  quietQueue.push({ cmd, done, mine }); if (!quiet) nextQuiet();
+  quietQueue.push({ cmd, done, mine, fold }); if (!quiet) nextQuiet();
 }
 
 // ---- what ScottMud already knows: info commands aren't asked again while nothing they'd answer can have changed
@@ -1789,7 +1808,8 @@ function nextQuiet() {
   finances?.onCommand(q.cmd);
   supplies?.onCommand(q.cmd); // (an "i" is read for the inventory, hidden or not)
   const folded = FOLDED.find(f => f.re.test(q.cmd.trim())); // (whoever in ScottMud sent it: the sale's steps too)
-  if (folded) { quiet.fold = output.fold(folded.title); quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); }
+  // (a fold of its own, or one a run of checks shares: a room's sizing up)
+  if (q.fold || folded) { quiet.fold = q.fold ?? output.fold(folded!.title); quiet.askedIn = mapper.current?.id; quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); }
   else if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands) echoCmd(`[ScottMud] ${q.cmd}`); // (its checks too: their replies show)
   mud.send(q.cmd, false);
 }
@@ -4664,6 +4684,9 @@ function sizeUpRoom() {
   }
   if (!due.length) return;
   sizingUp = true;
+  // (the whole run, its examines and compares and their replies, under one line: "Sizing up X, Y, and Z", which opens)
+  const names = due.slice(0, 8).map(d => (d.of > 1 ? `${ORDINALS[d.k - 1] ?? d.k} ${d.desc}` : d.desc));
+  const fold = output.fold(`Sizing up ${names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}`}`);
   const go = (i: number) => {
     if (i >= Math.min(due.length, 8) || mapper.current?.id !== roomId || encounter.active || !connected) { sizingUp = false; renderHere(); return; }
     const d = due[i];
@@ -4681,9 +4704,9 @@ function sizeUpRoom() {
         if (n) npcs!.appraised(n.id, reply, roomId);
       }
       window.setTimeout(() => go(i + 1), 300);
-    });
+    }, false, fold);
     if (d.n) compare(d.n);
-    else quietly(`exa ${word}`, exa => { npcFromReply(`exa ${word}`, exa, roomId); compare(npcs!.find(d.desc) ?? npcHere(d.desc, roomId)); });
+    else quietly(`exa ${word}`, exa => { npcFromReply(`exa ${word}`, exa, roomId); compare(npcs!.find(d.desc) ?? npcHere(d.desc, roomId)); }, false, fold);
   };
   go(0);
 }
