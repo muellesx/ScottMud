@@ -55,9 +55,9 @@ export class GamePanels {
   // (saved as they were before the fight: quitting mid-fight keeps them open next time)
   private save() { const open = { ...this.saved.open }; for (const k of this.stowed) open[k] = true; this.store.setItem('gamePanels', JSON.stringify({ ...this.saved, open })); }
   /** A fight began: every open panel put away. */
-  stow() {
+  stow(keep: string[] = []) {
     let any = false;
-    for (const g of this.groups) if (this.saved.open[g.key]) { this.stowed.add(g.key); this.saved.open[g.key] = false; any = true; }
+    for (const g of this.groups) if (this.saved.open[g.key] && !keep.includes(g.key)) { this.stowed.add(g.key); this.saved.open[g.key] = false; any = true; }
     if (!any) return;
     this.adoptAll();
     this.onChange(null);

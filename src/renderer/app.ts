@@ -872,7 +872,7 @@ const encounter = new Encounter(() => { encounterView?.render(); for (const f of
 let fightStowed = false, unstowT = 0;
 function fightPanels() {
   const on = connected && encounter.active;
-  if (on) { window.clearTimeout(unstowT); unstowT = 0; if (!fightStowed) { fightStowed = true; gamePanels?.stow(); } return; }
+  if (on) { window.clearTimeout(unstowT); unstowT = 0; if (!fightStowed) { fightStowed = true; gamePanels?.stow(['map']); } return; } // (the map stays up: the player's wish, 2026-12-25)
   if (fightStowed && !unstowT) unstowT = window.setTimeout(() => { unstowT = 0; if (encounter.active) return; fightStowed = false; gamePanels?.unstow(); }, 4000);
 }
 /** Whether the Codex counts this description as a mob (not an NPC that's only maybe one, never a player). */
@@ -10039,7 +10039,7 @@ function setupLayout() {
     miniCombat = on => {
       if (on === fighting) return;
       fighting = on;
-      // (the map, like every panel, is put away for the fight and back after it: fightPanels)
+      // (the map stays up in a fight (fightPanels), as the mini-map: the whole map would cover the mobs' column)
       if (on && mini.classList.contains('expanded')) set(false);
     };
     window.setInterval(() => {
