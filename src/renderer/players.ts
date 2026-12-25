@@ -173,7 +173,8 @@ const NOT_NAMES = new Set(['You', 'The', 'A', 'An', 'Someone', 'Something', 'The
 export function splitContents(line: string): string[] {
   const out: string[] = [];
   const re = /,\s*|\s+and\s+/g;
-  const text = line.replace(/\.$/, '');
+  // (his steed, ridden: "A haughty sorrel horse with you riding on her and a grouchy dirty male orc." is the horse and the orc)
+  const text = line.replace(/\.$/, '').replace(/ with you riding on (?:him|her|it)\b/g, '');
   let last = 0, sep = '';
   const push = (piece: string, joiner: string) => {
     const t = piece.trim();

@@ -678,7 +678,8 @@ export class Supplies {
    * horse" and "empty pack on horse" (the player's word; "hpack" lists it).
    */
   steedLine(t: string): boolean {
-    const m = /^You (?:mount the|are riding an?) ([a-z][a-z' -]*?(?:horse|pony|steed|mare|stallion|gelding|warhorse|charger|mule))\.$/i.exec(t);
+    const m = /^You (?:mount the|dismount the|(?:start|stop) leading the|are riding an?) ([a-z][a-z' -]*?(?:horse|pony|steed|mare|stallion|gelding|warhorse|charger|mule))\.$/i.exec(t)
+      ?? /^(?:An? )([a-z][a-z' -]*?) with you riding on (?:him|her|it)\b/i.exec(t); // (the room's contents, ridden)
     if (!m || this.data.steed?.name === m[1].toLowerCase()) return false;
     this.data.steed = { name: m[1].toLowerCase(), at: new Date().toISOString() };
     this.changed();

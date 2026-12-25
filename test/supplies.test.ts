@@ -348,3 +348,9 @@ test('steed: mounting or riding a horse gives its saddlebag commands ("fill pack
   assert.deepEqual(s.steedCommands(), { fill: 'fill pack on horse', empty: 'empty pack on horse' });
   assert.ok(!s.steedLine('You are riding a haughty sorrel horse.'), 'the same one: no change');
 });
+
+test('steed: learnt from leading it, and from the room listing it ridden', () => {
+  const s = new Supplies(null);
+  assert.ok(s.steedLine('A haughty sorrel horse with you riding on her and a grouchy dirty male orc.'));
+  assert.equal(s.data.steed?.name, 'haughty sorrel horse');
+});

@@ -22,8 +22,14 @@ const WAY = '(?:north|south|east|west|northeast|northwest|southeast|southwest|up
 const NOT_MOVING = /^(?:looks|stares|glances|points|gazes|turns|nods|waves|shouts|gestures|peers|sniffs|smiles|grins|spits|growls|bows|motions|leans|squints|frowns|says|asks)$/;
 export function movedLine(t: string): { who: string; dir: 'in' | 'out' } | null {
   if (/^You\b/.test(t) || !/^[A-Z]/.test(t)) return null;
+  // (a steed's m_in is two words and "in": "A haughty sorrel horse comes galloping in from below.", "… comes galloping in.")
   let m = new RegExp(`^(.+?) ([a-z]+s)(?: sneaking)? (?:in )?from (?:the )?(?:${WAY}|[a-z]+(?: [a-z]+)?)\\.?$`).exec(t);
   if (m && !NOT_MOVING.test(m[2])) return { who: m[1], dir: 'in' };
+  // (two words and "in", only from a way or with none: "A faint clicking sound is coming from this object." isn't one)
+  if (t.length <= 100) {
+    m = new RegExp(`^(.+?) ([a-z]+s) [a-z]{3,}ing in(?: from (?:the )?(?:${WAY}|above|below))?\\.?$`).exec(t);
+    if (m && !NOT_MOVING.test(m[2]) && !/^(?:is|was|has)$/.test(m[2])) return { who: m[1], dir: 'in' };
+  }
   m = /^(.+?) (arrives|has arrived)(?: sneaking)?\.?$/.exec(t);
   if (m) return { who: m[1], dir: 'in' };
   m = new RegExp(`^(.+?) ([a-z]+s)(?: sneaking)? ${WAY}\\.?$`).exec(t);

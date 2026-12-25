@@ -606,11 +606,11 @@ function processLine(raw: string, isPrompt: boolean) {
     // (when the room last changed, as the lines saw it: at login the game sends the room's text before its room info)
     if (mapper.current && mapper.current.id !== roomSeen.id) { roomSeen.id = mapper.current.id; roomSeen.at = Date.now(); }
     playerWatcher.line(plain, inRoomContents && !exitsLine, isPrompt);
-    if (inRoomContents && !exitsLine && !isPrompt && npcs) for (const part of splitContents(t)) reappraiseNote(npcs.seen(part, mapper.current?.id));
+    if (inRoomContents && !exitsLine && !isPrompt && npcs && !movedLine(t)) for (const part of splitContents(t)) reappraiseNote(npcs.seen(part, mapper.current?.id));
     // the people in the room's contents ("A tall male human", never a player, who shows by name): each to be examined while describing it
     if (!isPrompt && !inRoomContents && mapper.current) livingMoved(t, mapper.current.id);
     if (exitsLine && !isPrompt && mapper.current) { roomPeople.set(mapper.current.id, []); roomItems.set(mapper.current.id, []); contentsNow = { roomId: mapper.current.id, parts: [], lines: [], at: Date.now() }; }
-    else if (inRoomContents && !isPrompt && contentsNow && mapper.current?.id === contentsNow.roomId && t && !NOT_CONTENTS.test(t)) { const ps = splitContents(t); contentsNow.parts.push(...ps); contentsNow.lines.push(ps); }
+    else if (inRoomContents && !isPrompt && contentsNow && mapper.current?.id === contentsNow.roomId && t && !NOT_CONTENTS.test(t) && !movedLine(t)) { const ps = splitContents(t); contentsNow.parts.push(...ps); contentsNow.lines.push(ps); }
     if (isPrompt && inRoomContents && contentsNow) {
       // who's living: the game lists a room's things in one sentence, then its living in the next; with only one
       // line, it's whatever the Codex, a name or a creature word says is living
@@ -776,8 +776,10 @@ function fightPanels() {
   if (fightStowed && !unstowT) unstowT = window.setTimeout(() => { unstowT = 0; if (encounter.active) return; fightStowed = false; gamePanels?.unstow(); }, 4000);
 }
 /** Whether the Codex counts this description as a mob (not an NPC that's only maybe one, never a player). */
+/** Scar's own steed (its description as the room gives it): never sized up, fought or taken for a mob. */
+function isSteed(desc: string): boolean { const s = supplies?.data.steed?.name; return !!s && desc.toLowerCase() === s; }
 function isMobDesc(desc: string, roomId: string): boolean {
-  if (players?.find(desc) || !npcs) return false;
+  if (players?.find(desc) || !npcs || isSteed(desc)) return false;
   const n = npcs.find(desc) ?? npcHere(desc, roomId) ?? copyOfMob(desc);
   return !!n && npcs.classify(n).cls === 'mob';
 }
@@ -2397,6 +2399,7 @@ function attackNext() {
       const p = part.trim();
       if (!NUM.test(p) || /\bcorpse\b|\bremains\b/i.test(p)) continue;
       const { desc } = counted(p);
+      if (isSteed(desc)) continue; // (his own horse)
       // only a kind of mob Scar has killed before (the Codex has a won fight with it): never a shopkeeper or quest giver
       const n = npcs ? npcs.find(desc) ?? npcHere(desc, here) : undefined; // (a new adjective on a known kind counts: "sickly male kobold")
       if (!n || !n.fights.some(f => f.outcome === 'won') || players.find(desc)?.status === 'player') continue;
@@ -4526,7 +4529,7 @@ function sizeUpRoom() {
   if (walk.active || encounter.active || claudePanel?.running || compareAsk) return;
   const due: { desc: string; k: number; of: number; n?: import('./npcs').Npc }[] = [];
   for (const [desc, of] of counts) {
-    if (playerDesc(desc)) continue;
+    if (playerDesc(desc) || isSteed(desc)) continue;
     const n = npcs.find(desc) ?? npcHere(desc, roomId);
     // (every one here, in the background, grinding or not: shopkeepers, always-easy kinds and ones the Codex doesn't
     // have yet too, so it has them all; one it doesn't have is examined first, which files it)
