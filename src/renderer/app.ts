@@ -1814,7 +1814,7 @@ function nextQuiet() {
   supplies?.onCommand(q.cmd); // (an "i" is read for the inventory, hidden or not)
   const folded = FOLDED.find(f => f.re.test(q.cmd.trim())); // (whoever in ScottMud sent it: the sale's steps too)
   // (a fold of its own, or one a run of checks shares: a room's sizing up)
-  if (q.fold || folded) { quiet.fold = q.fold ?? gagFold(folded!.title); quiet.askedIn = mapper.current?.id; quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); }
+  if (q.fold || folded) { quiet.fold = q.fold ?? gagFold(folded!.title); quiet.askedIn = mapper.current?.id; quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); output.dropBarePrompt(); }
   else if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands) echoCmd(`[ScottMud] ${q.cmd}`); // (its checks too: their replies show)
   mud.send(q.cmd, false);
 }

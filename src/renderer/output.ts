@@ -159,6 +159,14 @@ export class Output {
     d.addEventListener('toggle', () => { if (d.open) down(); });
     return { add: (segs, highlight = null, cls) => { body.append(lineEl(segs, highlight, cls, cls === 'echo' ? undefined : this.linker)); down(); }, title: t => { sm.textContent = t; sm.title = t; } };
   }
+  /**
+   * The bare prompt at the end of the output taken away: a command folded elsewhere was sent at it, and its echo,
+   * which would have joined it ("> north"), went with the fold, leaving a lone "> " behind.
+   */
+  dropBarePrompt() {
+    const last = this.el.lastElementChild;
+    if (!this.partial && last?.classList.contains('prompt') && !last.classList.contains('has-echo') && !(last.textContent ?? '').replace(/^(?:>\s*)+/, '').trim()) last.remove();
+  }
   /** Echo a sent command; joins the preceding prompt line when there is one ("> north"). */
   echo(text: string) {
     if (this.silent) return;
