@@ -147,14 +147,17 @@ export class Output {
    * A folded block: one line ("Checking Qarraba") that a click opens to show what's under it (a check's command and
    * its reply, kept out of the way). Lines added go inside it.
    */
-  fold(title: string): { add: (segs: Segment[], highlight?: string | null, cls?: string) => void; title: (t: string) => void } {
+  fold(title: string, host?: { adopt: (el: HTMLElement) => void; keepDown: () => void }): { add: (segs: Segment[], highlight?: string | null, cls?: string) => void; title: (t: string) => void } {
     const d = document.createElement('details'); d.className = 'line fold';
     const sm = document.createElement('summary'); sm.textContent = title;
     const body = document.createElement('div'); body.className = 'fold-body';
     d.append(sm, body);
-    if (!this.silent) { this.clearPartial(); this.el.append(d); this.trim(); this.afterAppend(); }
-    d.addEventListener('toggle', () => { if (d.open && this.atBottom) this.scrollToBottom(); });
-    return { add: (segs, highlight = null, cls) => { body.append(lineEl(segs, highlight, cls, cls === 'echo' ? undefined : this.linker)); if (this.atBottom) this.scrollToBottom(); }, title: t => { sm.textContent = t; } };
+    // (somewhere else (the Claude window), or here in the game's output)
+    const down = () => { if (host) host.keepDown(); else if (this.atBottom) this.scrollToBottom(); };
+    if (host) host.adopt(d);
+    else if (!this.silent) { this.clearPartial(); this.el.append(d); this.trim(); this.afterAppend(); }
+    d.addEventListener('toggle', () => { if (d.open) down(); });
+    return { add: (segs, highlight = null, cls) => { body.append(lineEl(segs, highlight, cls, cls === 'echo' ? undefined : this.linker)); down(); }, title: t => { sm.textContent = t; } };
   }
   /** Echo a sent command; joins the preceding prompt line when there is one ("> north"). */
   echo(text: string) {

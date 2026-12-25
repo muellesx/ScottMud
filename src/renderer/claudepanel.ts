@@ -511,6 +511,15 @@ export class ClaudePanel {
     this.current = more;
     return more;
   }
+  /** Something of ScottMud's own put in the Claude window (a folded check: "Checking Qarraba"): kept at the bottom if
+   *  the reader is there; the pane isn't opened for it. */
+  adopt(el: HTMLElement) {
+    const near = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 80;
+    this.log.append(el);
+    if (near) this.log.scrollTop = this.log.scrollHeight;
+  }
+  /** Kept at the bottom after something it holds grew (a fold opened or given a line), if the reader was there. */
+  keepDown() { const near = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 160; if (near) this.log.scrollTop = this.log.scrollHeight; }
   private scroll() {
     // (its pane shows whenever Claude writes; it follows the bottom unless the reader has scrolled up in it)
     const pane = document.getElementById('claude-console');

@@ -1726,6 +1726,8 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (settings.mapper.exitsRegex.some(x => { try { return new RegExp(x).test(t); } catch { return false; } })) return false;
   return true;
 }
+/** A fold for ScottMud's own checks, in the Claude window (out of the game's output: the player's wish, 2026-12-25). */
+function gagFold(title: string): ReturnType<Output['fold']> { return output.fold(title, claudePanel ?? undefined); }
 /** The fold the line just read belongs in (a folded check's reply), set by checkGag. */
 let foldNow: ReturnType<Output['fold']> | null = null;
 /**
@@ -1809,7 +1811,7 @@ function nextQuiet() {
   supplies?.onCommand(q.cmd); // (an "i" is read for the inventory, hidden or not)
   const folded = FOLDED.find(f => f.re.test(q.cmd.trim())); // (whoever in ScottMud sent it: the sale's steps too)
   // (a fold of its own, or one a run of checks shares: a room's sizing up)
-  if (q.fold || folded) { quiet.fold = q.fold ?? output.fold(folded!.title); quiet.askedIn = mapper.current?.id; quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); }
+  if (q.fold || folded) { quiet.fold = q.fold ?? gagFold(folded!.title); quiet.askedIn = mapper.current?.id; quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); }
   else if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands) echoCmd(`[ScottMud] ${q.cmd}`); // (its checks too: their replies show)
   mud.send(q.cmd, false);
 }
@@ -4686,7 +4688,7 @@ function sizeUpRoom() {
   sizingUp = true;
   // (the whole run, its examines and compares and their replies, under one line: "Sizing up X, Y, and Z", which opens)
   const names = due.slice(0, 8).map(d => (d.of > 1 ? `${ORDINALS[d.k - 1] ?? d.k} ${d.desc}` : d.desc));
-  const fold = output.fold(`Sizing up ${names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}`}`);
+  const fold = gagFold(`Sizing up ${names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}`}`);
   const go = (i: number) => {
     if (i >= Math.min(due.length, 8) || mapper.current?.id !== roomId || encounter.active || !connected) { sizingUp = false; renderHere(); return; }
     const d = due[i];
@@ -7897,7 +7899,7 @@ function herbSearchLine(raw: string) {
     mapper.herbSearched(p.roomId, true, name); mapView?.draw(); renderPad();
     // (what comes of it, the herb examined and put in the qarraba, up to the qarraba closed, folded under this line)
     if (f[2]) output.system(`Herb spot: ${name} found here (too much to carry: left on the ground).`);
-    else stashFoundHerb(name, 0, output.fold(herbSpotCaption(name)));
+    else stashFoundHerb(name, 0, gagFold(herbSpotCaption(name)));
   }
 }
 // ---- a herb run: ScottMud walks the herb spots of this zone worth searching, the one he stands in first, then always
