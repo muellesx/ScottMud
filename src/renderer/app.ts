@@ -7897,7 +7897,7 @@ function herbSearchLine(raw: string) {
     mapper.herbSearched(p.roomId, true, name); mapView?.draw(); renderPad();
     // (what comes of it, the herb examined and put in the qarraba, up to the qarraba closed, folded under this line)
     if (f[2]) output.system(`Herb spot: ${name} found here (too much to carry: left on the ground).`);
-    else stashFoundHerb(name, 0, output.fold(`Herb spot: ${name} found here.`));
+    else stashFoundHerb(name, 0, output.fold(herbSpotCaption(name)));
   }
 }
 // ---- a herb run: ScottMud walks the herb spots of this zone worth searching, the one he stands in first, then always
@@ -7991,6 +7991,19 @@ function learnHerbAlias(cmd: string) {
   if (!a.includes(c)) { a.push(c); supplies.touch(); }
 }
 /** A herb just found: examined (for the Herbs panel), then into the qarraba if he has one. */
+/**
+ * A herb spot's line: the herb found, and when it's known its name and what it does (what he said of it, else the
+ * sentence its use was read from, else its group), and whether it's marked sellable.
+ */
+function herbSpotCaption(name: string): string {
+  const hi = herbInfoOf(name), told = herbToldOf(name);
+  const trueName = hi?.identified ? hi.trueName : undefined;
+  const group = hi?.identified && hi.use !== 'unknown' ? HERB_GROUPS.find(g => g.use === hi.use)?.label.toLowerCase() : undefined;
+  // (its sentence up to any ", but…": "It is known to make you more brave and disciplined when eaten")
+  const why = hi?.why ? unwrapGame(hi.why).replace(/\s+/g, ' ').trim().replace(/,\s+but\b.*$/, '').replace(/\.$/, '') : undefined;
+  const effect = told?.text || (why && why.length <= 140 ? why : group);
+  return `Herb spot: ${trueName ? `${trueName} (${name})` : name} found here${effect ? `: ${effect}` : ''}.${isSellable(name) ? ' 💰 Sellable.' : ''}`;
+}
 function stashFoundHerb(name: string, tries = 0, fold?: ReturnType<Output['fold']>) {
   window.setTimeout(async () => {
     if (!supplies || !connected || REPLAY) return;
@@ -7999,6 +8012,7 @@ function stashFoundHerb(name: string, tries = 0, fold?: ReturnType<Output['fold'
     const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res, false, fold));
     try {
       herbFromExamine('', await itemCmd(step, w => `exa ${w}`, name), name);
+      fold?.title(herbSpotCaption(name)); // (what the examine said of it, now)
       if (supplies.herbBox() && !inHerbShop()) {
         await step('open qarraba');
         const put = await itemCmd(step, w => `put ${w} in qarraba`, name);
@@ -8071,7 +8085,7 @@ function herbFlashOn(row: HTMLElement, keys: string[]) {
 }
 function flashHerb(name: string) {
   const key = herbKey(name);
-  if (isSellable(name)) output.system(`💰 Something sellable: the ${key} (${sellableStacks().length} sellable stack${sellableStacks().length === 1 ? '' : 's'} now).`);
+  // (a sellable one is said so on its herb spot line: no line of its own)
   const find = () => [...document.querySelectorAll<HTMLElement>('#herbs-body .herb-row')].find(e => e.dataset.herb === key)
     ?? [...document.querySelectorAll<HTMLElement>('#herbs-body .spell-comp')].find(e => (e.dataset.herbs ?? '').split('|').includes(key));
   // (marked as just put away first, and drawn again: a folded category shows only such a row, so it wasn't there yet)
