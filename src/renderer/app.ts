@@ -365,6 +365,13 @@ function steedCardLine(t: string) {
   const nl = steedNeedLine(t);
   if (nl) steedNeed(nl.need, nl.word); // ("hglance", typed or asked quietly)
   // (anything put in or taken from the saddlebag: the bag listed again, a moment later)
+  // full: "You didn't put anything in the leather saddlebag (open)." with things loose to put in it (seen live
+  // 2026-12-25, two large steel shields refused): it holds what's in it, and less than that and the lightest of them
+  if (/^You didn't put anything in the .*\bsaddlebag\b/i.test(t)) { // (the fill's own reply, whatever it was typed as: "fp")
+    const loose = (supplies?.toSell() ?? []).filter(x => !/ \(in the .*\)$/.test(x)).map(x => oneOfItem(x.replace(/^\d+ × /, '')));
+    const kgs = loose.map(n => { const it = equipment?.find(n); return it ? equipment!.weight(it)?.kg : undefined; }).filter((x): x is number => !!x);
+    if (kgs.length) steedRefused = { extra: Math.min(...kgs), at: Date.now() };
+  }
   if (/^You .*\bsaddlebag\b/i.test(t)) steedBagSoon();
   const lc = t.toLowerCase();
   if (lc === `you mount the ${s}.` || lc === `you start leading the ${s}.` || lc === `you are riding a ${s}.` || lc.includes(' with you riding on ')) { steedWith = { state: 'with' }; renderSteed(); }
