@@ -1527,6 +1527,7 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 .skill-slot:hover:not(.disabled):has(.skill-icon) { border-color: #c9a060; box-shadow: inset 0 0 0 1px #1a140c, inset 0 0 10px rgba(255, 210, 120, 0.25), 0 0 0 1px #000; }
 .skill-slot:active:not(.disabled):has(.skill-icon) .skill-icon { transform: scale(0.92); }
 .skill-slot .skill-icon { position: absolute; inset: 0; display: grid; place-items: center; font-size: 21px; line-height: 1; filter: drop-shadow(0 1px 1px #000); transition: transform 60ms; }
+.skill-slot .skill-icon .skill-pic { width: 100%; height: 100%; object-fit: cover; display: block; filter: none; } /* (a herb's painted icon: the whole slot) */
 /* can't be used now: dark and grey */
 .skill-slot.disabled { cursor: default; }
 .skill-slot.disabled .skill-icon { filter: grayscale(1) brightness(0.45); }

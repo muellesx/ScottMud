@@ -134,7 +134,10 @@ export class SkillBar {
       c.classList.toggle('queued', !!st.queued);
       c.classList.toggle('auto', !!st.auto);
       const icon = document.createElement('span'); icon.className = 'skill-icon';
-      if (sk.icon.startsWith('<svg')) icon.innerHTML = sk.icon; else icon.textContent = sk.icon; // (a drawn icon, or an emoji)
+      // (a drawn icon, a picture (a herb's, painted), or an emoji)
+      if (sk.icon.startsWith('<svg')) icon.innerHTML = sk.icon;
+      else if (/^(?:data:|blob:|https?:|[a-z][\w+.-]*:\/\/)/i.test(sk.icon)) { const img = document.createElement('img'); img.src = sk.icon; img.alt = ''; img.draggable = false; img.className = 'skill-pic'; icon.append(img); }
+      else icon.textContent = sk.icon;
       c.append(icon);
       // (each runs by itself, smoothly, as a CSS animation started where it stands now: nothing to redraw as it goes)
       const run = (el: HTMLElement, t: Timer) => {

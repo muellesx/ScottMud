@@ -7678,7 +7678,9 @@ function startSkillBar() {
     skillBar.place('spell:lithodermu', 3);
     localStorage.setItem('placed:lithodermu', '1');
   }
-  skillBar.external = { type: HERB_DRAG, toId: k => (k ? `herb:${k}` : null) };
+  skillBar.external = { type: HERB_DRAG, toId: k => { if (!k) return null; void paintHerb(k); return `herb:${k}`; } };
+  // (shortcuts put on before herbs had pictures: painted too)
+  window.setTimeout(() => { for (const id of skillBar?.placed() ?? []) if (id.startsWith('herb:')) void paintHerb(id.slice(5)); }, 15_000);
   window.setInterval(() => skillBar?.render(), 250);
   window.setInterval(() => { renderLootAll(); renderSellBtn(); }, 1000);
   // (Stop, at the right of Claude's bar: there while Claude works)
@@ -8669,6 +8671,37 @@ function herbShortcutsPrune(now: Map<string, { count: number }>) {
   herbHad.clear();
   for (const [k, v] of now) herbHad.set(k, v.count);
 }
+/** Each herb's own picture for its shortcut (painted by Gemini when it's first put on the grid), by key: null, none yet. */
+const herbPics = new Map<string, string | null>();
+const herbPainting = new Set<string>();
+function herbPic(k: string): string | null {
+  if (herbPics.has(k)) return herbPics.get(k) ?? null;
+  herbPics.set(k, null);
+  void mud.imageLoad(`herb:${k}`).catch(() => null).then(url => { herbPics.set(k, url); if (url) skillBar?.render(); });
+  return null;
+}
+/** A herb put on the skill grid: a picture of it painted, once, from its description (unless it has one). */
+async function paintHerb(k: string) {
+  if (herbPainting.has(k) || REPLAY) return;
+  const key = `herb:${k}`;
+  if (await mud.imageLoad(key).catch(() => null)) return;
+  if (!(await mud.geminiHasKey().catch(() => false))) { output.system(`No Gemini key: the ${k}'s shortcut keeps its plain icon.`); return; }
+  const st = herbStacks().get(k);
+  const hi = st ? supplies?.data.herbInfo?.[herbInfoKey(st.raw)] : undefined;
+  const trueName = st ? bracketName(st.raw)?.toLowerCase() ?? hi?.trueName : undefined;
+  herbPainting.add(k);
+  output.system(`Painting an icon for the ${trueName ?? k}…`);
+  const prompt = [
+    'A painterly fantasy illustration of a single herb or plant part, as a small game icon: centred, filling most of a square picture, brightly and evenly lit, on a plain light background (warm pale parchment), so it reads clearly at a very small size. A soft shadow under it. No text, no lettering, no hands, no people, no frame, no pot, no dark backdrop.',
+    `Herb: ${k}${trueName ? ` (${trueName})` : ''}.`,
+    hi?.text ? `What it looks like: ${hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 600)}` : '',
+  ].filter(Boolean).join('\n\n');
+  try {
+    const res = await mud.imageGenerate(key, prompt, settings.pictures?.model ?? '', '1:1', undefined, '512').catch(err => ({ ok: false as const, error: String(err) }));
+    if (res.ok) { herbPics.delete(k); herbPic(k); output.system(`The ${trueName ?? k}'s icon is ready.`); }
+    else output.system(`Couldn't paint an icon for the ${trueName ?? k} (${res.error}).`);
+  } finally { herbPainting.delete(k); }
+}
 function herbSkills(): Skill[] {
   const stacks = herbStacks(), out: Skill[] = [];
   const on = new Set(skillBar?.placed() ?? []);
@@ -8679,7 +8712,7 @@ function herbSkills(): Skill[] {
     const trueName = st ? bracketName(st.raw)?.toLowerCase() ?? supplies?.data.herbInfo?.[herbInfoKey(st.raw)]?.trueName : undefined;
     const label = trueName ?? k, verb = herbVerb(st?.raw ?? k);
     out.push({
-      id: `herb:${k}`, name: label[0].toUpperCase() + label.slice(1), icon: HERB_VERBS[verb] ?? '🌿', group: 'Herbs',
+      id: `herb:${k}`, name: label[0].toUpperCase() + label.slice(1), icon: (on.has(`herb:${k}`) ? herbPic(k) : null) ?? HERB_VERBS[verb] ?? '🌿', group: 'Herbs',
       tip: () => `${trueName ? `${trueName} (${k})` : k}: a click takes one ${st?.loose ? 'from his hands' : 'out of the qarraba'} and ${verb}s it, as in the Herbs panel.\n${st ? `${st.count} left.` : 'None left.'}${st && herbToldOf(st.raw)?.text ? `\nYou said: ${herbToldOf(st.raw)!.text}.` : ''}`,
       state: () => ({ disabled: !connected || herbBusy || !st, badge: st ? `${st.count}` : undefined }),
       use: () => { if (st) void useHerb(st.raw, st.loose); },
