@@ -339,3 +339,12 @@ test('supplies: a thing seen to keep its keep over a login is not kept again', (
   assert.deepEqual(s.recoveredLine('You recover a peculiar crude leather vest.'), ['peculiar crude leather vest']);
   assert.ok(s.isKept('terra cotta oil-lamp'));
 });
+
+test('steed: mounting or riding a horse gives its saddlebag commands ("fill pack on horse", 2026-12-25)', () => {
+  const s = new Supplies(null);
+  assert.equal(s.steedCommands(), null);
+  assert.ok(!s.steedLine('You mount the stairs.'));
+  assert.ok(s.steedLine('You mount the haughty sorrel horse.'));
+  assert.deepEqual(s.steedCommands(), { fill: 'fill pack on horse', empty: 'empty pack on horse' });
+  assert.ok(!s.steedLine('You are riding a haughty sorrel horse.'), 'the same one: no change');
+});

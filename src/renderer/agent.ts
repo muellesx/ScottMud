@@ -1408,7 +1408,7 @@ export class Agent {
         return {
           grinding: g.active, farming_room: g.home ? { room_id: g.home, room: m.data.rooms[g.home] ? roomTitle(m.data.rooms[g.home]) : g.home } : null,
           return_to: g.returnTo ? { room_id: g.returnTo, room: m.data.rooms[g.returnTo] ? roomTitle(m.data.rooms[g.returnTo]) : g.returnTo, ...(g.awaitingReturn ? { waiting: 'A shop run left Scar in the shop. When the player says to go back (back, return, carry on grinding…), walk_to this room.' } : {}) } : null,
-          scar: { load: g.load, carrying: this.d.carry?.(), fatigue: g.fatigue, backpack: sp?.data.pack ? { ...sp.data.pack, fill_command: sp.packCommands()?.fill, empty_command: sp.packCommands()?.empty } : sp?.data.pack === null ? 'none' : 'not known yet' },
+          scar: { load: g.load, carrying: this.d.carry?.(), fatigue: g.fatigue, backpack: sp?.data.pack ? { ...sp.data.pack, fill_command: sp.packCommands()?.fill, empty_command: sp.packCommands()?.empty } : sp?.data.pack === null ? 'none' : 'not known yet', steed: sp?.data.steed ? { name: sp.data.steed.name, saddlebag_fill_command: sp.steedCommands()?.fill, saddlebag_empty_command: sp.steedCommands()?.empty, note: 'loot goes in the saddlebag; before selling, empty it onto Scar' } : undefined },
           // shops to sell at: the ones that have bought from Scar first (by what happened there), never one
           // that wouldn't buy anything; what each buys ("I'm only interested in weapons"), from its recorded replies
           shops_to_sell_at: (() => {

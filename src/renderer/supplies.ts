@@ -144,6 +144,8 @@ export interface SupplyData {
   spells?: Record<string, import('./spells').Spell>;
   /** The backpack Scar carries (null: none; undefined: not known yet), and what examining it said about using it. */
   pack?: { name: string; help?: string } | null;
+  /** The steed he rides, with its saddlebag ("haughty sorrel horse"), from "You mount the …" / "You are riding a …". */
+  steed?: { name: string; at: string } | null;
 }
 
 const EMPTY: SupplyData = { version: 1, lamp: null, lit: false, flasks: null, empties: 0, low: false, suppliers: [], food: null, foods: {} };
@@ -668,6 +670,26 @@ export class Supplies {
     const fill = /\bfillpack\b/i.exec(help)?.[0] ?? /\bfill (?:the )?(\w+)\b/i.exec(help)?.[0] ?? `fill ${noun}`;
     const empty = /\bemptypack\b/i.exec(help)?.[0] ?? /\bempty (?:the )?(\w+)\b/i.exec(help)?.[0] ?? `empty ${noun}`;
     return { fill: fill.toLowerCase(), empty: empty.toLowerCase() };
+  }
+
+  /**
+   * His steed: "You mount the haughty sorrel horse." / "You are riding a haughty sorrel horse." (Bree's stable, a
+   * domain steed, not in the mudlib: seen live 2026-12-25). Its saddlebag is filled and emptied with "fill pack on
+   * horse" and "empty pack on horse" (the player's word; "hpack" lists it).
+   */
+  steedLine(t: string): boolean {
+    const m = /^You (?:mount the|are riding an?) ([a-z][a-z' -]*?(?:horse|pony|steed|mare|stallion|gelding|warhorse|charger|mule))\.$/i.exec(t);
+    if (!m || this.data.steed?.name === m[1].toLowerCase()) return false;
+    this.data.steed = { name: m[1].toLowerCase(), at: new Date().toISOString() };
+    this.changed();
+    return true;
+  }
+  /** The commands for his steed's saddlebag (null: no steed known). */
+  steedCommands(): { fill: string; empty: string } | null {
+    const s = this.data.steed;
+    if (!s) return null;
+    const noun = s.name.split(' ').pop()!;
+    return { fill: `fill pack on ${noun}`, empty: `empty pack on ${noun}` };
   }
 
   /** Examining the backpack: how to put things in and get them out (packs differ a little). */

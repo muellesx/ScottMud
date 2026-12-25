@@ -458,7 +458,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); hotSignLine(e.line); herbSearchLine(e.line); spellLine(e.line); effectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); supplies?.steedLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); hotSignLine(e.line); herbSearchLine(e.line); spellLine(e.line); effectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -2303,7 +2303,7 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
       if (i === 0) took.push(c.n > 1 ? `${c.n} × ${name}` : name);
     }
   }
-  if (took.length) { const pc = supplies?.packCommands(); if (pc) await step(pc.fill); }
+  if (took.length) await packAway(step);
   // (said only when something came up: what he left lying, the room shows anyway)
   if (took.length) output.system(`Loot here: picked up ${took.join(', ')}.`);
 }
@@ -2323,8 +2323,20 @@ async function lootKill() {
       await itemCmd(step, n_ => `get ${n_}`, name);
     }
   } else await step('get all from corpse');
+  await packAway(step);
+}
+/** A steed's saddlebag refusing (no steed here, he isn't with it): words of the game's parser and of not finding it. */
+const STEED_REFUSED = /^\s*(?:>\s*)*(?:What\s?\?|Fill what|Empty what|You find no|There is no|You (?:do not|don't) (?:have|see)|You can(?:'|no)t\b|\w[\w ]* (?:is|isn't) not here)/im;
+/**
+ * What he picked up, put away: in his steed's saddlebag when he has one ("fill pack on horse"), which holds more than
+ * his pack; in his pack when he has no steed, or it isn't with him.
+ */
+async function packAway(step: (cmd: string) => Promise<string>): Promise<boolean> {
+  const sc = supplies?.steedCommands();
+  if (sc) { const r = await step(sc.fill); if (!STEED_REFUSED.test(r)) return true; }
   const pc = supplies?.packCommands();
-  if (pc) await step(pc.fill);
+  if (pc) { await step(pc.fill); return true; }
+  return false;
 }
 
 /**
@@ -2358,8 +2370,7 @@ async function lootImbued() {
   if (!got.length) return;
   output.system(`Loot is off, but the corpse had something imbued: took the ${got.join(', the ')} (imbued things are rare and never sold).`);
   keepImbued();
-  const pc = supplies?.packCommands();
-  if (pc) await step(pc.fill);
+  await packAway(step);
 }
 
 /**
@@ -2835,6 +2846,10 @@ async function sellHere(): Promise<SellResult> {
     return cc;
   };
   try {
+    // his steed's saddlebag emptied onto him first, so what was in it is his to sell (filled again with what's left)
+    let steedEmptied = false;
+    const sc = sp.steedCommands();
+    if (sc) steedEmptied = !STEED_REFUSED.test(await act(sc.empty));
     output.system('Selling: taking stock first…');
     await checkInventory();
     const pack = sp.data.pack?.name;
@@ -2842,14 +2857,14 @@ async function sellHere(): Promise<SellResult> {
     const baseName = (x: string) => oneOfItem(x.replace(/ \(in the .*\)$/, '').replace(/^\d+ × /, ''));
     const inPack = (x: string) => / \(in the .*\)$/.test(x);
     const list = sp.toSell().filter(x => !tradeHold.has(baseName(x)) && !isImbued(baseName(x))); // (imbued things are never sold)
-    if (!list.length) { res.ok = true; res.note = 'Nothing to sell.'; output.system('Selling: nothing to sell.'); return res; }
+    if (!list.length) { if (steedEmptied) await packAway(act); res.ok = true; res.note = 'Nothing to sell.'; output.system('Selling: nothing to sell.'); return res; }
 
     // not a room he has sold in: ask about the first thing before anything comes off ("What?" anywhere but a shop).
     // A shop-like name isn't enough: "On Old Circle in the west of the merchant quarter" is a street, and the pack
     // went down on it (2026-12-22)
     if (!soldHere(roomId)) {
       const probe = await act(`value ${E?.wordFor(baseName(list[0])) ?? itemWord(baseName(list[0]))}`);
-      if (/^What\s?\?|no(?:body| one) (?:here )?to|There is no shopkeeper/im.test(probe.trim())) { res.note = 'Scar isn\'t in a shop.'; return res; }
+      if (/^What\s?\?|no(?:body| one) (?:here )?to|There is no shopkeeper/im.test(probe.trim())) { if (steedEmptied) await packAway(act); res.note = 'Scar isn\'t in a shop.'; return res; }
     }
 
     // the pack off and on the floor
@@ -2938,6 +2953,7 @@ async function sellHere(): Promise<SellResult> {
       res.note = 'Nobody here buys ("sell" is "What?"): not a shop. Nothing was sold; the pack is going back on.';
       output.system(`⚠ ${res.note}`);
       if (packOff) for (const w of takenOut.reverse()) await act(`put ${w} in ${packNoun}`);
+      if (steedEmptied) await packAway(act);
     }
     // the pack back on, with whatever didn't sell back in it
     if (packOff) {
@@ -2985,7 +3001,7 @@ async function sellHere(): Promise<SellResult> {
     await checkInventory();
     const left = sp.toSell().filter(x => !inPack(x) && !tradeHold.has(baseName(x)));
     res.left = left;
-    if (packOff && left.length) { const fill = sp.packCommands()?.fill; if (fill) await act(fill); }
+    if ((packOff || steedEmptied) && left.length) await packAway(act);
     res.ok = true;
     return res;
   } finally {
@@ -5172,7 +5188,7 @@ function renderLootAll() {
   if (b.hidden) return;
   const what = [l.corpses ? `${l.corpses} corpse${l.corpses === 1 ? '' : 's'}` : '', ...l.items.map(i => (i.n > 1 ? `${i.n} × ${i.desc}` : i.desc))].filter(Boolean);
   b.textContent = lootingAll ? '💰 Looting…' : '💰 Loot all';
-  b.title = `Take everything here and pack it: ${what.join(', ')}.\n${l.corpses ? 'Each corpse emptied ("get all from corpse"), ' : ''}${l.items.length ? '"get all" for what lies on the floor, ' : ''}${supplies?.packCommands() ? `then "${supplies.packCommands()!.fill}"` : 'kept in hand (no pack known)'}.`;
+  b.title = `Take everything here and pack it: ${what.join(', ')}.\n${l.corpses ? 'Each corpse emptied ("get all from corpse"), ' : ''}${l.items.length ? '"get all" for what lies on the floor, ' : ''}${(supplies?.steedCommands() ?? supplies?.packCommands()) ? `then "${(supplies!.steedCommands() ?? supplies!.packCommands())!.fill}"` : 'kept in hand (no pack known)'}.`;
   b.disabled = !connected || lootingAll || encounter.active;
   b.onclick = () => void lootAll();
 }
@@ -5215,7 +5231,7 @@ async function lootAll() {
     for (let i = 0; i < Math.min(l.corpses, ord.length); i++) grab(await act(l.corpses === 1 ? 'get all from corpse' : `get all from ${ord[i]} corpse`));
     // (one "get all" takes only what fits in his hands: then the pack's filled, and again while more comes; "Nothing
     // taken." or a round with nothing got ends it)
-    const pc = supplies?.packCommands();
+    const pc = supplies?.packCommands() ?? supplies?.steedCommands();
     for (let round = 0; round < 8; round++) {
       const before = round === 0 ? 0 : took.length; // (the first round packs what the corpses gave too)
       if (l.items.length) {
@@ -5224,7 +5240,7 @@ async function lootAll() {
         // (a corpse can be carried, std/corpse.c, so "get all" may lift one: put back down)
         if (/You (?:get|take|pick up)\b[^\n]*\bcorpses?\b/i.test(r)) await act('drop corpses');
       }
-      if (pc && took.length > before) await act(pc.fill);
+      if (pc && took.length > before) await packAway(act);
       if (!l.items.length || took.length === before) break;
     }
     output.system(took.length ? `Loot all: took ${took.join('; ')}${pc ? ', and filled the pack' : ''}.` : 'Loot all: nothing could be taken.');
