@@ -997,6 +997,10 @@ function initHudCrop() {
   const shiftCursor = (e: KeyboardEvent | MouseEvent) => p.classList.toggle('shift-pan', e.shiftKey && !!p.style.backgroundImage);
   window.addEventListener('keydown', shiftCursor); window.addEventListener('keyup', shiftCursor); p.addEventListener('mousemove', shiftCursor);
   window.addEventListener('blur', () => p.classList.remove('shift-pan'));
+  // (Shift held anywhere: the room panel's mobs take a sword for the cursor, a click attacking them)
+  const shiftHeld = (e: KeyboardEvent | MouseEvent) => document.body.classList.toggle('shift-held', e.shiftKey);
+  window.addEventListener('keydown', shiftHeld); window.addEventListener('keyup', shiftHeld); window.addEventListener('mousemove', shiftHeld);
+  window.addEventListener('blur', () => document.body.classList.remove('shift-held'));
   let start: { x: number; y: number; c: HudCrop } | null = null;
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
   p.addEventListener('pointerdown', e => {
@@ -5512,6 +5516,21 @@ function renderHere() {
     }
     card.title = kind === 'unknown' ? `${part}: not in the Codex yet` : `${part}: ${kind === 'npc' ? 'Codex · NPCs' : kind === 'player' ? 'Codex · Players' : 'Codex · Objects'} (click to open)`;
     if (open) { card.classList.add('clickable'); card.onclick = open; }
+    // a mob he could fight, here now: Shift-click attacks it (a sword for the cursor while Shift is held), by the
+    // ordinal the game's parser picks it by over everyone here its words fit ("kill second nasty orc"); a card for a
+    // stack of them attacks its first
+    if (live && kind === 'npc' && isMobDesc(c.desc, r.id)) {
+      const first = counted(tplOf.get(part)?.members[0] ?? part).desc;
+      card.dataset.mob = '1';
+      card.title += '\nShift-click: attack it.';
+      card.onclick = ev => {
+        if (!ev.shiftKey) { open?.(); return; }
+        ev.preventDefault();
+        if (!connected) return;
+        const here = livingCounts(r.id);
+        sendCommand(`kill ${here.has(first) ? sizeUpWord(first, 1, here) : npcWord(first)}`);
+      };
+    }
     // right-click: fixed here (hidden) or not
     if (kind === 'object' || kind === 'unknown') {
       const isF = fixed.includes(part);
@@ -7633,6 +7652,8 @@ function allSkills(): Skill[] {
       tip: () => (herbRun ? 'Herb run: going. A click stops it.' : `Herb run: walk the herb spots of this area worth searching (${spots} known here), always the nearest next, search each while the odds hold, and stop when none is left, for a fight, or a step that fails.${spots < 2 ? '\nFewer than two herb spots known in this area.' : ''}`),
       state: () => ({ active: !!herbRun, disabled: !connected || (!herbRun && spots < 2) }),
       use: () => void startHerbRun() }); }
+  // herbs: shortcuts dragged in from the Herbs panel
+  out.push(...herbSkills());
   // macros
   for (const m of macros) out.push({ id: m.id, name: m.name, icon: m.icon, group: 'Macros', tip: () => `${m.name} (a macro): ${m.cmds.join(' ; ')}`, state: () => ({ disabled: !connected && m.cmds.some(c => !c.startsWith('/')) }), use: () => void runMacro(m),
     menu: () => [{ label: 'Edit this macro…', run: () => editMacro(m) }, { label: 'Delete this macro', run: () => { const i = macros.indexOf(m); if (i >= 0) { macros.splice(i, 1); saveMacros(); } } }] });
@@ -7655,6 +7676,7 @@ function startSkillBar() {
     skillBar.place('spell:lithodermu', 3);
     localStorage.setItem('placed:lithodermu', '1');
   }
+  skillBar.external = { type: HERB_DRAG, toId: k => (k ? `herb:${k}` : null) };
   window.setInterval(() => skillBar?.render(), 250);
   window.setInterval(() => { renderLootAll(); renderSellBtn(); }, 1000);
   // (Stop, at the right of Claude's bar: there while Claude works)
@@ -8620,8 +8642,52 @@ function lookAlike(el: HTMLElement, key: string, n: number) {
   if (nm && supplies?.data.herbInfo?.[key]?.identified) nm.setAttribute('data-unsure', '?');
   el.title = `⚠ ${n} stacks of "${key}" in the qarraba that the game won't put together: herbs from ${n} different makers that look the same (std/herb.c: a stack merges only with one from the same herb file). One may not be what the other is${key === 'brown broad-headed mushroom' ? ' (its own description: "often confused with other similar brown mushrooms")' : ''}.\n\nWhat's known of "${key}" (its name, what using it did) was learnt from one of them, which one isn't known: taking one by name takes the first the game finds.\n\n${el.title}`;
 }
+// ---- herb shortcuts on the skill grid: a herb dragged there from the Herbs panel, used with a click as it is there;
+// taken off once the last of it is gone
+const HERB_DRAG = 'text/x-scottmud-herb';
+/** His herbs by key: the stack to use (the qarraba's first, then one carried loose) and how many he has in all. */
+function herbStacks(): Map<string, { raw: string; loose: boolean; count: number }> {
+  const out = new Map<string, { raw: string; loose: boolean; count: number }>();
+  if (!supplies) return out;
+  const add = (name: string, count: number, loose: boolean) => { const k = herbKey(name), was = out.get(k); if (was) was.count += count; else out.set(k, { raw: name, loose, count }); };
+  for (const h of supplies.data.containers?.qarraba?.contents ?? []) if (!h.type || /^herbs?$/i.test(h.type)) add(h.name, h.count, false);
+  for (const h of supplies.looseHerbs()) add(h.name, h.count, true);
+  return out;
+}
+/** The herbs counted when the Herbs panel was last drawn (this session): a shortcut goes when its count falls to none. */
+const herbHad = new Map<string, number>();
+function herbShortcutsPrune(now: Map<string, { count: number }>) {
+  if (!skillBar) return;
+  for (const id of skillBar.placed()) {
+    if (!id.startsWith('herb:')) continue;
+    const k = id.slice(5);
+    // (still none a few seconds on: not a listing caught half-read)
+    if ((herbHad.get(k) ?? 0) > 0 && !(now.get(k)?.count)) window.setTimeout(() => { if (!herbStacks().get(k)?.count && skillBar?.has(id)) { skillBar.remove(id); output.system(`The last ${k} is gone: its shortcut is off the skill grid.`); } }, 3000);
+  }
+  herbHad.clear();
+  for (const [k, v] of now) herbHad.set(k, v.count);
+}
+function herbSkills(): Skill[] {
+  const stacks = herbStacks(), out: Skill[] = [];
+  const on = new Set(skillBar?.placed() ?? []);
+  // (the ones he has, and any on the bar he has none of just now: shown greyed until there's one again)
+  const keys = new Set([...stacks.keys(), ...[...on].filter(x => x.startsWith('herb:')).map(x => x.slice(5))]);
+  for (const k of keys) {
+    const st = stacks.get(k);
+    const trueName = st ? bracketName(st.raw)?.toLowerCase() ?? supplies?.data.herbInfo?.[herbInfoKey(st.raw)]?.trueName : undefined;
+    const label = trueName ?? k, verb = herbVerb(st?.raw ?? k);
+    out.push({
+      id: `herb:${k}`, name: label[0].toUpperCase() + label.slice(1), icon: HERB_VERBS[verb] ?? '🌿', group: 'Herbs',
+      tip: () => `${trueName ? `${trueName} (${k})` : k}: a click takes one ${st?.loose ? 'from his hands' : 'out of the qarraba'} and ${verb}s it, as in the Herbs panel.\n${st ? `${st.count} left.` : 'None left.'}${st && herbToldOf(st.raw)?.text ? `\nYou said: ${herbToldOf(st.raw)!.text}.` : ''}`,
+      state: () => ({ disabled: !connected || herbBusy || !st, badge: st ? `${st.count}` : undefined }),
+      use: () => { if (st) void useHerb(st.raw, st.loose); },
+    });
+  }
+  return out;
+}
 function renderHerbs() {
   renderHerbCooldown();
+  try { herbShortcutsPrune(herbStacks()); } catch { /* (the skill grid not up yet) */ }
   const box = document.getElementById('herbs-body'), card = document.getElementById('herbs-card');
   if (!box || !card || !supplies) return;
   // (what a known spell takes is under its spell, at the top, not among the herbs: the spell trumps)
@@ -8675,7 +8741,13 @@ function renderHerbs() {
     const trueName = bracketName(name)?.toLowerCase() ?? hi?.trueName;
     const flag = supplies!.data.herbNoEffect?.includes(key) ? '\n\nLast time it was eaten, it did nothing.' : '';
     r.title = `${trueName ? `${trueName[0].toUpperCase()}${trueName.slice(1)} (${key})` : key}${hi?.told ? `: named by the ${hi.told}` : ''}\n\n${hi ? unwrapGame(hi.text.replace(/^You see .+? inside the [\w -]+\.\s*/, '')) : 'Not examined yet.'}${flag}`;
-    if (usable) { r.onclick = () => void useHerb(name, loose); r.oncontextmenu = ev => herbMenu(ev, name); }
+    if (usable) {
+      r.onclick = () => void useHerb(name, loose); r.oncontextmenu = ev => herbMenu(ev, name);
+      // (dragged onto the skill grid: a shortcut that uses it, as a click here does)
+      r.draggable = true;
+      r.addEventListener('dragstart', e => { e.dataTransfer?.setData(HERB_DRAG, key); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy'; document.getElementById('skill-grid')?.classList.add('arranging'); });
+      r.addEventListener('dragend', () => document.getElementById('skill-grid')?.classList.remove('arranging'));
+    }
     else { r.classList.add('herb-shown'); r.title = r.title.replace(/\n\nLast time it was eaten, it did nothing\.$/, ''); }
     const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = HERB_VERBS[verb] ?? '🌿';
     const mid = document.createElement('span'); mid.className = 'herb-mid';

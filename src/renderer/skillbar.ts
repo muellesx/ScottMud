@@ -47,6 +47,8 @@ export class SkillBar {
   private slots: (string | null)[];
   private cells: HTMLElement[] = [];
   private dragFrom: number | null = null;
+  /** Something dragged in from elsewhere (a herb from the Herbs panel): its drag type, and the skill it puts in the slot. */
+  external: { type: string; toId: (data: string) => string | null } | null = null;
   constructor(private box: HTMLElement, private skills: () => Skill[], private extraMenu: (slot: number) => { label: string; run: () => void }[], private defaults: () => string[]) {
     let saved: unknown = null;
     try { saved = JSON.parse(localStorage.getItem('skillSlots') ?? 'null'); } catch { /* none */ }
@@ -64,6 +66,10 @@ export class SkillBar {
     this.slots[i] = id; this.save(); this.render();
   }
   has(id: string) { return this.slots.includes(id); }
+  /** Every slot holding this skill emptied (a herb's shortcut once the last of it is used). */
+  remove(id: string) { if (!this.slots.includes(id)) return; this.slots = this.slots.map(x => (x === id ? null : x)); this.save(); this.render(); }
+  /** The skills on the bar. */
+  placed(): string[] { return this.slots.filter((x): x is string => !!x); }
 
   private build() {
     this.box.replaceChildren();
@@ -85,11 +91,17 @@ export class SkillBar {
         if (this.dragFrom === i && ev.dataTransfer?.dropEffect === 'none') { this.slots[i] = null; this.save(); this.render(); }
         this.dragFrom = null;
       });
-      c.addEventListener('dragover', ev => { if (this.dragFrom !== null) { ev.preventDefault(); c.classList.add('drop'); } });
+      c.addEventListener('dragover', ev => { if (this.dragFrom !== null || (this.external && ev.dataTransfer?.types.includes(this.external.type))) { ev.preventDefault(); if (ev.dataTransfer && this.dragFrom === null) ev.dataTransfer.dropEffect = 'copy'; c.classList.add('drop'); } });
       c.addEventListener('dragleave', () => c.classList.remove('drop'));
       c.addEventListener('drop', ev => {
         ev.preventDefault(); c.classList.remove('drop');
         const from = this.dragFrom;
+        if (from === null && this.external && ev.dataTransfer?.types.includes(this.external.type)) {
+          // (from outside the grid: a shortcut made in this slot, taken from wherever else it was on the bar)
+          const id = this.external.toId(ev.dataTransfer.getData(this.external.type));
+          if (id) { this.slots = this.slots.map(x => (x === id ? null : x)); this.slots[i] = id; this.save(); this.render(); }
+          return;
+        }
         if (from === null || from === i) return;
         [this.slots[from], this.slots[i]] = [this.slots[i], this.slots[from]]; // (a swap: what was here goes where it came from)
         this.dragFrom = null; this.save(); this.render();
