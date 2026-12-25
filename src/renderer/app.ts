@@ -2725,7 +2725,8 @@ const intoxTick = () => { if (!intoxTicks.length) return null; const s = [...int
 /** His bottle (carried, not a drink in the Drinks line): its name as the inventory has it. */
 const bottleName = () => (supplies?.data.carried ?? []).find(c => /\bbottle\b/i.test(c.name) && !/^drinks?$/i.test(c.category))?.name;
 function bottleAlert(msg: string) {
-  output.system(`Bottle: ${msg}`);
+  // (in the Claude window, not the game's output: the player's wish, 2026-12-25)
+  if (claudePanel) claudePanel.note(`Bottle: ${msg}`); else output.system(`Bottle: ${msg}`);
   if (Date.now() - bottleAlertAt > 120_000) { bottleAlertAt = Date.now(); askTone(); }
 }
 function intoxChanged(word: string) {
@@ -2778,7 +2779,7 @@ function setBottle(says: string, empty: boolean) {
   const was = bottleState?.empty;
   bottleState = { says, empty, at: Date.now() };
   localStorage.setItem('bottleState', JSON.stringify(bottleState));
-  if (was && !empty) output.system(`Bottle: ${says} again.`);
+  if (was && !empty) { if (claudePanel) claudePanel.note(`Bottle: ${says} again.`); else output.system(`Bottle: ${says} again.`); }
   renderSlots();
 }
 /** What the game says of the bottle: "Right now it is completely filled with Gontish grog." / "… it is empty." */
