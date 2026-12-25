@@ -56,7 +56,7 @@ import { ShopView } from './shopview';
 import { NpcsView } from './npcsview';
 import { PlayersView } from './playersview';
 import { MapView, ScarMarker } from './mapview';
-import { Vitals, vitalFill, vitalLadder, INTOX_LADDER, loadColor } from './vitals';
+import { Vitals, vitalFill, vitalLadder, INTOX_LADDER, loadColor, HEALTH_LADDER } from './vitals';
 import { completionText } from './completion';
 import { SettingsDialog } from './settings';
 import { Agent, AgentState } from './agent';
@@ -280,17 +280,36 @@ const scarHealth = new HealthGauge(true); // (his word comes before the blow's l
 /** His own "health" (the blows he's taken have crossed into a lower word): the reply confirms his bar. */
 const HEALTH_SELF = /^You are physically (.+?) and mentally (.+?)\.?$/;
 let selfHealthAt = 0;
-let selfHealthT = 0;
-function askScarHealth() {
+function askScarHealth() { askHealth(null); }
+/**
+ * One check of everyone's health: "health all" answers with his own ("You are physically … and mentally …") and then
+ * everyone's he can see in the room, his foes all among them (cmd/live/state.c health: "all" is display_self and then
+ * parse_this "[the] %l", each "The <name> is <word>.", in the room's order). So his own and every foe's in one command,
+ * for what used to be "health" and "health enemy" each. Only when the one he struck has a look-alike here is it
+ * "health enemy" (the game's own word for the one he fights): "health all" names two alike the same, and which is
+ * which can't be told. Asked at most every 1.5 s, quietly but ahead of the queue, under one "Assessing Health" fold a fight.
+ */
+let healthT = 0, healthFoe: Foe | null = null;
+let healthFold: { fold: ReturnType<Output['fold']>; roomId?: string; at: number } | null = null;
+function askHealth(f: Foe | null) {
   if (!connected || !inGame || REPLAY) return;
-  // (asked a moment ago: this one goes when it can)
-  const wait = 1500 - (Date.now() - selfHealthAt);
-  if (wait > 0) { window.clearTimeout(selfHealthT); selfHealthT = window.setTimeout(askScarHealth, wait); return; }
-  selfHealthAt = Date.now();
-  mapper.noteCommand('health', true);
-  expectGag(HEALTH_SELF); // (a check: its reply isn't shown)
-  if (settings.echoCommands) echoCmd('[ScottMud] health'); // (shown, as its reply is)
-  mud.send('health', false);
+  if (f) healthFoe = f;
+  const wait = 1500 - (Date.now() - Math.max(selfHealthAt, healthAskedAt));
+  if (wait > 0) { window.clearTimeout(healthT); healthT = window.setTimeout(() => askHealth(null), wait); return; }
+  const foe = healthFoe && encounter.list.includes(healthFoe) ? healthFoe : null;
+  healthFoe = null;
+  selfHealthAt = healthAskedAt = Date.now();
+  const here = mapper.current?.id ? livingCounts(mapper.current.id) : undefined;
+  const alike = !!foe && [...(here ?? new Map<string, number>())].filter(([d]) => sameMob(d, foe.desc)).reduce((t, [, n]) => t + n, 0) > 1;
+  if (foe) healthAsk = { desc: foe.desc, at: Date.now() };
+  const cmd = foe && alike ? `health ${target(foe)}` : 'health all';
+  // (one fold for the fight's checks, or for a check out of a fight, while he stays where he is)
+  if (!healthFold || healthFold.roomId !== mapper.current?.id || Date.now() - healthFold.at > (encounter.active ? 60_000 : 5_000)) healthFold = { fold: gagFold('Assessing Health'), roomId: mapper.current?.id, at: Date.now() };
+  healthFold.at = Date.now();
+  quietly(cmd, () => {}, false, healthFold.fold);
+  // (ahead of whatever else waits: a fight's bars go by it)
+  const i = quietQueue.findIndex(x => x.cmd === cmd);
+  if (i > 0) quietQueue.unshift(...quietQueue.splice(i, 1));
 }
 vitals.gauge = key => (key === 'health' && scarHealth.word ? scarHealth.bar : null);
 // his health isn't among the bars under his portrait: it's on the map, top left, where an encounter shows it
@@ -637,7 +656,6 @@ const isCheckCmd = (cmd: string) => CHECK_CMD.test(cmd.trim());
 /** Replies expected to checks sent straight out (health: in a fight, not through the queue): gagged when they come. */
 const gagExpect: { re: RegExp; until: number }[] = [];
 let gagPromptNext = false;
-function expectGag(re: RegExp) { gagExpect.push({ re, until: Date.now() + 3000 }); }
 /** Whether this line is one of ScottMud's checks' replies (or the prompt that ends one): hidden from the game window. */
 function checkGag(plain: string, isPrompt: boolean): boolean {
   const q = quiet;
@@ -1177,19 +1195,9 @@ function npcWord(desc: string): string {
   return learnt ?? (w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]);
 }
 let healthBurst: { desc: string; n: number; at: number } | null = null;
-let foeHealthT = 0;
 function askFoeHealth(f: Foe) {
   if (!connected || REPLAY || !encounter.list.includes(f)) return;
-  // (asked a moment ago: this one goes when it can)
-  const wait = 1500 - (Date.now() - healthAskedAt);
-  if (wait > 0) { window.clearTimeout(foeHealthT); foeHealthT = window.setTimeout(() => askFoeHealth(f), wait); return; }
-  healthAskedAt = Date.now();
-  healthAsk = { desc: f.desc, at: Date.now() };
-  const w = target(f);
-  mapper.noteCommand(`health ${w}`, true);
-  expectGag(HEALTH_REPLY); // (a check: its reply isn't shown)
-  if (settings.echoCommands) echoCmd(`[ScottMud] health ${w}`);
-  mud.send(`health ${w}`, false);
+  askHealth(f); // ("health all": his own and every foe's at once)
 }
 window.setInterval(() => {
   // nothing said about it for 20 s: over. Both sides swing every round, five seconds by default and never under two
@@ -1728,6 +1736,7 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (/^exa(?:mine)? bottle$/.test(c)) return !/\b(?:says|asks|shouts|tells you|exclaims):/i.test(t) && !isPasserBy(t);
   if (c === 'hglance') return /^Your (?:steed|horse|pony|mount)\b/i.test(t) || !!steedNeedLine(t) || /^You (?:are not|aren't) (?:riding|leading)\b|^You have no\b/i.test(t);
   if (/^(?:get|fill|empty|put|store|cut|look in|open|close|i)\b/.test(c) && (/\b(?:attacks? you|your attack|dodges?|parr(?:y|ies))\b|\bwith (?:his|her|its|your|their) [\w' -]+\.$/i.test(t) || isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims)\b.*:/i.test(t))) return false;
+  if (c === 'health all' || /^health\b/.test(c)) return !!HEALTH_SELF.exec(t) || HEALTH_REPLY.test(t) || HEALTH_NAMED.test(t) || /^You (?:are not fighting|cannot see|can only determine|would be feeling)\b|^Determine whose\b/.test(t);
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
@@ -1737,6 +1746,8 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (settings.mapper.exitsRegex.some(x => { try { return new RegExp(x).test(t); } catch { return false; } })) return false;
   return true;
 }
+/** A player's health in "health all", by name, with no "The": "Lunatari is somewhat hurt." (cmd/live/state.c, SD_HEALTH). */
+const HEALTH_NAMED = new RegExp(`^[A-Z][\\w'-]+ is (?:${HEALTH_LADDER.join('|')})\\.$`);
 /** A fold for ScottMud's own checks, in the Claude window (out of the game's output: the player's wish, 2026-12-25). */
 function gagFold(title: string): ReturnType<Output['fold']> { return output.fold(title, claudePanel ?? undefined); }
 /** The fold the line just read belongs in (a folded check's reply), set by checkGag. */
