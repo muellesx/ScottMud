@@ -7994,17 +7994,21 @@ function learnHerbAlias(cmd: string) {
 }
 /** A herb just found: examined (for the Herbs panel), then into the qarraba if he has one. */
 /**
- * A herb spot's line: the herb found, and when it's known its name and what it does (what he said of it, else the
- * sentence its use was read from, else its group), and whether it's marked sellable.
+ * A herb spot's line: the herb found, by its name once known, with its use in brackets and a coin when it's marked
+ * sellable.
  */
 function herbSpotCaption(name: string): string {
+  // ("Herb spot: Attanar (Health)": its name, and its use as the Herbs panel groups it; an enhancing one by its stat)
   const hi = herbInfoOf(name), told = herbToldOf(name);
-  const trueName = hi?.identified ? hi.trueName : undefined;
-  const group = hi?.identified && hi.use !== 'unknown' ? HERB_GROUPS.find(g => g.use === hi.use)?.label.toLowerCase() : undefined;
-  // (its sentence up to any ", but…": "It is known to make you more brave and disciplined when eaten")
-  const why = hi?.why ? unwrapGame(hi.why).replace(/\s+/g, ' ').trim().replace(/,\s+but\b.*$/, '').replace(/\.$/, '') : undefined;
-  const effect = told?.text || (why && why.length <= 140 ? why : group);
-  return `Herb spot: ${trueName ? `${trueName} (${name})` : name} found here${effect ? `: ${effect}` : ''}.${isSellable(name) ? ' 💰 Sellable.' : ''}`;
+  const known = hi?.identified ? hi : undefined;
+  // (as the Herbs panel has it: what he said, then what using it showed, then what its description says)
+  const k = measured(supplies?.data.herbUses?.[herbKey(name)] ?? [], herbLadders())?.kinds ?? [];
+  const use = told?.use ?? (k.some(x => x === 'poisoned' || x === 'harm' || x === 'mana-loss' || x === 'tire' || x === 'stat-loss') ? 'poison'
+    : k.includes('heal') ? 'healing' : k.includes('rest') ? 'fatigue' : k.includes('mana') ? 'mana' : k.some(x => x === 'stat' || x === 'resist') ? 'enhancing' : known?.use);
+  const stat = use === 'enhancing' ? herbStat(`${known?.why ?? ''} ${known?.text ?? ''}`) : null;
+  const effect = stat ? stat[0].toUpperCase() + stat.slice(1) : use && use !== 'other' && use !== 'unknown' ? HERB_GROUPS.find(g => g.use === use)?.label : undefined;
+  const label = known?.trueName ?? name;
+  return `Herb spot: ${label[0].toUpperCase()}${label.slice(1)}${effect ? ` (${effect})` : ''}${isSellable(name) ? ' 💰' : ''}`;
 }
 function stashFoundHerb(name: string, tries = 0, fold?: ReturnType<Output['fold']>) {
   window.setTimeout(async () => {
