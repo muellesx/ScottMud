@@ -1720,6 +1720,8 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (!t) return true; // (a blank line or the prompt that ends it)
   if (askedIn !== mapper.current?.id) return false;
   const c = cmd.trim().toLowerCase();
+  if (c === 'drink from bottle') return /^You (?:drink|can(?:no|')t|don't|have)\b|\bbottle\b|\b(?:empty|drunk|sober|intoxicated|tipsy)\b|^What\?/i.test(t);
+  if (/^exa(?:mine)? bottle$/.test(c)) return !/\b(?:says|asks|shouts|tells you|exclaims):/i.test(t) && !isPasserBy(t);
   if (c === 'hglance') return /^Your (?:steed|horse|pony|mount)\b/i.test(t) || !!steedNeedLine(t) || /^You (?:are not|aren't) (?:riding|leading)\b|^You have no\b/i.test(t);
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
@@ -2710,7 +2712,8 @@ async function drinkFromBottle(word: string) {
   if (!name) { bottleAlert(`Scar has sobered to "${word}" and has no bottle to drink from.`); return; }
   if (bottleState?.empty) { bottleAlert(`Scar has sobered to "${word}", and his ${name} is empty: refill it at a tavern.`); return; }
   bottleBusy = true;
-  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const fold = gagFold('Drank from bottle'); // (the drink and its look at the bottle, folded in the Claude window)
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res, false, fold));
   try {
     bottleDrankAt = Date.now();
     const r = await step('drink from bottle');
@@ -2720,7 +2723,7 @@ async function drinkFromBottle(word: string) {
       bottleAlert(`couldn't drink from it (intox "${word}"): ${first || 'no reply'}`);
       return;
     }
-    output.system(`Drank from the bottle (sobered to "${word}"; keeping "${INTOX_LADDER[intoxTarget ?? 0]}").`);
+    fold.title(`Drank from bottle (sobered to "${word}"; keeping "${INTOX_LADDER[intoxTarget ?? 0]}")`);
     // (how full it is: looked at every fourth swig; an empty one says so when he next drinks)
     swigsSinceLook++;
     if (swigsSinceLook >= 4) { swigsSinceLook = 0; await step('exa bottle'); }
@@ -6325,11 +6328,10 @@ function bottleCell(): HTMLElement {
 async function sipBottle() {
   if (!connected) { output.system('Not connected.'); return; }
   if (bottleState?.empty) { bottleAlert('it\'s empty: refill it at a tavern.'); return; }
-  const r = await new Promise<string>(res => quietly('drink from bottle', res));
-  const first = r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean)[0] ?? 'no reply';
-  output.system(`Drink from bottle: ${first}`);
+  const fold = gagFold('Drank from bottle');
+  const r = await new Promise<string>(res => quietly('drink from bottle', res, false, fold));
   if (/\b(?:empty|nothing (?:in|left))\b/i.test(r)) setBottle('empty', true);
-  quietly('exa bottle', () => {});
+  quietly('exa bottle', () => {}, false, fold);
 }
 
 /** A gem left at or taken from a bank: the gnomes' statement afterwards says what's in their care now. */
