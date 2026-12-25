@@ -7895,8 +7895,9 @@ function herbSearchLine(raw: string) {
     herbSearch = null; learnHerbAlias(p.cmd);
     const name = f[1].toLowerCase();
     mapper.herbSearched(p.roomId, true, name); mapView?.draw(); renderPad();
-    output.system(`Herb spot: ${name} found here${f[2] ? ' (too much to carry: left on the ground)' : ''}.`);
-    if (!f[2]) stashFoundHerb(name);
+    // (what comes of it, the herb examined and put in the qarraba, up to the qarraba closed, folded under this line)
+    if (f[2]) output.system(`Herb spot: ${name} found here (too much to carry: left on the ground).`);
+    else stashFoundHerb(name, 0, output.fold(`Herb spot: ${name} found here.`));
   }
 }
 // ---- a herb run: ScottMud walks the herb spots of this zone worth searching, the one he stands in first, then always
@@ -7990,12 +7991,12 @@ function learnHerbAlias(cmd: string) {
   if (!a.includes(c)) { a.push(c); supplies.touch(); }
 }
 /** A herb just found: examined (for the Herbs panel), then into the qarraba if he has one. */
-function stashFoundHerb(name: string, tries = 0) {
+function stashFoundHerb(name: string, tries = 0, fold?: ReturnType<Output['fold']>) {
   window.setTimeout(async () => {
     if (!supplies || !connected || REPLAY) return;
-    if (herbBusy || encounter.active || walk.active || sizingUp) { if (tries < 20) stashFoundHerb(name, tries + 1); return; }
+    if (herbBusy || encounter.active || walk.active || sizingUp) { if (tries < 20) stashFoundHerb(name, tries + 1, fold); return; }
     herbBusy = true; renderHerbs();
-    const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+    const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res, false, fold));
     try {
       herbFromExamine('', await itemCmd(step, w => `exa ${w}`, name), name);
       if (supplies.herbBox() && !inHerbShop()) {
@@ -8006,7 +8007,7 @@ function stashFoundHerb(name: string, tries = 0) {
       }
     } finally {
       herbBusy = false;
-      if (supplies.herbBox()) await step('qlist');
+      if (supplies.herbBox()) await new Promise<string>(res => quietly('qlist', res)); // (its own fold: Checking Qarraba)
       renderHerbs();
       flashHerb(name);
     }
