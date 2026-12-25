@@ -1209,6 +1209,9 @@ function compareFoe(f: Foe) {
   // (a compare whose reply never came back, say from a reload or a dropped connection, mustn't block every one after it)
   if (compareAsk && Date.now() - compareAsk.at > 15_000) compareAsk = null;
   if (!connected || compared.has(f.desc) || compareAsk) return;
+  // (sized up already on walking in, this one or its look-alike here: not again as the fight starts. The room's sizing up
+  // and this kept apart lists, so a mob compared on arrival was compared again when attacked, 2026-12-25)
+  if (sizedHere.roomId === mapper.current?.id && [...sizedHere.copies.keys()].some(k => sameMob(k.replace(/#\d+$/, ''), f.desc))) { compared.add(f.desc); return; }
   compared.add(f.desc);
   compareAsk = { desc: f.desc, at: Date.now(), lines: [], timer: 0, closed: true, word: target(f) };
   // quietly (its reply kept, not shown), and only then the examine, so each reply goes with its own command
@@ -1724,6 +1727,7 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (c === 'drink from bottle') return /^You (?:drink|can(?:no|')t|don't|have)\b|\bbottle\b|\b(?:empty|drunk|sober|intoxicated|tipsy)\b|^What\?/i.test(t);
   if (/^exa(?:mine)? bottle$/.test(c)) return !/\b(?:says|asks|shouts|tells you|exclaims):/i.test(t) && !isPasserBy(t);
   if (c === 'hglance') return /^Your (?:steed|horse|pony|mount)\b/i.test(t) || !!steedNeedLine(t) || /^You (?:are not|aren't) (?:riding|leading)\b|^You have no\b/i.test(t);
+  if (/^(?:get|fill|empty|put|store|cut|look in|open|close|i)\b/.test(c) && (/\b(?:attacks? you|your attack|dodges?|parr(?:y|ies))\b|\bwith (?:his|her|its|your|their) [\w' -]+\.$/i.test(t) || isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims)\b.*:/i.test(t))) return false;
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
@@ -2379,9 +2383,10 @@ function teethHeld(): number {
 }
 async function cutTeeth() {
   if (!connected || !supplies?.herbBox() || REPLAY) return;
+  const act_ = (cmd: string) => act(cmd, lootFold ?? undefined); // (in the kill's loot fold, when there is one)
   let have = teethHeld(), cut = 0;
   while (have < TEETH_KEEP && connected) {
-    const r = await act('cut tooth from corpse');
+    const r = await act_('cut tooth from corpse');
     if (!/^\s*(?:>\s*)*You cut an? \w+ from\b/im.test(r)) break;
     have++; cut++;
   }
@@ -2394,14 +2399,14 @@ async function cutTeeth() {
   if (!herbBusy && !castBusy) {
     herbBusy = true;
     try {
-      await act('open qarraba');
-      const r = await act('put teeth in qarraba');
-      if (!/^\s*(?:>\s*)*You put\b/im.test(r)) await act('put tooth in qarraba');
-      await act('close qarraba');
+      await act_('open qarraba');
+      const r = await act_('put teeth in qarraba');
+      if (!/^\s*(?:>\s*)*You put\b/im.test(r)) await act_('put tooth in qarraba');
+      await act_('close qarraba');
     } finally { herbBusy = false; }
-    await new Promise<string>(res => quietly('qlist', res));
+    await new Promise<string>(res => quietly('qlist', res, false, lootFold ?? undefined));
   }
-  await new Promise<string>(res => quietly('i', res));
+  await new Promise<string>(res => quietly('i', res, false, lootFold ?? undefined));
   stashComponentsSoon();
 }
 /** A line of game text while grinding: a kill (loot it), or loot too heavy to carry. */
@@ -2416,8 +2421,12 @@ function grindLine(line: string) {
     // (a draconian gone to stone: the weapon back in hand before anything else: stoneLine)
     const after = (f: () => void) => window.setTimeout(() => { if (stone.recovery) void stone.recovery.finally(f); else f(); }, 600);
     // (then teeth, for hydrokine, grinding or not: cutTeeth)
-    if (lootMode) after(() => { void lootKill().then(cutTeeth).finally(next); });
-    else after(() => { void lootImbued().then(cutTeeth).finally(next); }); // (Loot off: only what's imbued, rare and never sold)
+    // (the looting and the packing after, folded in the Claude window under "Autolooting corpse of a grim male orc")
+    const who = /^You killed (?:the |an? )?(.+?)\.?$/.exec(t)?.[1]?.toLowerCase();
+    const fold = () => (lootFold = gagFold(`Autolooting corpse of ${who ? `${/^[aeiou]/.test(who) ? 'an' : 'a'} ${who}` : 'the kill'}`));
+    const done = () => { lootFold = null; next(); };
+    if (lootMode) after(() => { fold(); void lootKill().then(cutTeeth).finally(done); });
+    else after(() => { void lootImbued().then(cutTeeth).finally(done); }); // (Loot off: only what's imbued, rare and never sold)
     return;
   }
   if (/\b(?:too heavy|can(?:no|')t carry|carrying too much|you are (?:too )?(?:heavily )?(?:loaded|encumbered)|is too much for you to carry)\b/i.test(t)) lootHeavy = true;
@@ -2465,9 +2474,11 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
   if (took.length) output.system(`Loot here: picked up ${took.join(', ')}.`);
 }
 /** A kill looted: everything off the corpse, packed. */
+/** The fold a kill's looting goes under while it's under way (grindLine), else none. */
+let lootFold: ReturnType<Output['fold']> | null = null;
 async function lootKill() {
   if (!connected || sellStage !== 'none') return; // (time to sell, or selling: corpses are left alone)
-  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res, false, lootFold ?? undefined));
   const full = (n: string) => n.replace(/^(?:an?|the)\s+/i, '').toLowerCase();
   if (stone.drops.length && Date.now() - stone.diedAt < 15000) {
     // (turned to stone: no corpse; what it had lies on the floor, all of it taken; the weapon stuck in it is back in hand already)
@@ -2504,7 +2515,7 @@ async function packAway(step: (cmd: string) => Promise<string>): Promise<boolean
  */
 async function lootImbued() {
   if (!connected || sellStage !== 'none') return;
-  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res, false, lootFold ?? undefined));
   const got: string[] = [];
   if (stone.drops.length && Date.now() - stone.diedAt < 15000) {
     for (const d of stone.drops.splice(0)) {
@@ -2654,7 +2665,7 @@ async function sellRun() {
 // ---- the sale itself: one routine, whoever starts it (/sell in a shop, Claude's sell_here, grind mode's shop run)
 let sellingNow = false;
 /** A step of the sale: sent, seen as Claude's, its reply awaited. */
-const act = (cmd: string) => new Promise<string>(res => quietly(cmd, res, true));
+const act = (cmd: string, fold?: ReturnType<Output['fold']>) => new Promise<string>(res => quietly(cmd, res, true, fold));
 
 // ------------------------------------------------------------------ searching: done when the game says what it found
 // "You start to search hay." … "Searching through the hay, you find an open hatch" / "Your search reveals nothing special."
