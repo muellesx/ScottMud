@@ -642,6 +642,7 @@ function expectGag(re: RegExp) { gagExpect.push({ re, until: Date.now() + 3000 }
 function checkGag(plain: string, isPrompt: boolean): boolean {
   const q = quiet;
   const absorbed = quietLine(plain, isPrompt);
+  foldNow = absorbed && q?.fold ? q.fold : null;
   const t = plain.replace(/^(?:>\s*)+/, '').trim();
   if (absorbed && q && !q.mine && (isCheckCmd(q.cmd) || (statWatching && /^(?:meditate|rise)$/.test(q.cmd)))) { gagPromptNext = !isPrompt; return true; }
   if (isPrompt) { const g = gagPromptNext && !t; gagPromptNext = false; return g; }
@@ -685,6 +686,7 @@ function processLine(raw: string, isPrompt: boolean) {
   // read for what they need, and shown like everything else: nothing the game sends is hidden (the player's wish,
   // 2026-12-25). checkGag still runs for the quiet queue's reading of the reply.
   checkGag(plain, isPrompt);
+  const fold = foldNow;
   if (isPrompt) gameVerbs?.prompt(); else gameVerbs?.line(plain);
   const look = isPrompt && !plain.replace(/^(?:>\s*)+/, '').trim() ? undefined : lineLook(plain);
   // misses (the game's gagmisses is off so the combat log can count them): read, not shown
@@ -695,7 +697,8 @@ function processLine(raw: string, isPrompt: boolean) {
   // (std/combat/cbase.c cb_run_away: he's sent out of random exits until one takes him, the new room shown, and only
   // then "Your legs run away with you!": the arrival is put right as a flee, mapper.ts fled())
   if (!isPrompt && /^(?:>\s*)*Your legs run away with you!/.test(plain)) { const d = mapper.fled(); if (d !== null) output.system(`(map: he fled ${d}: the step put on the map as he ran is set right)`); }
-  {
+  if (fold) fold.add(segs, trig.highlight, isPrompt ? 'prompt' : undefined); // (a folded check's reply: inside its fold)
+  else {
     // (every line shown: in a console whose filter takes it (a miss in the combat console), else in the main one)
     const miss = !isPrompt && isMissLine(plain), cls = [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined;
     const t0 = plain.replace(/^(?:>\s*)+/, '').trim();
@@ -1698,7 +1701,14 @@ function xpStatsCheck(afterKill: boolean) {
 
 /** Commands sent quietly, one at a time: their replies are read, not shown. */
 const quietQueue: { cmd: string; done: (reply: string) => void; mine?: boolean; tries?: number }[] = [];
-let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; mine?: boolean; tries?: number } | null = null;
+let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; mine?: boolean; tries?: number; fold?: ReturnType<Output['fold']> } | null = null;
+/**
+ * ScottMud's own checks shown folded: the command and its whole reply out of sight under one line that opens to show
+ * them (the player's wish, 2026-12-25: "qlist" as "Checking Qarraba"). More can be added here.
+ */
+const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }];
+/** The fold the line just read belongs in (a folded check's reply), set by checkGag. */
+let foldNow: ReturnType<Output['fold']> | null = null;
 /**
  * Scar is in the middle of a search ("You start to search." until what it found, or didn't): the game answers
  * anything else with "You are busy with other things right now", so ScottMud's own commands wait for it to end.
@@ -1778,7 +1788,9 @@ function nextQuiet() {
   mapper.noteCommand(q.cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
   finances?.onCommand(q.cmd);
   supplies?.onCommand(q.cmd); // (an "i" is read for the inventory, hidden or not)
-  if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands) echoCmd(`[ScottMud] ${q.cmd}`); // (its checks too: their replies show)
+  const folded = FOLDED.find(f => f.re.test(q.cmd.trim())); // (whoever in ScottMud sent it: the sale's steps too)
+  if (folded) { quiet.fold = output.fold(folded.title); quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); }
+  else if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands) echoCmd(`[ScottMud] ${q.cmd}`); // (its checks too: their replies show)
   mud.send(q.cmd, false);
 }
 function finishQuiet() {
