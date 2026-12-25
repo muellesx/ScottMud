@@ -1837,6 +1837,9 @@ function nextQuiet() {
   if (q.cmd && !inGame) { quietQueue.unshift(q); quiet = null; return; }
   // (the pager waiting for a key: anything sent now would be swallowed by it, std/player/more.c's default case)
   if (q.cmd && pagerOpen) { quietQueue.unshift(q); quiet = null; window.setTimeout(nextQuiet, 400); return; }
+  // (a step on its way: held until its room has come, else the room's text comes as the reply and the real reply after
+  // it; an "hglance" sent with a "w" had its steed lines shown and the room's taken for its reply, 2026-12-25)
+  if (q.cmd && mapper.moving()) { quietQueue.unshift(q); quiet = null; window.setTimeout(nextQuiet, 250); return; }
   // (searching: held until the search is over, so it isn't answered "busy")
   if (q.cmd && Date.now() < searchingUntil) { quietQueue.unshift(q); window.setTimeout(nextQuiet, 500); return; }
   // a mark in the queue (no command): everything before it has had its reply

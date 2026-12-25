@@ -407,6 +407,8 @@ export class Mapper {
   private pending: Pending[] = [];
   /** The command whose reply is arriving now (the oldest one not answered yet), or null. */
   answering(): number | null { return this.pending[0]?.id ?? null; }
+  /** A step sent and its room not come yet (at most 4 s): a check sent now would be answered after the room's text. */
+  moving(): boolean { return this.pending.some(p => (p.dir || p.tryMove || p.transit) && !p.roomDone && Date.now() - p.sentAt < 4000); }
   private nextPendingId = 1;
   private headTimer: ReturnType<typeof setTimeout> | null = null;
   /** When the oldest command still waiting for its reply became the oldest. */
