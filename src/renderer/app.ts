@@ -2723,7 +2723,7 @@ async function drinkFromBottle(word: string) {
       bottleAlert(`couldn't drink from it (intox "${word}"): ${first || 'no reply'}`);
       return;
     }
-    fold.title(`Drank from bottle (sobered to "${word}"; keeping "${INTOX_LADDER[intoxTarget ?? 0]}")`);
+    fold.add([{ text: `[ScottMud] sobered to "${word}"; keeping "${INTOX_LADDER[intoxTarget ?? 0]}"`, style: {} }], null, 'echo'); // (why, inside: the caption is just "Drank from bottle")
     // (how full it is: looked at every fourth swig; an empty one says so when he next drinks)
     swigsSinceLook++;
     if (swigsSinceLook >= 4) { swigsSinceLook = 0; await step('exa bottle'); }
