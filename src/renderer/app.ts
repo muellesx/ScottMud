@@ -2383,15 +2383,18 @@ function teethHeld(): number {
 }
 async function cutTeeth() {
   if (!connected || !supplies?.herbBox() || REPLAY) return;
-  const act_ = (cmd: string) => act(cmd, lootFold ?? undefined); // (in the kill's loot fold, when there is one)
   let have = teethHeld(), cut = 0;
+  if (have >= TEETH_KEEP) return;
+  // (all of it, the cutting and the putting away, folded in the Claude window under "Harvesting teeth")
+  const fold = gagFold('Harvesting teeth');
+  const act_ = (cmd: string) => act(cmd, fold);
   while (have < TEETH_KEEP && connected) {
     const r = await act_('cut tooth from corpse');
     if (!/^\s*(?:>\s*)*You cut an? \w+ from\b/im.test(r)) break;
     have++; cut++;
   }
   if (!cut) return;
-  output.system(`Teeth: cut ${cut} from the corpse (${have} now${have >= TEETH_KEEP ? ', enough' : ''}).`);
+  fold.add([{ text: `[ScottMud] cut ${cut} from the corpse (${have} now${have >= TEETH_KEEP ? ', enough' : ''})`, style: {} }], null, 'echo');
   for (const n of [...componentStashTried]) if (TOOTH.test(n)) componentStashTried.delete(n);
   // (into the qarraba now, before the next fight: grinding, the next one starts at once, and the stash that waits for a
   // quiet moment never got one; Scar's log of 2026-12-20 ends the session with four orc teeth loose). "put teeth"
@@ -2404,9 +2407,9 @@ async function cutTeeth() {
       if (!/^\s*(?:>\s*)*You put\b/im.test(r)) await act_('put tooth in qarraba');
       await act_('close qarraba');
     } finally { herbBusy = false; }
-    await new Promise<string>(res => quietly('qlist', res, false, lootFold ?? undefined));
+    await new Promise<string>(res => quietly('qlist', res, false, fold));
   }
-  await new Promise<string>(res => quietly('i', res, false, lootFold ?? undefined));
+  await new Promise<string>(res => quietly('i', res, false, fold));
   stashComponentsSoon();
 }
 /** A line of game text while grinding: a kill (loot it), or loot too heavy to carry. */
