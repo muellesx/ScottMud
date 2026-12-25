@@ -407,6 +407,24 @@ export class Mapper {
   private pending: Pending[] = [];
   /** The command whose reply is arriving now (the oldest one not answered yet), or null. */
   answering(): number | null { return this.pending[0]?.id ?? null; }
+  /**
+   * Where he'll be once the game has answered every step sent (typed ahead faster than its rooms come): from the room
+   * he's in now, along each step not answered yet by the map's known exits. `lost`: a step the map has no room for
+   * (an exit not walked yet, or none that way), so the walk stops at the last known room. Null with no step waiting.
+   */
+  predicted(): { id: string; steps: number; lost: boolean } | null {
+    const steps = this.pending.filter(p => p.dir && !p.roomDone && !p.transit && Date.now() - p.sentAt < TYPED_AHEAD_LIMIT);
+    if (!steps.length || !this.data.currentId) return null;
+    let id = this.data.currentId, n = 0;
+    for (const p of steps) {
+      const to = this.data.rooms[id]?.exits[p.dir!];
+      if (!to || !this.data.rooms[to]) return { id, steps: n, lost: true };
+      id = to; n++;
+    }
+    return { id, steps: n, lost: false };
+  }
+  /** Called when a step goes out or is answered: the map's "where he'll be" marker follows (predicted). */
+  onPending: (() => void) | null = null;
   /** A step sent and its room not come yet (at most 4 s): a check sent now would be answered after the room's text. */
   moving(): boolean { return this.pending.some(p => (p.dir || p.tryMove || p.transit) && !p.roomDone && Date.now() - p.sentAt < 4000); }
   private nextPendingId = 1;
@@ -605,6 +623,7 @@ export class Mapper {
     else if (!p.dir && ACTION_RE.test(cmd.trim())) { this.actionsHere.push(cmd.trim()); this.movesSinceAction = []; if (this.actionsHere.length > 5) this.actionsHere.shift(); }
     else if (p.dir) this.movesSinceAction.push(p.dir);
     this.pending.push(p);
+    if (p.dir) this.onPending?.();
     if (this.pending.length === 1) { this.headSince = Date.now(); this.armHead(RESPONSE_TIMEOUT); }
     if (this.pending.length > 100) this.pending.shift();
     return p.id;
@@ -631,6 +650,7 @@ export class Mapper {
   /** The current command's response is complete: decide whether a move worked. */
   private closeHead() {
     const p = this.pending.shift();
+    if (p?.dir) this.onPending?.();
     this.headSince = Date.now();
     this.armHead(RESPONSE_TIMEOUT);
     if (!p) return;

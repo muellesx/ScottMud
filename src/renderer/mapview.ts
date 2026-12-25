@@ -781,11 +781,13 @@ export class MapView {
     // (Scar moved: the map comes back to him, however it was panned, leveled or turned to another area)
     { const cur = this.mapper.current; if (cur && cur.id !== this.lastRoom) { if (this.lastRoom !== null) { this.follow = true; this.viewZ = null; this.viewZone = null; } this.lastRoom = cur.id; } }
     if (this.silent) return;
-    this.markerAt = null;
+    this.markerAt = null; this.aheadAt = null;
     this.drawMap();
     this.drawOverlay();
   }
 
+  /** Where he'll be once his typed-ahead steps are answered (mapper.predicted), set while drawing: a hollow ring. */
+  private aheadAt: { x: number; y: number; rad: number; lost: boolean } | null = null;
   /** Where Scar's marker goes (set while drawing the map), drawn on the overlay above it. */
   private markerAt: { x: number; y: number; rad: number; alpha: number } | null = null;
   private overlay: HTMLCanvasElement | null = null;
@@ -811,6 +813,18 @@ export class MapView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const at = this.markerAt;
     const mk = this.scarMarker();
+    // (where he'll be once the steps typed ahead are answered: a dashed line from him and a hollow ring there; amber with
+    // a "?" where the map runs out of known exits, the ring at the last room it knows)
+    const ah = this.aheadAt;
+    if (ah && !(at && ah.x === at.x && ah.y === at.y && !ah.lost)) {
+      const c = ah.lost ? '#e0a030' : '#7fd0ff';
+      ctx.save();
+      if (at) { ctx.setLineDash([3, 3]); ctx.strokeStyle = c; ctx.globalAlpha = 0.7; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(ah.x, ah.y); ctx.stroke(); ctx.setLineDash([]); }
+      ctx.globalAlpha = 0.95; ctx.strokeStyle = c; ctx.lineWidth = Math.max(1.5, ah.rad * 0.35);
+      ctx.beginPath(); ctx.arc(ah.x, ah.y, ah.rad * 1.15, 0, Math.PI * 2); ctx.stroke();
+      if (ah.lost) { ctx.fillStyle = c; ctx.font = `bold ${Math.max(9, ah.rad * 1.6)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('?', ah.x + ah.rad * 1.9, ah.y - ah.rad * 1.2); }
+      ctx.restore();
+    }
     const pulse = mk.color === 'purple';
     if (at) {
       ctx.globalAlpha = at.alpha;
@@ -854,6 +868,7 @@ export class MapView {
     const z = this.z;
     const rooms = this.mapper.data.rooms;
     const cur = this.mapper.current;
+    const ahead = this.mapper.predicted();
     const s = this.size, cell = this.cell;
     const pos = (r: Room) => ({ x: ox + r.x * cell, y: oy + r.y * cell });
     const alpha = (r: Room) => this.alphaOf(r, cur);
@@ -1196,6 +1211,7 @@ export class MapView {
         ctx.restore(); }
       // (a way to another zone, a ship's berth or gangway: the anchor among the room's icons)
       if (isCur) this.markerAt = { x: p.x, y: p.y, rad: Math.max(4, s * 0.24), alpha: ctx.globalAlpha }; // drawn on its own layer, on top
+      if (ahead && r.id === ahead.id) this.aheadAt = { x: p.x, y: p.y, rad: Math.max(4, s * 0.24), lost: ahead.lost };
     }
     ctx.globalAlpha = 1;
 

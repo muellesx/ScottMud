@@ -1819,3 +1819,26 @@ test('undo keeps only what each change altered, and goes back step by step to ex
     assert.ok(ok, 'the map as it was');
   }
 });
+
+test('typed ahead: where he will be, by the known exits, until the rooms come', () => {
+  const { m } = mk();
+  room(m, 'Square', 'There are two obvious exits: north and east.');
+  const sq = m.current!;
+  m.noteCommand('n');
+  room(m, 'Road', 'There are two obvious exits: south and north.');
+  const road = m.current!;
+  m.noteCommand('s');
+  room(m, 'Square', 'There are two obvious exits: north and east.');
+  assert.equal(m.predicted(), null, 'nothing waiting');
+  // two steps typed at once: north, then north again past the map's edge
+  m.noteCommand('n');
+  assert.deepEqual(m.predicted(), { id: road.id, steps: 1, lost: false });
+  m.noteCommand('n');
+  assert.deepEqual(m.predicted(), { id: road.id, steps: 1, lost: true }, 'the second north is off the known map');
+  room(m, 'Road', 'There are two obvious exits: south and north.');
+  assert.equal(m.current!.id, road.id);
+  assert.deepEqual(m.predicted(), { id: road.id, steps: 0, lost: true });
+  room(m, 'Hill', 'There is one obvious exit: south.');
+  assert.equal(m.predicted(), null, 'all answered');
+  assert.notEqual(m.current!.id, sq.id);
+});

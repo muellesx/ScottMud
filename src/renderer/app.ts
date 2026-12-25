@@ -10169,6 +10169,7 @@ async function main() {
   applySettings(await mud.loadSettings());
   const saved = (await mud.loadMap()) as MapData | null;
   mapper = new Mapper(saved && saved.version === 1 ? saved : emptyMap(), settings.mapper, mapChanged);
+  mapper.onPending = () => mapView?.draw(); // (the "where he'll be" ring follows each step typed ahead)
   // (a find at a count where even the easiest herb (difficulty 1) had under a 1-in-200 chance: the room reset since)
   mapper.herbImpossible = count => { const o = herbOdds({ herbs: { spot: 'spot', count, lastAt: new Date().toISOString() } } as Room); return !!o && o.at(1) < 0.005; };
   if (REPLAY) mapper.noUndo = true;
