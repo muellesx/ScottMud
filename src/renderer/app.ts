@@ -5402,8 +5402,16 @@ function renderHere() {
   const tplOf = new Map<string, { t: import('./npcs').NpcTemplate; members: string[]; guessed: string[]; known?: import('./npcs').Npc }>();
   const shown: string[] = [];
   {
-    const at = new Map<string, number>();
-    for (const part of seen.parts) {
+    // (each NPC and each corpse a card of its own: "Two nasty orcs" is two cards, never a stack, nor merged with others of its kind)
+    const one = (desc: string) => `${/^[aeiou]/i.test(desc) ? 'an' : 'a'} ${desc}`;
+    const parts = seen.parts.flatMap(part => {
+      if (!showFixed && fixed.includes(part)) return [part];
+      const c = counted(part);
+      if (c.n < 2 || c.n > 12) return [part];
+      const isLiving = /\bcorpses?\b/i.test(part) || (seen.living ? seen.living.includes(c.desc) : livingGuess(part, r.id));
+      return isLiving ? Array.from({ length: c.n }, () => one(c.desc)) : [part];
+    });
+    for (const part of parts) {
       if (!showFixed && fixed.includes(part)) continue;
       const c0 = counted(part);
       const dead = /\bcorpses?\b/i.test(part);
@@ -5414,20 +5422,16 @@ function renderHere() {
       const guessed = !who && living && !playerDesc(c0.desc) ? guessTemplate(c0.desc, r.id) : undefined;
       const t = who ? npcs!.template(who) : guessed;
       if (!t) { shown.push(part); continue; }
-      const i = at.get(t.id);
-      if (i === undefined) { at.set(t.id, shown.length); shown.push(part); tplOf.set(part, { t, members: [part], guessed: guessed ? [part] : [], known: who ?? undefined }); continue; }
-      const first = shown[i], entry = tplOf.get(first)!;
-      // (the stack's card shows its first examined member: its codex entry and meter)
-      const lead = !entry.known && who ? part : first;
-      const merged = someOf(counted(first).n + c0.n, counted(lead).desc);
-      shown[i] = merged; tplOf.delete(first); entry.members.push(part); if (guessed) entry.guessed.push(part); if (!entry.known && who) entry.known = who; tplOf.set(merged, entry);
+      shown.push(part); tplOf.set(part, { t, members: [part], guessed: guessed ? [part] : [], known: who ?? undefined });
     }
   }
   // (coins and odds and ends are one card each, put where the game first listed them: room order within each row)
   let coinSlot: HTMLElement | null = null, litterSlot: HTMLElement | null = null;
   const slot = () => { const s = document.createElement('span'); row.append(s); return s; };
+  const nthOf = new Map<string, number>(); // (which of its description each card is, in the room's order: its ordinal)
   for (const part of shown) {
     const c = counted(part);
+    const nth = c.n === 1 ? (nthOf.set(c.desc, (nthOf.get(c.desc) ?? 0) + 1), nthOf.get(c.desc)!) : 1;
     if (isCoins(c.desc)) { coins.push(part); coinSlot ??= slot(); continue; }
     if (!/^[A-Z][a-z'-]+/.test(part.trim()) || /^(?:A|An|The|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Several|Many)\b/.test(part.trim())) {
       const living = npcs ? npcs.find(c.desc) ?? npcHere(c.desc, r.id) : undefined;
@@ -5520,7 +5524,7 @@ function renderHere() {
     // ordinal the game's parser picks it by over everyone here its words fit ("kill second nasty orc"); a card for a
     // stack of them attacks its first
     if (live && kind === 'npc' && isMobDesc(c.desc, r.id)) {
-      const first = counted(tplOf.get(part)?.members[0] ?? part).desc;
+      const first = c.desc;
       card.dataset.mob = '1';
       card.title += '\nShift-click: attack it.';
       card.onclick = ev => {
@@ -5528,7 +5532,7 @@ function renderHere() {
         ev.preventDefault();
         if (!connected) return;
         const here = livingCounts(r.id);
-        sendCommand(`kill ${here.has(first) ? sizeUpWord(first, 1, here) : npcWord(first)}`);
+        sendCommand(`kill ${here.has(first) ? sizeUpWord(first, Math.min(nth, here.get(first)!), here) : npcWord(first)}`);
       };
     }
     // right-click: fixed here (hidden) or not
@@ -5551,10 +5555,8 @@ function renderHere() {
     // strong as that step is common). Never fought sized up: its kind's last "compare stats with", as before.
     const diff = npc && npcs ? npcs.difficulty(npc) : null;
     const copies: { name: string; rank?: number; cls: number | null }[] = [];
-    if (npc && live) for (const m of tplOf.get(part)?.members ?? [part]) {
-      const cm = counted(m);
-      for (let k = 1; k <= cm.n; k++) copies.push({ name: cm.n > 1 ? `${cm.desc} (${ORDINALS[k - 1] ?? k})` : cm.desc, rank: copyRank(r.id, cm.desc, k), cls: copyClass(r.id, cm.desc, k) });
-    }
+    // (this card's own copy: the nth of its description here)
+    if (npc && live) copies.push({ name: (nthOf.get(c.desc) ?? 1) > 1 || (livingCounts(r.id).get(c.desc) ?? 1) > 1 ? `${c.desc} (${ORDINALS[nth - 1] ?? nth})` : c.desc, rank: copyRank(r.id, c.desc, nth), cls: copyClass(r.id, c.desc, nth) });
     const known = copies.filter(x => x.rank !== undefined);
     const spread = npc && npcs ? npcs.spread(npc) : null;
     const meterOf = (level: number, rough: boolean) => {
