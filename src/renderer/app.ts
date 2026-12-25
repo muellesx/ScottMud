@@ -7896,7 +7896,9 @@ async function castSpell(s: Spell) {
     sendCommand(`cast ${s.name}`); // ("hydrokine" alone is "What?": cast <spell>, as in Scar's logs)
   } finally {
     castBusy = false;
-    recountSoon();
+    // (what the cast used up, counted: only for a spell that takes components. Cheiropoto takes none, and its every cast
+    // in a fight was followed by an "i" for nothing, 2026-12-25)
+    if (s.components.length) recountSoon();
     if (supplies.herbBox() && s.components.some(c => spellStock(c).some(x => x.box && HERB_BOX.test(x.box)))) window.setTimeout(() => quietly('qlist', () => renderSpells()), 1500);
     renderSpells();
   }
