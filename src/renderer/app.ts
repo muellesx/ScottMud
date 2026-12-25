@@ -4677,7 +4677,9 @@ function sizeUpRoom() {
   if (walk.active || encounter.active || claudePanel?.running || compareAsk) return;
   const due: { desc: string; k: number; of: number; n?: import('./npcs').Npc }[] = [];
   for (const [desc, of] of counts) {
-    if (playerDesc(desc) || isSteed(desc)) continue;
+    // (never a sentence taken for someone here: "this is a handful of purple foxglove flowers. …", a herb's examine
+    // read as the room's contents, was sized up, 2026-12-25)
+    if (playerDesc(desc) || isSteed(desc) || /[.!?:;]/.test(desc) || desc.split(/\s+/).length > 6 || /^this is\b/i.test(desc)) continue;
     const n = npcs.find(desc) ?? npcHere(desc, roomId);
     // (every one here, in the background, grinding or not: shopkeepers, always-easy kinds and ones the Codex doesn't
     // have yet too, so it has them all; one it doesn't have is examined first, which files it)
@@ -5044,7 +5046,7 @@ function overheard(plain: string) {
  * Lines that come after a room's exits but aren't its contents: the fight ("You are in combat with…",
  * "The runt is fighting you."), what someone does or says, Scar's own doings. Only "A …, two … and …" lists are.
  */
-const NOT_CONTENTS = /^(?:You\b|Your\b|.+\b(?:is|are) (?:fighting|attacking) you\b|.+\b(?:says|asks|shouts|whispers|tells you|exclaims|sings)\b|.+:\s)/i;
+const NOT_CONTENTS = /^(?:You\b|Your\b|This is\b|.+\b(?:is|are) (?:fighting|attacking) you\b|.+\b(?:says|asks|shouts|whispers|tells you|exclaims|sings)\b|.+:\s)/i;
 
 /** What each room was last seen holding (the lines after its exits), kept across sessions: who and what is there. */
 /** (living: the descriptions of who's living there: the game's second line, or what arrived since) */

@@ -149,7 +149,7 @@ export class Output {
    */
   fold(title: string, host?: { adopt: (el: HTMLElement) => void; keepDown: () => void }): { add: (segs: Segment[], highlight?: string | null, cls?: string) => void; title: (t: string) => void } {
     const d = document.createElement('details'); d.className = 'line fold';
-    const sm = document.createElement('summary'); sm.textContent = title;
+    const sm = document.createElement('summary'); sm.textContent = title; sm.title = title;
     const body = document.createElement('div'); body.className = 'fold-body';
     d.append(sm, body);
     // (somewhere else (the Claude window), or here in the game's output)
@@ -157,7 +157,7 @@ export class Output {
     if (host) host.adopt(d);
     else if (!this.silent) { this.clearPartial(); this.el.append(d); this.trim(); this.afterAppend(); }
     d.addEventListener('toggle', () => { if (d.open) down(); });
-    return { add: (segs, highlight = null, cls) => { body.append(lineEl(segs, highlight, cls, cls === 'echo' ? undefined : this.linker)); down(); }, title: t => { sm.textContent = t; } };
+    return { add: (segs, highlight = null, cls) => { body.append(lineEl(segs, highlight, cls, cls === 'echo' ? undefined : this.linker)); down(); }, title: t => { sm.textContent = t; sm.title = t; } };
   }
   /** Echo a sent command; joins the preceding prompt line when there is one ("> north"). */
   echo(text: string) {
