@@ -563,6 +563,7 @@ export class MapView {
     const box = new Set(ids);
     const base = new Set(ids.map(id => rooms[id]?.z));
     const got = new Set(ids), out: string[] = [], q = [...ids];
+    const limit = Math.max(40, ids.length * 2);
     while (q.length) {
       const r = rooms[q.shift()!];
       if (!r) continue;
@@ -571,10 +572,28 @@ export class MapView {
         if (!t || got.has(t.id) || t.zone !== r.zone || r.transit?.[ex]) continue;
         if (box.has(r.id) && ex !== 'up' && ex !== 'down') continue; // from the box: only its stairs
         if (base.has(t.z) && !box.has(t.id)) continue;               // never out into the boxed level
+        // (a floor far bigger than what's boxed isn't a building's floor but the outdoor map: Solace's bridge-walks,
+        // boxed, came with the whole town on the ground below them, 514 rooms, 2026-12-25)
+        if (t.z !== r.z && this.floorBigger(t, limit)) continue;
         got.add(t.id); out.push(t.id); q.push(t.id);
       }
     }
     return out;
+  }
+
+  /** Whether the floor room `from` is on (the rooms joined to it on its level, on its map) has more than `limit` rooms. */
+  private floorBigger(from: Room, limit: number): boolean {
+    const rooms = this.mapper.data.rooms;
+    const seen = new Set([from.id]), q = [from];
+    while (q.length) {
+      const r = q.shift()!;
+      for (const [ex, to] of Object.entries(r.exits)) {
+        const t = to ? rooms[to] : undefined;
+        if (!t || seen.has(t.id) || t.zone !== from.zone || t.z !== from.z || r.transit?.[ex]) continue;
+        seen.add(t.id); if (seen.size > limit) return true; q.push(t);
+      }
+    }
+    return false;
   }
 
   private inBox(d: { sx: number; sy: number; px: number; py: number }): string[] {
