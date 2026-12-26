@@ -3832,7 +3832,38 @@ function handleInput(line: string) {
   // Several moves in one line (speedwalk, "n;n;e"): send them one by one so a refusal stops the rest.
   const moves = cmds.filter(c => isStdDir(normalizeDir(c))).length;
   if (moves >= 2) walk.start(cmds, '', true);
-  else for (const cmd of cmds) { const id = sendCommand(cmd); if (LOOK_ONLY.test(cmd.trim())) agent?.playerTyped(cmd, id); } // (looking: its reply is yours, Claude carries on)
+  else for (const cmd of cmds) { const id = sendTyped(cmd); if (LOOK_ONLY.test(cmd.trim())) agent?.playerTyped(cmd, id); } // (looking: its reply is yours, Claude carries on)
+}
+
+/**
+ * Typed ahead of a slow game: a step the map doesn't know leads anywhere from where his typed steps put him
+ * (mapper.stepGoes) is held, and goes only once the game has caught up with him, so it is tried from the room he is
+ * really in. Whatever is typed after a held step waits behind it, in order.
+ */
+const heldTyped: string[] = [];
+let heldTimer = 0;
+function sendTyped(cmd: string): number {
+  if (heldTyped.length || mapper.stepGoes(cmd) === false) {
+    if (!connected) return sendCommand(cmd);
+    heldTyped.push(cmd);
+    claudePanel.note(`Holding "${cmd}" until Scar catches up: the map doesn't know where it leads from where you'll be.`);
+    releaseHeld();
+    return -1;
+  }
+  return sendCommand(cmd);
+}
+function releaseHeld() {
+  window.clearTimeout(heldTimer);
+  if (!heldTyped.length) return;
+  if (!connected) { heldTyped.length = 0; return; }
+  if (mapper.predicted()) { heldTimer = window.setTimeout(releaseHeld, 300); return; } // (still steps waiting)
+  // caught up: what's held goes, in order, until a step the map doesn't know (from where he'll be) must wait again
+  while (heldTyped.length) {
+    const c = heldTyped[0];
+    if (mapper.stepGoes(c) === false) { heldTimer = window.setTimeout(releaseHeld, 300); return; }
+    heldTyped.shift();
+    sendCommand(c);
+  }
 }
 
 // ------------------------------------------------------------------ Claude
@@ -10010,7 +10041,7 @@ const NUMPAD: Record<string, string> = {
 function setupInput() {
   const input = $<HTMLInputElement>('input');
   input.addEventListener('keydown', e => {
-    if (NUMPAD[e.code] && !serverEchoes) { e.preventDefault(); sendCommand(NUMPAD[e.code]); return; }
+    if (NUMPAD[e.code] && !serverEchoes) { e.preventDefault(); sendTyped(NUMPAD[e.code]); return; }
     // Tab: over to the Claude input (Tab there comes back)
     if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $<HTMLInputElement>('claude-input').focus(); return; }
     // "/" on an empty game prompt: commands live in the Claude input now (it shows the list)

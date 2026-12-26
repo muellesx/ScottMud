@@ -423,6 +423,19 @@ export class Mapper {
     }
     return { id, steps: n, lost: false };
   }
+  /**
+   * Whether a step typed now may go to the game: with no step still waiting (he's where the game says he is) any may;
+   * typed ahead, only one the map knows leads somewhere from where those steps will put him (predicted). Null: not a move.
+   */
+  stepGoes(cmd: string): boolean | null {
+    const d = this.enabled ? this.isMove(cmd) : null;
+    if (!d) return null;
+    const ahead = this.predicted();
+    if (!ahead) return true;
+    if (ahead.lost) return false;
+    const to = this.data.rooms[ahead.id]?.exits[d];
+    return !!to && !!this.data.rooms[to];
+  }
   /** Called when a step goes out or is answered: the map's "where he'll be" marker follows (predicted). */
   onPending: (() => void) | null = null;
   /** A step sent and its room not come yet (at most 4 s): a check sent now would be answered after the room's text. */
