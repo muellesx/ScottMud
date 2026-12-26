@@ -1734,7 +1734,7 @@ let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer:
  * ScottMud's own checks shown folded: the command and its whole reply out of sight under one line that opens to show
  * them (the player's wish, 2026-12-25: "qlist" as "Checking Qarraba"). More can be added here.
  */
-const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }];
+const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }, { re: /^(?:i|inv|inventory)$/i, title: 'Checking inventory' }];
 /**
  * Whether a line read while a folded check waits is that check's reply, to go in its fold. The quiet queue takes every
  * line until the prompt as the reply, and lines that only came meanwhile (an NPC's emote, the room he walked into, a
@@ -2194,9 +2194,9 @@ function offerTradeUp(it: Item, mine: Item, held = true) {
     tradeHold.delete(it.name);
     if (c.id !== 'yes') { void sellRefused(it.name); return; }
     // (the old one stays in his pack: a shop run sells it)
-    if (!held) { claudeSend(`wield ${itemWord(it.name)}`); window.setTimeout(() => claudeSend('i'), 1200); return; }
+    if (!held) { claudeSend(`wield ${itemWord(it.name)}`); window.setTimeout(() => quietly('i', () => {}), 1200); return; }
     claudeSend(`${weapon ? 'unwield' : 'remove'} ${itemWord(mine.name)}`);
-    window.setTimeout(() => { claudeSend(`${weapon ? 'wield' : 'wear'} ${itemWord(it.name)}`); window.setTimeout(() => claudeSend('i'), 1200); }, 900);
+    window.setTimeout(() => { claudeSend(`${weapon ? 'wield' : 'wear'} ${itemWord(it.name)}`); window.setTimeout(() => quietly('i', () => {}), 1200); }, 900);
   });
 }
 /** Held back from a sale (kept with the game's "keep") while he decided whether to trade up: the keep comes off if he says no. */
@@ -3362,7 +3362,7 @@ function startAssessment() {
   if (!connected) { claudePanel.note('Connect to the game first: the check reads Scar\'s inventory.', 'error'); return; }
   loginCheck = true; assessAsked = true; checkStartedAt = Date.now();
   lampLast = { cmd: '', at: 0 };
-  claudeSend('i');
+  quietly('i', () => {});
 }
 
 /**
@@ -4533,7 +4533,7 @@ function onGmcp(pkg: string, data: unknown) {
     window.setTimeout(() => selfExamDue(true), 15000);
     window.setTimeout(() => {
       if (Date.now() - linkdeadAt < 20_000) return;
-      loginCheck = true; checkStartedAt = Date.now(); claudeSend('i');
+      loginCheck = true; checkStartedAt = Date.now(); quietly('i', () => {});
     }, 5000);
   }
   else if (p === 'char.status') {
