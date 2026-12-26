@@ -37,7 +37,7 @@ import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
 import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
-import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob, ungender } from './combat';
+import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob, ungender, headWords } from './combat';
 import { Team, type Mate } from './team';
 import { GamePanels, type PanelGroup } from './panels';
 import { EncounterView, healthFill, manaBar, vitalBar, type RosterMob } from './encounterview';
@@ -428,7 +428,16 @@ function steedAsk() {
   if (Date.now() - steedAskAt < (encounter.active ? 90_000 : 300_000)) return;
   steedAskAt = Date.now();
   // (a quiet command's reply may not pass the line reader: read here too)
-  quietly('hglance', r => { for (const l of r.split('\n')) { const nl = steedNeedLine(l); if (nl) steedNeed(nl.need, nl.word); } }, false, gagFold(`Assessing the ${s.replace(/^(?:an?|the) /i, '')}`));
+  quietly('hglance', r => {
+    // ("What?": the steed's commands are gone with it, so he has none: left behind before a quit, 2026-12-26. Unless
+    // it's standing here, not led: then it's still his)
+    if (/^What\?/m.test(r) && !/^Your (?:steed|horse|pony|mount)\b/im.test(r)) {
+      const id = mapper.current?.id;
+      if (!(id && (lastContents.get(id)?.parts ?? []).some(p => counted(p).desc.toLowerCase() === s))) { supplies?.steedGone(); steedWith = { state: 'left' }; renderSteed(); claudePanel.note(`No ${s.replace(/^(?:an?|the) /i, '')} any more ("hglance" is "What?"): its card is gone.`); }
+      return;
+    }
+    for (const l of r.split('\n')) { const nl = steedNeedLine(l); if (nl) steedNeed(nl.need, nl.word); }
+  }, false, gagFold(`Assessing the ${s.replace(/^(?:an?|the) /i, '')}`));
 }
 window.setInterval(steedAsk, 20_000);
 /** The steed's card: under Scar's, smaller; health, then fatigue, then the saddlebag's load. */
@@ -733,19 +742,9 @@ function processLine(raw: string, isPrompt: boolean) {
   if (plain.trim() && !isPrompt) for (const f of [...lineWaiters]) f(plain.trim());
   if (plain.trim() && !isPrompt) onShipLine(plain);
   if (playerWatcher) {
-    const t = plain.replace(/^(?:>\s*)+/, '').trim();
-    // (a room whose only way out is a door says so in a line of its own and has no "obvious exits" line: the Herb
-    // store, "There is an open wooden door leading north." Its contents follow it just the same)
-    const exitsLine = settings.mapper.exitsRegex.some(s => { try { return new RegExp(s).test(t); } catch { return false; } }) || DOOR_EXIT.test(t);
-    // (when the room last changed, as the lines saw it: at login the game sends the room's text before its room info)
-    if (mapper.current && mapper.current.id !== roomSeen.id) { roomSeen.id = mapper.current.id; roomSeen.at = Date.now(); }
-    playerWatcher.line(plain, inRoomContents && !exitsLine, isPrompt);
-    if (inRoomContents && !exitsLine && !isPrompt && npcs && !movedLine(t)) for (const part of splitContents(t)) reappraiseNote(npcs.seen(part, mapper.current?.id));
-    // the people in the room's contents ("A tall male human", never a player, who shows by name): each to be examined while describing it
-    if (!isPrompt && !inRoomContents && mapper.current) livingMoved(t, mapper.current.id);
-    if (exitsLine && !isPrompt && mapper.current) { roomPeople.set(mapper.current.id, []); roomItems.set(mapper.current.id, []); contentsNow = { roomId: mapper.current.id, parts: [], lines: [], at: Date.now() }; }
-    else if (inRoomContents && !isPrompt && contentsNow && mapper.current?.id === contentsNow.roomId && t && !NOT_CONTENTS.test(t) && !movedLine(t)) { const ps = splitContents(t); contentsNow.parts.push(...ps); contentsNow.lines.push(ps); }
-    if (isPrompt && inRoomContents && contentsNow) {
+    // The room's contents end at its prompt: who's living there is read then.
+    const closeContents = () => {
+      if (!contentsNow) return;
       // who's living: the game lists a room's things in one sentence, then its living in the next; with only one
       // line, it's whatever the Codex, a name or a creature word says is living
       // (the room's info came after its text (at login): the contents were the new room's)
@@ -759,7 +758,23 @@ function processLine(raw: string, isPrompt: boolean) {
       noteSightings(cn.roomId, cn.parts.filter(p => !living.includes(counted(p).desc)), new Date().toISOString());
       contentsNow = null; saveContents(); renderHere();
       void groundLoot(cn.roomId, cn.parts, [...new Set(living)]);
-    }
+    };
+    // (the prompt glued to the next line: "> The hungry male halfling says: …" is the prompt, then someone talking. Read
+    // as more of the contents, the room's living became the chatter, and nobody in it was sized up, 2026-12-26)
+    if (!isPrompt && inRoomContents && /^>\s*\S/.test(plain)) { closeContents(); inRoomContents = false; }
+    const t = plain.replace(/^(?:>\s*)+/, '').trim();
+    // (a room whose only way out is a door says so in a line of its own and has no "obvious exits" line: the Herb
+    // store, "There is an open wooden door leading north." Its contents follow it just the same)
+    const exitsLine = settings.mapper.exitsRegex.some(s => { try { return new RegExp(s).test(t); } catch { return false; } }) || DOOR_EXIT.test(t);
+    // (when the room last changed, as the lines saw it: at login the game sends the room's text before its room info)
+    if (mapper.current && mapper.current.id !== roomSeen.id) { roomSeen.id = mapper.current.id; roomSeen.at = Date.now(); }
+    playerWatcher.line(plain, inRoomContents && !exitsLine, isPrompt);
+    if (inRoomContents && !exitsLine && !isPrompt && npcs && !movedLine(t)) for (const part of splitContents(t)) reappraiseNote(npcs.seen(part, mapper.current?.id));
+    // the people in the room's contents ("A tall male human", never a player, who shows by name): each to be examined while describing it
+    if (!isPrompt && !inRoomContents && mapper.current) livingMoved(t, mapper.current.id);
+    if (exitsLine && !isPrompt && mapper.current) { roomPeople.set(mapper.current.id, []); roomItems.set(mapper.current.id, []); contentsNow = { roomId: mapper.current.id, parts: [], lines: [], at: Date.now() }; }
+    else if (inRoomContents && !isPrompt && contentsNow && mapper.current?.id === contentsNow.roomId && t && !NOT_CONTENTS.test(t) && !movedLine(t)) { const ps = splitContents(t); contentsNow.parts.push(...ps); contentsNow.lines.push(ps); }
+    if (isPrompt && inRoomContents && contentsNow) closeContents();
     if (isPrompt) inRoomContents = false; else if (exitsLine) inRoomContents = true;
   }
   vitals.feedLine(plain);
@@ -1190,7 +1205,7 @@ const target = (f: Foe) => (encounter.focus === f ? 'enemy' : npcWord(f.desc));
 /** How to name a creature in a command: words the game took for its kind before, else adjective and noun. */
 function npcWord(desc: string): string {
   const n = npcs ? npcs.find(desc) ?? npcHere(desc, mapper.current?.id) : undefined;
-  const w = desc.split(' ');
+  const w = headWords(desc);
   const learnt = (n && npcs!.wordFor(n, desc)) ?? undefined;
   // (others here answering to the same words: an ordinal over all of them, as the game counts (pickword.ts); its
   // first copy, as the plain words would have meant)
@@ -1750,7 +1765,7 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   const c = cmd.trim().toLowerCase();
   if (c === 'drink from bottle') return /^You (?:drink|can(?:no|')t|don't|have)\b|\bbottle\b|\b(?:empty|drunk|sober|intoxicated|tipsy)\b|^What\?/i.test(t);
   if (/^exa(?:mine)? bottle$/.test(c)) return !/\b(?:says|asks|shouts|tells you|exclaims):/i.test(t) && !isPasserBy(t);
-  if (c === 'hglance') return /^Your (?:steed|horse|pony|mount)\b/i.test(t) || !!steedNeedLine(t) || /^You (?:are not|aren't) (?:riding|leading)\b|^You have no\b/i.test(t);
+  if (c === 'hglance') return /^Your (?:steed|horse|pony|mount)\b/i.test(t) || !!steedNeedLine(t) || /^You (?:are not|aren't) (?:riding|leading)\b|^You have no\b|^What\?$/i.test(t);
   if (/^(?:get|fill|empty|put|store|cut|look in|open|close|i)\b/.test(c) && (/\b(?:attacks? you|your attack|dodges?|parr(?:y|ies))\b|\bwith (?:his|her|its|your|their) [\w' -]+\.$/i.test(t) || isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims)\b.*:/i.test(t))) return false;
   if (c === 'health all' || /^health\b/.test(c)) return !!HEALTH_SELF.exec(t) || HEALTH_REPLY.test(t) || HEALTH_NAMED.test(t) || /^You (?:are not fighting|cannot see|can only determine|would be feeling)\b|^Determine whose\b/.test(t);
   if (c === 'hpack') return /^[|+]/.test(t) || /\bsaddlebag\b|^You (?:are not|aren't|have no)\b/i.test(t);
@@ -4686,7 +4701,7 @@ let lastExamined: { id: string; roomId?: string; at: number } | null = null;
  */
 function copyWord(desc: string, k: number, of: number): string {
   if (of <= 1) return npcWord(desc);
-  const w = desc.split(' ');
+  const w = headWords(desc);
   return `${ORDINALS[k - 1] ?? k} ${w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]}`;
 }
 /** The words that pick this copy out of the room's living (pickword.ts). */
@@ -5184,8 +5199,13 @@ function livingGuess(part: string, roomId: string): boolean {
   if (NEVER_LOOT.test(lastWord) && !CREATURE.test(lastWord)) return false;
   const first = /^[A-Z][a-z'-]+/.exec(part.trim())?.[0];
   if (first && !/^(?:A|An|The|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Eleven|Twelve|Several|Many|Some)$/.test(first)) return true; // (a name: someone there)
-  // (by its kind: "calm limping male dwarf" is a dwarf, "little female human scrubbing the floor" a human)
-  return CREATURE.test(splitKind(c.desc).kind);
+  // (male or female: only the living are ("a cunning male halfling", whatever a halfling is))
+  if (/\b(?:male|female)\b/i.test(c.desc)) return true;
+  // (by its kind: "calm limping male dwarf" is a dwarf, "little female human scrubbing the floor" a human; "elite
+  // guardsman of Kabal" a guardsman, not a Kabal; a keeper, a -sman: someone's job, "a gatekeeper". The gate of
+  // Kabal's six guardsmen and gatekeeper were never sized up, 2026-12-26)
+  const kind = splitKind(c.desc.replace(/\s+of\s+.*$/i, '')).kind;
+  return CREATURE.test(kind) || /(?:keeper|sm[ae]n|wom[ae]n)s?$/i.test(kind.trim().split(/\s+/).pop() ?? '');
 }
 
 /**

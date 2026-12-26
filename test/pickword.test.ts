@@ -15,3 +15,9 @@ test('picking one of the room\'s living: an ordinal over every one its words fit
   assert.equal(pickWord('scared sickly female aghar', 1, room, 'aghar'), 'scared aghar');
   assert.equal(pickWord('kobold', 1, new Map([['kobold', 1]])), 'kobold');
 });
+
+test('pickWord: what someone "of" somewhere is called comes before the "of" (the game knows him as a guardsman)', () => {
+  const here = new Map([['elite guardsman of kabal', 6], ['watchful male human', 1], ['gatekeeper', 1]]);
+  assert.equal(pickWord('elite guardsman of kabal', 2, here), 'second elite guardsman');
+  assert.equal(pickWord('gatekeeper', 1, here), 'gatekeeper');
+});

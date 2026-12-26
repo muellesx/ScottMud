@@ -10,9 +10,12 @@
  */
 export const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
 
+/** Its words up to its noun: what someone's called comes before "of" ("elite guardsman of kabal" is a guardsman). */
+const headOf = (desc: string) => { const w = desc.split(' '); const of = w.indexOf('of'); return of > 0 ? w.slice(0, of) : w; };
+
 /** Whether a description answers to these words: each one is among its words, the last its noun. */
 function answers(desc: string, words: string[]): boolean {
-  const dw = desc.split(' ');
+  const dw = headOf(desc);
   return dw[dw.length - 1] === words[words.length - 1] && words.every(x => dw.includes(x));
 }
 
@@ -21,7 +24,7 @@ function answers(desc: string, words: string[]): boolean {
  * living, by description, in the game's order, with how many of each; learnt: a word the game took for its kind before.
  */
 export function pickWord(desc: string, k: number, counts: Map<string, number>, learnt?: string): string {
-  const w = desc.split(' '), noun = w[w.length - 1];
+  const w = headOf(desc), noun = w[w.length - 1];
   const pick = w.length > 1 ? [w[0], noun] : [noun];
   const all = [...counts].filter(([d]) => answers(d, pick));
   const total = all.reduce((t, [, n]) => t + n, 0) || 1;

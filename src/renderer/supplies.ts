@@ -689,6 +689,12 @@ export class Supplies {
     this.changed();
     return true;
   }
+  /** He has no steed any more (left behind and gone, sold): it and its saddlebag forgotten. */
+  steedGone() {
+    if (!this.data.steed && !this.data.steedBag) return;
+    delete this.data.steed; delete this.data.steedBag; delete this.data.steedVitals;
+    this.changed();
+  }
   /** The commands for his steed's saddlebag (null: no steed known). */
   steedCommands(): { fill: string; empty: string } | null {
     const s = this.data.steed;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Encounter, sameMob } from '../src/renderer/combat';
+import { Encounter, sameMob, counted } from '../src/renderer/combat';
 
 test('encounter: the aggro list: attacked on top, joiners at the bottom, a new attack on top, the next one after a kill', () => {
   const e = new Encounter();
@@ -153,7 +153,7 @@ test('encounter: "while two thin male orcs are also fighting you" is two of them
 });
 
 test('counted: the plural on the head noun, "of" phrases too', async () => {
-  const { counted } = await import('../src/renderer/combat');
+
   assert.deepEqual(counted('Three orcish runts'), { n: 3, desc: 'orcish runt' });
   assert.deepEqual(counted('two corpses of orcish runts'), { n: 2, desc: 'corpse of an orcish runt' });
   assert.deepEqual(counted('a corpse of an orcish runt'), { n: 1, desc: 'corpse of an orcish runt' });
@@ -264,4 +264,9 @@ test('encounter: a group listed without its gender ("Two nasty orcs.") is the "n
   e.onLine('You attack the nasty male orc.');
   assert.deepEqual(e.list.map(f => f.desc), ['nasty male orc', 'scary male orc']);
   assert.equal(e.focus?.copy, 1, 'the aim, named by the room\'s word, still marks the copy');
+});
+
+test('counted: someone "of" somewhere keeps it as said; only a corpse\'s "of" is whose it was', () => {
+  assert.deepEqual(counted('six elite guardsmen of Kabal'), { n: 6, desc: 'elite guardsman of kabal' });
+  assert.deepEqual(counted('two corpses of orcish runts'), { n: 2, desc: 'corpse of an orcish runt' });
 });

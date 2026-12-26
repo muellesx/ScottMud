@@ -394,10 +394,16 @@ export function counted(text: string): { n: number; desc: string } {
   // the plural is on the head noun: the last word, or the one before "of" ("two corpses of orcish runts")
   const sing = singular; // (the game's own plural undone: "bracerses" is bracers, not "bracerse")
   const of = w.indexOf('of');
-  if (of > 0) { w[of - 1] = sing(w[of - 1]); return { n, desc: w.join(' ').replace(/\bof (?!an? |the )(\w)/, (_, c: string) => `of ${/[aeiou]/.test(c) ? 'an' : 'a'} ${c}`).replace(/ (\w+)s$/, (m0, x: string) => ` ${sing(`${x}s`)}`) }; }
+  // (a corpse's "of" names whose it was, and that one's plural is undone too, with its article: "corpse of an orcish
+  // runt"; anyone else's names where they're from, left as it is: "six elite guardsmen of Kabal" is "elite guardsman
+  // of kabal", not "of a kabal", 2026-12-26)
+  if (of > 0 && /^corpses?$/.test(w[of - 1])) { w[of - 1] = sing(w[of - 1]); return { n, desc: w.join(' ').replace(/\bof (?!an? |the )(\w)/, (_, c: string) => `of ${/[aeiou]/.test(c) ? 'an' : 'a'} ${c}`).replace(/ (\w+)s$/, (m0, x: string) => ` ${sing(`${x}s`)}`) }; }
+  if (of > 0) { w[of - 1] = sing(w[of - 1]); return { n, desc: w.join(' ') }; }
   w[w.length - 1] = sing(w[w.length - 1]);
   return { n, desc: w.join(' ') };
 }
 
 /** How to name a foe in a command so the game picks that one: its first adjective and its noun ("stunted male kobold" -> "stunted kobold"). */
-export const foeWord = (f: Foe) => { const w = f.desc.split(' '); return w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]; };
+export const foeWord = (f: Foe) => { const w = headWords(f.desc); return w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]; };
+/** A description's words up to its head noun: "elite guardsman of kabal" -> elite, guardsman (what it's called is before "of"). */
+export function headWords(desc: string): string[] { const w = desc.split(' '); const of = w.indexOf('of'); return of > 0 ? w.slice(0, of) : w; }
