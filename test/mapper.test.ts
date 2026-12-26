@@ -1846,3 +1846,25 @@ test('typed ahead: where he will be, by the known exits, until the rooms come', 
   assert.equal(m.predicted(), null, 'all answered');
   assert.notEqual(m.current!.id, sq.id);
 });
+
+test('through a portal into a room on another of the game\'s maps: it goes with that map\'s rooms, not into the zone he came from', () => {
+  const { m } = mk();
+  const solace = '\n   -= SOLACE =-\n  o-o\n', faerie = '\n   -= FAERIE =-\n  o\n';
+  m.gmcpRoomMap({ map: solace });
+  m.gmcpRoomInfo({ id: 'walk1', short: 'At a wooden bridge-walk', long: 'High in the trees.', exits: ['south'], x: 5, y: 5 });
+  const walk = m.current!;
+  // the glade, on Faerie's map and in a zone of its own
+  m.gmcpRoomMap({ map: faerie });
+  m.noteCommand('pray');
+  m.gmcpRoomInfo({ id: 'glade', short: 'A quiet glade', long: 'Off the Trade Road.', exits: ['west'], x: 1, y: 1 });
+  const glade = m.current!;
+  glade.zone = m.newZone('Trade Road', 'land').id;
+  m.noteCommand('enter portal');
+  m.gmcpRoomMap({ map: solace });
+  m.gmcpRoomInfo({ id: 'house', short: 'A house with an air of enchantment', long: 'A portal shimmers.', exits: ['east'], x: 2, y: 5 });
+  const house = m.current!;
+  assert.equal(house.id, 'ghouse');
+  assert.equal(house.zone, walk.zone, 'filed with the Solace rooms');
+  assert.notEqual(house.zone, glade.zone);
+  assert.equal(house.z, walk.z);
+});

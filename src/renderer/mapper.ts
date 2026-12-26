@@ -1115,6 +1115,20 @@ export class Mapper {
     r.hidden = [...new Set([...(r.hidden ?? []), exit])];
   }
 
+  /**
+   * A room already on the map in the game's map section `sec` (GMCP), in the zone most of that section's rooms are in,
+   * nearest `gxy` on the game's grid; null when none of its rooms is on the map yet.
+   */
+  private sectionHome(sec: string, gxy?: [number, number]): Room | null {
+    const inSec = Object.values(this.data.rooms).filter(r => r.sec === sec && r.zone);
+    if (!inSec.length) return null;
+    const count = new Map<string, number>();
+    for (const r of inSec) count.set(r.zone!, (count.get(r.zone!) ?? 0) + 1);
+    const zone = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const d = (r: Room) => gxy && r.gxy ? Math.abs(r.gxy[0] - gxy[0]) + Math.abs(r.gxy[1] - gxy[1]) : 0;
+    return inSec.filter(r => r.zone === zone).sort((a, b) => d(a) - d(b))[0];
+  }
+
   /** Where a room reached by a portal goes: off the northwest corner of its map's rooms on that level, out of the way. */
   private portalSpot(from: Room): [number, number, number] {
     const level = Object.values(this.data.rooms).filter(r => r.zone === from.zone && r.z === from.z);
@@ -2299,6 +2313,12 @@ export class Mapper {
         zone = parent;
         pos = at ? this.freeSpotNear(at.x, at.y, at.z, parent) : this.freeSpotNear(cur.x, cur.y, cur.z, parent);
       }
+      // Through a portal (or any way that isn't a compass step) into a room the game puts on another of its maps
+      // (GMCP's section), one whose rooms are already on this map in another zone: it goes with them, beside the one
+      // nearest it on the game's grid, rather than into the zone he came from (the enchanted tree-house reached from
+      // Faerie's glade, filed in the Trade Road with the Solace bridge-walk outside it, 2026-12-25)
+      const bySec = cur && seen.sec && cur.sec !== seen.sec && !tk && (!dir || !isStdDir(dir)) ? this.sectionHome(seen.sec, seen.gxy) : null;
+      if (bySec && bySec.zone !== zone) { zone = bySec.zone!; pos = this.freeSpotNear(bySec.x, bySec.y, bySec.z, zone); }
       const id = seen.gmcpId ?? 'r' + this.data.nextId++;
       target = { id, name: seen.name, desc: seen.desc, exits: {}, x: pos[0], y: pos[1], z: pos[2], zone, sig, visits: 0, area: seen.area ?? cur?.area };
       rooms[id] = target;
