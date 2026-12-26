@@ -14,7 +14,11 @@ export function sectionId(art: string): string {
 /** The name the art gives itself, where it has a banner ("====\nGONT LOWLANDS\n====") : "Gont Lowlands". */
 /** Or a banner on one line ("-= PLAINS OF ABANASINIA =-"): "Plains of Abanasinia". */
 export function sectionTitle(art: string): string | undefined {
-  const m = /-=[ \t]*([A-Za-z][^=\n]{2,40}?)[ \t]*=-/.exec(art) ?? /={4,}[^\n]*\n((?:[^\n=]*\S[^\n=]*\n){1,2})[ \t]*={4,}/.exec(art);
+  const m = /-=[ \t]*([A-Za-z][^=\n]{2,40}?)[ \t]*=-/.exec(art) ?? /={4,}[^\n]*\n((?:[^\n=]*\S[^\n=]*\n){1,2})[ \t]*={4,}/.exec(art)
+    // a sign drawn as a slanted box: "____" over "/ Wilderness Southwest of Tyr /" (Athas, 2026-12-26)
+    ?? /_{6,}[^\n]*\n[^\n]*\/[ \t]+([A-Za-z][A-Za-z ,'-]{2,40}?)[ \t]+\/[ \t]*(?:\n|$)/.exec(art)
+    // or the name on a line of its own at the top, a blank line under it: "Great Salt Flat" (Athas, 2026-12-26)
+    ?? /^[ \t]*\n?[ \t]*([A-Z][A-Za-z']*(?:[ ,-]+[A-Za-z][A-Za-z']*){0,5})[ \t]*\n[ \t]*\n/.exec(art);
   if (!m) return undefined;
   const words = m[1].split('\n').map(l => l.trim()).filter(Boolean).join(' ').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
   if (!words || words.length > 40 || !/[A-Za-z]{3}/.test(words) || /[|{}~`\\<>@^_]/.test(words)) return undefined;
