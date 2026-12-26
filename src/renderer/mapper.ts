@@ -2296,15 +2296,9 @@ export class Mapper {
         const z = this.newZone(seen.name.replace(/\.$/, '').slice(0, 60), tk === 'board' ? 'ship' : 'land');
         zone = z.id;
         pos = [0, 0, 0];
-      } else if (cur && dir && !isEnterCmd(dir) && this.zone(cur.zone)?.kind === 'interior' && this.zone(cur.zone)?.parent && looksOutdoors(seen)) {
-        // out of a building by another door (the cottage's back door west, onto "a light path outside a
-        // cottage"): that's the outer map again, beside the building's tile the way the door goes
-        const parent = this.zone(cur.zone)!.parent!;
-        const at = this.subTile(cur.zone!);
-        const v = placeVector(dir);
-        zone = parent;
-        const want: [number, number, number] = at ? (v ? [at.x + v[0], at.y + v[1], at.z + v[2]] : [at.x + 1, at.y, at.z]) : [cur.x, cur.y, cur.z];
-        pos = this.occupied(...want, parent) || this.tileThere(...want, parent) ? this.freeSpotNear(...want, parent) : want;
+      // (a new room walked into from a sub-map stays on it, open air or not, until he leaves: by "out", or into a
+      // room already on another map. No guessing from a name like "a path" that he's out by a back door: mapping a
+      // new cave or wood on a sub-map, those rooms went on the main map, 2026-12-25)
       } else if (cur && dir && isExitCmd(dir) && this.zone(cur.zone)?.kind === 'interior' && this.zone(cur.zone)?.parent) {
         // came out somewhere new: that's back in the zone it's inside, next to its door
         const parent = this.zone(cur.zone)!.parent!;
@@ -2317,7 +2311,7 @@ export class Mapper {
       // (GMCP's section), one whose rooms are already on this map in another zone: it goes with them, beside the one
       // nearest it on the game's grid, rather than into the zone he came from (the enchanted tree-house reached from
       // Faerie's glade, filed in the Trade Road with the Solace bridge-walk outside it, 2026-12-25)
-      const bySec = cur && seen.sec && cur.sec !== seen.sec && !tk && (!dir || !isStdDir(dir)) ? this.sectionHome(seen.sec, seen.gxy) : null;
+      const bySec = cur && seen.sec && cur.sec !== seen.sec && !tk && (!dir || !isStdDir(dir)) && this.zone(cur.zone)?.kind !== 'interior' ? this.sectionHome(seen.sec, seen.gxy) : null; // (never out of a sub-map)
       if (bySec && bySec.zone !== zone) { zone = bySec.zone!; pos = this.freeSpotNear(bySec.x, bySec.y, bySec.z, zone); }
       const id = seen.gmcpId ?? 'r' + this.data.nextId++;
       target = { id, name: seen.name, desc: seen.desc, exits: {}, x: pos[0], y: pos[1], z: pos[2], zone, sig, visits: 0, area: seen.area ?? cur?.area };

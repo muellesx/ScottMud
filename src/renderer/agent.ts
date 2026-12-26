@@ -2596,11 +2596,8 @@ export class Agent {
         const firstSentence = (t: string) => t.split(/(?<=[.!?])\s/)[0] ?? '';
         // (open air whatever words it has: "a quiet road inside the North Gate")
         const indoor = !looksOutdoors(after) && INSIDE_RE.test(`${after.short ?? ''} ${after.name} ${firstSentence(after.desc)}`);
-        if (z?.kind === 'interior' && looksOutdoors(after) && !isEnterCmd(cmd)) {
-          // open air on a building's sub-map (out by a back door before ScottMud could tell)
-          this.insideHinted.add(after.id);
-          result.outside = `This looks like open air, but it is on the sub-map "${z.name}". If you have stepped back outside, call move_to_outer_map (room_ids: this room and any other outdoor rooms on that sub-map) so it goes back on the outer map.`;
-        } else if (z?.kind === 'land' && ((isEnterCmd(cmd) && !looksOutdoors(after)) || indoor)) {
+        // (open air on a sub-map is left there: a new room stays on the sub-map until he leaves it, the player's rule)
+        if (z?.kind === 'land' && ((isEnterCmd(cmd) && !looksOutdoors(after)) || indoor)) {
           // only a place with more than one room inside gets a sub-map: a one-room shop, inn or bank stays on the
           // outer map. So the note comes on the step from one indoor room to a second, not at the door.
           const prev = before ? m.data.rooms[before] : undefined;

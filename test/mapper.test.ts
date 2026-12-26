@@ -1001,7 +1001,7 @@ test('in a crowded camp (every square round the door taken), a tent\'s tile goes
   assert.equal(m.exitOutToward(m.data.rooms[tent.id], 'u'), 'out', 'up comes out');
 });
 
-test('out of a building by a back door onto a path: the path goes on the outer map, not the building\'s sub-map', () => {
+test('mapping on a sub-map: new rooms walked into stay on it, open air or not, until he walks out onto a room already on the outer map', () => {
   const { m } = mk();
   m.roomSeen({ name: 'a light path east of a cottage', desc: 'A path.', exits: ['west'] });
   const front = m.current!;
@@ -1013,18 +1013,13 @@ test('out of a building by a back door onto a path: the path goes on the outer m
   assert.equal(m.current!.zone, r.zone.id, 'still inside');
   m.roomSeen({ name: 'a light path outside a cottage', desc: 'Trees all round.', exits: ['east', 'south'] }, 'west');
   const back = m.current!;
-  assert.equal(back.zone, front.zone, 'the back door leads outside: the outer map');
+  assert.equal(back.zone, r.zone.id, 'a new room, however open-air its name: still the sub-map');
   m.roomSeen({ name: 'a path along the river', desc: 'The river.', exits: ['north'] }, 'south');
-  assert.equal(m.current!.zone, front.zone, 'and on from there');
-  // the right-click / Claude fix for anything the name doesn't give away
-  m.roomSeen({ name: 'a light path outside a cottage', desc: 'Trees all round.', exits: ['east', 'south'] }, 'north');
-  m.roomSeen({ name: 'The main room', desc: 'A cosy room.', exits: ['south', 'west'] }, 'east');
-  m.roomSeen({ name: 'The stable', desc: 'Hay everywhere.', exits: ['east'] }, 'up');
-  const stable = m.current!;
-  assert.equal(stable.zone, r.zone.id);
-  const res = m.moveToOuterMap([stable.id]);
+  assert.equal(m.current!.zone, r.zone.id, 'and on from there');
+  // the right-click / Claude fix, when it really was the outside
+  const res = m.moveToOuterMap([back.id, m.current!.id]);
   assert.ok(!('problem' in res));
-  assert.equal(m.data.rooms[stable.id].zone, front.zone);
+  assert.equal(m.data.rooms[back.id].zone, front.zone);
 });
 
 test('a gate that is refused by night and knocked through: learnt as a fallback (not a prerequisite, not a blocked exit)', () => {
