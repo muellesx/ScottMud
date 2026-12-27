@@ -14,7 +14,7 @@ import { parseSaddlebag, steedNeedLine, steedNeedFill, STEED_NEEDS, type SteedNe
 import { SkillBar, type Skill, type SkillState } from './skillbar';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, isShard, SHARD_BOX, isShatterSpell, gemMakes, shatterLine, nothingToShatter, type Spell } from './spells';
-import { effectOf, herbOwnLine, measured, jarEffect, COOLDOWN_READY, type EffectKind } from './herbeffects';
+import { effectOf, herbOwnLine, measured, jarEffect, observedAverage, COOLDOWN_READY, type EffectKind } from './herbeffects';
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, goldUp, worth, worthWords, type Denom } from './finances';
 import { Character } from './character';
@@ -50,7 +50,7 @@ import { CombatLog, isMissLine, blowShare } from './combatlog';
 import { HealthGauge } from './healthgauge';
 import { describeImbuements } from './imbuements';
 import { armourBreakChance, ARMOUR_DAMAGED, GEAR_BROKE } from './mechanics';
-import { penLoss, breakChance, weaponWear, armourWear, capacityKg, encBand, COIN_GRAMS, maxHp, maxMana, hpPerTick, fleeAt, restMinutes, expOnKill, statToExp, DEATH_COST } from './mechanics';
+import { penLoss, breakChance, weaponWear, armourWear, capacityKg, encBand, COIN_GRAMS, maxHp, maxMana, hpPerTick, manaPerTick, maxFatigue, fatiguePerMinute, fleeAt, restMinutes, expOnKill, statToExp, DEATH_COST } from './mechanics';
 import { CombatModel } from './combatmodel';
 import { Equipment, skillLevel, ARMOUR_COMPARE, Item, LOOT, notAPickup, COMPARE_REPLY, OFFER, NOT_INTERESTING, coinsToCc } from './equipment';
 import { EquipmentView, type EquipmentViewDeps } from './equipmentview';
@@ -7225,7 +7225,8 @@ function herbUseEnd() {
   herbUsePending = null;
   if (!p || !supplies || !p.effects.length) return;
   const int = statBounds('intelligence');
-  const use = { at: new Date(p.at).toISOString(), verb: p.verb, effects: p.effects, lines: p.lines, before: p.before, after: vitals.words(), ...(encounter.active || p.fight ? { fight: true } : {}), maxHp: scarMaxHp() ?? undefined, maxMana: int ? (maxMana(int.lo) + maxMana(int.hi)) / 2 : undefined };
+  const tn = (bracketName(p.name) ?? supplies.data.herbInfo?.[herbInfoKey(p.name)]?.trueName)?.toLowerCase();
+  const use = { at: new Date(p.at).toISOString(), ...(tn ? { trueName: tn } : {}), verb: p.verb, effects: p.effects, lines: p.lines, before: p.before, after: vitals.words(), ...(encounter.active || p.fight ? { fight: true } : {}), maxHp: scarMaxHp() ?? undefined, maxMana: int ? (maxMana(int.lo) + maxMana(int.hi)) / 2 : undefined };
   const list = ((supplies.data.herbUses ??= {})[p.key] ??= []);
   list.push(use);
   if (list.length > 40) list.shift();
@@ -8929,17 +8930,72 @@ function herbShortcutsPrune(now: Map<string, { count: number }>) {
   herbHad.clear();
   for (const [k, v] of now) herbHad.set(k, v.count);
 }
+/**
+ * What a herb was seen to do, on average, in the ticks of the vital it restores: health and mana every 20 s
+ * (F_HEAL_FORMULA hpPerTick from his CON; F_MANA_HEAL_FORMULA manaPerTick from WIS and spellcraft), fatigue every
+ * minute (F_FATIGUE_FORMULA, by how full his stomach is now: 5 to 50 points). A resistance: how long it lasted. Null
+ * when no use shows it.
+ */
+function herbTicks(key: string, name: string): { short: string; long: string } | null {
+  // (uses are kept by description, which look-alikes share: only this herb's (by true name, where the use knows it),
+  // and only what the jar says it does, so attanar's healing isn't the blueberry's)
+  const tn = (bracketName(name) ?? supplies?.data.herbInfo?.[herbInfoKey(name)]?.trueName)?.toLowerCase();
+  const uses = (supplies?.data.herbUses?.[key] ?? []).filter(u => !u.trueName || !tn || u.trueName === tn);
+  if (!uses.length) return null;
+  const jt = jarOf(name)?.type, only = jt === 'health' ? 'heal' : jt === 'mana' ? 'mana' : jt === 'fatigue' ? 'rest' : undefined;
+  const L = herbLadders();
+  const of = (k: EffectKind) => uses.filter(u => u.effects.some(e => e.kind === k));
+  const mid = (b: { lo: number; hi: number } | null) => b ? (b.lo + b.hi) / 2 : null;
+  const tick = (avg: number, per: number, unit: string, every: string, n: number, how: string) => {
+    const t = avg / per;
+    return { short: `${t < 0.1 ? '<0.1' : t < 10 ? t.toFixed(1).replace(/\.0$/, '') : Math.round(t)} ${unit}`, long: `Seen to restore about ${Math.round(avg)} ${unit.replace(/ ticks?$/, '')} on average over ${n} use${n === 1 ? '' : 's'}: ≈ ${t.toFixed(1)} of his ${every} ticks (${Math.round(per)} each, ${how}).` };
+  };
+  const con = mid(statBounds('constitution')), wis = mid(statBounds('wisdom'));
+  const want = (k: EffectKind) => !only || only === k;
+  const heal = !want('heal') ? null : observedAverage(of('heal'), 'health', L.health, u => u.maxHp);
+  if (heal?.points && con) return tick(heal.avg, hpPerTick(con), 'hp ticks', '20-second', heal.uses, `F_HEAL_FORMULA from CON ${Math.round(con)}`);
+  const mana = !want('mana') ? null : observedAverage(of('mana'), 'mana', L.mana, u => u.maxMana);
+  const sc = skillLevel(equipment?.data.skills?.spellcraft) ?? 0;
+  if (mana?.points && wis) return tick(mana.avg, manaPerTick(wis, sc), 'mana ticks', '20-second', mana.uses, `F_MANA_HEAL_FORMULA from WIS ${Math.round(wis)} and spellcraft ${sc}`);
+  const rest = !want('rest') ? null : observedAverage(of('rest'), 'fatigue', L.fatigue);
+  if (rest && con) {
+    const food = STOMACH.indexOf(vitals.words().food ?? ''), stuffed = food < 0 ? 0.5 : food / (STOMACH.length - 1);
+    return tick(rest.avg * maxFatigue(con), fatiguePerMinute(stuffed), 'rest ticks', 'one-minute', rest.uses, `F_FATIGUE_FORMULA at ${food < 0 ? 'a half-full stomach' : `his stomach now ("can ${STOMACH[food]}")`}; max fatigue ${maxFatigue(con)}`);
+  }
+  const timed = uses.filter(u => u.resistEnded).map(u => Date.parse(u.resistEnded!) - Date.parse(u.at));
+  if (timed.length) { const a = timed.reduce((x, y) => x + y, 0) / timed.length, m = `${Math.floor(a / 60000)}:${String(Math.round(a / 1000) % 60).padStart(2, '0')}`; return { short: `${m} min`, long: `Its resistance lasted ${m} (min:s) on average over ${timed.length} use${timed.length === 1 ? '' : 's'}.` }; }
+  const lasts = herbLasts(key);
+  if (lasts) return { short: lasts.text.replace(/^lasted (.+?) \(min:s\).*/, '$1'), long: `Its raise ${lasts.text}.` };
+  return null;
+}
+/** Herbs with no picture yet: painted one after another (a Gemini picture each, once), the Herbs panel redrawn as each comes. */
+const herbPaintQueue: string[] = [];
+let herbPaintBusy = false, herbPaintSaid = false;
+function paintHerbsSoon(k: string) {
+  if (REPLAY || herbPainting.has(k) || herbPaintQueue.includes(k)) return;
+  herbPaintQueue.push(k);
+  if (!herbPaintBusy) window.setTimeout(() => void paintHerbQueue(), 1500);
+}
+async function paintHerbQueue() {
+  if (herbPaintBusy) return;
+  herbPaintBusy = true;
+  try {
+    if (!(await mud.geminiHasKey().catch(() => false))) { herbPaintQueue.length = 0; return; }
+    if (!herbPaintSaid && herbPaintQueue.length > 1) { herbPaintSaid = true; output.system(`Painting icons for ${herbPaintQueue.length} herbs, one at a time…`); }
+    while (herbPaintQueue.length) { const k = herbPaintQueue.shift()!; if (!(await mud.imageLoad(`herb:${k}`).catch(() => null))) await paintHerb(k, true); }
+  } finally { herbPaintBusy = false; }
+}
 /** Each herb's own picture for its shortcut (painted by Gemini when it's first put on the grid), by key: null, none yet. */
 const herbPics = new Map<string, string | null>();
 const herbPainting = new Set<string>();
 function herbPic(k: string): string | null {
   if (herbPics.has(k)) return herbPics.get(k) ?? null;
   herbPics.set(k, null);
-  void mud.imageLoad(`herb:${k}`).catch(() => null).then(url => { herbPics.set(k, url); if (url) skillBar?.render(); });
+  void mud.imageLoad(`herb:${k}`).catch(() => null).then(url => { herbPics.set(k, url); if (url) { skillBar?.render(); renderHerbs(); } });
   return null;
 }
 /** A herb put on the skill grid: a picture of it painted, once, from its description (unless it has one). */
-async function paintHerb(k: string) {
+async function paintHerb(k: string, quiet = false) {
   if (herbPainting.has(k) || REPLAY) return;
   const key = `herb:${k}`;
   if (await mud.imageLoad(key).catch(() => null)) return;
@@ -8948,7 +9004,7 @@ async function paintHerb(k: string) {
   const hi = st ? supplies?.data.herbInfo?.[herbInfoKey(st.raw)] : undefined;
   const trueName = st ? bracketName(st.raw)?.toLowerCase() ?? hi?.trueName : undefined;
   herbPainting.add(k);
-  output.system(`Painting an icon for the ${trueName ?? k}…`);
+  if (!quiet) output.system(`Painting an icon for the ${trueName ?? k}…`);
   const prompt = [
     'A painterly fantasy illustration of a single herb or plant part, as a small game icon: centred, filling most of a square picture, brightly and evenly lit, on a plain light background (warm pale parchment), so it reads clearly at a very small size. A soft shadow under it. No text, no lettering, no hands, no people, no frame, no pot, no dark backdrop.',
     `Herb: ${k}${trueName ? ` (${trueName})` : ''}.`,
@@ -8956,7 +9012,7 @@ async function paintHerb(k: string) {
   ].filter(Boolean).join('\n\n');
   try {
     const res = await mud.imageGenerate(key, prompt, settings.pictures?.model ?? '', '1:1', undefined, '512').catch(err => ({ ok: false as const, error: String(err) }));
-    if (res.ok) { herbPics.delete(k); herbPic(k); output.system(`The ${trueName ?? k}'s icon is ready.`); }
+    if (res.ok) { herbPics.delete(k); herbPic(k); if (!quiet) output.system(`The ${trueName ?? k}'s icon is ready.`); }
     else output.system(`Couldn't paint an icon for the ${trueName ?? k} (${res.error}).`);
   } finally { herbPainting.delete(k); }
 }
@@ -8971,7 +9027,7 @@ function herbSkills(): Skill[] {
     const label = trueName ?? k, verb = herbVerb(st?.raw ?? k);
     out.push({
       id: `herb:${k}`, name: label[0].toUpperCase() + label.slice(1), icon: (on.has(`herb:${k}`) ? herbPic(k) : null) ?? HERB_VERBS[verb] ?? '🌿', group: 'Herbs',
-      tip: () => `${trueName ? `${trueName} (${k})` : k}: a click takes one ${st?.loose ? 'from his hands' : 'out of the ${hbw()}'} and ${verb}s it, as in the Herbs panel.\n${st ? `${st.count} left.` : 'None left.'}${st && herbToldOf(st.raw)?.text ? `\nYou said: ${herbToldOf(st.raw)!.text}.` : ''}`,
+      tip: () => `${trueName ? `${trueName} (${k})` : k}: a click takes one ${st?.loose ? 'from his hands' : `out of the ${hbw()}`} and ${verb}s it, as in the Herbs panel.\n${st ? `${st.count} left.` : 'None left.'}${st && herbToldOf(st.raw)?.text ? `\nYou said: ${herbToldOf(st.raw)!.text}.` : ''}`,
       state: () => {
         // (between herbs: greyed, the colour sweeping back as the cooldown runs out)
         const cool = herbReadyAt > Date.now() && herbCooldownMs > 0;
@@ -9070,25 +9126,33 @@ function renderHerbs() {
       r.addEventListener('dragend', () => document.getElementById('skill-grid')?.classList.remove('arranging'));
     }
     else { r.classList.add('herb-shown'); r.title = r.title.replace(/\n\nLast time it was eaten, it did nothing\.$/, ''); }
-    const i = document.createElement('span'); i.className = 'herb-icon'; i.textContent = HERB_VERBS[verb] ?? '🌿';
+    // (its own picture, painted once if it has none (paintHerbsSoon); the count as a badge on it)
+    const i = document.createElement('span'); i.className = 'herb-icon';
+    const pic = herbPic(key);
+    if (pic) { const im = document.createElement('img'); im.src = pic; im.alt = ''; i.append(im); i.classList.add('has-pic'); } else { i.textContent = HERB_VERBS[verb] ?? '🌿'; paintHerbsSoon(key); }
+    const badge = document.createElement('span'); badge.className = 'herb-badge'; badge.textContent = `${count}`; i.append(badge);
     const mid = document.createElement('span'); mid.className = 'herb-mid';
     const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = trueName ?? key;
     if (trueName) { const sh = document.createElement('span'); sh.className = 'herb-short'; sh.textContent = ` ${key}`; n.append(sh); }
     mid.append(n);
     if (hi?.why) r.title += `\n\n${unwrapGame(hi.why)}`; // (its description: in the tooltip, not on the card)
     // (what he said it does: before what was measured)
-    { const told = herbToldOf(name); if (told?.text) { const w = document.createElement('span'); w.className = 'herb-meas herb-told'; w.textContent = told.text; mid.append(w); r.title += `\n\nYou said: ${told.text}.`; } }
+    // (the green line: the herb jar's words whenever it has spoken; else what he said of it; else what was measured)
+    const je = jarSays(name);
+    { const told = herbToldOf(name); if (told?.text) { if (!je) { const w = document.createElement('span'); w.className = 'herb-meas herb-told'; w.textContent = told.text; mid.append(w); } r.title += `\n\nYou said: ${told.text}.`; } }
     const ms = meas(name);
     const st = statTestsText(key);
     if (st) r.title += `\n\nStat tests (meditating before and after):\n${st}`;
     const lasts = herbLasts(key);
     if (lasts) r.title += `\nIts raise ${lasts.text}.`;
-    const je = herbToldOf(name)?.text ? null : jarSays(name);
     if (je) { const w = document.createElement('span'); w.className = 'herb-meas herb-jar'; w.textContent = je.text; mid.append(w); r.title += `\n\nThe herb jar says: ${je.text}.`; }
     if (ms?.short && je) r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`;
-    else if (ms?.short) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = herbLasts(key) ? ms.short.replace(/for up to 10 min/, `for ${herbLasts(key)!.text.replace(/^lasted (.+?) \(min:s\).*/, '$1 min')}`) : ms.short; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
+    else if (ms?.short && !herbToldOf(name)?.text) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = herbLasts(key) ? ms.short.replace(/for up to 10 min/, `for ${herbLasts(key)!.text.replace(/^lasted (.+?) \(min:s\).*/, '$1 min')}`) : ms.short; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
     const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
-    const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
+    // (on the right: what it was seen to do, on average, in the vital's own ticks: herbTicks)
+    const tk = herbTicks(key, name);
+    const c = document.createElement('span'); c.className = 'herb-ticks'; c.textContent = tk?.short ?? '';
+    if (tk) r.title += `\n\n${tk.long}`;
     { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }
     if (isSellable(name)) { r.classList.add('sellable'); r.title += '\n\n💰 Marked sellable: sold with the rest where herbs are bought (right-click to unmark).'; }
     r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), ...(herbPrice(name) ? [Object.assign(document.createElement('span'), { className: 'herb-price', textContent: priceShort(herbPrice(name)!.each) })] : []), v, c);

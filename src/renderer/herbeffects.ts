@@ -105,6 +105,8 @@ export interface HerbUse {
   before: Record<string, string>;
   after: Record<string, string>;
   /** Scar's maximum hit points and mana then (estimates from his stats), to put a band in points. */
+  /** Which herb it was, where known (look-alikes share a description, the uses' key) */
+  trueName?: string;
   maxHp?: number;
   maxMana?: number;
   /** Taken in a fight: blows may have landed meanwhile, so the word's rise only bounds it from below. */
@@ -246,4 +248,21 @@ export function jarEffect(j: { section: string; type: string; str: string }): { 
   if (j.section === 'poison') return { use: 'poison', text: how(`poisons${j.type ? ` (${j.type})` : ''}`) };
   if (/^cur/.test(j.section)) return { use: 'curing', text: how(`cures${j.type ? ` ${j.type}` : ''}`) };
   return null;
+}
+
+/**
+ * What one use restored of a vital, on average over the uses that show it (each use's band, its middle): a fraction of
+ * his maximum, or points when `maxOf` gives his maximum then. Uses taken at full or that ended worse say nothing; a
+ * use that reached the top word or came in a fight only bounds it from below, and is left out of the average.
+ */
+export function observedAverage(uses: HerbUse[], vital: string, ladder: string[], maxOf?: (u: HerbUse) => number | undefined): { avg: number; uses: number; points: boolean } | null {
+  const points = !!maxOf && uses.every(u => !!maxOf(u));
+  const mids: number[] = [];
+  for (const u of uses) {
+    const b = band(u.before[vital], ladder), a = band(u.after[vital], ladder);
+    if (!b || !a || u.fight || u.before[vital] === ladder[ladder.length - 1] || u.after[vital] === ladder[ladder.length - 1] || a[1] <= b[0]) continue;
+    const m = points ? maxOf!(u)! : 1;
+    mids.push(((Math.max(0, a[0] - b[1]) + (a[1] - b[0])) / 2) * m);
+  }
+  return mids.length ? { avg: mids.reduce((x, y) => x + y, 0) / mids.length, uses: mids.length, points } : null;
 }

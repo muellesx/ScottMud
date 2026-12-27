@@ -215,6 +215,11 @@ export function restMinutes(stepsDown: number, con: number, stuffed: number): nu
 }
 /** F_HEAL_FORMULA: hit points back every 20 seconds: (CON × 5 + intox × 2 + 100) / 16. */
 export const hpPerTick = (con: number, intox = 0) => Math.floor((con * 5 + intox * 2 + 100) / 16);
+/**
+ * F_MANA_HEAL_FORMULA: mana back every 20 seconds (F_INTERVAL_BETWEEN_MANA_HEALING): 3 + WIS × (100 − intox%/2) ×
+ * max(spellcraft, 30) / 50000, intox% his intoxication as a share of his most (std/living/savevars.c calculate_mana).
+ */
+export const manaPerTick = (wis: number, spellcraft: number, pintox = 0) => 3 + Math.floor(wis * (100 - pintox / 2) * Math.max(spellcraft, 30) / 50000);
 
 // ---- brutality: std/living/savevars.c query_brute_factor, add_exp_combat
 
