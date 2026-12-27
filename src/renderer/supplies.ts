@@ -131,7 +131,8 @@ export interface SupplyData {
   herbTold?: Record<string, { use: import('./herbs').HerbUse; text: string; at: string }>;
   /** What examining each herb said (herbs.ts), by its short name: identified or not, and what it's for. */
   herbInfo?: Record<string, import('./herbs').HerbInfo>;
-  /** What the herb jar's table said of each herb, by its description ("frosty red berry"): kept once it's out of the jar. */
+  /** What the herb jar's table said of each herb, by its listed name ("[frosty raspberry] frosty red berry") and by its
+   *  description alone: kept once it's out of the jar. */
   herbJar?: Record<string, JarSays & { trueName?: string; at: string }>;
   /** Each use of each herb (herbeffects.ts): what it said and the vital words before and after, the last 40. */
   herbUses?: Record<string, import('./herbeffects').HerbUse[]>;
@@ -604,7 +605,12 @@ export class Supplies {
       const jar: JarSays = { section: this.jarSection, type: field(m[3]), str: field(m[4]) };
       const named = truth && truth !== '-' && truth !== '?';
       this.jrows.push({ name: named ? `[${truth}] ${desc}` : desc, count: Number(m[5]), type: 'Herb', jar });
-      (this.data.herbJar ??= {})[desc] = { ...jar, ...(named ? { trueName: truth } : {}), at: new Date().toISOString() };
+      // (by its whole listed name, true name and all: two herbs can look alike, "[attanar] little blue berry" (health,
+      // maj) and "[blueberry] little blue berry" (fatigue, min), 2026-12-27. By the description too, with its true name,
+      // for a herb out of the jar that names no true name: used only where that's the one it can be)
+      const at = new Date().toISOString(), says = { ...jar, ...(named ? { trueName: truth } : {}), at };
+      (this.data.herbJar ??= {})[named ? `[${truth}] ${desc}` : desc] = says;
+      if (named) this.data.herbJar[desc] = says;
       this.jarLast = Date.now();
       return true;
     }

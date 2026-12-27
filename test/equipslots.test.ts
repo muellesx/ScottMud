@@ -86,3 +86,18 @@ test('the herb jar\'s word on an herb: grouped and said as the game says it', as
   assert.deepEqual(jarEffect({ section: 'poison', type: 'herb', str: 'min' }), { use: 'poison', text: 'poisons (herb): minor' });
   assert.equal(jarEffect({ section: 'special', type: '', str: '' }), null);
 });
+
+test('the herb jar: two herbs that look alike keep their own word (attanar is health, maj; blueberry fatigue, min)', async () => {
+  const { Supplies } = await import('../src/renderer/supplies');
+  const sp = new Supplies({ carried: [{ name: 'blue glass herb jar', count: 1, category: 'other' }], worn: [], wielded: [] });
+  for (const l of [
+    '  Herb (Restore)     Description                        Type       Str    Qty  ',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '| attanar          | little blue berry                | health   | maj  |   4 |',
+    '| blueberry        | little blue berry                | fatigue  | min  |   2 |',
+    '+------------------+----------------------------------+----------+------+-----+',
+  ]) sp.qlistLine(l);
+  assert.equal(sp.data.herbJar?.['[attanar] little blue berry']?.type, 'health');
+  assert.equal(sp.data.herbJar?.['[blueberry] little blue berry']?.type, 'fatigue');
+  assert.deepEqual(sp.herbStock().map(h => [h.name, h.jar?.str]), [['[attanar] little blue berry', 'maj'], ['[blueberry] little blue berry', 'min']]);
+});

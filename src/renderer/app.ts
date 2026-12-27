@@ -2100,6 +2100,26 @@ function allWanted(): string[] {
 const gear = (n: string) => { const it = equipment?.all.find(i => i.name === n || i.variants?.includes(n)); return it?.slot === 'armour' || it?.slot === 'weapon'; };
 const junk = (name: string) => isDetritus(name, n => questWants(n) || isSpellComponent(n) || gear(n));
 
+/**
+ * What the herb jar said of a herb (supplies.ts jarLine): its own listing first, then by its true name (the listing's
+ * bracket, else the one an herbalist or its examine gave), then by its description alone, but only where nothing
+ * says it's a different herb: a loose "little blue berry" may be attanar or blueberry.
+ */
+function jarOf(name: string): import('./supplies').JarSays | undefined {
+  const sp = supplies;
+  if (!sp) return undefined;
+  const own = sp.herbStock().find(h => h.name === name)?.jar;
+  if (own) return own;
+  const desc = herbKey(name), tn = (bracketName(name) ?? sp.data.herbInfo?.[herbInfoKey(name)]?.trueName)?.toLowerCase();
+  const jar = sp.data.herbJar ?? {};
+  if (tn && jar[`[${tn}] ${desc}`]) return jar[`[${tn}] ${desc}`];
+  const byDesc = jar[desc];
+  if (!byDesc) return undefined;
+  if (tn) return byDesc.trueName === tn ? byDesc : undefined;
+  // (no true name known: only if the jar has seen one herb by that description)
+  const names = new Set(Object.keys(jar).filter(k => k.replace(/^\[[^\]]*\]\s*/, '') === desc && k.startsWith('[')).map(k => k));
+  return names.size <= 1 ? byDesc : undefined;
+}
 /** His herb container (supplies.ts HERB_BOX): the word the game takes for it, the command that lists it, what's in it. */
 const hbw = () => supplies?.herbBoxWord() ?? 'qarraba';
 const hbList = () => supplies?.herbListCmd() ?? 'qlist';
@@ -9000,7 +9020,7 @@ function renderHerbs() {
   const ladders = herbLadders();
   const meas = (name: string) => measured(supplies!.data.herbUses?.[herbKey(name)] ?? [], ladders);
   /** What the herb jar's table says it does (kept by its description once it's out of the jar). */
-  const jarSays = (name: string) => { const j = supplies!.data.herbJar?.[herbKey(name)]; return j ? jarEffect(j) : null; };
+  const jarSays = (name: string) => { const j = jarOf(name); return j ? jarEffect(j) : null; };
   // (what he said it does first; then the herb jar's own word, the game's; then what using it showed, which
   // outranks what its description's words suggest)
   /**
@@ -9010,7 +9030,7 @@ function renderHerbs() {
    * the measured one his share of his maximum), the best there is for herbs the jar gives no strength for.
    */
   const strengthOf = (name: string): number => {
-    const j = supplies!.data.herbJar?.[herbKey(name)];
+    const j = jarOf(name);
     const js = j ? ({ maj: 3, norm: 2, min: 1 } as Record<string, number>)[j.str] : undefined;
     if (js) return js;
     const grade = (t?: string) => {
