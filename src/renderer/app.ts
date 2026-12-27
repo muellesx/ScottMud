@@ -9003,6 +9003,22 @@ function renderHerbs() {
   const jarSays = (name: string) => { const j = supplies!.data.herbJar?.[herbKey(name)]; return j ? jarEffect(j) : null; };
   // (what he said it does first; then the herb jar's own word, the game's; then what using it showed, which
   // outranks what its description's words suggest)
+  /**
+   * How strong it is, to sort each group by, strongest first: the herb jar's strength (maj 3, norm 2, min 1), else the
+   * grade measured from his uses (high 3, moderate 2, minor 1; a range its middle, "or more" half a grade up), else
+   * the grade in what he said of it; 0 when nothing says. The two scales differ (the jar's is the game's own label;
+   * the measured one his share of his maximum), the best there is for herbs the jar gives no strength for.
+   */
+  const strengthOf = (name: string): number => {
+    const j = supplies!.data.herbJar?.[herbKey(name)];
+    const js = j ? ({ maj: 3, norm: 2, min: 1 } as Record<string, number>)[j.str] : undefined;
+    if (js) return js;
+    const grade = (t?: string) => {
+      const g = [...(t ?? '').matchAll(/\b(high|major|moderate|normal|minor)\b/g)].map(m => ({ high: 3, major: 3, moderate: 2, normal: 2, minor: 1 } as Record<string, number>)[m[1]]);
+      return g.length ? g.reduce((a, b) => a + b, 0) / g.length + (/\bor more\b/.test(t!) ? 0.5 : 0) : 0;
+    };
+    return grade(meas(name)?.short) || grade(herbToldOf(name)?.text);
+  };
   const useOf = (name: string): HerbUse => {
     const told = herbToldOf(name);
     if (told) return told.use;
@@ -9056,7 +9072,7 @@ function renderHerbs() {
     { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }
     if (isSellable(name)) { r.classList.add('sellable'); r.title += '\n\n💰 Marked sellable: sold with the rest where herbs are bought (right-click to unmark).'; }
     r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), ...(herbPrice(name) ? [Object.assign(document.createElement('span'), { className: 'herb-price', textContent: priceShort(herbPrice(name)!.each) })] : []), v, c);
-    return { el: r, use: useOf(name), sort: (trueName ?? key), sellable: isSellable(name), count };
+    return { el: r, use: useOf(name), sort: (trueName ?? key), strength: strengthOf(name), sellable: isSellable(name), count };
   };
   const comps = spellComponentRows((name, count, note, usable) => row(name, count, note, usable).el);
   // (two stacks of one name in the qarraba: herbs of two makers that look alike (std/herb.c: a heap merges only with
@@ -9078,7 +9094,7 @@ function renderHerbs() {
   if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? `No herbs in the ${hbw()}.` : 'No herbs.'; replaceIfChanged(box, [...comps, e]); return; }
   const out: HTMLElement[] = [...comps];
   for (const g of HERB_GROUPS) {
-    const of = rows.filter(x => x.use === g.use && !x.sellable).sort((a, b) => a.sort.localeCompare(b.sort));
+    const of = rows.filter(x => x.use === g.use && !x.sellable).sort((a, b) => b.strength - a.strength || a.sort.localeCompare(b.sort)); // (strongest first: strengthOf)
     if (!of.length) continue;
     const shut = herbGroupsShut.has(g.use);
     const h = document.createElement('div'); h.className = `herb-group herb-group-${g.use}${shut ? ' shut' : ''}`; h.dataset.group = g.use;
