@@ -142,6 +142,8 @@ export interface SupplyData {
   herbSearchAliases?: string[];
   /** His spells, from "spells" and each one's help scroll (spells.ts). */
   spells?: Record<string, import('./spells').Spell>;
+  /** His spellbook, from "read spellbook" (spellbook.ts). */
+  spellbook?: import('./spellbook').Spellbook;
   /** The backpack Scar carries (null: none; undefined: not known yet), and what examining it said about using it. */
   pack?: { name: string; help?: string } | null;
   /** The steed he rides, with its saddlebag ("haughty sorrel horse"), from "You mount the …" / "You are riding a …". */

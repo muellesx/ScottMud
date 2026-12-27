@@ -3,6 +3,8 @@
 import { Effects } from './effects';
 import './errtrap'; // (first of all: catches what stops startup)
 import { LatencyView } from './latencyview';
+import { SpellbookView } from './spellbookview';
+import { parseSpellbook, memorisedLine, memoriseRefusal, spellWord } from './spellbook';
 import { REPLAY, advanceTo, jumpTo } from './replayclock';
 import { Consoles } from './consoles';
 import { herbFindChance } from './mechanics'; // (first: a replay's clock is in place before anything sets a timer)
@@ -1751,7 +1753,7 @@ let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer:
  * ScottMud's own checks shown folded: the command and its whole reply out of sight under one line that opens to show
  * them (the player's wish, 2026-12-25: "qlist" as "Checking Qarraba"). More can be added here.
  */
-const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }, { re: /^(?:i|inv|inventory)$/i, title: 'Checking inventory' }];
+const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }, { re: /^(?:i|inv|inventory)$/i, title: 'Checking inventory' }, { re: /^read spellbook$/i, title: 'Reading the spellbook' }, { re: /^spells$/i, title: 'Checking spells' }, { re: /^spelleffects$/i, title: 'Checking spell effects' }];
 /**
  * Whether a line read while a folded check waits is that check's reply, to go in its fold. The quiet queue takes every
  * line until the prompt as the reply, and lines that only came meanwhile (an NPC's emote, the room he walked into, a
@@ -4418,6 +4420,7 @@ function setStatus(isConnected: boolean, message: string) {
   if (isConnected && !connected && !/still connected after reload/i.test(message)) { inGame = false; recovering = false; equipAtLogin = (supplies?.data.carried ?? []).filter(c => /^(?:worn|wielded)$/i.test(c.category)).map(c => ({ name: c.name, wield: /^wielded$/i.test(c.category) })); }
   if (!isConnected) { inGame = false; heldSends.length = 0; window.clearTimeout(loginT); }
   connected = isConnected;
+  spellbookView?.render();
   $('status').textContent = message;
   window.setTimeout(renderClaudeControl, 0);
   window.setTimeout(renderHerbs, 0); // (its buttons work only in the game)
@@ -7271,13 +7274,14 @@ function isSpellComponent(name: string): boolean {
 /** What the game said to "spells" or to a spell's help, typed or ScottMud's own. */
 function spellsFromReply(cmd: string, reply: string) {
   if (!supplies) return;
+  spellbookReply(cmd, reply);
   const c = cmd.trim().toLowerCase();
   if (c === 'spells') {
     const list = parseSpellList(reply);
     if (!list) return;
     const was = supplies.data.spells ?? {};
     supplies.data.spells = Object.fromEntries(list.map(s => [s.name, { ...was[s.name], ...s }]));
-    supplies.touch(); renderSpells(); spellHelpSoon();
+    supplies.touch(); renderSpells(); spellHelpSoon(); spellbookView?.render();
     return;
   }
   const h = /^help\s+(.+)$/.exec(c);
@@ -7287,6 +7291,69 @@ function spellsFromReply(cmd: string, reply: string) {
     const info = parseSpellHelp(reply);
     if (sp[name] && info) { sp[name] = { ...sp[name], ...info, help: h[1] }; supplies.touch(); renderSpells(); }
   }
+}
+// ---- the spellbook (spellbook.ts, spellbookview.ts)
+let spellbookView: SpellbookView | undefined;
+function initSpellbook() {
+  const body = document.getElementById('spellbook-body');
+  if (!body || spellbookView) return;
+  spellbookView = new SpellbookView(body, {
+    book: () => supplies?.data.spellbook,
+    castable: () => supplies?.data.spells ?? {},
+    send: cmd => { sendCommand(cmd); },
+    ask: (cmd, done) => quietly(cmd, r => { spellsFromReply(cmd, r); done(r); }),
+    connected: () => connected,
+  });
+  spellbookView.render();
+  // (opened by its button: the panels say only that something changed, so the card itself is watched)
+  const card = document.getElementById('spellbook-card');
+  let was = card?.classList.contains('open') ?? false;
+  if (card) new MutationObserver(() => { const now = card.classList.contains('open'); if (now && !was) spellbookOpened(card); was = now; }).observe(card, { attributes: true, attributeFilter: ['class'] });
+}
+/** Opened: drawn, and read again if it hasn't been in ten minutes (or ever). */
+function spellbookOpened(card: HTMLElement) {
+  initSpellbook();
+  if (!card.classList.contains('open')) return;
+  const at = supplies?.data.spellbook?.at;
+  if (connected && (!at || Date.now() - Date.parse(at) > 10 * 60_000)) spellbookView?.refresh(); else spellbookView?.render();
+}
+/** What the game said to a spellbook command, typed or sent from the panel. */
+function spellbookReply(cmd: string, reply: string) {
+  if (!supplies) return;
+  const c = cmd.trim().toLowerCase().replace(/\s+/g, ' ');
+  const was = supplies.data.spellbook;
+  const first = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).find(Boolean) ?? '';
+  if (/^read spellbook\b/.test(c)) {
+    const b = parseSpellbook(reply);
+    if (!b) return;
+    // (a chapter read alone, "read spellbook cantrip spells": only it replaced)
+    const chapters = c === 'read spellbook' || !was ? b.chapters : was.chapters.map(x => b.chapters.find(y => y.name === x.name) ?? x);
+    supplies.data.spellbook = { ...was, ...b, chapters };
+    supplies.touch(); spellbookView?.render();
+    return;
+  }
+  const mem = /^(un)?memori[sz]e\s+(.+)$/.exec(c);
+  if (mem) {
+    const name = spellWord(mem[2]);
+    const done = memorisedLine(reply);
+    if (!mem[1] && done && was) {
+      was.lastMemorised = new Date().toISOString();
+      for (const ch of was.chapters) for (const s of ch.spells) if (s.name === done) s.memorised = true;
+      spellbookView?.say(`Memorised ${done}.`);
+    } else if (!mem[1]) spellbookView?.say(memoriseRefusal(reply) ?? first);
+    else {
+      // (unmemorising's own words aren't in the logs yet: the list read again says whether it went)
+      spellbookView?.say(first);
+      if (was && !/\b(?:not|n't|no)\b/i.test(first)) for (const ch of was.chapters) for (const s of ch.spells) if (s.name === name) s.memorised = false;
+    }
+    supplies.touch();
+    quietly('spells', r => spellsFromReply('spells', r));
+    quietly('read spellbook', r => spellbookReply('read spellbook', r));
+    return;
+  }
+  const cast = /^cast\s+(\w+)/.exec(c);
+  if (cast && /What do you wish to target\?/i.test(reply)) spellbookView?.say(`${cast[1]} needs a target: type one in the Target box, then Cast again.`);
+  else if (cast && /^Cast what\?/i.test(first)) spellbookView?.say(`${cast[1]} isn't memorised (cmd/live/magic.c: "Cast what?").`);
 }
 /** "You have learned the hydrokine spell. See <help academic hydrokine> …": the list again, and its scroll. */
 function spellLine(raw: string) {
@@ -9375,6 +9442,7 @@ const PANEL_GROUPS: PanelGroup[] = [
   { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests\nThe quests of the area he is in.\nClick to open or close.', owns: c => c.id === 'quests-card' },
   { key: 'shop', label: 'Shop', icon: '🏪', tip: 'Shop', owns: c => c.id === 'shop-card', noButton: true }, // (opens by itself in a shop)
   { key: 'map', label: 'Map', icon: '🗺️', tip: 'Map\nThe map around him (its corner button: the whole map, with its tools).\nClick to open or close.', owns: c => c.id === 'mini' },
+  { key: 'spellbook', label: 'Spellbook', icon: '📖', tip: 'Spellbook\nThe spells scribed in his book: memorise, unmemorise, cast, read their details; what he maintains, to dispel.\nClick to open or close.', owns: c => c.id === 'spellbook-card' },
 ];
 let gamePanels: GamePanels | null = null;
 function initPanelFolding() {
@@ -9417,6 +9485,7 @@ async function packButton() {
   gamePanels.setButton('backpack', img);
 }
 window.setTimeout(initPanelFolding, 0); // (at start too: the inventory may have nothing to draw yet)
+window.setTimeout(initSpellbook, 0);
 /**
  * The Character panel lays itself out by the room it has. The doll always comes first: as big as the panel's width
  * allows, and only once it has that does the picture get room, richest first: the portrait full width over his titles
