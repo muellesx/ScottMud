@@ -2090,7 +2090,10 @@ function allWanted(): string[] {
   return questWantCache.list;
 }
 /** Litter (bones, rocks, rags, broken leavings) unless something marks it out or a quest wants it. */
-const junk = (name: string) => isDetritus(name, n => questWants(n) || isSpellComponent(n));
+// (nor anything the Codex knows is worn or wielded, whatever its name: "a twisted elven skull" is a helmet, "made to be worn
+// on the head", 2026-12-27. By its exact name only: an orc skull isn't the elven one)
+const gear = (n: string) => { const it = equipment?.all.find(i => i.name === n || i.variants?.includes(n)); return it?.slot === 'armour' || it?.slot === 'weapon'; };
+const junk = (name: string) => isDetritus(name, n => questWants(n) || isSpellComponent(n) || gear(n));
 
 /** How to name an object in a command: the words the game took for it before (Codex · Objects), else a guess. */
 const objWord = (name: string) => equipment?.wordFor(name) ?? itemWord(name);
@@ -5854,7 +5857,10 @@ function describeFollow(e: { cmd: string; reply: string; roomId: string; by: str
     output.system(`Codex maintenance: "${target}" isn't something Scar holds, so it isn't filed (the game only appraises what's in his hands or inventory; take it out or pick it up, then examine it again).`);
     return;
   }
-  if (junk(name)) { output.system(`Codex maintenance: the ${name} is odds and ends, not filed (nothing about it marks it out, and no quest is after it).`); return; }
+  // (what its examine says is worn or wielded is gear, whatever its name: "The twisted elven skull is made to be worn on
+  // the head", lib/wearable_item.c; "The <type> can be wielded …", std/weapon.c)
+  const isGear = /\bis made to be worn\b|\bcan be wielded\b/i.test(e.reply);
+  if (!isGear && junk(name)) { output.system(`Codex maintenance: the ${name} is odds and ends, not filed (nothing about it marks it out, and no quest is after it).`); return; }
   const word = objWord(name);
   equipment.learnWords(name, target, true); // (the game took it: the examine worked)
   // done already (hints chased, appraised at his skill now, a picture): left alone; after an appraise lesson it's due again
@@ -9800,7 +9806,7 @@ function objectFromExamine(e: { cmd: string; reply: string; roomId: string; by?:
   const m = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(e.cmd.trim());
   if (!m || !e.reply.trim() || looksLiving(e.reply) || USELESS.test(e.reply.trim())) return;
   const name = examinedObject(m[1], e.reply, e.roomId, true);
-  if (!name || junk(name)) return;
+  if (!name || (junk(name) && !/\bis made to be worn\b|\bcan be wielded\b/i.test(e.reply))) return; // (gear by its examine: describeFollow)
   equipment.learnWords(name, m[1], true); // (the game took it: the examine worked)
   if (appraisingNow.has(name)) return;
   const known = equipment.find(name);
