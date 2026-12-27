@@ -826,6 +826,7 @@ function onText(text: string) {
 }
 
 function onPrompt() {
+  if (herbUsePending?.ate) herbUsePending.closed = true; // (the herb's reply is over: herbEffectLine)
   window.clearTimeout(partialTimer);
   processLine(buffer, true);
   buffer = '';
@@ -7154,7 +7155,11 @@ function herbToldOf(name: string) { const t = supplies?.data.herbTold; return t?
  * just before. A use with no effect line (refused, too soon) is dropped. A resistance's end ("You feel less
  * resistant.") goes on the oldest use whose resistance hasn't ended, for how long it lasted.
  */
-let herbUsePending: { name: string; key: string; verb: string; at: number; fight?: boolean; moved?: boolean; before: Record<string, string>; lines: string[]; effects: { kind: EffectKind; detail?: string }[]; timer: number } | null = null;
+// (ate: the game's "You eat the …" seen; closed: the prompt after it came. lib/herb_support.c's effects are said while
+// the eat itself runs, std/herb.c remove_food → do_herb_effects, so all of them come before that prompt: what follows is
+// the next command's reply ("You sacrifice a human tooth and a frosty red berry.", a cast; "You study the dark elf tooth
+// carefully.", an appraisal: both once filed as skunk berries' effect, 2026-12-25/26))
+let herbUsePending: { name: string; key: string; verb: string; at: number; fight?: boolean; moved?: boolean; ate?: boolean; closed?: boolean; before: Record<string, string>; lines: string[]; effects: { kind: EffectKind; detail?: string }[]; timer: number } | null = null;
 function herbUseStart(name: string, verb: string) {
   if (REPLAY || !supplies) return;
   const key = herbKey(name);
@@ -7165,11 +7170,12 @@ function herbUseStart(name: string, verb: string) {
 function herbEffectLine(raw: string) {
   if (REPLAY || !supplies) return;
   const line = raw.replace(/^(?:>\s*)+/, '').trim();
+  if (herbUsePending && !herbUsePending.closed && /^You (?:eat|apply|chew|smoke|inhale|drink|rub|swallow)\b/.test(line)) herbUsePending.ate = true;
   const e = effectOf(line);
   // (anything else said to him right after he took it, not a blow: the herb's own effect, kept in its words)
   if (!e) {
     const p = herbUsePending;
-    if (p && !p.moved && Date.now() - p.at < 3000 && herbOwnLine(line) && !combatLog?.lastKind && !p.lines.includes(line)) { p.effects.push({ kind: 'other', detail: line }); p.lines.push(line); }
+    if (p && !p.moved && !p.closed && Date.now() - p.at < 3000 && herbOwnLine(line) && !combatLog?.lastKind && !p.lines.includes(line)) { p.effects.push({ kind: 'other', detail: line }); p.lines.push(line); }
     return;
   }
   if (e.kind === 'resist-end') {
@@ -7186,7 +7192,7 @@ function herbEffectLine(raw: string) {
     if (STAT_KEYS.includes(e.detail as StatKey)) { statRaises.push({ stat: e.detail as StatKey, at: Date.now(), sign: e.kind === 'stat' ? 1 : -1, ...(herbUsePending ? { herb: herbUsePending.key } : {}) }); keepStatRaises(); }
   }
   // (each effect line once a use: lib/herb_support.c add_effect_message never repeats one)
-  if (herbUsePending && Date.now() - herbUsePending.at < 4000 && !herbUsePending.lines.includes(line)) { herbUsePending.effects.push(e); herbUsePending.lines.push(line); }
+  if (herbUsePending && !herbUsePending.closed && Date.now() - herbUsePending.at < 4000 && !herbUsePending.lines.includes(line)) { herbUsePending.effects.push(e); herbUsePending.lines.push(line); }
 }
 function herbUseEnd() {
   const p = herbUsePending;
