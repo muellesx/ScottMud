@@ -25,6 +25,27 @@ export interface Spellbook {
   lastMemorised?: string;
   /** A spell's details, from "help sohm <spell>" (the scroll's text, its borders kept). */
   help?: Record<string, string>;
+  /** Spells the game asked a target for ("What do you wish to target?") when cast without one. */
+  asked?: Record<string, true>;
+}
+
+/**
+ * What a spell is cast at, from the "Target:" line of its details (the Academy's scrolls have "Target: Enemy",
+ * logs 2026-12; the School's are read the same way): an object, a living thing, himself, or not known.
+ */
+export function targetKind(target?: string): 'object' | 'living' | 'self' | undefined {
+  if (!target) return undefined;
+  const t = target.toLowerCase();
+  if (/\b(?:object|item|thing|weapon|armou?r|wand|staff|scroll|gem|container|herb|potion)s?\b/.test(t)) return 'object';
+  if (/\b(?:enemy|living|creature|being|person|player|npc|other|ally|friend|target)s?\b/.test(t)) return 'living';
+  if (/\b(?:self|caster|you)\b/.test(t)) return 'self';
+  return undefined;
+}
+
+/** For an object target, the kind of thing it takes, by the Codex's slot ("Target: Weapon"), or any. */
+export function objectSlot(target?: string): 'weapon' | 'armour' | undefined {
+  const t = (target ?? '').toLowerCase();
+  return /\bweapons?\b/.test(t) ? 'weapon' : /\barmou?rs?\b/.test(t) ? 'armour' : undefined;
 }
 
 const ROW = /^\s*\|{3,4}\s+(.*?)\s+:\s+(.*?)\s+\|{3,4}\s*$/;

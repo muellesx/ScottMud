@@ -351,3 +351,8 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 .sb-helptext { white-space: pre; font-size: 10.5px; overflow-x: auto; margin: 2px 0 6px; padding: 4px; background: rgba(0,0,0,.25); border-radius: 4px; }
 .sb-effect { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
 .sb-effect-text { flex: 1 1 auto; }
+.sb-picker { margin: 2px 0 6px 10px; padding: 6px; border: 1px solid #6f5fb0; border-radius: 6px; background: rgba(127,111,200,.08); }
+.sb-picker-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+.sb-picker-cat { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted, #aaa); margin: 4px 0 2px; }
+.sb-picker-items { display: flex; flex-wrap: wrap; gap: 3px; }
+.sb-btn.sb-item { text-align: left; }

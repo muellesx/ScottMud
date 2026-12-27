@@ -7303,6 +7303,17 @@ function initSpellbook() {
     send: cmd => { sendCommand(cmd); },
     ask: (cmd, done) => quietly(cmd, r => { spellsFromReply(cmd, r); done(r); }),
     connected: () => connected,
+    // (its details' "Target:" line: the School's help read like the Academy's scrolls, spells.ts parseSpellHelp)
+    targetOf: name => supplies?.data.spells?.[name]?.target ?? (supplies?.data.spellbook?.help?.[name] ? parseSpellHelp(supplies.data.spellbook.help[name])?.target : undefined),
+    items: () => {
+      const all = (supplies?.data.carried ?? []).filter(c => !isCoins(c.name));
+      // (the short word, unless it fits something else he carries too: "sword" is the longsword or the two-handed
+      // one, so the whole name, adjectives and all, which the game's parse takes)
+      const fitsOther = (w: string, self: string) => all.some(o => o.name !== self && o.name.toLowerCase().includes(w.toLowerCase().replace(/s$/, ''))); // (substring: a longsword is a "sword" to the game too)
+      return all.map(c => { const w = objWord(c.name); // (never a word that means someone: "me" was learnt for the mermaid ring, and would cast it at Scar)
+        const risky = w.length < 3 || /^(?:me|myself|self|all|it|him|her|them|everything|enemy)$/i.test(w);
+        return { name: c.name, word: risky || fitsOther(w, c.name) ? c.name : w, count: c.count, slot: equipment?.find(c.name)?.slot, category: c.category }; });
+    },
   });
   spellbookView.render();
   // (opened by its button: the panels say only that something changed, so the card itself is watched)
@@ -7352,7 +7363,7 @@ function spellbookReply(cmd: string, reply: string) {
     return;
   }
   const cast = /^cast\s+(\w+)/.exec(c);
-  if (cast && /What do you wish to target\?/i.test(reply)) spellbookView?.say(`${cast[1]} needs a target: type one in the Target box, then Cast again.`);
+  if (cast && /What do you wish to target\?/i.test(reply)) { spellbookView?.needsTarget(cast[1]); supplies.touch(); }
   else if (cast && /^Cast what\?/i.test(first)) spellbookView?.say(`${cast[1]} isn't memorised (cmd/live/magic.c: "Cast what?").`);
 }
 /** "You have learned the hydrokine spell. See <help academic hydrokine> …": the list again, and its scroll. */

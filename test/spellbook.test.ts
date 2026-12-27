@@ -37,3 +37,14 @@ test('spellbook: memorising, and its refusals said plainly', () => {
   assert.match(memoriseRefusal("That spell doesn't seem to be in your spellbook to memorise.")!, /one-word name/);
   assert.equal(spellWord('Suaco Visp'), 'suacovisp');
 });
+
+test('spellbook: what a spell is cast at, from its "Target:" line', async () => {
+  const { targetKind, objectSlot } = await import('../src/renderer/spellbook');
+  assert.equal(targetKind('Enemy'), 'living');
+  assert.equal(targetKind('One object'), 'object');
+  assert.equal(targetKind('Weapon'), 'object');
+  assert.equal(targetKind('Self'), 'self');
+  assert.equal(targetKind(undefined), undefined);
+  assert.equal(objectSlot('Weapon held'), 'weapon');
+  assert.equal(objectSlot('Item'), undefined);
+});

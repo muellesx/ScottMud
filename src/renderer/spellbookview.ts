@@ -4,7 +4,7 @@
  * spell's details; the spells he can cast that aren't from the book (the egg's "strength"); the effects he maintains,
  * each with its dispel; and abort. The game text it's built on: spellbook.ts.
  */
-import { BookChapter, Spellbook, memorisedIn } from './spellbook';
+import { BookChapter, Spellbook, memorisedIn, targetKind, objectSlot } from './spellbook';
 import type { Spell } from './spells';
 
 export interface SpellbookDeps {
@@ -16,6 +16,10 @@ export interface SpellbookDeps {
   /** Asked quietly (its reply only to done). */
   ask(cmd: string, done: (reply: string) => void): void;
   connected(): boolean;
+  /** A spell's "Target:" (from its details), if known. */
+  targetOf(name: string): string | undefined;
+  /** What he carries, to cast at: each thing's name, the word a command takes for it, its Codex slot. */
+  items(): { name: string; word: string; count: number; slot?: string; category: string }[];
 }
 
 const ago = (iso?: string) => {
@@ -33,6 +37,8 @@ export class SpellbookView {
   /** "spelleffects", as last asked. */
   private effects: string | null = null;
   private target = '';
+  /** The spell an object is being picked for (the picker shown under it). */
+  private picking: string | null = null;
 
   constructor(private body: HTMLElement, private d: SpellbookDeps) {}
 
@@ -68,7 +74,13 @@ export class SpellbookView {
     out.push(meta);
     if (this.note) out.push(h('div', 'sb-note', this.note));
 
-    const cast = (name: string) => { const t = this.target.trim(); this.d.send(`cast ${name}${t ? ` ${t}` : ''}`); };
+    const cast = (name: string) => {
+      const t = this.target.trim();
+      // (a spell cast at an object, with none typed: pick one of what he carries)
+      if (!t && this.wantsObject(name)) { this.picking = this.picking === name ? null : name; this.render(); return; }
+      this.picking = null;
+      this.d.send(`cast ${name}${t ? ` ${t}` : ''}`);
+    };
     const helpBtn = (name: string) => btn('?', `Its details (help sohm ${name})`, () => {
       if (this.open.has(name)) { this.open.delete(name); this.render(); return; }
       this.open.add(name);
@@ -91,6 +103,7 @@ export class SpellbookView {
         row.append(name, h('span', 'sb-acts'));
         row.lastElementChild!.append(btn('Cast', `cast ${s.name}`, () => cast(s.name), 'sb-cast'));
         sec.append(row);
+        if (this.picking === s.name) sec.append(this.picker(s.name, h, btn));
       }
       out.push(sec);
     }
@@ -111,6 +124,45 @@ export class SpellbookView {
       out.push(sec);
     }
     this.body.replaceChildren(...out);
+  }
+
+  /** Whether a spell is cast at an object: its details say so, or the game asked a target of a spell not cast at the living. */
+  private wantsObject(name: string): boolean {
+    const k = targetKind(this.d.targetOf(name));
+    return k === 'object' || (k === undefined && !!this.d.book()?.asked?.[name]);
+  }
+
+  /** The game asked what to cast it at: pick one of what he carries. */
+  needsTarget(name: string) {
+    const b = this.d.book();
+    if (b) (b.asked ??= {})[name] = true;
+    const k = targetKind(this.d.targetOf(name));
+    if (k === 'living') { this.say(`${name} needs a target: type who in the Target box, then Cast again.`); return; }
+    this.picking = name;
+    this.say(`${name} needs a target: pick one of the things Scar carries below, or type one in the Target box.`);
+  }
+
+  /** The things he carries that the spell can be cast at, as buttons; a click casts it at that. */
+  private picker(name: string, h: <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => HTMLElementTagNameMap[K],
+    btn: (label: string, tip: string, on: () => void, cls?: string) => HTMLButtonElement) {
+    const box = h('div', 'sb-picker');
+    const target = this.d.targetOf(name), slot = objectSlot(target);
+    const items = this.d.items().filter(i => !slot || i.slot === slot);
+    const head = h('div', 'sb-picker-head');
+    head.append(h('span', undefined, `Cast ${name} at…${target ? ` (target: ${target})` : ''}`), btn('Cancel', 'Close this list', () => { this.picking = null; this.render(); }));
+    box.append(head);
+    if (!items.length) box.append(h('div', 'sb-desc', slot ? `Scar carries no ${slot} it could be cast at.` : 'Scar carries nothing (read the inventory again?).'));
+    // (what he wears and wields first, then the rest, as the inventory lists them)
+    const order = (c: string) => /^(?:wielded|worn)$/i.test(c) ? 0 : 1;
+    const groups = new Map<string, typeof items>();
+    for (const i of [...items].sort((a, b) => order(a.category) - order(b.category))) { const g = groups.get(i.category) ?? []; g.push(i); groups.set(i.category, g); }
+    for (const [cat, list] of groups) {
+      box.append(h('div', 'sb-picker-cat', cat));
+      const row = h('div', 'sb-picker-items');
+      for (const i of list) row.append(btn(`${i.name}${i.count > 1 ? ` ×${i.count}` : ''}`, `cast ${name} ${i.word}`, () => { this.picking = null; this.d.send(`cast ${name} ${i.word}`); this.render(); }, 'sb-item'));
+      box.append(row);
+    }
+    return box;
   }
 
   private chapter(c: BookChapter, h: <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => HTMLElementTagNameMap[K],
@@ -139,6 +191,7 @@ export class SpellbookView {
       acts.append(helpBtn(s.name));
       row.append(name, acts);
       sec.append(row);
+      if (this.picking === s.name) sec.append(this.picker(s.name, h, btn));
       if (this.open.has(s.name)) sec.append(h('pre', 'sb-helptext', this.d.book()?.help?.[s.name] ?? 'Reading…'));
     }
     return sec;
