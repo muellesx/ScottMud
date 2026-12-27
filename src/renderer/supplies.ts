@@ -38,7 +38,10 @@ export interface FoodKnown {
   tooBig?: { con: string; stomach: string; at: string };
   eaten?: number;
 }
-export interface FoodCarried { name: string; count: number; /** The game said "many": at least this many (followed exactly when it can be). */ atLeast?: boolean; /** The qarraba's own word for it (its listing's Type: "Herb"; body parts for spells go in it too). */ type?: string; /** The herb jar's word on what it does and how strongly ("fatigue min", "con norm"). */ effect?: string }
+export interface FoodCarried { name: string; count: number; /** The game said "many": at least this many (followed exactly when it can be). */ atLeast?: boolean; /** The qarraba's own word for it (its listing's Type: "Herb"; body parts for spells go in it too). */ type?: string; /** The herb jar's word on what it does: its section, type and strength ("restore", "fatigue", "min"). */ jar?: JarSays }
+/** What the herb jar's table says of an herb (supplies.ts jarLine): the section it's under ("restore", "enhance",
+ *  "poison", "special"), its type ("health", "con", "fire", "herb"; "" for none) and strength ("min", "norm", "maj"). */
+export interface JarSays { section: string; type: string; str: string }
 
 /** Where the game stops counting and says "many". Two rules (the mudlib):
  *  - separate things (nine scimitars, nine shields): sys/global/composite.c names up to eight, "many" from 9, always;
@@ -128,6 +131,8 @@ export interface SupplyData {
   herbTold?: Record<string, { use: import('./herbs').HerbUse; text: string; at: string }>;
   /** What examining each herb said (herbs.ts), by its short name: identified or not, and what it's for. */
   herbInfo?: Record<string, import('./herbs').HerbInfo>;
+  /** What the herb jar's table said of each herb, by its description ("frosty red berry"): kept once it's out of the jar. */
+  herbJar?: Record<string, JarSays & { trueName?: string; at: string }>;
   /** Each use of each herb (herbeffects.ts): what it said and the vital words before and after, the last 40. */
   herbUses?: Record<string, import('./herbeffects').HerbUse[]>;
   /** How long a herb's raise lasted, in seconds at least and at most: timed by meditating, or by the stat's word falling back. */
@@ -571,6 +576,7 @@ export class Supplies {
   /** The herb jar's table, as read so far (null: not reading one). Its sections each have a header and borders. */
   private jrows: FoodCarried[] | null = null;
   private jarLast = 0;
+  private jarSection = '';
   /**
    * A line of the herb jar's examine table ("Herb (Restore)  Description  Type  Str  Qty", then "| true name | description |
    * type | str | qty |" rows between "+---+" borders, a section for each kind). A header with no table just before it
@@ -579,7 +585,8 @@ export class Supplies {
    */
   private jarLine(t: string): boolean {
     const fresh = Date.now() - this.jarLast > 3000;
-    if (/^Herb \((?:[\w -]+)\)\s+Description\s+Type\s+Str\s+Qty$/i.test(t)) { if (!this.jrows || fresh) this.jrows = []; this.jarLast = Date.now(); return true; }
+    const head = /^Herb \(([\w -]+)\)\s+Description\s+Type\s+Str\s+Qty$/i.exec(t);
+    if (head) { if (!this.jrows || fresh) this.jrows = []; this.jarSection = head[1].trim().toLowerCase(); this.jarLast = Date.now(); return true; }
     if (!this.jrows || fresh) { this.jrows = null; return false; }
     const m = /^\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(\d+)\s*\|$/.exec(t);
     if (m) {
@@ -593,8 +600,11 @@ export class Supplies {
         const known = [...new Set(Object.values(this.data.herbInfo ?? {}).map(h => h.trueName?.toLowerCase()).filter((n): n is string => !!n && n.startsWith(truth) && n !== truth))];
         if (known.length === 1) truth = known[0];
       }
-      const effect = [m[3], m[4]].map(x => x.trim()).filter(x => x && x !== '-').join(' ');
-      this.jrows.push({ name: truth && truth !== '-' && truth !== '?' ? `[${truth}] ${desc}` : desc, count: Number(m[5]), type: 'Herb', ...(effect ? { effect } : {}) });
+      const field = (x: string) => { const v = x.trim().toLowerCase(); return v === '-' ? '' : v; };
+      const jar: JarSays = { section: this.jarSection, type: field(m[3]), str: field(m[4]) };
+      const named = truth && truth !== '-' && truth !== '?';
+      this.jrows.push({ name: named ? `[${truth}] ${desc}` : desc, count: Number(m[5]), type: 'Herb', jar });
+      (this.data.herbJar ??= {})[desc] = { ...jar, ...(named ? { trueName: truth } : {}), at: new Date().toISOString() };
       this.jarLast = Date.now();
       return true;
     }

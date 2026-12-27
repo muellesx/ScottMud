@@ -71,8 +71,18 @@ test('the herb jar: its examine table is what it holds, by true name; it is the 
     '> ',
   ]) sp.qlistLine(l);
   assert.deepEqual(sp.herbStock(), [
-    { name: '[frosty raspberry] frosty red berry', count: 2, type: 'Herb', effect: 'fatigue min' },
-    { name: '[ginseng] forked root', count: 2, type: 'Herb', effect: 'mana maj' },
-    { name: '[aspen bark] piece of white bark', count: 3, type: 'Herb' },
+    { name: '[frosty raspberry] frosty red berry', count: 2, type: 'Herb', jar: { section: 'restore', type: 'fatigue', str: 'min' } },
+    { name: '[ginseng] forked root', count: 2, type: 'Herb', jar: { section: 'restore', type: 'mana', str: 'maj' } },
+    { name: '[aspen bark] piece of white bark', count: 3, type: 'Herb', jar: { section: 'special', type: '', str: '' } },
   ]);
+});
+
+test('the herb jar\'s word on an herb: grouped and said as the game says it', async () => {
+  const { jarEffect } = await import('../src/renderer/herbeffects');
+  assert.deepEqual(jarEffect({ section: 'restore', type: 'health', str: 'maj' }), { use: 'healing', text: 'heals: major' });
+  assert.deepEqual(jarEffect({ section: 'restore', type: 'fatigue', str: 'min' }), { use: 'fatigue', text: 'eases fatigue: minor' });
+  assert.deepEqual(jarEffect({ section: 'enhance', type: 'con', str: 'norm' }), { use: 'enhancing', text: 'constitution up: normal' });
+  assert.deepEqual(jarEffect({ section: 'enhance', type: 'fire', str: 'norm' }), { use: 'enhancing', text: 'resists fire: normal' });
+  assert.deepEqual(jarEffect({ section: 'poison', type: 'herb', str: 'min' }), { use: 'poison', text: 'poisons (herb): minor' });
+  assert.equal(jarEffect({ section: 'special', type: '', str: '' }), null);
 });

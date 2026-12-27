@@ -223,3 +223,27 @@ export function measured(uses: HerbUse[], ladders: Record<string, string[]>): { 
   }
   return { kinds: [...seen.values()].map(s => s.kind), short: parts.join('; '), long };
 }
+
+/** The stats the herb jar's table names in short (its Type column for an enhancing herb). */
+const JAR_STATS: Record<string, string> = { str: 'strength', dex: 'dexterity', con: 'constitution', int: 'intelligence', wis: 'wisdom', dis: 'discipline' };
+/** Its Str column, in words. */
+const JAR_STR: Record<string, string> = { min: 'minor', norm: 'normal', maj: 'major' };
+
+/**
+ * What the herb jar's table says an herb does, as the Herbs panel shows it: the kind it's grouped under and a few
+ * words. The jar's sections are Restore (health, mana, fatigue), Enhance (a stat or a resistance), Poison (its type)
+ * and Special (none given), as Scar's jar listed them (logs/2026-12-27-16-15-45.log). Null when it gives nothing to go by.
+ */
+export function jarEffect(j: { section: string; type: string; str: string }): { use: 'healing' | 'fatigue' | 'mana' | 'curing' | 'enhancing' | 'poison'; text: string } | null {
+  const str = j.str ? (JAR_STR[j.str] ?? j.str) : '';
+  const how = (s: string) => str ? `${s}: ${str}` : s;
+  if (j.section === 'restore') {
+    if (j.type === 'health') return { use: 'healing', text: how('heals') };
+    if (j.type === 'mana') return { use: 'mana', text: how('restores mana') };
+    if (j.type === 'fatigue') return { use: 'fatigue', text: how('eases fatigue') };
+  }
+  if (j.section === 'enhance' && j.type) return { use: 'enhancing', text: how(JAR_STATS[j.type] ? `${JAR_STATS[j.type]} up` : `resists ${j.type}`) };
+  if (j.section === 'poison') return { use: 'poison', text: how(`poisons${j.type ? ` (${j.type})` : ''}`) };
+  if (/^cur/.test(j.section)) return { use: 'curing', text: how(`cures${j.type ? ` ${j.type}` : ''}`) };
+  return null;
+}

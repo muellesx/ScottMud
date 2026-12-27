@@ -14,7 +14,7 @@ import { parseSaddlebag, steedNeedLine, steedNeedFill, STEED_NEEDS, type SteedNe
 import { SkillBar, type Skill, type SkillState } from './skillbar';
 import { readHerb, bracketName, HERB_GROUPS, herbStat, type HerbUse } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, isShard, SHARD_BOX, isShatterSpell, gemMakes, shatterLine, nothingToShatter, type Spell } from './spells';
-import { effectOf, herbOwnLine, measured, COOLDOWN_READY, type EffectKind } from './herbeffects';
+import { effectOf, herbOwnLine, measured, jarEffect, COOLDOWN_READY, type EffectKind } from './herbeffects';
 import { withSofterRetry } from './imagesafety';
 import { Finances, coinsShort, goldUp, worth, worthWords, type Denom } from './finances';
 import { Character } from './character';
@@ -2908,7 +2908,7 @@ async function herbStatus() {
   const said = (n: string) => (lore?.search(n.replace(/^(?:bits?|pinch(?:es)?|handfuls?|sprigs?|bunch(?:es)?) of /, '').split(' ').slice(-1)[0] ?? n) ?? []).slice(-3).map(x => ({ topic: x.topic, text: x.text, said_by: x.saidBy }));
   return {
     herb_container: supplies?.herbBox() ?? null,
-    in_container: inBox ? inBox.contents.map(c => ({ herb: c.name, count: c.count, ...(c.effect ? { effect: c.effect } : {}) })) : null,
+    in_container: inBox ? inBox.contents.map(c => { const je = c.jar && jarEffect(c.jar); return { herb: c.name, count: c.count, ...(je ? { jar_says: je.text } : {}) }; }) : null,
     loose: supplies?.looseHerbs() ?? [],
     lore: Object.fromEntries(names.map(n => [n, said(n)]).filter(([, l]) => (l as unknown[]).length)),
   };
@@ -8986,10 +8986,15 @@ function renderHerbs() {
   const info: typeof stored = Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, boxedUnid.has(k) && v.identified && !v.told ? { ...v, identified: false, trueName: undefined, use: 'unknown' as HerbUse, why: undefined } : reread(k, v)]));
   const ladders = herbLadders();
   const meas = (name: string) => measured(supplies!.data.herbUses?.[herbKey(name)] ?? [], ladders);
-  // (what using it showed outranks what its description's words suggest)
+  /** What the herb jar's table says it does (kept by its description once it's out of the jar). */
+  const jarSays = (name: string) => { const j = supplies!.data.herbJar?.[herbKey(name)]; return j ? jarEffect(j) : null; };
+  // (what he said it does first; then the herb jar's own word, the game's; then what using it showed, which
+  // outranks what its description's words suggest)
   const useOf = (name: string): HerbUse => {
     const told = herbToldOf(name);
     if (told) return told.use;
+    const je = jarSays(name);
+    if (je) return je.use;
     const k = meas(name)?.kinds ?? [];
     if (k.some(x => x === 'poisoned' || x === 'harm' || x === 'mana-loss' || x === 'tire' || x === 'stat-loss')) return 'poison';
     if (k.includes('heal')) return 'healing';
@@ -9029,7 +9034,10 @@ function renderHerbs() {
     if (st) r.title += `\n\nStat tests (meditating before and after):\n${st}`;
     const lasts = herbLasts(key);
     if (lasts) r.title += `\nIts raise ${lasts.text}.`;
-    if (ms?.short) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = herbLasts(key) ? ms.short.replace(/for up to 10 min/, `for ${herbLasts(key)!.text.replace(/^lasted (.+?) \(min:s\).*/, '$1 min')}`) : ms.short; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
+    const je = herbToldOf(name)?.text ? null : jarSays(name);
+    if (je) { const w = document.createElement('span'); w.className = 'herb-meas herb-jar'; w.textContent = je.text; mid.append(w); r.title += `\n\nThe herb jar says: ${je.text}.`; }
+    if (ms?.short && je) r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`;
+    else if (ms?.short) { const w = document.createElement('span'); w.className = 'herb-meas'; w.textContent = herbLasts(key) ? ms.short.replace(/for up to 10 min/, `for ${herbLasts(key)!.text.replace(/^lasted (.+?) \(min:s\).*/, '$1 min')}`) : ms.short; mid.append(w); r.title += `\n\nMeasured from his uses of it:\n${ms.long.join('\n')}`; }
     const v = document.createElement('span'); v.className = 'herb-verb'; v.textContent = verb;
     const c = document.createElement('span'); c.className = 'herb-count'; c.textContent = `${count}`;
     { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }
