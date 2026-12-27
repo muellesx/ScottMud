@@ -1754,7 +1754,7 @@ let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer:
  * ScottMud's own checks shown folded: the command and its whole reply out of sight under one line that opens to show
  * them (the player's wish, 2026-12-25: "qlist" as "Checking Qarraba"). More can be added here.
  */
-const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }, { re: /^exa(?:mine)? herb jar$/i, title: 'Checking herb jar' }, { re: /^(?:i|inv|inventory)$/i, title: 'Checking inventory' }, { re: /^read spellbook$/i, title: 'Reading the spellbook' }, { re: /^spells$/i, title: 'Checking spells' }, { re: /^spelleffects$/i, title: 'Checking spell effects' }];
+const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }, { re: /^exa(?:mine)? (?:herb )?jar$/i, title: 'Checking herb jar' }, { re: /^(?:i|inv|inventory)$/i, title: 'Checking inventory' }, { re: /^read spellbook$/i, title: 'Reading the spellbook' }, { re: /^spells$/i, title: 'Checking spells' }, { re: /^spelleffects$/i, title: 'Checking spell effects' }];
 /**
  * Whether a line read while a folded check waits is that check's reply, to go in its fold. The quiet queue takes every
  * line until the prompt as the reply, and lines that only came meanwhile (an NPC's emote, the room he walked into, a
@@ -1776,7 +1776,7 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (c === 'hpack') return /^[|+]/.test(t) || /\bsaddlebag\b|^You (?:are not|aren't|have no)\b/i.test(t);
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
   // (the herb jar's examine: its description, open or closed, and its table; supplies.ts HERB_BOX)
-  if (/^exa(?:mine)? herb jar$/.test(c)) return /^[|+]|^Herb \(|^It is (?:open|closed)\.|^A large transparent blue jar\b/.test(t) || /^You are busy with other things\b/.test(t);
+  if (/^exa(?:mine)? (?:herb )?jar$/.test(c)) return /^[|+]|^Herb \(|^It is (?:open|closed)\.|^A large transparent blue jar\b/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
   // (an examine is about it: "He is wielding…". A line of his own ("You close your eyes and focus…", a blow of his) or
@@ -1834,7 +1834,7 @@ const infoAsked = new Map<string, number>();
 function infoKey(cmd: string): string | null {
   const c = cmd.trim().toLowerCase().replace(/\s+/g, ' ');
   if (/^(?:i|inv|inventory)$/.test(c)) return 'i';
-  if (c === 'qlist' || c === 'exa me' || c === 'exa bottle' || c === 'exa herb jar') return c;
+  if (c === 'qlist' || c === 'exa me' || c === 'exa bottle' || c === 'exa jar') return c;
   const m = /^(?:exa|examine|look in|l in) (?:my )?([\w ]+)$/.exec(c);
   if (!m || !supplies) return null;
   const noun = m[1].split(' ').pop()!;
@@ -2104,6 +2104,12 @@ const junk = (name: string) => isDetritus(name, n => questWants(n) || isSpellCom
 const hbw = () => supplies?.herbBoxWord() ?? 'qarraba';
 const hbList = () => supplies?.herbListCmd() ?? 'qlist';
 const herbStock = () => supplies?.herbStock() ?? [];
+/**
+ * Herbs back into the herb container. Into the jar always "put herbs in jar": every herb belongs in it, and a herb's
+ * own words ("aromatic seeds", "berry") were refused there (the player's wish, 2026-12-27). Into a qarraba, the one
+ * herb by name, as before (`one`).
+ */
+const putHerbsIn = (step: (cmd: string) => Promise<string>, one: () => Promise<string>) => supplies?.herbBoxKind() === 'jar' ? step(`put herbs in ${hbw()}`) : one();
 /** How to name an object in a command: the words the game took for it before (Codex · Objects), else a guess. */
 const objWord = (name: string) => equipment?.wordFor(name) ?? itemWord(name);
 /** An appraise of an object, by the best word for it, then another if refused; learning which words the game takes. */
@@ -2879,7 +2885,7 @@ async function stashHerbs(force = false): Promise<{ stashed: string[]; reply?: s
   await act(`open ${hbw()}`);
   const reply = await act(`put herbs in ${hbw()}`);
   // (loose spell components too, in the same opening: not a second round for them)
-  for (const c of looseComponents()) { componentStashTried.add(c.name); await itemCmd(act, w => `put ${c.count > 1 ? pluralWord(w) : w} in ${hbw()}`, oneOfItem(c.name)); }
+  if (supplies?.herbBoxKind() !== 'jar') for (const c of looseComponents()) { componentStashTried.add(c.name); await itemCmd(act, w => `put ${c.count > 1 ? pluralWord(w) : w} in ${hbw()}`, oneOfItem(c.name)); } // (the jar: herbs only, all in already)
   await act(`close ${hbw()}`);
   await act(hbList());
   await act('i');
@@ -7034,7 +7040,7 @@ async function useHerb(rawName: string, loose: boolean) {
     output.system(`${verb[0].toUpperCase()}${verb.slice(1)} ${name}: ${first(r) || 'no reply'}`);
     if (refused) {
       // (still in his hands: back into the qarraba)
-      if (!loose) { await step(`open ${hbw()}`); await itemCmd(step, w => `put ${w} in ${hbw()}`, herbWord(rawName)); await step(`close ${hbw()}`); }
+      if (!loose) { await step(`open ${hbw()}`); await putHerbsIn(step, () => itemCmd(step, w => `put ${w} in ${hbw()}`, herbWord(rawName))); await step(`close ${hbw()}`); }
       return;
     }
     const none = sp.data.herbNoEffect ??= [];
@@ -7610,7 +7616,8 @@ function stashComponentsSoon() {
     const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
     try {
       await step(`open ${hbw()}`);
-      for (const c of loose) {
+      if (supplies.herbBoxKind() === 'jar') { for (const c of loose) componentStashTried.add(c.name); await step(`put herbs in ${hbw()}`); }
+      else for (const c of loose) {
         componentStashTried.add(c.name);
         const r = await itemCmd(step, w => `put ${c.count > 1 ? pluralWord(w) : w} in ${hbw()}`, oneOfItem(c.name));
         if (!/^\s*(?:>\s*)*You put\b/im.test(r)) output.system(`Couldn't put the ${oneOfItem(c.name)} in the ${hbw()}: ${r.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`);
@@ -8257,7 +8264,7 @@ function stashFoundHerb(name: string, tries = 0, fold?: ReturnType<Output['fold'
       fold?.title(herbSpotCaption(name)); // (what the examine said of it, now)
       if (supplies.herbBox() && !inHerbShop()) {
         await step(`open ${hbw()}`);
-        const put = await itemCmd(step, w => `put ${w} in ${hbw()}`, name);
+        const put = await putHerbsIn(step, () => itemCmd(step, w => `put ${w} in ${hbw()}`, name));
         await step(`close ${hbw()}`);
         if (!/^\s*(?:>\s*)*You put\b/im.test(put)) output.system(`Couldn't put the ${name} in the ${hbw()}: ${put.split('\n')[0].replace(/^(?:>\s*)+/, '')}`);
       }
@@ -8535,7 +8542,7 @@ async function sellOneStack(step: (cmd: string) => Promise<string>, rawName: str
         if (isIt(g)) { ok = true; word = w; break; }
         // (another herb came out: back in, by the words the game used for it, and the next word tried)
         const other = /You (?:get|take) (.+?) from your\b/i.exec(g)?.[1];
-        if (other) await itemCmd(step, x => `put ${counted(other).n > 1 ? pluralWord(x) : x} in ${hbw()}`, oneOfItem(counted(other).desc));
+        if (other) await putHerbsIn(step, () => itemCmd(step, x => `put ${counted(other).n > 1 ? pluralWord(x) : x} in ${hbw()}`, oneOfItem(counted(other).desc)));
       }
       if (!ok) { output.system(`Couldn't take the ${key} out of the ${hbw()}: ${first(g) || 'no reply'}`); return open; }
     }
@@ -8559,7 +8566,7 @@ async function sellOneStack(step: (cmd: string) => Promise<string>, rawName: str
       if (loose) sp.data.carried = (sp.data.carried ?? []).filter(c => c.name !== rawName);
       sp.touch(); renderHerbs(); // (still busy: the qarraba is closed and listed at the end)
     }
-    if (!loose && !soldAll) { const p = await step(`put ${word} in ${hbw()}`); if (NOT_UNDERSTOOD.test(p)) await itemCmd(step, w => `put ${many(w)} in ${hbw()}`, oneOfItem(key)); }
+    if (!loose && !soldAll) await putHerbsIn(step, async () => { const p = await step(`put ${word} in ${hbw()}`); if (NOT_UNDERSTOOD.test(p)) await itemCmd(step, w => `put ${many(w)} in ${hbw()}`, oneOfItem(key)); return p; });
   }
   return open;
 }
@@ -8598,7 +8605,7 @@ async function identifyHerb(rawName: string, loose: boolean) {
       herbFlashAt.set(key, Date.now());
     } else output.system(`The ${who} didn't name the ${key}${r.said.length ? `: "${r.said.join(' ')}"` : '.'}`);
   } finally {
-    if (!loose) { await step(`open ${hbw()}`); await itemCmd(step, w => `put ${w} in ${hbw()}`, word); await step(`close ${hbw()}`); }
+    if (!loose) { await step(`open ${hbw()}`); await putHerbsIn(step, () => itemCmd(step, w => `put ${w} in ${hbw()}`, word)); await step(`close ${hbw()}`); }
     herbBusy = false;
     if (sp.herbBox()) await step(hbList());
     renderHerbs();

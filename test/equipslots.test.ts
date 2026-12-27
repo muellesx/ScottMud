@@ -52,8 +52,8 @@ test('the herb jar: its examine table is what it holds, by true name; it is the 
   const { Supplies } = await import('../src/renderer/supplies');
   const sp = new Supplies({ carried: [{ name: 'blue glass herb jar', count: 1, category: 'other' }], worn: [], wielded: [] });
   assert.equal(sp.herbBoxKind(), 'jar');
-  assert.equal(sp.herbBoxWord(), 'herb jar');
-  assert.equal(sp.herbListCmd(), 'exa herb jar');
+  assert.equal(sp.herbBoxWord(), 'jar');
+  assert.equal(sp.herbListCmd(), 'exa jar');
   assert.equal(sp.herbBoxHoldsParts(), false);
   // (logs/2026-12-27-16-15-45.log: "exa jar")
   for (const l of [

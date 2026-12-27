@@ -621,10 +621,14 @@ export class Supplies {
   herbBox(): string | undefined { return (this.data.carried ?? []).find(c => HERB_BOX.test(c.name))?.name; }
   /** Which kind it is. */
   herbBoxKind(): HerbBoxKind | undefined { const b = this.herbBox(); return b ? herbBoxKind(b) : undefined; }
-  /** The word the game takes for it ("qarraba", "herb jar"); "qarraba" when he has none (its messages still read). */
-  herbBoxWord(): string { return this.herbBoxKind() === 'jar' ? 'herb jar' : 'qarraba'; }
+  /**
+   * The word the game takes for it: "qarraba", or plain "jar". Never "herb jar": every herb answers to "herb" (std/herb.c
+   * set_name("herb")), so "put aromatic seeds in herb jar" was "Put what in the a handful of small brown aromatic
+   * seeds?" and "exa herb jar" examined a herb (2026-12-27). "qarraba" when he has none (its messages still read).
+   */
+  herbBoxWord(): string { return this.herbBoxKind() === 'jar' ? 'jar' : 'qarraba'; }
   /** The command that lists what's in it: "qlist" (even closed), or the jar's examine. */
-  herbListCmd(): string { return this.herbBoxKind() === 'jar' ? 'exa herb jar' : 'qlist'; }
+  herbListCmd(): string { return this.herbBoxKind() === 'jar' ? 'exa jar' : 'qlist'; }
   /** What's in it, as last listed. */
   herbStock(): FoodCarried[] { return this.data.containers?.[HERB_KEY]?.contents ?? []; }
   /** Whether it holds a spell's body parts too (the qarraba does; the herb jar, herbs only). */
