@@ -539,12 +539,22 @@ export class MapView {
   private shown(r: Room): boolean { return r.z === this.z && r.zone === this.zone; }
   changeLevel(dz: number) { this.viewZ = this.z + dz; this.draw(); }
   showLevel(z: number) { this.viewZ = z; this.draw(); }
-  get z(): number { return this.viewZ ?? this.mapper.current?.z ?? 0; }
+  get z(): number { return this.viewZ ?? this.focus()?.z ?? 0; }
+  /**
+   * The room the map follows: where he'll be once his typed-ahead steps are answered (mapper.predicted), else where the
+   * game has him. Only within his own area: a step into another area's map waits for the game to put him there.
+   */
+  private focus(): Room | null {
+    const cur = this.mapper.current;
+    if (!cur) return null;
+    const a = this.mapper.predicted(), r = a ? this.mapper.data.rooms[a.id] : undefined;
+    return r && r.zone === cur.zone ? r : cur;
+  }
   private get viewingOther(): boolean { return this.viewZone !== null && this.viewZone !== this.mapper.current?.zone; }
 
   private origin(): { ox: number; oy: number } {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
-    const cur = this.mapper.current;
+    const cur = this.focus();
     if (this.follow && cur && !this.viewingOther) { this.offset = { x: 0, y: 0 }; this.anchor = { x: cur.x, y: cur.y }; }
     return { ox: w / 2 - this.anchor.x * this.cell + this.offset.x, oy: h / 2 - this.anchor.y * this.cell + this.offset.y };
   }
@@ -798,7 +808,8 @@ export class MapView {
   silent = false;
   drawNow() {
     // (Scar moved: the map comes back to him, however it was panned, leveled or turned to another area)
-    { const cur = this.mapper.current; if (cur && cur.id !== this.lastRoom) { if (this.lastRoom !== null) { this.follow = true; this.viewZ = null; this.viewZone = null; } this.lastRoom = cur.id; } }
+    // (and when a step typed ahead moves where he'll be: the map follows that)
+    { const cur = this.focus(); if (cur && cur.id !== this.lastRoom) { if (this.lastRoom !== null) { this.follow = true; this.viewZ = null; this.viewZone = null; } this.lastRoom = cur.id; } }
     if (this.silent) return;
     this.markerAt = null; this.aheadAt = null;
     this.drawMap();
@@ -1408,7 +1419,7 @@ export class MapView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // (the buttons and the title stay put, whichever way the map is turned)
     // not showing where you are (panned, another level or another zone's map): the toolbar's "back to where you are"
     // button shows (it used to be drawn here, top left, where Scar's meters now are)
-    const off = !this.follow || this.viewingOther || (this.mapper.current !== null && this.mapper.current !== undefined && z !== this.mapper.current.z);
+    const off = !this.follow || this.viewingOther || (!!this.focus() && z !== this.focus()!.z);
     this.recenterBtn = null;
     const show = !!(off && this.mapper.current);
     if (show !== this.offCenter) { this.offCenter = show; this.onOffCenter?.(show); }
@@ -1446,7 +1457,7 @@ export class MapView {
     this.backBtn = null;
     if (zn) {
       const size = Math.round(Math.max(13, Math.min(18, w / 30)));
-      const curZ = this.mapper.current?.z;
+      const curZ = this.focus()?.z;
       const note = this.viewingOther ? `Level ${z} · not where you are` : curZ !== undefined && z !== curZ ? `Level ${z} (you're on ${curZ})` : !this.follow ? 'panned' : '';
       ctx.font = `600 ${size}px -apple-system, sans-serif`;
       let name = `${zn.kind === 'ship' ? '⚓ ' : ''}${this.mapper.zoneTitle(zn)}`;
