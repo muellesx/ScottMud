@@ -16,7 +16,7 @@ test('the qarraba: worn on one shoulder (its own place, not body armour); its ql
   const sp = new Supplies(null);
   for (const l of ['+---------------------------------------------------------------------------+', '| #### |                         Item Name                         |  Type  |', '+---------------------------------------------------------------------------+',
     '|    5 | bit of strange moss                                       |  Herb  |', '|   27 | little blue berry                                         |  Herb  |', '+---------------------------------------------------------------------------+']) sp.qlistLine(l);
-  assert.deepEqual(sp.data.containers?.qarraba?.contents, [{ name: 'bit of strange moss', count: 5, type: 'Herb' }, { name: 'little blue berry', count: 27, type: 'Herb' }]);
+  assert.deepEqual(sp.herbStock(), [{ name: 'bit of strange moss', count: 5, type: 'Herb' }, { name: 'little blue berry', count: 27, type: 'Herb' }]);
   assert.ok(!sp.toSell().some(x => /berry|moss/.test(x)));
 });
 
@@ -45,5 +45,34 @@ test('the qarraba: a table in sections (blank rows between herbs and body parts)
   const { Supplies } = await import('../src/renderer/supplies');
   const sp = new Supplies(null);
   for (const l of ['+-----+', '| #### |   Item Name   |  Type  |', '+-----+', '|      |               |        |', '|    1 | [rushwash] bunch of leaves |  Herb  |', '|      |               |        |', '|    1 | orc tooth     | Corpse |', '+-----+']) sp.qlistLine(l);
-  assert.deepEqual(sp.data.containers?.qarraba?.contents, [{ name: '[rushwash] bunch of leaves', count: 1, type: 'Herb' }, { name: 'orc tooth', count: 1, type: 'Corpse' }]);
+  assert.deepEqual(sp.herbStock(), [{ name: '[rushwash] bunch of leaves', count: 1, type: 'Herb' }, { name: 'orc tooth', count: 1, type: 'Corpse' }]);
+});
+
+test('the herb jar: its examine table is what it holds, by true name; it is the herb container, taken by "herb jar"', async () => {
+  const { Supplies } = await import('../src/renderer/supplies');
+  const sp = new Supplies({ carried: [{ name: 'blue glass herb jar', count: 1, category: 'other' }], worn: [], wielded: [] });
+  assert.equal(sp.herbBoxKind(), 'jar');
+  assert.equal(sp.herbBoxWord(), 'herb jar');
+  assert.equal(sp.herbListCmd(), 'exa herb jar');
+  assert.equal(sp.herbBoxHoldsParts(), false);
+  // (logs/2026-12-27-16-15-45.log: "exa jar")
+  for (const l of [
+    'A large transparent blue jar. The colour prevents the herbal contents from decaying.',
+    'It is open.',
+    '  Herb (Restore)     Description                        Type       Str    Qty  ',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '| frosty raspberry | frosty red berry                 | fatigue  | min  |   2 |',
+    '| ginseng          | forked root                      | mana     | maj  |   2 |',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '  Herb (Special)     Description                        Type       Str    Qty  ',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '| aspen bark       | piece of white bark              |    -     |  -   |   3 |',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '> ',
+  ]) sp.qlistLine(l);
+  assert.deepEqual(sp.herbStock(), [
+    { name: '[frosty raspberry] frosty red berry', count: 2, type: 'Herb', effect: 'fatigue min' },
+    { name: '[ginseng] forked root', count: 2, type: 'Herb', effect: 'mana maj' },
+    { name: '[aspen bark] piece of white bark', count: 3, type: 'Herb' },
+  ]);
 });

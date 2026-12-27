@@ -1466,7 +1466,7 @@ export class Agent {
       case 'stash_herbs': {
         if (!this.d.stashHerbs) throw new Error('Herbs aren\'t available.');
         const r = await this.d.stashHerbs();
-        if (r === null) throw new Error('Scar has no qarraba to put herbs in.');
+        if (r === null) throw new Error('Scar has no herb container (herb jar or qarraba) to put herbs in.');
         return r;
       }
       case 'sell_here': {

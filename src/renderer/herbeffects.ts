@@ -79,7 +79,7 @@ export function herbOwnLine(line: string): boolean {
   // (his walking's own lines, a reply to a step taken just after: "You pass the gates.", "You swim across the river.")
   if (/^You (?:pass|swim|walk|wade|climb|go|enter|leave|follow|jump|crawl|step|cross|board|disembark|arrive|ride|run|sneak|squeeze|travel|move|head|duck|slip|push|pull|knock|search|find|are (?:in|at|on|standing))\b/i.test(line)) return false;
   return !/^You (?:eat|apply|chew|smoke|inhale|drink|rub|swallow|get|take|put|open|close|drop|have no|can't|cannot|don't have|are not|aren't|see|hear|smell|say|ask|tell|shout|nod|smile|start|stop|cease|attack|hit|miss|killed|feel your)\b/i.test(line)
-    && !/^What\?|^Your (?:qarraba|backpack|pack|sack)\b/i.test(line);
+    && !/^What\?|^Your (?:qarraba|(?:[\w-]+ )*herb jar|backpack|pack|sack)\b/i.test(line);
 }
 
 /**

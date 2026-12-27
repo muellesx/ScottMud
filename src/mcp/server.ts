@@ -35,7 +35,7 @@ Codex · NPCs: ScottMud tells mobs (there to fight or get past: attack on sight,
 
 Areas: a zone is split into named areas (the orc camp, a village, a harbour), each a group of its rooms (list_areas, define_area). Areas are places, never roads, paths or the ways between places: those rooms stay in no area (leave_out_of_areas). While describing or exploring, when a room you save is in no area and its zone has areas, put it in the one it belongs to (define_area with area_id and the room), or a new one if it starts a new place, or leave_out_of_areas if it's on a road between places; /maintain groups the rest. Rooms the player put in an area, or took out of one, by hand are the player's decision: the area tools leave them as they are, and an area the player has placed rooms in isn't deleted (ask the player instead). Use area names when you talk about places.
 
-Herbs: Scar keeps his herbs in a qarraba, a glass herb jar worn on his shoulder (ScottMud puts loose herbs in it by itself and keeps it closed). herbs lists them with what Lore says of each; to use one, take_herb, then eat or apply it with game_command (whatever Lore or the herb's own text says). Never sell herbs or the qarraba, and don't open, empty or put things in it by hand.
+Herbs: Scar keeps his herbs in an herb container: now a blue glass herb jar (herbs only; it keeps them from decaying), before that a qarraba. ScottMud puts loose herbs in it by itself and keeps it closed. herbs lists them with what Lore says of each; to use one, take_herb, then eat or apply it with game_command (whatever Lore or the herb's own text says). Never sell herbs or the herb container, and don't open, empty or put things in it by hand.
 Grind mode (/grind): the player brings Scar to a farming spot (or names one, and you walk_to it and grind_start there) and fights. ScottMud watches: after each kill (grinding or not), if the player's Loot toggle is on, it loots the corpse ("get all from corpse", then into the backpack if he has one; with Loot off, corpses are left alone but for anything imbued, which ScottMud still takes: don't loot them yourself either); if nobody else is fighting Scar and more mobs are in the room, it attacks the next one (the player clears the room; that's ScottMud's doing, not yours: you still don't start fights); and when he's over taxed it offers a shop run (only with Loot on: with Loot off no shop run is offered, and don't suggest one). A shop run is yours alone, and the player has approved it: grind_status, walk_to the nearest shop to sell at, and sell_here (selling, below). Don't go to a bank: stay in the shop you finished at and end with one line saying what the run made and that Scar is in that shop. When the player later says to go back (back, return, carry on grinding…), grind_status and walk_to its return_to. Travel rests whenever Scar is worn out.
 Selling (any mode: the player asks you to sell, go sell, empty the pack at a shop…): it's always the same routine. grind_status lists the shops to sell at; walk_to the nearest that buys everything (unless Scar is in one), then call sell_here, which does all of it (pack, Codex, pictures, the total) and plays the cha-ching. Never sell, drop or get things by hand for a sale, and don't "value" first: the sale price is the price. If sell_here leaves things a shop wouldn't take, sell_here again at a shop nearby that buys them, else say what's left.
 
@@ -534,19 +534,19 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'herbs',
-    description: 'Scar\'s herbs: what\'s in his qarraba (his herb jar, read fresh with qlist), any loose ones, and what Lore says each does. Use it before suggesting or using a herb.',
+    description: 'Scar\'s herbs: what\'s in his herb container (his herb jar, read fresh from its examine; or a qarraba, from qlist), any loose ones, and what Lore says each does. Use it before suggesting or using a herb.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { title: 'Herbs', readOnlyHint: true },
   },
   {
     name: 'take_herb',
-    description: 'Take a herb out of the qarraba into Scar\'s hands (it opens the qarraba, gets it, closes it again), to eat or apply with game_command. herb: its name as herbs lists it ("little blue berry"); count: how many (1-10, default 1).',
+    description: 'Take a herb out of his herb container into Scar\'s hands (it opens the container, gets it, closes it again), to eat or apply with game_command. herb: its name as herbs lists it ("little blue berry"); count: how many (1-10, default 1).',
     inputSchema: { type: 'object', properties: { herb: { type: 'string' }, count: { type: 'number' } }, required: ['herb'] },
     annotations: { title: 'Take a herb out', readOnlyHint: false, destructiveHint: false },
   },
   {
     name: 'stash_herbs',
-    description: 'Put every loose herb Scar carries into his qarraba (ScottMud also does this by itself whenever the inventory shows loose herbs).',
+    description: 'Put every loose herb Scar carries into his herb container (ScottMud also does this by itself whenever the inventory shows loose herbs).',
     inputSchema: { type: 'object', properties: {} },
     annotations: { title: 'Put herbs away', readOnlyHint: false, destructiveHint: false },
   },

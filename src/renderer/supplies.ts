@@ -38,7 +38,7 @@ export interface FoodKnown {
   tooBig?: { con: string; stomach: string; at: string };
   eaten?: number;
 }
-export interface FoodCarried { name: string; count: number; /** The game said "many": at least this many (followed exactly when it can be). */ atLeast?: boolean; /** The qarraba's own word for it (its listing's Type: "Herb"; body parts for spells go in it too). */ type?: string }
+export interface FoodCarried { name: string; count: number; /** The game said "many": at least this many (followed exactly when it can be). */ atLeast?: boolean; /** The qarraba's own word for it (its listing's Type: "Herb"; body parts for spells go in it too). */ type?: string; /** The herb jar's word on what it does and how strongly ("fatigue min", "con norm"). */ effect?: string }
 
 /** Where the game stops counting and says "many". Two rules (the mudlib):
  *  - separate things (nine scimitars, nine shields): sys/global/composite.c names up to eight, "many" from 9, always;
@@ -184,11 +184,24 @@ export const CONTAINER_LINE = /^The ([\w' -]+?)(?: \((?:open|closed)\))? (?:cont
 /** Things that hold other things. */
 export const CONTAINER_NOUN = /\b(?:qarraba|backpack|rucksack|knapsack|haversack|dufflebag|duffle bag|duffel bag|sack|pouch|bag|jar|purse|quiver|chest|box|pack)s?$/i;
 /**
- * A herb jar: the qarraba (a glass carboy worn on the shoulder, from an apothecary). "put herbs in qarraba" (open) stores
- * every herb carried; "qlist" lists what's in it even closed, as a table ("|   27 | little blue berry | Herb |");
- * "get <herb> from qarraba" (open) takes one out. Herbs in it are never for sale.
+ * His herb container, one of two kinds (the mechanics differ; both are opened to put in or take out, then closed):
+ *  - the qarraba (a glass carboy worn on the shoulder, from an apothecary): "qlist" lists what's in it even closed, as a
+ *    table ("|   27 | little blue berry | Herb |", an identified herb "[frosty raspberry] frosty red berry"); it holds a
+ *    spell's body parts too ("orc tooth" | Corpse).
+ *  - the herb jar ("a blue glass herb jar", 200 cc at an herbalist's, carried under Other, not worn): its examine lists
+ *    what's in it, by kind, with each herb's true name, what it does and how strongly (logs/2026-12-27-16-15-45.log):
+ *        Herb (Restore)     Description                        Type       Str    Qty
+ *      | frosty raspberry | frosty red berry                 | fatigue  | min  |   2 |
+ *    "The colour prevents the herbal contents from decaying." Only herbs: body parts don't go in it.
+ * "put herbs in <it>" (open) stores every herb carried; "get <herb> from <it>" (open) takes one out. Herbs in either are
+ * never for sale.
  */
-export const HERB_BOX = /\bqarraba\b/i;
+export const HERB_BOX = /\b(?:qarraba|herb jar)\b/i;
+/** Where what's in his herb container is kept (data.containers), whichever kind it is. */
+export const HERB_KEY = 'herb box';
+export type HerbBoxKind = 'qarraba' | 'jar';
+/** The kind of herb container a carried thing is. */
+export const herbBoxKind = (name: string): HerbBoxKind | undefined => /\bqarraba\b/i.test(name) ? 'qarraba' : /\bherb jar\b/i.test(name) ? 'jar' : undefined;
 /** A backpack and its kin. */
 export const PACK = /\b(?:backpack|rucksack|knapsack|haversack|dufflebag|duffle bag|duffel bag)s?\b/i;
 export const TOO_MUCH = /^The (.+?) is too much for you\.?$/i;
@@ -387,7 +400,7 @@ export class Supplies {
     }
     const list = (s: string) => s.replace(/\.$/, '').split(/,\s*|\s+and\s+/).map(x => x.trim()).filter(Boolean).filter(x => !/\bcoins?\b/i.test(x)).map(x => oneOf(x.replace(/\s*\(.*?\)\s*$/, '')));
     const carried = (this.data.carried ??= []);
-    const containerOf = (name: string) => Object.keys(this.data.containers ?? {}).find(c => oneOf(name.replace(/\s*\(.*?\)\s*$/, '')).name === c || c.endsWith(oneOf(name).name.split(' ').pop()!));
+    const containerOf = (name: string) => HERB_BOX.test(name) ? (this.data.containers?.[HERB_KEY] ? HERB_KEY : undefined) : Object.keys(this.data.containers ?? {}).find(c => oneOf(name.replace(/\s*\(.*?\)\s*$/, '')).name === c || c.endsWith(oneOf(name).name.split(' ').pop()!));
     type It = { name: string; count: number; atLeast?: boolean };
     /** Out of a list: how many went (and whether that's only a lower bound). "many" of a thing takes all there are. */
     const take = (it: It, from: It[]): It => {
@@ -449,7 +462,12 @@ export class Supplies {
     // them (a qarraba is filed as "qarraba": any carried thing of that noun keeps it)
     if (this.data.containers) {
       const have = (this.data.carried ?? []).map(c => c.name);
-      for (const cn of Object.keys(this.data.containers)) if (!have.some(h => h === cn || h.split(' ').pop() === cn.split(' ').pop())) delete this.data.containers[cn];
+      for (const cn of Object.keys(this.data.containers)) {
+        if (cn === HERB_KEY) { if (!this.herbBox()) delete this.data.containers[cn]; continue; }
+        if (!have.some(h => h === cn || h.split(' ').pop() === cn.split(' ').pop())) delete this.data.containers[cn];
+      }
+      // (what the qarraba held, kept under its own name before the herb jar came: the herb box's now)
+      delete this.data.containers.qarraba;
     }
     this.learnMany(lines.flatMap(l => { const [cat, rest] = l.includes('\t') ? l.split('\t') : ['', l]; return /^value$/i.test(cat) ? [] : rest.replace(/\.$/, '').split(/,\s*|\s+and\s+/).filter(x => x.trim() && !/\bcoins?$/i.test(x.trim())).map(x => oneOf(x.replace(/\s*\(.*\)$/, ''))); }));
     // after a general shop's "sell all": what he had before, didn't sell, and still has won't sell (kept, a quest item…)
@@ -531,6 +549,7 @@ export class Supplies {
    */
   qlistLine(line: string): boolean {
     const t = line.replace(/^(?:>\s*)+/, '').trim();
+    if (this.jarLine(t)) return true;
     if (/^\|\s*#+\s*\|\s*Item Name\s*\|/i.test(t)) { this.qrows = []; return true; }
     if (!this.qrows) return false;
     // (a blank row: the table's sections, herbs then body parts ("orc tooth" | Corpse), are set apart by one)
@@ -538,18 +557,68 @@ export class Supplies {
     const m = /^\|\s*(\d+)\s*\|\s*(.+?)\s*\|\s*([\w -]+?)\s*\|$/.exec(t);
     if (m) { this.qrows.push({ name: m[2].toLowerCase(), count: Number(m[1]), type: m[3].trim() }); return true; }
     if (/^\+-+\+$/.test(t)) {
-      if (this.qrows.length || this.qsawRows) { (this.data.containers ??= {}).qarraba = { contents: this.qrows, at: new Date().toISOString() }; this.qrows = null; this.qsawRows = false; this.changed(); }
+      if (this.qrows.length || this.qsawRows) { (this.data.containers ??= {})[HERB_KEY] = { contents: this.qrows, at: new Date().toISOString() }; this.qrows = null; this.qsawRows = false; this.changed(); }
       else this.qsawRows = true; // (the border under the header: rows come next)
       return true;
     }
     // (an empty qarraba, or the table cut off)
-    if (/\bqarraba\b.*\b(?:empty|nothing)\b/i.test(t)) { (this.data.containers ??= {}).qarraba = { contents: [], at: new Date().toISOString() }; this.changed(); }
+    if (/\bqarraba\b.*\b(?:empty|nothing)\b/i.test(t)) { (this.data.containers ??= {})[HERB_KEY] = { contents: [], at: new Date().toISOString() }; this.changed(); }
     this.qrows = null; this.qsawRows = false;
     return false;
   }
   private qsawRows = false;
-  /** He has a qarraba (carried or worn): its name as the inventory has it ("closed qarraba"). */
+
+  /** The herb jar's table, as read so far (null: not reading one). Its sections each have a header and borders. */
+  private jrows: FoodCarried[] | null = null;
+  private jarLast = 0;
+  /**
+   * A line of the herb jar's examine table ("Herb (Restore)  Description  Type  Str  Qty", then "| true name | description |
+   * type | str | qty |" rows between "+---+" borders, a section for each kind). A header with no table just before it
+   * starts the list afresh; every border after rows writes what's been read, so the last one leaves exactly the jar's
+   * contents. True when the line was part of it.
+   */
+  private jarLine(t: string): boolean {
+    const fresh = Date.now() - this.jarLast > 3000;
+    if (/^Herb \((?:[\w -]+)\)\s+Description\s+Type\s+Str\s+Qty$/i.test(t)) { if (!this.jrows || fresh) this.jrows = []; this.jarLast = Date.now(); return true; }
+    if (!this.jrows || fresh) { this.jrows = null; return false; }
+    const m = /^\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(\d+)\s*\|$/.exec(t);
+    if (m) {
+      // (named as the qarraba named an identified herb, "[true name] description", so the rest reads it the same way;
+      // the true name column is cut at 16 letters, "three-leaf clove": kept as it is)
+      let truth = m[1].trim().toLowerCase();
+      const desc = m[2].trim().toLowerCase();
+      // (its column holds 16 letters: a name that fills it may go on, "three-leaf clove" for three-leaf clover; made
+      // whole from a true name already known that starts so, when only one does)
+      if (truth.length >= 16) {
+        const known = [...new Set(Object.values(this.data.herbInfo ?? {}).map(h => h.trueName?.toLowerCase()).filter((n): n is string => !!n && n.startsWith(truth) && n !== truth))];
+        if (known.length === 1) truth = known[0];
+      }
+      const effect = [m[3], m[4]].map(x => x.trim()).filter(x => x && x !== '-').join(' ');
+      this.jrows.push({ name: truth && truth !== '-' && truth !== '?' ? `[${truth}] ${desc}` : desc, count: Number(m[5]), type: 'Herb', ...(effect ? { effect } : {}) });
+      this.jarLast = Date.now();
+      return true;
+    }
+    if (/^\+[-+]+\+$/.test(t)) {
+      if (this.jrows.length) { (this.data.containers ??= {})[HERB_KEY] = { contents: [...this.jrows], at: new Date().toISOString() }; this.changed(); }
+      this.jarLast = Date.now();
+      return true;
+    }
+    this.jrows = null;
+    return false;
+  }
+
+  /** He has an herb container (a qarraba or an herb jar, carried or worn): its name as the inventory has it ("closed qarraba"). */
   herbBox(): string | undefined { return (this.data.carried ?? []).find(c => HERB_BOX.test(c.name))?.name; }
+  /** Which kind it is. */
+  herbBoxKind(): HerbBoxKind | undefined { const b = this.herbBox(); return b ? herbBoxKind(b) : undefined; }
+  /** The word the game takes for it ("qarraba", "herb jar"); "qarraba" when he has none (its messages still read). */
+  herbBoxWord(): string { return this.herbBoxKind() === 'jar' ? 'herb jar' : 'qarraba'; }
+  /** The command that lists what's in it: "qlist" (even closed), or the jar's examine. */
+  herbListCmd(): string { return this.herbBoxKind() === 'jar' ? 'exa herb jar' : 'qlist'; }
+  /** What's in it, as last listed. */
+  herbStock(): FoodCarried[] { return this.data.containers?.[HERB_KEY]?.contents ?? []; }
+  /** Whether it holds a spell's body parts too (the qarraba does; the herb jar, herbs only). */
+  herbBoxHoldsParts(): boolean { return this.herbBoxKind() === 'qarraba'; }
   /** Herbs carried loose (the inventory's Herbs line), not in the qarraba. */
   looseHerbs(): { name: string; count: number }[] { return (this.data.carried ?? []).filter(c => /^herbs?$/i.test(c.category)).map(c => ({ name: c.name, count: c.count })); }
 
@@ -558,6 +627,7 @@ export class Supplies {
     const m = CONTAINER_LINE.exec(line.trim());
     if (!m) return false;
     const name = oneOf(m[1]).name;
+    if (HERB_BOX.test(name)) return false; // (the herb container's contents come from its own listing, under HERB_KEY)
     const before = this.data.containers?.[name]?.contents ?? [];
     const listed = m[2] ? m[2].replace(/\.$/, '').split(/,\s*|\s+and\s+/).filter(x => !/\bcoins?$/i.test(x.trim())).map(x => oneOf(x)).filter(x => x.name) : [];
     this.learnMany(listed, before);
@@ -658,7 +728,7 @@ export class Supplies {
       out.push(c.count > 1 ? `${c.count} × ${c.name}` : c.name);
     }
     for (const [cn, box] of Object.entries(this.data.containers ?? {})) for (const c of box.contents) {
-      if (HERB_BOX.test(cn) || keepNames.has(c.name) || supplies(c.name)) continue; // (the herbs in the qarraba: never sold)
+      if (cn === HERB_KEY || HERB_BOX.test(cn) || keepNames.has(c.name) || supplies(c.name)) continue; // (the herbs in the qarraba: never sold)
       out.push(`${c.count > 1 ? `${c.count} × ` : ''}${c.name} (in the ${cn})`);
     }
     return out;

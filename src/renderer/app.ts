@@ -32,7 +32,7 @@ import { chime, askTone, arrivedTone, alarm, celebrate, chaChing } from './sound
 import { RoomDetails } from './roomdetails';
 import { Links, refKind, refId } from './links';
 import { Correlator, scanAllAsync } from './correlate';
-import { singular, specialPlaces, smithPlaces, lightPlaces, trainingPlaces, gearPlaces, foodPlaces, bankPlaces, drinkPlaces, sellPlaces, Supplies, STOMACH, HUNGRY_AT, eatWord, PACK, HERB_BOX, oneOf as oneOfSupply } from './supplies';
+import { singular, specialPlaces, smithPlaces, lightPlaces, trainingPlaces, gearPlaces, foodPlaces, bankPlaces, drinkPlaces, sellPlaces, Supplies, STOMACH, HUNGRY_AT, eatWord, PACK, HERB_BOX, HERB_KEY, oneOf as oneOfSupply } from './supplies';
 import { ConnectionsView } from './connectionsview';
 import { PAGER_RE, isAttackLine, LOOK_ONLY } from './agent';
 import { pickWord, ORDINALS } from './pickword';
@@ -1753,7 +1753,7 @@ let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer:
  * ScottMud's own checks shown folded: the command and its whole reply out of sight under one line that opens to show
  * them (the player's wish, 2026-12-25: "qlist" as "Checking Qarraba"). More can be added here.
  */
-const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }, { re: /^(?:i|inv|inventory)$/i, title: 'Checking inventory' }, { re: /^read spellbook$/i, title: 'Reading the spellbook' }, { re: /^spells$/i, title: 'Checking spells' }, { re: /^spelleffects$/i, title: 'Checking spell effects' }];
+const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }, { re: /^exa(?:mine)? herb jar$/i, title: 'Checking herb jar' }, { re: /^(?:i|inv|inventory)$/i, title: 'Checking inventory' }, { re: /^read spellbook$/i, title: 'Reading the spellbook' }, { re: /^spells$/i, title: 'Checking spells' }, { re: /^spelleffects$/i, title: 'Checking spell effects' }];
 /**
  * Whether a line read while a folded check waits is that check's reply, to go in its fold. The quiet queue takes every
  * line until the prompt as the reply, and lines that only came meanwhile (an NPC's emote, the room he walked into, a
@@ -1774,6 +1774,8 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (c === 'health all' || /^health\b/.test(c)) return !!HEALTH_SELF.exec(t) || HEALTH_REPLY.test(t) || HEALTH_NAMED.test(t) || /^You (?:are not fighting|cannot see|can only determine|would be feeling)\b|^Determine whose\b/.test(t);
   if (c === 'hpack') return /^[|+]/.test(t) || /\bsaddlebag\b|^You (?:are not|aren't|have no)\b/i.test(t);
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
+  // (the herb jar's examine: its description, open or closed, and its table; supplies.ts HERB_BOX)
+  if (/^exa(?:mine)? herb jar$/.test(c)) return /^[|+]|^Herb \(|^It is (?:open|closed)\.|^A large transparent blue jar\b/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
   // (an examine is about it: "He is wielding…". A line of his own ("You close your eyes and focus…", a blow of his) or
@@ -1831,7 +1833,7 @@ const infoAsked = new Map<string, number>();
 function infoKey(cmd: string): string | null {
   const c = cmd.trim().toLowerCase().replace(/\s+/g, ' ');
   if (/^(?:i|inv|inventory)$/.test(c)) return 'i';
-  if (c === 'qlist' || c === 'exa me' || c === 'exa bottle') return c;
+  if (c === 'qlist' || c === 'exa me' || c === 'exa bottle' || c === 'exa herb jar') return c;
   const m = /^(?:exa|examine|look in|l in) (?:my )?([\w ]+)$/.exec(c);
   if (!m || !supplies) return null;
   const noun = m[1].split(' ').pop()!;
@@ -1915,7 +1917,7 @@ function checkInventory(): Promise<{ carried: unknown; containers: unknown; to_s
     if (!supplies || !connected) { resolve({ carried: [], containers: {}, to_sell: [], kept: [] }); return; }
     const sp = supplies;
     quietly('i', () => {
-      const boxes = sp.containerNames().filter(b => !HERB_BOX.test(b)); // (the qarraba's contents come from "qlist")
+      const boxes = sp.containerNames().filter(b => !HERB_BOX.test(b)); // (the herb container's contents come from its own listing)
       let left = boxes.length;
       const done = () => { keepSupplies(); resolve({ carried: sp.data.carried, containers: sp.data.containers ?? {}, ...(tradeHold.size ? { hold: [...tradeHold].map(n => `${n}: looks better than what Scar has on; the player is deciding whether to trade up. Don't sell it.`) } : {}), to_sell: sp.toSell().filter(x => { const n = oneOfItem(x.replace(/ \(in the .*\)$/, '').replace(/^\d+ × /, '')); return !tradeHold.has(n) && !isImbued(n); }).map(x => { const n = x.replace(/ \(in the .*\)$/, '').replace(/^\d+ × /, ''); return `${x} [${itemKind(x)}]${equipment && !equipment.valuedNow(n) ? ' [value?]' : ''}`; }), kept: [...(sp.data.kept ?? []), ...(sp.data.unsellable ?? []).map(n => `${n} (won't sell: kept or a quest item)`)] }); };
       if (!left) { done(); return; }
@@ -1960,7 +1962,7 @@ function keepSupplies() {
   // supplies that went into a container ("fill backpack" takes whatever isn't kept): out again, and kept
   for (const [box, { contents }] of Object.entries(supplies.data.containers ?? {})) for (const c of contents) {
     // (not the qarraba's: herbs aren't food, and they stay in their jar)
-    if (HERB_BOX.test(box)) continue;
+    if (box === HERB_KEY || HERB_BOX.test(box)) continue;
     if (!isSupplyItem(c.name) || supplies.isNotKeepable(c.name) || supplies.isKept(c.name) || keepAsked.has(`out:${c.name}`)) continue;
     keepAsked.add(`out:${c.name}`);
     claudeSend(`get ${keepWords(c.name, c.count)} from ${box.split(' ').pop()}`);
@@ -2097,6 +2099,10 @@ function allWanted(): string[] {
 const gear = (n: string) => { const it = equipment?.all.find(i => i.name === n || i.variants?.includes(n)); return it?.slot === 'armour' || it?.slot === 'weapon'; };
 const junk = (name: string) => isDetritus(name, n => questWants(n) || isSpellComponent(n) || gear(n));
 
+/** His herb container (supplies.ts HERB_BOX): the word the game takes for it, the command that lists it, what's in it. */
+const hbw = () => supplies?.herbBoxWord() ?? 'qarraba';
+const hbList = () => supplies?.herbListCmd() ?? 'qlist';
+const herbStock = () => supplies?.herbStock() ?? [];
 /** How to name an object in a command: the words the game took for it before (Codex · Objects), else a guess. */
 const objWord = (name: string) => equipment?.wordFor(name) ?? itemWord(name);
 /** An appraise of an object, by the best word for it, then another if refused; learning which words the game takes. */
@@ -2430,7 +2436,7 @@ function teethHeld(): number {
   const sp = supplies;
   if (!sp) return 0;
   let k = 0;
-  for (const [box, b] of Object.entries(sp.data.containers ?? {})) if (HERB_BOX.test(box)) for (const c of b.contents) if (TOOTH.test(c.name)) k += c.count;
+  for (const [box, b] of Object.entries(sp.data.containers ?? {})) if (box === HERB_KEY) for (const c of b.contents) if (TOOTH.test(c.name)) k += c.count;
   for (const c of sp.data.carried ?? []) if (TOOTH.test(c.name)) k += c.count;
   return k;
 }
@@ -2452,15 +2458,16 @@ async function cutTeeth() {
   // (into the qarraba now, before the next fight: grinding, the next one starts at once, and the stash that waits for a
   // quiet moment never got one; Scar's log of 2026-12-20 ends the session with four orc teeth loose). "put teeth"
   // takes every loose tooth, of whatever kind, and none from the qarraba ("put teeth in qarraba": seven kroug teeth)
-  if (!herbBusy && !castBusy) {
+  // (the herb jar takes herbs only: teeth stay loose with it, supplies.ts HERB_BOX)
+  if (!herbBusy && !castBusy && supplies?.herbBoxHoldsParts()) {
     herbBusy = true;
     try {
-      await act_('open qarraba');
-      const r = await act_('put teeth in qarraba');
-      if (!/^\s*(?:>\s*)*You put\b/im.test(r)) await act_('put tooth in qarraba');
-      await act_('close qarraba');
+      await act_(`open ${hbw()}`);
+      const r = await act_(`put teeth in ${hbw()}`);
+      if (!/^\s*(?:>\s*)*You put\b/im.test(r)) await act_(`put tooth in ${hbw()}`);
+      await act_(`close ${hbw()}`);
     } finally { herbBusy = false; }
-    await new Promise<string>(res => quietly('qlist', res, false, fold));
+    await new Promise<string>(res => quietly(hbList(), res, false, fold));
   }
   await new Promise<string>(res => quietly('i', res, false, fold));
   stashComponentsSoon();
@@ -2844,7 +2851,7 @@ function toggleBottle() {
 // is read from "qlist" (it lists even closed), and Claude takes one out when it's wanted. It's kept closed between uses.
 let herbStashAt = 0, qlistTimer: number | undefined;
 /** What's in the qarraba, read again (quietly) shortly: after something went in or came out. */
-function qlistSoon() { window.clearTimeout(qlistTimer); qlistTimer = window.setTimeout(() => { if (connected && supplies?.herbBox()) quietly('qlist', () => { renderHere(); }); }, 5000); } // (one for a run of herbs in or out)
+function qlistSoon() { window.clearTimeout(qlistTimer); qlistTimer = window.setTimeout(() => { if (connected && supplies?.herbBox()) quietly(hbList(), () => { renderHere(); }); }, 5000); } // (one for a run of herbs in or out)
 /** A game line about herbs: the inventory showing loose ones (put them away), or something going in or out of the qarraba. */
 function herbLine(line: string) {
   const t = line.replace(/^(?:>\s*)+/, '').trim();
@@ -2852,7 +2859,7 @@ function herbLine(line: string) {
   searchLine(t);
   herbCooldownLine(t);
   if (/^Herbs\s*:/.test(t) && supplies?.herbBox() && !inHerbShop()) window.setTimeout(() => void stashHerbs(), 1500);
-  else if (/\b(?:into|from) (?:your |the )?(?:open |closed )?qarraba\b/i.test(t)) qlistSoon();
+  else if (/\b(?:into|from) (?:your |the )?(?:open |closed )?(?:[\w-]+ )*(?:qarraba|herb jar)\b/i.test(t)) qlistSoon();
 }
 /** Standing in a herbalist's shop (the room's herbShop, learnt from its herbalist's listing or a sale): herbs are left
  *  loose there, out of the qarraba, for sorting through. Asked for (Claude, a sale) they still go in. */
@@ -2868,40 +2875,40 @@ async function stashHerbs(force = false): Promise<{ stashed: string[]; reply?: s
   // both an onyx shard and a chicory herb to utilize the power of lithodermu.", 2026-12-21. Later, then)
   if (castBusy || castingNow()) { window.setTimeout(() => void stashHerbs(force), 4000); return null; }
   herbStashAt = Date.now();
-  await act('open qarraba');
-  const reply = await act('put herbs in qarraba');
+  await act(`open ${hbw()}`);
+  const reply = await act(`put herbs in ${hbw()}`);
   // (loose spell components too, in the same opening: not a second round for them)
-  for (const c of looseComponents()) { componentStashTried.add(c.name); await itemCmd(act, w => `put ${c.count > 1 ? pluralWord(w) : w} in qarraba`, oneOfItem(c.name)); }
-  await act('close qarraba');
-  await act('qlist');
+  for (const c of looseComponents()) { componentStashTried.add(c.name); await itemCmd(act, w => `put ${c.count > 1 ? pluralWord(w) : w} in ${hbw()}`, oneOfItem(c.name)); }
+  await act(`close ${hbw()}`);
+  await act(hbList());
   await act('i');
   renderHere();
   // (they didn't go in: not again for a while, and say so once)
-  if (sp.looseHerbs().length) { herbStashAt = Date.now() + 10 * 60_000; output.system(`Herbs: some wouldn't go into the qarraba (${sp.looseHerbs().map(h => h.name).join(', ')}): "${reply.split('\n')[0]}"`); }
+  if (sp.looseHerbs().length) { herbStashAt = Date.now() + 10 * 60_000; output.system(`Herbs: some wouldn't go into the ${hbw()} (${sp.looseHerbs().map(h => h.name).join(', ')}): "${reply.split('\n')[0]}"`); }
   return { stashed: loose.map(h => (h.count > 1 ? `${h.count} × ${h.name}` : h.name)), reply };
 }
 /** One herb (or a few) out of the qarraba, into his hands, to eat or apply (open, get, close, list). */
 async function takeHerb(name: string, count = 1): Promise<{ ok: boolean; reply: string }> {
-  if (!supplies?.herbBox()) return { ok: false, reply: 'Scar has no qarraba.' };
+  if (!supplies?.herbBox()) return { ok: false, reply: 'Scar has no herb container (qarraba or herb jar).' };
   const n = Math.max(1, Math.min(10, Math.round(count)));
-  await act('open qarraba');
+  await act(`open ${hbw()}`);
   const replies: string[] = [];
-  for (let i = 0; i < n; i++) replies.push(await act(`get ${name} from qarraba`));
-  await act('close qarraba');
-  await act('qlist');
+  for (let i = 0; i < n; i++) replies.push(await act(`get ${name} from ${hbw()}`));
+  await act(`close ${hbw()}`);
+  await act(hbList());
   renderHere();
   const reply = replies.join('\n');
   return { ok: !/\b(?:no |isn't|aren't|can't|What\?|not find|You find no)\b/i.test(reply), reply };
 }
 /** His herbs: loose, in the qarraba (read fresh), and what Lore says of each. */
 async function herbStatus() {
-  if (connected && supplies?.herbBox()) await act('qlist');
-  const inBox = supplies?.data.containers?.qarraba;
+  if (connected && supplies?.herbBox()) await act(hbList());
+  const inBox = supplies?.data.containers?.[HERB_KEY];
   const names = [...new Set([...(supplies?.looseHerbs() ?? []).map(h => h.name), ...(inBox?.contents ?? []).map(c => c.name)])];
   const said = (n: string) => (lore?.search(n.replace(/^(?:bits?|pinch(?:es)?|handfuls?|sprigs?|bunch(?:es)?) of /, '').split(' ').slice(-1)[0] ?? n) ?? []).slice(-3).map(x => ({ topic: x.topic, text: x.text, said_by: x.saidBy }));
   return {
-    qarraba: supplies?.herbBox() ?? null,
-    in_qarraba: inBox ? inBox.contents.map(c => ({ herb: c.name, count: c.count })) : null,
+    herb_container: supplies?.herbBox() ?? null,
+    in_container: inBox ? inBox.contents.map(c => ({ herb: c.name, count: c.count, ...(c.effect ? { effect: c.effect } : {}) })) : null,
     loose: supplies?.looseHerbs() ?? [],
     lore: Object.fromEntries(names.map(n => [n, said(n)]).filter(([, l]) => (l as unknown[]).length)),
   };
@@ -6891,7 +6898,7 @@ function isHerbCommand(cmd: string): boolean {
   if (!m || !supplies) return false;
   const want = m[2].toLowerCase().replace(/^(?:a|an|the|one|1)\s+/, '').split(/\s+/).map(singular);
   // (by its look, "green rose", or by its true name, "pawnrose": an identified herb is used by that: herbWord)
-  const names = [...(supplies.data.containers?.qarraba?.contents ?? []).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)];
+  const names = [...(herbStock()).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)];
   const herbs = names.flatMap(n => [herbKey(n), bracketName(n)?.toLowerCase(), supplies!.data.herbInfo?.[herbKey(n)]?.trueName].filter((x): x is string => !!x)).map(n => n.split(/\s+/).map(singular));
   return herbs.some(ws => want[want.length - 1] === ws[ws.length - 1] && want.every(w => ws.includes(w)));
 }
@@ -7013,10 +7020,10 @@ async function useHerb(rawName: string, loose: boolean) {
   const first = (r: string) => r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' ');
   try {
     if (!loose) {
-      await step('open qarraba');
-      const g = await itemCmd(step, w => `get ${w} from qarraba`, herbWord(rawName));
-      await step('close qarraba');
-      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${name} out of the qarraba: ${first(g) || 'no reply'}`); return; }
+      await step(`open ${hbw()}`);
+      const g = await itemCmd(step, w => `get ${w} from ${hbw()}`, herbWord(rawName));
+      await step(`close ${hbw()}`);
+      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${name} out of the ${hbw()}: ${first(g) || 'no reply'}`); return; }
     }
     herbUseStart(rawName, verb);
     const r = await itemCmd(step, w => `${verb} ${w}`, herbWord(rawName));
@@ -7026,7 +7033,7 @@ async function useHerb(rawName: string, loose: boolean) {
     output.system(`${verb[0].toUpperCase()}${verb.slice(1)} ${name}: ${first(r) || 'no reply'}`);
     if (refused) {
       // (still in his hands: back into the qarraba)
-      if (!loose) { await step('open qarraba'); await itemCmd(step, w => `put ${w} in qarraba`, herbWord(rawName)); await step('close qarraba'); }
+      if (!loose) { await step(`open ${hbw()}`); await itemCmd(step, w => `put ${w} in ${hbw()}`, herbWord(rawName)); await step(`close ${hbw()}`); }
       return;
     }
     const none = sp.data.herbNoEffect ??= [];
@@ -7037,7 +7044,7 @@ async function useHerb(rawName: string, loose: boolean) {
     sp.touch();
   } finally {
     herbBusy = false;
-    if (sp.herbBox()) await step('qlist');
+    if (sp.herbBox()) await step(hbList());
     renderHere();
   }
 }
@@ -7051,14 +7058,14 @@ function herbMenu(ev: MouseEvent, rawName: string) {
   const who = mapper.current?.herbIdentifier;
   if (who) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = `🔎 Identify (show to the ${who})`;
-    b.onclick = () => { m.remove(); void identifyHerb(rawName, !(supplies?.data.containers?.qarraba?.contents ?? []).some(h => h.name === rawName)); };
+    b.onclick = () => { m.remove(); void identifyHerb(rawName, !(herbStock()).some(h => h.name === rawName)); };
     m.append(b);
     const unid = unidentifiedHerbs();
     if (unid.length > 1) { const all = document.createElement('button'); all.type = 'button'; all.textContent = `🔎 Identify all ${unid.length} unidentified`; all.onclick = () => { m.remove(); void identifyAllHerbs(); }; m.append(all); }
   }
   if (canMeditate(mapper.current) && statHerb(rawName)) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = `🧪 Test effect (meditate, ${herbVerb(rawName)} it, meditate)`;
-    b.onclick = () => { m.remove(); void testHerbStat(rawName, !(supplies?.data.containers?.qarraba?.contents ?? []).some(h => h.name === rawName)); };
+    b.onclick = () => { m.remove(); void testHerbStat(rawName, !(herbStock()).some(h => h.name === rawName)); };
     m.append(b);
   }
   {
@@ -7211,7 +7218,7 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
   if (!supplies || !reply.trim() || NOT_UNDERSTOOD.test(reply) || /^You find no\b/i.test(reply.trim())) return;
   const m = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(cmd.trim());
   if (!m && !known) return;
-  const held = [...(supplies.data.containers?.qarraba?.contents ?? []), ...supplies.looseHerbs()].map(h => h.name);
+  const held = [...(herbStock()), ...supplies.looseHerbs()].map(h => h.name);
   let name = known;
   if (!name) {
     const words = m![1].toLowerCase().replace(/\s+(?:in|from)\s+.*$/, '').split(/\s+/).filter(w => !/^(?:the|a|an|my|first|second|third)$/.test(w));
@@ -7232,7 +7239,7 @@ function herbFromExamine(cmd: string, reply: string, known?: string) {
     // (one he can identify is described by its true name: a description naming none of it is another herb's, which
     // the word sent also fitted)
     if (br && !low.includes(br) && !low.includes(br.split(/\s+/).pop()!)) return; }
-  const boxed = (supplies.data.containers?.qarraba?.contents ?? []).some(h => herbKey(h.name) === herbKey(name!));
+  const boxed = (herbStock()).some(h => herbKey(h.name) === herbKey(name!));
   const r = readHerb(text, bracketName(name) ?? bracketName(held.find(h => herbKey(h) === herbKey(name!)) ?? name), { listed: boxed, short: herbKey(name) });
   const listed = held.find(h => herbKey(h) === herbKey(name!) && (!bracketName(name!) || bracketName(h) === bracketName(name!))) ?? name;
   const key = herbInfoKey(listed, r.trueName), was = supplies.data.herbInfo?.[key];
@@ -7567,7 +7574,8 @@ let componentStashT = 0;
 const componentStashTried = new Set<string>();
 /** Spell components he carries loose (not tried yet this session). */
 function looseComponents() {
-  return (supplies?.data.carried ?? []).filter(c => !/^(?:worn|wielded)$/i.test(c.category) && !HERB_BOX.test(c.name) && !isShard(c.name) && !componentStashTried.has(c.name) && isSpellComponent(c.name));
+  return (supplies?.data.carried ?? []).filter(c => !/^(?:worn|wielded)$/i.test(c.category) && !HERB_BOX.test(c.name) && !isShard(c.name) && !componentStashTried.has(c.name) && isSpellComponent(c.name)
+    && (!!supplies?.herbBoxHoldsParts() || /^herbs?$/i.test(c.category))); // (the herb jar: herbs only, never a tooth)
 }
 /**
  * The plural the game takes for several ("put teeth in qarraba" moves all five; "put all orc tooth" is "Put what?",
@@ -7595,16 +7603,16 @@ function stashComponentsSoon() {
     herbBusy = true;
     const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
     try {
-      await step('open qarraba');
+      await step(`open ${hbw()}`);
       for (const c of loose) {
         componentStashTried.add(c.name);
-        const r = await itemCmd(step, w => `put ${c.count > 1 ? pluralWord(w) : w} in qarraba`, oneOfItem(c.name));
-        if (!/^\s*(?:>\s*)*You put\b/im.test(r)) output.system(`Couldn't put the ${oneOfItem(c.name)} in the qarraba: ${r.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`);
+        const r = await itemCmd(step, w => `put ${c.count > 1 ? pluralWord(w) : w} in ${hbw()}`, oneOfItem(c.name));
+        if (!/^\s*(?:>\s*)*You put\b/im.test(r)) output.system(`Couldn't put the ${oneOfItem(c.name)} in the ${hbw()}: ${r.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`);
       }
-      await step('close qarraba');
+      await step(`close ${hbw()}`);
     } finally {
       herbBusy = false;
-      await step('qlist');
+      await step(hbList());
       recountSoon();
       renderSpells();
       for (const c of loose) flashHerb(c.name);
@@ -7737,7 +7745,7 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
   const spells = Object.values(supplies.data.spells ?? {}).filter(s => s.components.length).sort((a, b) => Number(isCombatSpell(b)) - Number(isCombatSpell(a)) || a.name.localeCompare(b.name));
   if (!spells.length) return [];
   const key = 'spells', shut = herbGroupsShut.has(key);
-  const herbs = new Set([...(supplies.data.containers?.qarraba?.contents ?? []).filter(h => !h.type || /^herbs?$/i.test(h.type)).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)]);
+  const herbs = new Set([...(herbStock()).filter(h => !h.type || /^herbs?$/i.test(h.type)).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)]);
   // (each thing he has once, however many spells take it; and each component he has none of once)
   const have = new Map<string, { x: SpellStock; for: Set<string> }>();
   const none = new Set<string>();
@@ -7760,7 +7768,7 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
   const rows: { sort: string; el: HTMLElement; count: number }[] = [];
   for (const { x, for: f } of have.values()) {
     if (isSellable(x.name)) continue;
-    const inJar = x.where === 'qarraba', held = x.where === 'carried';
+    const inJar = x.where === HERB_KEY, held = x.where === 'carried';
     const note = inJar ? undefined : held ? 'loose' : x.where === 'gems' ? 'gems' : x.where === 'purse' ? 'purse' : x.where === 'coins' ? 'coins' : `in ${x.where}`;
     const el = herbRow(x.name, x.count, note, (inJar || held) && herbs.has(x.name));
     el.title = `For ${forText(f)}.\n\n${el.title}`;
@@ -7770,7 +7778,7 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
     const total = g.stock.reduce((a, x) => a + x.count, 0);
     const label = pluralWord(g.comp);
     const el = herbRow(label, total, undefined, false);
-    el.title = `${label[0].toUpperCase()}${label.slice(1)}: ${total} in all, for ${forText(g.for)}. Any kind does.\n\n${g.stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'loose (going into the qarraba)' : `in the ${x.where}`}`).join('\n')}`;
+    el.title = `${label[0].toUpperCase()}${label.slice(1)}: ${total} in all, for ${forText(g.for)}. Any kind does.\n\n${g.stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'loose (going into the ${hbw()})' : `in the ${x.where}`}`).join('\n')}`;
     rows.push({ sort: label, el, count: total });
   }
   if (!rows.length) return [];
@@ -8061,8 +8069,8 @@ async function castSpell(s: Spell) {
     for (const c of s.components) {
       const stock = spellStock(c);
       if (!stock.length || stock.some(x => !x.box)) continue;
-      const x = stock[0], box = x.box!.split(/\s+/).pop()!;
-      const shut = HERB_BOX.test(x.box!) || SHARD_BOX.test(x.box!); // (both kept closed between uses)
+      const x = stock[0], box = x.box === HERB_KEY ? hbw() : x.box!.split(/\s+/).pop()!;
+      const shut = x.box === HERB_KEY || HERB_BOX.test(x.box!) || SHARD_BOX.test(x.box!); // (both kept closed between uses)
       if (shut) await step(`open ${box}`);
       await itemCmd(step, w => `get ${w} from ${box}`, herbWord(x.name));
       if (shut) await step(`close ${box}`);
@@ -8077,7 +8085,7 @@ async function castSpell(s: Spell) {
     // (what the cast used up, counted: only for a spell that takes components. Cheiropoto takes none, and its every cast
     // in a fight was followed by an "i" for nothing, 2026-12-25)
     if (s.components.length) recountSoon();
-    if (supplies.herbBox() && s.components.some(c => spellStock(c).some(x => x.box && HERB_BOX.test(x.box)))) window.setTimeout(() => quietly('qlist', () => renderSpells()), 1500);
+    if (supplies.herbBox() && s.components.some(c => spellStock(c).some(x => x.box === HERB_KEY))) window.setTimeout(() => quietly(hbList(), () => renderSpells()), 1500);
     renderSpells();
   }
 }
@@ -8242,14 +8250,14 @@ function stashFoundHerb(name: string, tries = 0, fold?: ReturnType<Output['fold'
       herbFromExamine('', await itemCmd(step, w => `exa ${w}`, name), name);
       fold?.title(herbSpotCaption(name)); // (what the examine said of it, now)
       if (supplies.herbBox() && !inHerbShop()) {
-        await step('open qarraba');
-        const put = await itemCmd(step, w => `put ${w} in qarraba`, name);
-        await step('close qarraba');
-        if (!/^\s*(?:>\s*)*You put\b/im.test(put)) output.system(`Couldn't put the ${name} in the qarraba: ${put.split('\n')[0].replace(/^(?:>\s*)+/, '')}`);
+        await step(`open ${hbw()}`);
+        const put = await itemCmd(step, w => `put ${w} in ${hbw()}`, name);
+        await step(`close ${hbw()}`);
+        if (!/^\s*(?:>\s*)*You put\b/im.test(put)) output.system(`Couldn't put the ${name} in the ${hbw()}: ${put.split('\n')[0].replace(/^(?:>\s*)+/, '')}`);
       }
     } finally {
       herbBusy = false;
-      if (supplies.herbBox()) await step('qlist'); // (in the herb spot's fold too, not a Checking Qarraba of its own)
+      if (supplies.herbBox()) await step(hbList()); // (in the herb spot's fold too, not a Checking Qarraba of its own)
       renderHerbs();
       flashHerb(name);
     }
@@ -8397,7 +8405,7 @@ function herbShopLine(raw: string) {
 }
 /** How many he has of an herb, and where: the qarraba's stack, else the loose ones. */
 function herbStack(rawName: string): { count: number; loose: boolean } {
-  const inBox = (supplies?.data.containers?.qarraba?.contents ?? []).find(h => h.name === rawName);
+  const inBox = (herbStock()).find(h => h.name === rawName);
   if (inBox) return { count: inBox.count, loose: false };
   const l = supplies?.looseHerbs().find(h => h.name === rawName);
   return { count: l?.count ?? 1, loose: true };
@@ -8440,7 +8448,7 @@ function unidentifiedHerbs(): { name: string; loose: boolean }[] {
   if (!sp) return [];
   const info = sp.data.herbInfo ?? {};
   const not = (n: string) => !bracketName(n) && !info[herbInfoKey(n)]?.identified;
-  const inBox = (sp.data.containers?.qarraba?.contents ?? []).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && not(h.name)).map(h => ({ name: h.name, loose: false }));
+  const inBox = (herbStock()).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && not(h.name)).map(h => ({ name: h.name, loose: false }));
   return [...inBox, ...sp.looseHerbs().filter(h => not(h.name)).map(h => ({ name: h.name, loose: true }))];
 }
 /** Every unidentified herb shown to whoever names herbs here, one after another. */
@@ -8469,7 +8477,7 @@ function isSellable(name: string): boolean { return !!supplies?.data.herbSellabl
 function sellableStacks(): string[] {
   const sp = supplies;
   if (!sp) return [];
-  const inBox = (sp.data.containers?.qarraba?.contents ?? []).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && isSellable(h.name)).map(h => h.name);
+  const inBox = (herbStock()).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && isSellable(h.name)).map(h => h.name);
   return [...new Set([...inBox, ...sp.looseHerbs().filter(h => isSellable(h.name)).map(h => h.name)])];
 }
 /** Mark an herb sellable, or not. */
@@ -8491,7 +8499,7 @@ async function sellHerbStacks(names: string[]) {
   let opened = false;
   try {
     for (const n of names) { const o = await sellOneStack(step, n, opened); opened ||= o; }
-    if (opened) { await step('close qarraba'); window.clearTimeout(qlistTimer); await step('qlist'); }
+    if (opened) { await step(`close ${hbw()}`); window.clearTimeout(qlistTimer); await step(hbList()); }
   } finally {
     herbBusy = false; renderHerbs();
   }
@@ -8513,17 +8521,17 @@ async function sellOneStack(step: (cmd: string) => Promise<string>, rawName: str
     const isIt = (t: string) => { const g = /You (?:get|take) (.+?) from your\b/i.exec(t)?.[1]; return !!g && norm(g) === norm(key); };
     let word = words[0];
     if (!loose) {
-      if (!open) { await step('open qarraba'); open = true; }
+      if (!open) { await step(`open ${hbw()}`); open = true; }
       let g = '', ok = false;
       for (const w of words) {
-        g = await step(`get ${w} from qarraba`);
+        g = await step(`get ${w} from ${hbw()}`);
         if (NOT_UNDERSTOOD.test(g)) continue;
         if (isIt(g)) { ok = true; word = w; break; }
         // (another herb came out: back in, by the words the game used for it, and the next word tried)
         const other = /You (?:get|take) (.+?) from your\b/i.exec(g)?.[1];
-        if (other) await itemCmd(step, x => `put ${counted(other).n > 1 ? pluralWord(x) : x} in qarraba`, oneOfItem(counted(other).desc));
+        if (other) await itemCmd(step, x => `put ${counted(other).n > 1 ? pluralWord(x) : x} in ${hbw()}`, oneOfItem(counted(other).desc));
       }
-      if (!ok) { output.system(`Couldn't take the ${key} out of the qarraba: ${first(g) || 'no reply'}`); return open; }
+      if (!ok) { output.system(`Couldn't take the ${key} out of the ${hbw()}: ${first(g) || 'no reply'}`); return open; }
     }
     let r = await step(`sell ${word}`);
     if (NOT_UNDERSTOOD.test(r) || /^\s*(?:>\s*)*Can't find\b/im.test(r)) for (const w of words) { if (w === word) continue; r = await step(`sell ${w}`); if (!NOT_UNDERSTOOD.test(r) && !/^\s*(?:>\s*)*Can't find\b/im.test(r)) { word = w; break; } }
@@ -8540,12 +8548,12 @@ async function sellOneStack(step: (cmd: string) => Promise<string>, rawName: str
     const soldAll = !!all && (count === 1 || /^(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+|many)\b/i.test(all) && (wordCount(all.split(' ')[0]) ?? count) >= count);
     // (gone from the panel as soon as the shop says so, not when the qarraba is next listed)
     if (soldAll) {
-      const box = sp.data.containers?.qarraba;
+      const box = sp.data.containers?.[HERB_KEY];
       if (!loose && box) box.contents = box.contents.filter(h => h.name !== rawName);
       if (loose) sp.data.carried = (sp.data.carried ?? []).filter(c => c.name !== rawName);
       sp.touch(); renderHerbs(); // (still busy: the qarraba is closed and listed at the end)
     }
-    if (!loose && !soldAll) { const p = await step(`put ${word} in qarraba`); if (NOT_UNDERSTOOD.test(p)) await itemCmd(step, w => `put ${many(w)} in qarraba`, oneOfItem(key)); }
+    if (!loose && !soldAll) { const p = await step(`put ${word} in ${hbw()}`); if (NOT_UNDERSTOOD.test(p)) await itemCmd(step, w => `put ${many(w)} in ${hbw()}`, oneOfItem(key)); }
   }
   return open;
 }
@@ -8562,10 +8570,10 @@ async function identifyHerb(rawName: string, loose: boolean) {
   const gotKey = (reply: string, re: RegExp) => { const m = re.exec(reply.replace(/\s*\n\s*/g, ' ')); return m ? herbKey(m[1].replace(/^(?:an?|the|your)\s+/i, '')) : undefined; };
   try {
     if (!loose) {
-      await step('open qarraba');
-      const g = await itemCmd(step, w => `get ${w} from qarraba`, word);
-      await step('close qarraba');
-      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${key} out of the qarraba: ${g.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`); return; }
+      await step(`open ${hbw()}`);
+      const g = await itemCmd(step, w => `get ${w} from ${hbw()}`, word);
+      await step(`close ${hbw()}`);
+      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { output.system(`Couldn't take the ${key} out of the ${hbw()}: ${g.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`); return; }
       const k = gotKey(g, /You (?:get|take|pick up) (.+?) from\b/i);
       if (k && k !== key) { output.system(`(the game handed over the ${k}, not the ${key}: it's the ${k} that's shown)`); key = k; }
     }
@@ -8584,9 +8592,9 @@ async function identifyHerb(rawName: string, loose: boolean) {
       herbFlashAt.set(key, Date.now());
     } else output.system(`The ${who} didn't name the ${key}${r.said.length ? `: "${r.said.join(' ')}"` : '.'}`);
   } finally {
-    if (!loose) { await step('open qarraba'); await itemCmd(step, w => `put ${w} in qarraba`, word); await step('close qarraba'); }
+    if (!loose) { await step(`open ${hbw()}`); await itemCmd(step, w => `put ${w} in ${hbw()}`, word); await step(`close ${hbw()}`); }
     herbBusy = false;
-    if (sp.herbBox()) await step('qlist');
+    if (sp.herbBox()) await step(hbList());
     renderHerbs();
   }
 }
@@ -8861,7 +8869,7 @@ function lookAlike(el: HTMLElement, key: string, n: number) {
   el.classList.add('herb-lookalike');
   const nm = el.querySelector('.herb-name');
   if (nm && supplies?.data.herbInfo?.[key]?.identified) nm.setAttribute('data-unsure', '?');
-  el.title = `⚠ ${n} stacks of "${key}" in the qarraba that the game won't put together: herbs from ${n} different makers that look the same (std/herb.c: a stack merges only with one from the same herb file). One may not be what the other is${key === 'brown broad-headed mushroom' ? ' (its own description: "often confused with other similar brown mushrooms")' : ''}.\n\nWhat's known of "${key}" (its name, what using it did) was learnt from one of them, which one isn't known: taking one by name takes the first the game finds.\n\n${el.title}`;
+  el.title = `⚠ ${n} stacks of "${key}" in the ${hbw()} that the game won't put together: herbs from ${n} different makers that look the same (std/herb.c: a stack merges only with one from the same herb file). One may not be what the other is${key === 'brown broad-headed mushroom' ? ' (its own description: "often confused with other similar brown mushrooms")' : ''}.\n\nWhat's known of "${key}" (its name, what using it did) was learnt from one of them, which one isn't known: taking one by name takes the first the game finds.\n\n${el.title}`;
 }
 // ---- herb shortcuts on the skill grid: a herb dragged there from the Herbs panel, used with a click as it is there;
 // taken off once the last of it is gone
@@ -8871,7 +8879,7 @@ function herbStacks(): Map<string, { raw: string; loose: boolean; count: number 
   const out = new Map<string, { raw: string; loose: boolean; count: number }>();
   if (!supplies) return out;
   const add = (name: string, count: number, loose: boolean) => { const k = herbKey(name), was = out.get(k); if (was) was.count += count; else out.set(k, { raw: name, loose, count }); };
-  for (const h of supplies.data.containers?.qarraba?.contents ?? []) if (!h.type || /^herbs?$/i.test(h.type)) add(h.name, h.count, false);
+  for (const h of herbStock()) if (!h.type || /^herbs?$/i.test(h.type)) add(h.name, h.count, false);
   for (const h of supplies.looseHerbs()) add(h.name, h.count, true);
   return out;
 }
@@ -8930,7 +8938,7 @@ function herbSkills(): Skill[] {
     const label = trueName ?? k, verb = herbVerb(st?.raw ?? k);
     out.push({
       id: `herb:${k}`, name: label[0].toUpperCase() + label.slice(1), icon: (on.has(`herb:${k}`) ? herbPic(k) : null) ?? HERB_VERBS[verb] ?? '🌿', group: 'Herbs',
-      tip: () => `${trueName ? `${trueName} (${k})` : k}: a click takes one ${st?.loose ? 'from his hands' : 'out of the qarraba'} and ${verb}s it, as in the Herbs panel.\n${st ? `${st.count} left.` : 'None left.'}${st && herbToldOf(st.raw)?.text ? `\nYou said: ${herbToldOf(st.raw)!.text}.` : ''}`,
+      tip: () => `${trueName ? `${trueName} (${k})` : k}: a click takes one ${st?.loose ? 'from his hands' : 'out of the ${hbw()}'} and ${verb}s it, as in the Herbs panel.\n${st ? `${st.count} left.` : 'None left.'}${st && herbToldOf(st.raw)?.text ? `\nYou said: ${herbToldOf(st.raw)!.text}.` : ''}`,
       state: () => {
         // (between herbs: greyed, the colour sweeping back as the cooldown runs out)
         const cool = herbReadyAt > Date.now() && herbCooldownMs > 0;
@@ -8953,7 +8961,7 @@ function renderHerbs() {
   // (what a known spell takes is under its spell, at the top, not among the herbs: the spell trumps)
   // (the qarraba holds body parts for spells too: only its herbs here, by its listing's Type)
   // (a component marked sellable is shown with the sellable ones, at the bottom, not among the spell components)
-  const inBox = (supplies.data.containers?.qarraba?.contents ?? []).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && (!isSpellComponent(h.name) || isSellable(h.name)));
+  const inBox = (herbStock()).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && (!isSpellComponent(h.name) || isSellable(h.name)));
   const loose = supplies.looseHerbs().filter(h => !isSpellComponent(h.name) || isSellable(h.name));
   const jar = supplies.herbBox();
   card.hidden = !jar && !loose.length && !inBox.length && !Object.values(supplies.data.spells ?? {}).some(s => s.components.length);
@@ -9046,7 +9054,7 @@ function renderHerbs() {
     return x;
   };
   const rows = [...inBox.map(boxRow), ...loose.map(h => row(h.name, h.count, 'loose'))];
-  if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? 'No herbs in the qarraba.' : 'No herbs.'; replaceIfChanged(box, [...comps, e]); return; }
+  if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? `No herbs in the ${hbw()}.` : 'No herbs.'; replaceIfChanged(box, [...comps, e]); return; }
   const out: HTMLElement[] = [...comps];
   for (const g of HERB_GROUPS) {
     const of = rows.filter(x => x.use === g.use && !x.sellable).sort((a, b) => a.sort.localeCompare(b.sort));
