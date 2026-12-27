@@ -14,14 +14,17 @@
       <header id="toolbar">
     <button id="btn-connect" class="primary">Connect</button>
     <span id="status" class="muted">Not connected</span>
+    <button id="btn-latency" type="button" class="lat-none">● —</button>
     <span class="spacer"></span>
     <button id="btn-quests" title="Quests: every quest from the orbs, with hints and leads">Quests</button>
-    <span class="codex-group" title="The Codex: everything Scar has learnt about the world">
-      <span class="codex-label">Codex</span>
+    <span class="codex-group">
+      <button id="btn-codex" type="button" title="The Codex: everything Scar has learnt about the world" aria-haspopup="menu" aria-expanded="false">Codex ▾</button>
+      <span id="codex-menu" role="menu" hidden>
       <button id="btn-library" title="Codex · Books: the books Claude has transcribed, word for word">Books</button>
       <button id="btn-players" title="Codex · Players: everyone you've met who plays">Players</button>
       <button id="btn-npcs" title="Codex · NPCs: every NPC you've met, one entry each">NPCs</button>
       <button id="btn-equipment" title="Codex · Objects: everything Scar has picked up and looked at closely (weapons, armour, clothes, gems, keys…), what each is worth and how good it looks">Objects</button>
+      </span>
     </span>
     <button id="btn-settings">Settings</button>
       </header>
@@ -284,6 +287,13 @@
   <dialog id="item-dlg" class="item-overlay">
     <button type="button" class="overlay-close item-close" aria-label="Close" title="Close (Esc)">✕</button>
     <div id="item-dlg-body"></div>
+  </dialog>
+  <dialog id="latency-dlg" class="app-overlay">
+    <div class="overlay-head">
+      <h3>Game response times</h3>
+      <button type="button" class="overlay-close" aria-label="Close" title="Close (Esc)">✕</button>
+    </div>
+    <div class="overlay-body"></div>
   </dialog>
   <dialog id="connections-dlg" class="app-overlay">
     <div class="overlay-head">

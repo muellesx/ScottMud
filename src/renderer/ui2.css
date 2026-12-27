@@ -304,3 +304,28 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #hud #map-health .effect-icon.herb-effect::before { background: conic-gradient(#7cc85a calc(var(--left) * 360deg), transparent 0); }
 #hud #map-health .effect-icon.herb-effect.down { border-color: rgba(220,80,60,0.8); }
 #hud #map-health .effect-icon.herb-effect.down::before { background: conic-gradient(#e0583d calc(var(--left) * 360deg), transparent 0); }
+
+/* the Codex as a dropdown (its four buttons in a menu under it) */
+#left > #toolbar .codex-group { position: relative; border: none; padding: 0; }
+#codex-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 50; display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+#codex-menu[hidden] { display: none; }
+#codex-menu button { text-align: left; white-space: nowrap; }
+/* the game's response time (latencyview.ts) */
+#btn-latency { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#btn-latency.lat-good { color: #7fd48a; }
+#btn-latency.lat-slow { color: #e8c15a; }
+#btn-latency.lat-bad { color: #ff7a6b; }
+#btn-latency.lat-none { color: var(--muted, #999); }
+#latency-dlg .overlay-body { padding: 14px 18px; overflow: auto; }
+.lat-verdict { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 8px; }
+.lat-verdict.lat-good { border-color: #3f7a48; }
+.lat-verdict.lat-slow { border-color: #8a7330; }
+.lat-verdict.lat-bad { border-color: #8a3a32; }
+.lat-note { color: var(--muted, #999); font-size: 12px; line-height: 1.4; }
+.lat-warn { color: #e8c15a; }
+.lat-table { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; margin: 6px 0 12px; }
+.lat-table th, .lat-table td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: right; }
+.lat-table th:first-child, .lat-table td:first-child { text-align: left; }
+.lat-table .lat-cmd { text-align: left; font-family: var(--mono, monospace); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lat-cmds th:nth-child(2) { text-align: left; }
+#latency-dlg h4 { margin: 10px 0 2px; font-size: 13px; }

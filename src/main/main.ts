@@ -9,6 +9,8 @@ import { DEFAULT_SETTINGS, Settings, TelnetEvent, migrateAgent } from '../shared
 import { controlSocketPath, serveControl } from '../shared/control';
 import { sectionId, sectionTitle } from '../shared/mapsection';
 import { ClaudeRunner } from './claude';
+import { execFile } from 'node:child_process';
+import { LatencyMeter } from '../shared/latency';
 import { Gemini } from './gemini';
 
 const APP_NAME = 'ScottMud';
@@ -85,8 +87,19 @@ class Connection {
   private neg: Negotiator | null = null;
   private log: SessionLog | null = null;
   private size = { cols: 100, rows: 40 };
+  /** Game response times (shared/latency.ts), and a network ping alongside to split them into network and server. */
+  private meter = new LatencyMeter();
+  private pingTimer: NodeJS.Timeout | null = null;
 
   constructor(private emit: (ev: TelnetEvent) => void) {}
+
+  /** The network's round trip to the game's host: one ICMP ping (macOS /sbin/ping; -t is its overall timeout in seconds). */
+  private ping(host: string) {
+    execFile('/sbin/ping', ['-c', '1', '-t', '3', host], { timeout: 5000 }, (err, out) => {
+      const m = /time[=<]([\d.]+) ms/.exec(String(out ?? ''));
+      this.emit({ type: 'ping', at: Date.now(), ms: !err && m ? Number(m[1]) : null });
+    });
+  }
 
   connect(host: string, port: number) {
     this.disconnect();
@@ -112,8 +125,8 @@ class Connection {
     this.neg = neg;
 
     const parser = new TelnetParser({
-      data: b => { const t = text.decode(b); if (t) { log.incoming(t); this.emit({ type: 'text', text: t }); autoLogin.text(t); autoLogin.promptText(t); } },
-      prompt: () => this.emit({ type: 'prompt' }),
+      data: b => { this.meter.data(Date.now()); const t = text.decode(b); if (t) { log.incoming(t); this.emit({ type: 'text', text: t }); autoLogin.text(t); autoLogin.promptText(t); } },
+      prompt: () => { const s = this.meter.prompt(Date.now()); if (s) this.emit({ type: 'latency', sample: s, sentAt: Date.now() }); this.emit({ type: 'prompt' }); },
       command: (c, o) => neg.onCommand(c, o),
       sub: (o, p) => neg.onSub(o, p),
     });
@@ -122,6 +135,10 @@ class Connection {
     sock.on('connect', () => {
       log.note(`connected to ${host}:${port}`);
       autoLogin.connected();
+      this.meter.reset();
+      if (this.pingTimer) clearInterval(this.pingTimer);
+      this.ping(host);
+      this.pingTimer = setInterval(() => { if (this.sock === sock) this.ping(host); }, 30_000);
       this.emit({ type: 'status', connected: true, message: `Connected to ${host}:${port}` });
     });
     sock.on('data', (chunk: Buffer) => { log.rawBytes(chunk); parser.feed(chunk); });
@@ -129,6 +146,7 @@ class Connection {
     sock.on('close', () => {
       if (this.sock !== sock) return;
       log.note('connection closed');
+      if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
       log.close();
       this.sock = null; this.neg = null; this.log = null;
       this.emit({ type: 'status', connected: false, message: 'Disconnected' });
@@ -136,6 +154,7 @@ class Connection {
   }
 
   disconnect() {
+    if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
     if (this.sock) { const s = this.sock; this.sock = null; s.destroy(); this.log?.close(); this.log = null; this.emit({ type: 'status', connected: false, message: 'Disconnected' }); }
   }
 
@@ -143,6 +162,7 @@ class Connection {
     if (!this.sock) return;
     this.log?.outgoing(secret ? '********' : line);
     autoLogin.sent(line, secret);
+    this.meter.sent(Date.now(), secret ? '********' : line);
     this.sock.write(Buffer.concat([escapeIac(Buffer.from(line, 'utf8')), Buffer.from('\r\n')]));
   }
 

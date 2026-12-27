@@ -338,6 +338,10 @@ export type TelnetEvent =
   | { type: 'echo'; serverEchoes: boolean }
   | { type: 'gmcp'; pkg: string; data: unknown }
   | { type: 'gmcpEnabled' }
+  /** A command's response time (shared/latency.ts); sentAt: when the main process sent this event, for the window's own delay. */
+  | { type: 'latency'; sample: import('./latency').LatencySample; sentAt: number }
+  /** One network ping to the game's host (null: no answer). */
+  | { type: 'ping'; at: number; ms: number | null }
   /** Something ScottMud's own machinery in the main process has to say (auto-login). */
   | { type: 'note'; message: string };
 

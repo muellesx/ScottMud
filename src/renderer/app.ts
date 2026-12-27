@@ -2,6 +2,7 @@
 
 import { Effects } from './effects';
 import './errtrap'; // (first of all: catches what stops startup)
+import { LatencyView } from './latencyview';
 import { REPLAY, advanceTo, jumpTo } from './replayclock';
 import { Consoles } from './consoles';
 import { herbFindChance } from './mechanics'; // (first: a replay's clock is in place before anything sets a timer)
@@ -572,6 +573,7 @@ let convSaveTimer: number | undefined;
 let playersView: PlayersView | undefined;
 let npcs: Npcs | undefined;
 let npcsView: NpcsView | undefined;
+let latencyView: LatencyView | undefined;
 let npcsSaveTimer: number | undefined;
 /** The level an appraise enemy lesson would bring, from the last guild skill list seen. */
 let appraiseNext: string | null = null;
@@ -4441,6 +4443,8 @@ function onEvent(ev: TelnetEvent) {
     case 'note': output.system(ev.message); break;
     case 'gmcpEnabled': mapper.gmcpAvailable = true; break;
     case 'gmcp': onGmcp(ev.pkg, ev.data); break;
+    case 'latency': latencyView?.latency(ev.sample, ev.sentAt); break;
+    case 'ping': latencyView?.ping({ at: ev.at, ms: ev.ms }); break;
   }
 }
 
@@ -10156,6 +10160,14 @@ function setupLayout() {
       if (name === 'quests') questView?.render();
     };
   }
+  // the Codex: one button, its four parts in a menu under it
+  const codexBtn = $<HTMLButtonElement>('btn-codex'), codexMenu = $('codex-menu');
+  const codexShow = (on: boolean) => { codexMenu.hidden = !on; codexBtn.setAttribute('aria-expanded', String(on)); };
+  codexBtn.onclick = e => { e.stopPropagation(); codexShow(codexMenu.hidden); };
+  codexMenu.addEventListener('click', () => codexShow(false));
+  document.addEventListener('click', e => { if (!codexMenu.hidden && !codexMenu.contains(e.target as Node)) codexShow(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !codexMenu.hidden) codexShow(false); });
+  latencyView = new LatencyView($<HTMLButtonElement>('btn-latency'), $<HTMLDialogElement>('latency-dlg'));
   const leftCol = $('left');
   fitColumns = () => {
     // the game output: exactly the 80 columns Genesis lays its text out for (help pages, the who list, tables;
