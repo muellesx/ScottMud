@@ -732,7 +732,7 @@ function processLine(raw: string, isPrompt: boolean) {
   // (std/combat/cbase.c cb_run_away: he's sent out of random exits until one takes him, the new room shown, and only
   // then "Your legs run away with you!": the arrival is put right as a flee, mapper.ts fled())
   if (!isPrompt && /^(?:>\s*)*Your legs run away with you!/.test(plain)) { const d = mapper.fled(); if (d !== null) output.system(`(map: he fled ${d}: the step put on the map as he ran is set right)`); }
-  if (fold) fold.add(segs, trig.highlight, isPrompt ? 'prompt' : undefined); // (a folded check's reply: inside its fold)
+  if (fold) { fold.add(segs, trig.highlight, isPrompt ? 'prompt' : undefined); output.clearPartial(); } // (a folded check's reply: inside its fold; its prompt, shown as it came before its end was known, taken back out of the game window)
   else {
     // (every line shown: in a console whose filter takes it (a miss in the combat console), else in the main one)
     const miss = !isPrompt && isMissLine(plain), cls = [isPrompt ? 'prompt' : '', look ?? ''].filter(Boolean).join(' ') || undefined;
@@ -1749,7 +1749,7 @@ function xpStatsCheck(afterKill: boolean) {
 
 /** Commands sent quietly, one at a time: their replies are read, not shown. */
 const quietQueue: { cmd: string; done: (reply: string) => void; mine?: boolean; tries?: number; fold?: ReturnType<Output['fold']> }[] = [];
-let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; mine?: boolean; tries?: number; fold?: ReturnType<Output['fold']>; askedIn?: string } | null = null;
+let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer: number; epoch: number; pid?: number; sentAt?: number; mine?: boolean; tries?: number; fold?: ReturnType<Output['fold']>; askedIn?: string } | null = null;
 /**
  * ScottMud's own checks shown folded: the command and its whole reply out of sight under one line that opens to show
  * them (the player's wish, 2026-12-25: "qlist" as "Checking Qarraba"). More can be added here.
@@ -1875,17 +1875,27 @@ function nextQuiet() {
   // a mark in the queue (no command): everything before it has had its reply
   if (!q.cmd) { quiet = null; try { q.done(''); } finally { nextQuiet(); } return; }
   possessionsCommand(q.cmd);
-  quiet = { cmd: q.cmd, lines: [], done: q.done, timer: window.setTimeout(finishQuiet, 4000), epoch: possessionsEpoch, mine: q.mine, tries: q.tries };
+  quiet = { cmd: q.cmd, lines: [], done: q.done, timer: window.setTimeout(quietTimeout, 4000), sentAt: Date.now(), epoch: possessionsEpoch, mine: q.mine, tries: q.tries };
   { const k = infoKey(q.cmd); if (k) infoAsked.set(k, (infoAsked.get(k) ?? 0) + 1); }
   herbCommand(q.cmd);
-  mapper.noteCommand(q.cmd, true); // (counted, so its prompt doesn't close the next command's reply early)
+  // (counted, so its prompt doesn't close the next command's reply early; and its place in line kept: what comes while a
+  // command sent before it is still being answered is that command's, its prompt too, not this check's: quietLine)
+  quiet.pid = mapper.noteCommand(q.cmd, true);
   finances?.onCommand(q.cmd);
   supplies?.onCommand(q.cmd); // (an "i" is read for the inventory, hidden or not)
   const folded = FOLDED.find(f => f.re.test(q.cmd.trim())); // (whoever in ScottMud sent it: the sale's steps too)
   // (a fold of its own, or one a run of checks shares: a room's sizing up)
-  if (q.fold || folded) { quiet.fold = q.fold ?? gagFold(folded!.title); quiet.askedIn = mapper.current?.id; quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); output.dropBarePrompt(); }
+  if (q.fold || folded) { quiet.fold = q.fold ?? gagFold(folded!.title); quiet.askedIn = mapper.current?.id; quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); }
   else if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands) echoCmd(`[ScottMud] ${q.cmd}`); // (its checks too: their replies show)
   mud.send(q.cmd, false);
+}
+/** A check's wait run out: still in line behind a command being answered, it waits on (up to 20 s); else it's over. */
+function quietTimeout() {
+  const q = quiet;
+  if (!q) return;
+  const a = mapper.answering();
+  if (q.pid !== undefined && a !== null && a < q.pid && Date.now() - (q.sentAt ?? 0) < 20_000) { q.timer = window.setTimeout(quietTimeout, 1000); return; }
+  finishQuiet();
 }
 function finishQuiet() {
   const q = quiet;
@@ -1902,6 +1912,10 @@ function finishQuiet() {
 /** A line while a quiet command is out: part of its reply (hidden), unless it's plainly the fight or someone talking. */
 function quietLine(plain: string, isPrompt: boolean): boolean {
   if (!quiet) return false;
+  // (a command sent before this check is still being answered (mapper.ts pending, one prompt a command): its lines and
+  // its prompt aren't this check's. Taken for it, they closed it early ("You attack the dark guard." and the kill's
+  // prompt for "health all"), and its real reply then showed in the game window with a stray prompt, 2026-12-27)
+  if (quiet.pid !== undefined) { const a = mapper.answering(); if (a !== null && a < quiet.pid) { if (isPrompt) { window.clearTimeout(quiet.timer); quiet.timer = window.setTimeout(quietTimeout, 4000); } return false; } }
   const t = plain.replace(/^(?:>\s*)+/, '').trim();
   // (the pager stopping a long reply isn't its end: "a" brings the rest, pagerLine)
   if (PAGER_RE.test(t)) { window.clearTimeout(quiet.timer); quiet.timer = window.setTimeout(finishQuiet, 6000); return true; }

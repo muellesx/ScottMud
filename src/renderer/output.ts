@@ -126,7 +126,13 @@ export class Output {
   append(segs: Segment[], highlight: string | null = null, cls?: string) {
     if (this.silent) return;
     this.clearPartial();
-    this.el.append(lineEl(segs, highlight, cls, cls === 'system' || cls === 'echo' ? undefined : this.linker));
+    const el = lineEl(segs, highlight, cls, cls === 'system' || cls === 'echo' ? undefined : this.linker);
+    // (a bare prompt nothing was typed at, the game going on under it: the new line takes its place, in one step, so
+    // no stray "> " is left between lines (a folded check's, or a fight's) and nothing jumps as one is taken away later.
+    // One typed at ("> north") stays, and the last one stays while nothing follows it)
+    const last = this.el.lastElementChild;
+    if (!/\bprompt\b/.test(cls ?? '') && last?.classList.contains('prompt') && !last.classList.contains('has-echo') && !(last.textContent ?? '').replace(/^(?:>\s*)+/, '').trim()) last.replaceWith(el);
+    else this.el.append(el);
     this.trim();
     this.afterAppend();
   }
