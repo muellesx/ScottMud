@@ -139,3 +139,16 @@ test('the herb jar kept in step without examining it: herbs in and out change it
   assert.equal(sp.jarMoved, true);
   assert.ok(!sp.data.carried?.some(c => c.name === 'golden flower'));
 });
+
+test('the herb jar: a true name cut at 16 letters is finished from the herb\'s own description ("three-leaf clove" → clover)', async () => {
+  const { Supplies } = await import('../src/renderer/supplies');
+  const sp = new Supplies({ carried: [{ name: 'blue glass herb jar', count: 1, category: 'other' }], worn: [], wielded: [] });
+  sp.data.herbInfo = { 'small trifoliate leaf': { text: 'A leaf of the genus Trifolium, or clover. It is a favorite among', trueName: 'three-leaf clove', use: 'healing', at: '' } as never };
+  for (const l of [
+    '  Herb (Restore)     Description                        Type       Str    Qty  ',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '| three-leaf clove | small trifoliate leaf            | health   | min  |   7 |',
+    '+------------------+----------------------------------+----------+------+-----+',
+  ]) sp.qlistLine(l.trim());
+  assert.deepEqual(sp.herbStock().map(h => h.name), ['[three-leaf clover] small trifoliate leaf']);
+});

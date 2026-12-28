@@ -627,6 +627,14 @@ export class Supplies {
       if (truth.length >= 16) {
         const known = [...new Set(Object.values(this.data.herbInfo ?? {}).map(h => h.trueName?.toLowerCase()).filter((n): n is string => !!n && n.startsWith(truth) && n !== truth))];
         if (known.length === 1) truth = known[0];
+        // (none known (the cut name, filed as his, had taken the whole one's place: "three-leaf clove", 2026-12-27): the
+        // last word finished from the herb's own description, where one word there starts with it, "A leaf of the
+        // genus Trifolium, or clover.")
+        else if (!known.length) {
+          const last = truth.split(/\s+/).pop()!, words = new Set<string>();
+          for (const [k, h] of Object.entries(this.data.herbInfo ?? {})) if (k.split('#')[0] === desc && h.text) for (const m of h.text.toLowerCase().matchAll(/[a-z][a-z'-]*/g)) if (m[0].startsWith(last) && m[0] !== last) words.add(m[0].replace(/s$/, ''));
+          if (words.size === 1) truth = truth.replace(/\S+$/, [...words][0]);
+        }
       }
       const field = (x: string) => { const v = x.trim().toLowerCase(); return v === '-' ? '' : v; };
       const jar: JarSays = { section: this.jarSection, type: field(m[3]), str: field(m[4]) };
