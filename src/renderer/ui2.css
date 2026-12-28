@@ -109,7 +109,7 @@
 /* (beside his own frame, not down the right edge: left of it his frame (12px in, 10 + 90 + 250 wide, gaps 10 + 10:
    370), then 12px, then the swords' 48px; level with his portrait at the top, so the map keeps the corner; the
    player's wish, 2026-12-27) */
-#hud-fight { left: calc(12px + 370px + 12px); right: auto; top: calc(var(--gbar) + 10px); width: 300px; } /* (300: clear of the map in the corner) */
+#hud-fight { left: calc(12px + 370px + 12px + 100px); /* (+100: a third of its width further over, the player's wish) */ right: auto; top: calc(var(--gbar) + 10px); width: 300px; } /* (300: clear of the map in the corner) */
 .enc-col { display: flex; flex-direction: column; gap: 12px; width: 100%; padding: 14px 0; box-sizing: border-box; } /* (not scrolled: a scroller would clip the glow) */
 .enc-mob { position: relative; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 10px; border-radius: 12px; background: rgba(8, 6, 6, 0.5); }
 .enc-mob-side { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
