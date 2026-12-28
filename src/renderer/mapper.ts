@@ -412,16 +412,17 @@ export class Mapper {
    * he's in now, along each step not answered yet by the map's known exits. `lost`: a step the map has no room for
    * (an exit not walked yet, or none that way), so the walk stops at the last known room. Null with no step waiting.
    */
-  predicted(): { id: string; steps: number; lost: boolean } | null {
+  predicted(): { id: string; steps: number; lost: boolean; path: string[] } | null {
     const steps = this.pending.filter(p => p.dir && !p.roomDone && !p.transit && Date.now() - p.sentAt < TYPED_AHEAD_LIMIT);
     if (!steps.length || !this.data.currentId) return null;
     let id = this.data.currentId, n = 0;
+    const path: string[] = []; // (each room the steps pass through, in order, the last where he'll be)
     for (const p of steps) {
       const to = this.data.rooms[id]?.exits[p.dir!];
-      if (!to || !this.data.rooms[to]) return { id, steps: n, lost: true };
-      id = to; n++;
+      if (!to || !this.data.rooms[to]) return { id, steps: n, lost: true, path };
+      id = to; n++; path.push(id);
     }
-    return { id, steps: n, lost: false };
+    return { id, steps: n, lost: false, path };
   }
   /**
    * Whether a step typed now may go to the game: with no step still waiting (he's where the game says he is) any may;

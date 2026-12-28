@@ -547,8 +547,11 @@ export class MapView {
   private focus(): Room | null {
     const cur = this.mapper.current;
     if (!cur) return null;
-    const a = this.mapper.predicted(), r = a ? this.mapper.data.rooms[a.id] : undefined;
-    return r && r.zone === cur.zone ? r : cur;
+    // (steps that go on into another area's map: the last room of his own on the way, not back to where the game has
+    // him, which jumped the map back and then on again as the game caught up, 2026-12-27)
+    const a = this.mapper.predicted();
+    const own = (a?.path ?? []).map(id => this.mapper.data.rooms[id]).filter((r): r is Room => !!r && r.zone === cur.zone);
+    return own.at(-1) ?? cur;
   }
   private get viewingOther(): boolean { return this.viewZone !== null && this.viewZone !== this.mapper.current?.zone; }
 

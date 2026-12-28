@@ -1828,15 +1828,15 @@ test('typed ahead: where he will be, by the known exits, until the rooms come', 
   assert.equal(m.stepGoes('w'), true, 'caught up: any step goes, known or not');
   // two steps typed at once: north, then north again past the map's edge
   m.noteCommand('n');
-  assert.deepEqual(m.predicted(), { id: road.id, steps: 1, lost: false });
+  assert.deepEqual(m.predicted(), { id: road.id, steps: 1, lost: false, path: [road.id] });
   assert.equal(m.stepGoes('s'), true, 'back south from the road: known');
   assert.equal(m.stepGoes('n'), false, 'north of the road: not on the map, so it waits for the game');
   assert.equal(m.stepGoes('look'), null, 'not a move');
   m.noteCommand('n');
-  assert.deepEqual(m.predicted(), { id: road.id, steps: 1, lost: true }, 'the second north is off the known map');
+  assert.deepEqual(m.predicted(), { id: road.id, steps: 1, lost: true, path: [road.id] }, 'the second north is off the known map');
   room(m, 'Road', 'There are two obvious exits: south and north.');
   assert.equal(m.current!.id, road.id);
-  assert.deepEqual(m.predicted(), { id: road.id, steps: 0, lost: true });
+  assert.deepEqual(m.predicted(), { id: road.id, steps: 0, lost: true, path: [] });
   room(m, 'Hill', 'There is one obvious exit: south.');
   assert.equal(m.predicted(), null, 'all answered');
   assert.notEqual(m.current!.id, sq.id);
