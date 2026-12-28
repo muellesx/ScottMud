@@ -3909,34 +3909,21 @@ function handleInput(line: string) {
 }
 
 /**
- * Typed ahead of a slow game: a step the map doesn't know leads anywhere from where his typed steps put him
- * (mapper.stepGoes) is held, and goes only once the game has caught up with him, so it is tried from the room he is
- * really in. Whatever is typed after a held step waits behind it, in order.
+ * Typed ahead of a slow game: a step that can't be taken on trust from where his typed steps put him (mapper.ts
+ * stepRefusal: no such way on the map, a step before it off the map, a door that may be shut, a way that turned him
+ * back) is dropped, not sent: the player types it again once Scar has caught up (the player's wish, 2026-12-27; it was
+ * held and sent later). Caught up, every step goes to the game, which decides.
  */
-const heldTyped: string[] = [];
-let heldTimer = 0;
+let droppedSaidAt = 0;
 function sendTyped(cmd: string): number {
-  if (heldTyped.length || mapper.stepGoes(cmd) === false) {
-    if (!connected) return sendCommand(cmd);
-    heldTyped.push(cmd);
-    claudePanel.note(`Holding "${cmd}" until Scar catches up: the map doesn't know where it leads from where you'll be.`);
-    releaseHeld();
+  const why = connected ? mapper.stepRefusal(cmd) : null;
+  if (why) {
+    // (one line for a run of them, not one a keystroke)
+    if (Date.now() - droppedSaidAt > 1500) output.system(`Dropped "${cmd.trim()}": ${why}. Wait for Scar to catch up, then go on.`);
+    droppedSaidAt = Date.now();
     return -1;
   }
   return sendCommand(cmd);
-}
-function releaseHeld() {
-  window.clearTimeout(heldTimer);
-  if (!heldTyped.length) return;
-  if (!connected) { heldTyped.length = 0; return; }
-  if (mapper.predicted()) { heldTimer = window.setTimeout(releaseHeld, 300); return; } // (still steps waiting)
-  // caught up: what's held goes, in order, until a step the map doesn't know (from where he'll be) must wait again
-  while (heldTyped.length) {
-    const c = heldTyped[0];
-    if (mapper.stepGoes(c) === false) { heldTimer = window.setTimeout(releaseHeld, 300); return; }
-    heldTyped.shift();
-    sendCommand(c);
-  }
 }
 
 // ------------------------------------------------------------------ Claude

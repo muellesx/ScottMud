@@ -87,6 +87,9 @@ export interface Room {
   visits: number;
   /** exit name -> the game's message the last time that exit refused us */
   blocked?: Record<string, string>;
+  /** Exits that are doors (GMCP room.info "doors": std/room/exits.c query_door_cmds, each door's pass commands), open
+   *  or shut: the game doesn't say which. A step typed ahead through one is dropped (Mapper.stepRefusal). */
+  doors?: string[];
   /** Directions that worked although the game doesn't list them (non-obvious exits). */
   hidden?: string[];
   /** Exits that are portals: a command that takes Scar somewhere by magic ("move me"), not a way you walk. Drawn as a portal at both ends, no line. */
@@ -431,11 +434,25 @@ export class Mapper {
   stepGoes(cmd: string): boolean | null {
     const d = this.enabled ? this.isMove(cmd) : null;
     if (!d) return null;
+    return this.stepRefusal(cmd) === null;
+  }
+  /**
+   * Typed ahead (steps still waiting): why this step can't be taken on trust, or null if it can (or he's caught up, or
+   * it isn't a move). An earlier step already off the map; no way that way on the map from where he'll be; or a door
+   * that way (it may be shut: the game must answer first) or a way that turned him back last time.
+   */
+  stepRefusal(cmd: string): string | null {
+    const d = this.enabled ? this.isMove(cmd) : null;
+    if (!d) return null;
     const ahead = this.predicted();
-    if (!ahead) return true;
-    if (ahead.lost) return false;
-    const to = this.data.rooms[ahead.id]?.exits[d];
-    return !!to && !!this.data.rooms[to];
+    if (!ahead) return null;
+    const at = this.data.rooms[ahead.id], name = at?.name || 'there';
+    if (ahead.lost) return 'a step before it goes off the map, so the game has to catch up first';
+    const to = at?.exits[d];
+    if (!to || !this.data.rooms[to]) return `the map has no way ${d} from ${name}`;
+    if (at.doors?.includes(d)) return `there's a door ${d} of ${name} that may be shut`;
+    if (at.blocked?.[d]) return `${d} from ${name} turned him back last time ("${at.blocked[d]}")`;
+    return null;
   }
   /** Called when a step goes out or is answered: the map's "where he'll be" marker follows (predicted). */
   onPending: (() => void) | null = null;
@@ -929,6 +946,10 @@ export class Mapper {
     }, att.dir, att.p);
     const r = this.data.rooms['g' + String(id)];
     if (r) this.areaFromSection(r);
+    if (r && Array.isArray(info.doors)) {
+      const ds = [...new Set((info.doors as unknown[]).map(d => normalizeDir(String(d))).filter(d => d in r.exits || isStdDir(d)))].sort();
+      if (ds.join() !== (r.doors ?? []).join()) { if (ds.length) r.doors = ds; else delete r.doors; this.onChange(); }
+    }
     if (blank && r && !r.desc) r.blank = true;
     // (the text came first: fill the blank room from it now; text that came with a room of its own was that room's)
     const lt = this.lastText;

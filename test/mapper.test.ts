@@ -1863,3 +1863,20 @@ test('through a portal into a room on another of the game\'s maps: it goes with 
   assert.notEqual(house.zone, glade.zone);
   assert.equal(house.z, walk.z);
 });
+
+test('typed ahead: a step through a door, or one the map has no way for, is refused (dropped); caught up, any step goes', () => {
+  const { m } = mk();
+  const info = (id: string, short: string, exits: string[], doors: string[] = []) => { m.gmcpRoomInfo({ id, short, long: `The description of ${short}.`, exits, doors }); m.feedLine('> ', true); };
+  info('A', 'Yard', ['north']);
+  m.noteCommand('n'); info('B', 'Hall', ['south', 'east'], ['e', 'east']);
+  m.noteCommand('e'); info('C', 'Study', ['west']);
+  m.noteCommand('w'); info('B', 'Hall', ['south', 'east'], ['e', 'east']);
+  m.noteCommand('s'); info('A', 'Yard', ['north']);
+  assert.deepEqual(m.data.rooms['gB'].doors, ['east']);
+  assert.equal(m.stepRefusal('e'), null, 'caught up: the game decides');
+  m.noteCommand('n'); // typed ahead: he'll be in the hall
+  assert.match(m.stepRefusal('e') ?? '', /door east/);
+  assert.match(m.stepRefusal('w') ?? '', /no way west/);
+  assert.equal(m.stepRefusal('s'), null, 'back south: known, no door');
+  assert.equal(m.stepRefusal('look'), null, 'not a move');
+});
