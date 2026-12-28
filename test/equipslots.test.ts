@@ -164,7 +164,7 @@ test('skill grid: a saved 15-wide layout carried into 10 a row (row and column k
 });
 
 test('thing ordinals: a living one by its place in the room count; corrected by whom a compare names', async () => {
-  const { thingWord, thingNumber, livingAt, learnItemsBefore, itemsFirst } = await import('../src/renderer/pickword');
+  const { thingWord, thingNumber, livingAt, orderFrom } = await import('../src/renderer/pickword');
   // (the Arms Shoppe, 2026-12-28: "A pair of wooden oars and a large black banner." / "A slender young male human.")
   const shop = [{ desc: 'pair of wooden oars', n: 1, living: false }, { desc: 'large black banner', n: 1, living: false }, { desc: 'slender young male human', n: 1, living: true }];
   assert.equal(thingWord(shop, 'slender young male human', 1), 'third thing');
@@ -173,12 +173,19 @@ test('thing ordinals: a living one by its place in the room count; corrected by 
   const guards = [{ desc: 'strong cityguard', n: 2, living: true }];
   assert.equal(thingWord(guards, 'strong cityguard', 1), 'thing');
   assert.equal(thingWord(guards, 'strong cityguard', 2), 'second thing');
-  // coins are one heap; the living came first in this room after all: a compare to "third thing" named the first orc
+  // coins are one heap
   const r = [{ desc: 'sybarun coin', n: 26, living: false }, { desc: 'black iron chainmail', n: 2, living: false }, { desc: 'nasty orc', n: 1, living: true }, { desc: 'tall orc', n: 1, living: true }];
-  assert.equal(itemsFirst(r), 3);
   assert.equal(thingWord(r, 'tall orc', 1), 'fifth thing');
-  const ib = learnItemsBefore(r, 3, 'nasty orc');
-  assert.equal(ib, 2);
-  assert.equal(thingWord(r, 'tall orc', 1, ib!), 'fourth thing');
+  assert.equal(livingAt(r, 3), null, 'the second chainmail');
+  // Gont's pier: the captain had just stepped off his sloop, so he came first, not after the sloop and its sign
+  const pier = [{ desc: 'silver-sailed sloop', n: 1, living: false }, { desc: 'genesis shiplines sign', n: 1, living: false }, { desc: 'tall grey-haired male wizard', n: 1, living: true }];
+  assert.equal(thingWord(pier, 'tall grey-haired male wizard', 1), 'third thing');
+  assert.equal(thingWord(pier, 'tall grey-haired male wizard', 1, 'living'), 'thing');
+  assert.equal(orderFrom(pier, 1, 'tall grey-haired male wizard'), 'living');
+  assert.equal(orderFrom(pier, 3, 'tall grey-haired male wizard'), 'listed');
+  assert.equal(orderFrom(r, 3, 'nasty orc'), null, 'neither order puts him third');
+  // one seen arriving since is on top of the record, so the listed order has him first
+  const ship = [{ desc: 'weather-beaten rugged male elf', n: 1, living: true }, { desc: 'broken glowing holy helm', n: 1, living: false }];
+  assert.equal(thingWord(ship, 'weather-beaten rugged male elf', 1), 'thing');
   assert.equal(thingNumber('third thing'), 3); assert.equal(thingNumber('thing'), 1); assert.equal(thingNumber('gullible aghar'), null);
 });

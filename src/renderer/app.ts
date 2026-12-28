@@ -39,7 +39,7 @@ import { pickWord, ORDINALS } from './pickword';
 import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
-import { thingWord, thingNumber, livingAt, livingIndex, learnItemsBefore, itemsFirst, type StackPart } from './pickword';
+import { thingWord, thingNumber, livingAt, livingIndex, orderFrom, THING_ORDERS, type StackPart, type ThingOrder } from './pickword';
 import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
 import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob, ungender, headWords } from './combat';
 import { Team, type Mate } from './team';
@@ -761,6 +761,7 @@ function processLine(raw: string, isPrompt: boolean) {
       roomItems.set(cn.roomId, [...new Set(cn.parts.filter(p => !/\bcorpses?\b/i.test(p) && !living.includes(counted(p).desc)).map(p => counted(p).desc))]);
       lastContents.set(cn.roomId, { at: new Date().toISOString(), parts: cn.parts, living: [...new Set(living)] });
       noteSightings(cn.roomId, cn.parts.filter(p => !living.includes(counted(p).desc)), new Date().toISOString());
+      if (cn.roomId === roomSeen.id) roomSeen.read = true;
       contentsNow = null; saveContents(); renderHere();
       void groundLoot(cn.roomId, cn.parts, [...new Set(living)]);
     };
@@ -772,7 +773,8 @@ function processLine(raw: string, isPrompt: boolean) {
     // store, "There is an open wooden door leading north." Its contents follow it just the same)
     const exitsLine = settings.mapper.exitsRegex.some(s => { try { return new RegExp(s).test(t); } catch { return false; } }) || DOOR_EXIT.test(t);
     // (when the room last changed, as the lines saw it: at login the game sends the room's text before its room info)
-    if (mapper.current && mapper.current.id !== roomSeen.id) { roomSeen.id = mapper.current.id; roomSeen.at = Date.now(); }
+    if (mapper.current && mapper.current.id !== roomSeen.id) Object.assign(roomSeen, { id: mapper.current.id, at: Date.now(), text: false, read: false });
+    if (!isPrompt && t) roomSeen.text = true;
     playerWatcher.line(plain, inRoomContents && !exitsLine, isPrompt);
     if (inRoomContents && !exitsLine && !isPrompt && npcs && !movedLine(t)) for (const part of splitContents(t)) reappraiseNote(npcs.seen(part, mapper.current?.id));
     // the people in the room's contents ("A tall male human", never a player, who shows by name): each to be examined while describing it
@@ -780,6 +782,16 @@ function processLine(raw: string, isPrompt: boolean) {
     if (exitsLine && !isPrompt && mapper.current) { roomPeople.set(mapper.current.id, []); roomItems.set(mapper.current.id, []); contentsNow = { roomId: mapper.current.id, parts: [], lines: [], at: Date.now() }; }
     else if (inRoomContents && !isPrompt && contentsNow && mapper.current?.id === contentsNow.roomId && t && !NOT_CONTENTS.test(t) && !movedLine(t)) { const ps = splitContents(t); contentsNow.parts.push(...ps); contentsNow.lines.push(ps); }
     if (isPrompt && inRoomContents && contentsNow) closeContents();
+    // (a room with no exits line, a ship's deck, has no listing read: what was kept of it from before isn't known to
+    // be there now. The sloop's deck kept three captains and two ships from earlier trips, and they were sized up as
+    // "seventh thing", "eighth thing"…, 2026-12-28)
+    if (isPrompt && mapper.current && roomSeen.id === mapper.current.id && roomSeen.text && !roomSeen.read && !contentsNow) {
+      const id = mapper.current.id;
+      roomSeen.read = true;
+      roomPeople.set(id, []); roomItems.set(id, []); livingCount.set(id, new Map());
+      lastContents.set(id, { at: new Date().toISOString(), parts: [], living: [] });
+      saveContents(); renderHere();
+    }
     if (isPrompt) inRoomContents = false; else if (exitsLine) inRoomContents = true;
   }
   vitals.feedLine(plain);
@@ -1779,7 +1791,9 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
   // (the herb jar's examine: its description, open or closed, and its table; supplies.ts HERB_BOX)
   if (/^exa(?:mine)? (?:herb )?jar$/.test(c)) return /^[|+]|\bDescription\s+Type\s+Str\s+Qty$|^It is (?:open|closed)\.|^A large transparent blue jar\b/.test(t) || /^You are busy with other things\b/.test(t);
-  if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
+  // (and the game's refusals, cmd/live/state.c compare: "You can only compare your stats to those of another living."
+  // for a "thing" that was no one showed in the game window, 2026-12-28)
+  if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom|^You can only compare your stats\b|^The stats of .+ can only be compared\b|^It is pointless to compare\b|^You can't compare broken\b/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
   // (a look at the room: the whole room is its reply, its exits line too; not a blow)
   if (/^(?:l|look)$/.test(c)) return !YOU_HIT.test(t) && !/\b(?:attacks? you|your attack|dodges?|parr(?:y|ies))\b/i.test(t);
@@ -2583,7 +2597,9 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
   for (const shown of parts) {
     const part = shown.replace(/^\[(.*)\]\.?$/, '$1'); // ("[a shortsword]": the brackets aren't part of its name)
     const c = counted(part);
-    if (living.includes(c.desc) || livingGuess(part, roomId) || /\bcorpses?\b/i.test(part) || isFixed(roomId, part)) continue;
+    // (never a ship at a pier: "get large merchant ship" was "You have got to be kidding!", and ships move on, so no
+    // one room's refusal kept it from being tried at the next)
+    if (living.includes(c.desc) || livingGuess(part, roomId) || /\bcorpses?\b/i.test(part) || isFixed(roomId, part) || VEHICLE.test(c.desc)) continue;
     if (isCoins(c.desc)) { const r = await step('get coins'); if (/^You (?:get|take|pick up)\b/im.test(r)) took.push(part); continue; }
     const name = oneOfItem(c.desc);
     if (junk(part) || groundRefused.has(`${roomId}|${name}`) || cantTake.has(name)) continue;
@@ -4758,11 +4774,12 @@ function sizeUpWord(desc: string, k: number, counts: Map<string, number>): strin
 }
 /**
  * The room's things and living as its listing gave them, in order, for "thing" ordinals (pickword.ts thingWord); null
- * when the living have changed since (one killed: the count isn't the listing's any more).
+ * when the living have changed since (one killed: the count isn't the listing's any more), or the record is loose (a
+ * ship came or went: whether it's in this room or another, the line doesn't say).
  */
 function thingStack(roomId: string): StackPart[] | null {
   const seen = lastContents.get(roomId);
-  if (!seen) return null;
+  if (!seen || seen.loose) return null;
   const living = seen.living ?? [];
   const stack = seen.parts.map(p => { const c = counted(p); return { desc: c.desc, n: c.n, living: living.includes(c.desc) && !/\bcorpses?\b/i.test(p) }; });
   const now = livingCounts(roomId), listed = new Map<string, number>();
@@ -4771,26 +4788,34 @@ function thingStack(roomId: string): StackPart[] | null {
   return stack;
 }
 const stackSig = (stack: StackPart[]) => stack.map(p => `${p.desc}×${p.n}${p.living ? '·' : ''}`).join('|');
-/** Where the living start in the room's count, learnt from a compare's reply (sure), while the room stays as listed. */
-const thingLearnt = new Map<string, { sig: string; itemsBefore: number; sure: boolean }>();
-function thingBase(roomId: string, stack: StackPart[]): { itemsBefore: number; sure: boolean } {
+/**
+ * Where the living are in the room's count (pickword.ts ThingOrder), while the room stays as recorded: sure once a
+ * compare's reply named whom it sized up; null when neither order fits what the replies said (by words then).
+ */
+const thingLearnt = new Map<string, { sig: string; order: ThingOrder | null; sure: boolean; ruled: ThingOrder[] }>();
+function thingBase(roomId: string, stack: StackPart[]): { order: ThingOrder | null; sure: boolean; ruled: ThingOrder[] } {
   const l = thingLearnt.get(roomId);
-  return l && l.sig === stackSig(stack) ? l : { itemsBefore: itemsFirst(stack), sure: false };
+  return l && l.sig === stackSig(stack) ? l : { order: 'listed', sure: false, ruled: [] };
 }
 /** The living description a compare's reply names, among the room's (the longest that fits: "the strong cityguard"). */
 function comparedIn(stack: StackPart[], reply: string): string | null {
   const t = reply.toLowerCase();
   return stack.filter(p => p.living && t.includes(p.desc)).map(p => p.desc).sort((a, b) => b.length - a.length)[0] ?? null;
 }
-/** A compare sent to place n of the room's count answered: what's learnt of where the living start, and whom it named. */
+/** Who place n of the room's count is, as far as it's known (null: a thing, or not known). */
+const thingAtNow = (roomId: string, stack: StackPart[], n: number) => { const o = thingBase(roomId, stack).order; return o ? livingAt(stack, n, o) : null; };
+/** A compare sent to place n of the room's count answered: what's learnt of where the living are, and whom it named. */
 function learnThing(roomId: string, stack: StackPart[], n: number, reply: string): string | null {
-  const named = comparedIn(stack, reply);
-  const ib = named ? learnItemsBefore(stack, n, named) : null;
-  if (ib !== null) thingLearnt.set(roomId, { sig: stackSig(stack), itemsBefore: ib, sure: true });
+  const named = comparedIn(stack, reply), sig = stackSig(stack);
+  if (named) { const o = orderFrom(stack, n, named); thingLearnt.set(roomId, { sig, order: o, sure: o !== null, ruled: [] }); }
   else if (/only compare your stats to those of another living/i.test(reply)) {
-    // (a thing, not someone: the living start further on than thought)
+    // (a thing, not someone: every order that put someone there is wrong; the next one left, if any)
     const b = thingBase(roomId, stack);
-    thingLearnt.set(roomId, { sig: stackSig(stack), itemsBefore: b.itemsBefore + 1, sure: false });
+    if (b.sure) thingLearnt.set(roomId, { sig, order: null, sure: false, ruled: [...THING_ORDERS] });
+    else {
+      const ruled = [...new Set([...b.ruled, ...THING_ORDERS.filter(o => livingAt(stack, n, o) !== null)])];
+      thingLearnt.set(roomId, { sig, order: THING_ORDERS.find(o => !ruled.includes(o)) ?? null, sure: false, ruled });
+    }
   }
   return named;
 }
@@ -4802,7 +4827,7 @@ function learnThing(roomId: string, stack: StackPart[], n: number, reply: string
 function mobWord(roomId: string | undefined, desc: string, k: number): string {
   const here = roomId ? livingCounts(roomId) : undefined;
   const stack = roomId ? thingStack(roomId) : null;
-  if (roomId && stack) { const b = thingBase(roomId, stack); const w = b.sure ? thingWord(stack, desc, k, b.itemsBefore) : null; if (w) return w; }
+  if (roomId && stack) { const b = thingBase(roomId, stack); const w = b.sure && b.order ? thingWord(stack, desc, k, b.order) : null; if (w) return w; }
   return here?.has(desc) ? sizeUpWord(desc, Math.min(k, here.get(desc)!), here) : npcWord(desc);
 }
 /**
@@ -4884,6 +4909,9 @@ function sizingFold(names: string[]): ReturnType<Output['fold']> {
 function sizeUpRoom() {
   const roomId = mapper.current?.id;
   if (!roomId || !npcs || sizingUp || !connected) return;
+  // (not before the room's listing is read: until then its record is from the last visit. In Newports' village,
+  // empty, "compare stats with thing" went out on what an earlier visit had kept, 2026-12-28)
+  if (roomSeen.id !== roomId || !roomSeen.read) return;
   const counts = livingCounts(roomId);
   rosterSync(roomId, counts);
   // (walking on, a fight, Claude at work or another compare out: not now; the next change in the room asks again)
@@ -4911,13 +4939,14 @@ function sizeUpRoom() {
     // (one of its description, but another here answers to the same word, "orc" for two kinds of orc: its first
     // and last words, "rabid orc", so the game picks this one)
     // (by its place in the room's count, "compare stats with third thing": no noun to get wrong; the reply names whom
-    // it sized up, which says where the living start in the count; asked again from there, at most twice more)
+    // it sized up, or says it was a thing, which says where the living are in the count; asked again from there once,
+    // at most: "third thing", "fourth thing", "fifth thing", all things, on Gont's pier, 2026-12-28)
     const stack = thingStack(roomId);
     if (stack && livingIndex(stack, d.desc, d.k) !== null) {
-      const byThing = (tries: number) => {
+      const byThing = (tries: number, sent?: string) => {
         const b = thingBase(roomId, stack);
-        const tw = tries < 3 ? thingWord(stack, d.desc, d.k, b.itemsBefore) : null;
-        if (!tw) { byWords(); return; }
+        const tw = tries < 2 && b.order ? thingWord(stack, d.desc, d.k, b.order) : null;
+        if (!tw || tw === sent) { byWords(); return; }
         const at = thingNumber(tw)!;
         quietly(`compare stats with ${tw}`, reply => {
           if (mapper.current?.id !== roomId) { window.setTimeout(() => go(i + 1), 300); return; }
@@ -4925,7 +4954,7 @@ function sizeUpRoom() {
           const rank = rankOfCompare(reply);
           // (someone else, or a thing: asked again from what that says; a reply that says neither: by its words)
           if (named !== d.desc || rank === null) {
-            if (named || /only compare your stats to those of another living/i.test(reply)) window.setTimeout(() => byThing(tries + 1), 300);
+            if (named || /only compare your stats to those of another living/i.test(reply)) window.setTimeout(() => byThing(tries + 1, tw), 300);
             else byWords();
             return;
           }
@@ -5021,7 +5050,7 @@ function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
   const tn = thingNumber(exa[1]);
   if (tn) {
     const st = roomId ? thingStack(roomId) : null;
-    const who = examinedDesc(reply) ?? (st && roomId ? livingAt(st, tn, thingBase(roomId, st).itemsBefore) : null);
+    const who = examinedDesc(reply) ?? (st && roomId ? thingAtNow(roomId, st, tn) : null);
     if (!who || !looksLiving(reply)) return;
     exa[1] = who;
   }
@@ -5319,10 +5348,12 @@ const NOT_CONTENTS = /^(?:You\b|Your\b|This is\b|.+\b(?:is|are) (?:fighting|atta
 
 /** What each room was last seen holding (the lines after its exits), kept across sessions: who and what is there. */
 /** (living: the descriptions of who's living there: the game's second line, or what arrived since) */
-let lastContents = new Map<string, { at: string; parts: string[]; living?: string[] }>();
+let lastContents = new Map<string, { at: string; parts: string[]; living?: string[]; loose?: boolean }>();
 let contentsNow: { roomId: string; parts: string[]; lines: string[][]; at: number } | null = null;
 /** The room the lines last saw Scar in, and since when. */
-const roomSeen = { id: '', at: 0 };
+/** The room he's in, as the lines see it: when it changed, whether its text has come since, and whether its listing
+ *  has been read (or, with none, its record emptied): sizing up waits for that. */
+const roomSeen = { id: '', at: 0, text: false, read: false };
 /** A door that is a room's only way out, in a line of its own ("There is an open wooden door leading north."). */
 const DOOR_EXIT = /^There (?:is|are) (?:an? |two |three )?[\w -]*?\b(?:doors?|gates?|hatch(?:es)?|trapdoors?|portals?) leading \w+(?: and \w+)?\.$/i;
 /** Creatures by kind (not "male"/"female": the game's things are called those too). */
@@ -5462,6 +5493,8 @@ function someOf(n: number, desc: string): string {
   w[w.length - 1] = plural(w[w.length - 1]);
   return `${NUMWORD[n] ?? n} ${w.join(' ')}`;
 }
+/** A ship or a cart, by its noun: what comes and goes from a pier without being anyone. */
+const VEHICLE = /\b(?:ship|sloop|boat|rowboat|trawler|ferry|galleon|schooner|vessel|barge|raft|airship|cog|caravel|frigate|longship|canoe|carriage|wagon|cart|coach)$/i;
 /** "The X died." then "You killed the X.": one death told twice. */
 let lastDeath: { desc: string; at: number } | null = null;
 function contentsEvent(plain: string) {
@@ -5493,8 +5526,14 @@ function contentsEvent(plain: string) {
   const THINGS = /^(?:an?|the|some|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|many|\d+)\s+(?!(?:few|little|bit|moment|while|look|glance|step|breath|deep)\b)/i;
   const things = (s: string) => THINGS.test(s) && list(s).every(x => THINGS.test(x) && !/\b(?:then|and then|his|her|its|their)\b/i.test(x) && x.split(' ').length <= 8);
   // where someone goes: a direction or a way ("leaves north", "wanders off into the forest"), never "runs his fingers through his beard"
-  const AWAY = /^(?:(?:in|out|inside|outside)$|(?:north|south|east|west|northeast|northwest|southeast|southwest|up|down|away|off|home|back)\b|(?:into|through|out of|towards?|to the|across|along|down the|up the|over the|past)\s)/i;
-  if ((m = /^You drop (.+?)\.?$/i.exec(t))) { for (const x of list(m[1])) if (!/\bcoins?\b/i.test(x)) { add(x); changed = true; } }
+  // ("The tall grey-haired male wizard leaves the ship.": off its deck, 2026-12-28)
+  const AWAY = /^(?:(?:in|out|inside|outside)$|(?:north|south|east|west|northeast|northwest|southeast|southwest|up|down|away|off|home|back)\b|(?:into|through|out of|towards?|to the|across|along|down the|up the|over the|past)\s|the (?:ship|boat|sloop|vessel|deck)\b)/i;
+  // a ship coming in or putting out ("A large merchant ship navigates in from the northwest."): never someone, and
+  // whether it's at this pier or another the line doesn't say, so the record is loose until the room's next listing
+  const ship = (who: string) => VEHICLE.test(counted(who).desc);
+  if ((mv = movedLine(t)) && ship(mv.who)) { now.loose = true; changed = true; }
+  else if ((m = /^(.+?) (?:arrives|leaves|departs|sails|navigates)\b/.exec(t)) && !/^You\b/.test(t) && ship(m[1]) && m[1].split(' ').length <= 6) { now.loose = true; changed = true; }
+  else if ((m = /^You drop (.+?)\.?$/i.exec(t))) { for (const x of list(m[1])) if (!/\bcoins?\b/i.test(x)) { add(x); changed = true; } }
   else if ((m = /^You (?:get|take|pick up) (.+?)\.?$/i.exec(t)) && !/\bfrom\b/i.test(m[1]) && !notAPickup(m[1])) { for (const x of list(m[1])) changed = remove(x) || changed; }
   else if ((m = /^(.+?) (?:drops|puts down) (.+?)\.?$/.exec(t)) && !/^You\b/.test(t) && things(m[2])) { for (const x of list(m[2])) add(x); changed = true; }
   else if ((m = /^(.+?) (?:picks up|gets|takes) (.+?)\.?$/.exec(t)) && !/^You\b/.test(t) && !/\bfrom\b/i.test(m[2]) && things(m[2])) { for (const x of list(m[2])) changed = remove(x) || changed; }
@@ -5977,7 +6016,7 @@ function describeFollow(e: { cmd: string; reply: string; roomId: string; by: str
   const tn = thingNumber(target);
   if (tn) {
     const st = thingStack(e.roomId);
-    const who = looksLiving(e.reply) ? examinedDesc(e.reply) ?? (st ? livingAt(st, tn, thingBase(e.roomId, st).itemsBefore) : null) : null;
+    const who = looksLiving(e.reply) ? examinedDesc(e.reply) ?? (st ? thingAtNow(e.roomId, st, tn) : null) : null;
     if (!who) return;
     target = who;
   }
