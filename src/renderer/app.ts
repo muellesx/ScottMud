@@ -9014,6 +9014,40 @@ function herbSkills(): Skill[] {
   }
   return out;
 }
+/**
+ * The Herbs panel's search: rows whose true name, description, the jar's or his words on it, or tooltip hold every word
+ * typed ("mana", "blue berry", "attanar"), the rest hidden, and a heading with none left under it. Applied after each
+ * redraw (the panel is drawn afresh often), so it holds while the herbs change. Escape clears it.
+ */
+function herbFilter() {
+  const box = document.getElementById('herbs-body'), q = document.getElementById('herbs-q') as HTMLInputElement | null;
+  if (!box || !q) return;
+  const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const fits = (el: HTMLElement) => { const t = `${el.textContent ?? ''} ${el.title} ${el.dataset.herb ?? ''}`.toLowerCase(); return words.every(w => t.includes(w)); };
+  let shown = 0;
+  for (const r of box.querySelectorAll<HTMLElement>('.herb-row')) { const ok = !words.length || fits(r); r.hidden = !ok; if (ok) shown++; }
+  // (a heading: hidden when no row it heads is shown; one holding its rows, when none inside is)
+  let head: HTMLElement | null = null, any = false;
+  const close = () => { if (head) head.hidden = !!words.length && !any; };
+  for (const el of [...box.children] as HTMLElement[]) {
+    if (el.classList.contains('herb-search-none')) continue;
+    if (el.classList.contains('herb-row')) { if (!el.hidden) any = true; continue; }
+    const inner = el.querySelectorAll('.herb-row');
+    if (inner.length) { el.hidden = !!words.length && ![...inner].some(r => !(r as HTMLElement).hidden); if (!el.hidden) any = true; continue; }
+    close(); head = el; any = false;
+  }
+  close();
+  let none = box.querySelector<HTMLElement>('.herb-search-none');
+  if (words.length && !shown) { if (!none) { none = document.createElement('div'); none.className = 'herb-search-none'; box.prepend(none); } none.textContent = `No herb matches “${q.value.trim()}”.`; }
+  else none?.remove();
+}
+{
+  const q = document.getElementById('herbs-q') as HTMLInputElement | null;
+  q?.addEventListener('input', herbFilter);
+  q?.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { q.value = ''; herbFilter(); q.blur(); } });
+  const box = document.getElementById('herbs-body');
+  if (box) new MutationObserver(() => { if (q?.value.trim()) herbFilter(); }).observe(box, { childList: true });
+}
 function renderHerbs() {
   renderHerbCooldown();
   try { herbShortcutsPrune(herbStacks()); } catch { /* (the skill grid not up yet) */ }
