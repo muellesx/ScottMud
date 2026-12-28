@@ -1779,6 +1779,8 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (/^exa(?:mine)? (?:herb )?jar$/.test(c)) return /^[|+]|\bDescription\s+Type\s+Str\s+Qty$|^It is (?:open|closed)\.|^A large transparent blue jar\b/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
+  // (a look at the room: the whole room is its reply, its exits line too; not a blow)
+  if (/^(?:l|look)$/.test(c)) return !YOU_HIT.test(t) && !/\b(?:attacks? you|your attack|dodges?|parr(?:y|ies))\b/i.test(t);
   // (an examine is about it: "He is wielding…". A line of his own ("You close your eyes and focus…", a blow of his) or
   // a blow at him, come in mid-fight, isn't: blows end "with his scimitar.", or tell of a dodge or a parry)
   if ((/^exa(?:mine)?\b/.test(c) || c === 'stats') && ((/^You\b/.test(t) && !/^exa(?:mine)? me$|^stats$/.test(c)) || /\b(?:attacks? you|your attack|dodges?|parr(?:y|ies)|with (?:his|her|its|your|their) [\w' -]+\.$)/i.test(t))) return false;
@@ -2649,7 +2651,7 @@ function attackNext() {
     const next = mobs[0];
     if (!next) return;
     claudeSend(`kill ${next}`);
-  });
+  }, false, postBattleFold() ?? gagFold('Looking for the next foe')); // (in the post-battle assessment's fold: the player's wish, 2026-12-27)
 }
 
 /** Exploring while grinding: once nobody's fighting, no shop run or question is under way, for a few seconds, Claude carries on exploring. */
