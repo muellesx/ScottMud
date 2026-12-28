@@ -1897,3 +1897,14 @@ test('typed ahead: the room he is in, sent again by the game, answers no step (t
   m.gmcpRoomInfo({ id: 'B', short: 'Hall', long: 'The description of Hall.', exits: ['south', 'north'], doors: [] }); m.feedLine('> ', true);
   assert.equal(m.predicted()?.id, 'gC');
 });
+
+test('an exit is marked blocked only when the answer reads as the game turning him back', async () => {
+  const { isRefusal, roomSentences } = await import('../src/renderer/mapper');
+  const rooms = roomSentences([{ name: 'Crossroads', desc: 'Crossroads. It is afternoon. This is a crossroads where the roads from Solace and Haven meet.' }]);
+  for (const m of ['The river is much too rapid to cross right here.', 'Tree branches reach out and grab you, stopping you from travelling deeper into the forest!', 'This will open in the future.', 'Only smiths are allowed to go there.', 'The stone giant is in the way!'])
+    assert.equal(isRefusal(m, () => rooms), true, m);
+  for (const m of ['(no response)', 'What?', 'Enter what?', 'There is no obvious exit east.', 'You store two iron morningstars in the stout black haversack (open).',
+    'You are physically hurt and mentally in full vigour. The grey wolf is slightly hurt.', 'You feel calm again. You cut the drawling female gibberer\'s head with your black steel longsword.',
+    'You are on the pier south of Cadu. To the east the pier continues towards land.', 'This is a crossroads where the roads from Solace and Haven meet. A sign stands here.'])
+    assert.equal(isRefusal(m, () => rooms), false, m);
+});

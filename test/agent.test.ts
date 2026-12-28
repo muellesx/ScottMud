@@ -265,7 +265,8 @@ function probeRig(world: Record<string, { listed: string[]; real: Record<string,
       const say = (l: string) => { agent.onLine(l, false); mapper.feedLine(l); };
       setTimeout(() => {
         const to = world[at].real[normalizeDir(cmd)];
-        if (to) { at = to; show(say, at); } else say(`There is no obvious exit ${normalizeDir(cmd)}.`);
+        // (a listed exit that goes nowhere refuses with its own message; one not there at all gets std/room/move.c unq_no_move's)
+        if (to) { at = to; show(say, at); } else say(world[at].listed.includes(normalizeDir(cmd)) ? 'A strong magical force stops you.' : `There is no obvious exit ${normalizeDir(cmd)}.`);
         mapper.feedLine('> ', true);
       }, 5);
       return id;

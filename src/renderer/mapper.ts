@@ -377,6 +377,38 @@ const RECOVER_WINDOW = 10_000; // a room arriving this long after a "refused" mo
 /** Actions that keep him busy for a while (a search): the move after one must wait until it's done, or it's refused. */
 const TIMED_ACTION = /^\s*search\b/i;
 export const isTimedAction = (cmd: string) => TIMED_ACTION.test(cmd);
+/**
+ * Whether a move's answer reads as the game turning him back, the only kind that marks an exit blocked (drawn red).
+ * Refusals are written per area and too many to list (guards, rivers, "This will open in the future"), so any answer
+ * counts except what is plainly something else: a room's text (the move worked, and its room was read as the answer),
+ * a blow or a health line, another command's reply ("You store two iron morningstars…"), no answer, "What?", or
+ * "There is no obvious exit east." (std/room/move.c unq_no_move: the room has no such exit, so the map has him in the
+ * wrong room, not an exit that refused him). 2026-12-27: 78 of the 291 blocked exits
+ * on Scar's map were these.
+ */
+const NOT_REFUSAL = [
+  /^\(no response\)$/, /^(?:What|\w+ what)\s?\?$/i, /^There is no obvious exit\b/i,
+  /\bYou are (?:physically|mentally)\b|\bmentally in\b|\bis (?:slightly hurt|at death's door|somewhat hurt|badly hurt|in agony)\b/i,
+  /^You (?:feel calm|cut|slash|hit|smash|pierce|stab|attack|tickle|graze|rake|bruise|batter|massacre|killed)\b/i,
+  /^You (?:store|put|get|take|drop|give|sold|sell|buy|bought|wear|wield|remove|light|extinguish|eat|drink|smile|nod)\b/i,
+  /^You (?:are|stand) (?:in|on|at|standing|wandering|currently|walking|outside|inside|near|before|beside)\b/i,
+];
+/** Each sentence's first 30 letters, lower case, of every room description and title on the map. */
+export function roomSentences(rooms: Iterable<{ name?: string; desc?: string }>): Set<string> {
+  const set = new Set<string>();
+  for (const r of rooms) for (const t of [r.name, r.desc]) if (t) for (const s of sentencesOf(t)) set.add(s);
+  return set;
+}
+function sentencesOf(t: string): string[] {
+  return String(t).split(/(?<=[.!?])\s+/).map(x => x.trim().slice(0, 30).toLowerCase()).filter(x => x.length >= 20);
+}
+export function isRefusal(message: string, roomText?: () => Set<string>): boolean {
+  const m = message.trim();
+  if (!m || NOT_REFUSAL.some(re => re.test(m))) return false;
+  // (a room's own text: any sentence of it one of a room's on the map)
+  if (roomText) { const set = roomText(); if (sentencesOf(m).some(x => set.has(x))) return false; }
+  return true;
+}
 export const PASSING_REFUSAL = /\btoo (?:tired|exhausted|weary|fatigued)\b|\bcarrying too much\b|\btoo (?:heavy|encumbered|burdened)\b|\bcan(?:no|')t move\b.*\b(?:tired|weight|load)\b|\bwhile (?:fighting|in combat)\b|\bare (?:fighting|in combat)\b|\bflee\b|\b(?:stand|get) up first\b|\bwhile (?:sitting|resting|sleeping)\b|\bare (?:sitting|resting|asleep|sleeping)\b|\bstunned\b|\bparalys|\bbusy with other things\b|\bmust 'stop' to do\b/i;
 
 /** What a sea crossing costs when choosing a route, in walking steps: more than any walk. */
@@ -527,10 +559,13 @@ export class Mapper {
       for (const [d, acts] of Object.entries(r.prereq)) { const keep = acts.filter(a => !TIMED_ACTION.test(a)); if (keep.length) r.prereq[d] = keep; else delete r.prereq[d]; }
       if (!Object.keys(r.prereq).length) delete r.prereq;
     }
+    // (and any that weren't the game refusing him at all, misread: isRefusal; said once, below)
+    let misread = 0;
     for (const r of Object.values(this.data.rooms)) if (r.blocked) {
-      for (const [e, why] of Object.entries(r.blocked)) if (PASSING_REFUSAL.test(why)) delete r.blocked[e];
+      for (const [e, why] of Object.entries(r.blocked)) if (PASSING_REFUSAL.test(why)) delete r.blocked[e]; else if (!isRefusal(why, () => this.descStarts())) { delete r.blocked[e]; misread++; }
       if (!Object.keys(r.blocked).length) delete r.blocked;
     }
+    if (misread) queueMicrotask(() => { this.onChange(); this.ev.notice(`(map: ${misread} exit${misread === 1 ? '' : 's'} no longer marked blocked: what was taken for the game turning him back there was something else, a room's text, a fight line, another command's reply)`); });
     // rooms only ever seen in the dark (mapped before darkness was remembered)
     for (const r of Object.values(this.data.rooms)) if (r.dark === undefined && DARK_NAME.test(r.name.trim())) r.dark = true;
     // Rooms mapped before ways out were read as directions: a room walked into by a direction that
@@ -721,7 +756,7 @@ export class Mapper {
         return;
       }
       // (a refusal about Scar's state, too tired or loaded or fighting, says nothing about the exit)
-      if (p.dir in cur.exits && !PASSING_REFUSAL.test(message)) cur.blocked = { ...(cur.blocked ?? {}), [p.dir]: message };
+      if (p.dir in cur.exits && !PASSING_REFUSAL.test(message) && isRefusal(message, () => this.descStarts())) cur.blocked = { ...(cur.blocked ?? {}), [p.dir]: message };
       else if (!(cur.probed ?? []).includes(p.dir)) cur.probed = [...(cur.probed ?? []), p.dir];
       this.lastRefused = { p, fromId: cur.id, at: Date.now() };
       this.onChange();
@@ -729,6 +764,13 @@ export class Mapper {
     this.ev.responded(p.id, p.cmd, 'refused', message);
   }
 
+  /** Every sentence start of the rooms on the map (roomSentences), for telling a room's text from a refusal. */
+  private descStartsCache: { n: number; set: Set<string> } | null = null;
+  descStarts(): Set<string> {
+    const rs = Object.values(this.data.rooms);
+    if (!this.descStartsCache || this.descStartsCache.n !== rs.length) this.descStartsCache = { n: rs.length, set: roomSentences(rs) };
+    return this.descStartsCache.set;
+  }
   /** The command whose response is arriving now, if any. */
   private get head(): Pending | null { return this.pending[0] ?? null; }
 
