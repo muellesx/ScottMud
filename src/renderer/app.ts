@@ -10950,8 +10950,12 @@ async function main() {
       const done = responders.get(id);
       if (done) { responders.delete(id); done(message); }
       if (outcome === 'refused' && !walk.active && walk.stoppedOn < 0 && id !== walk.stoppedOn) {
-        // Manual move refused: say so quietly so the user knows the map didn't change.
-        output.system(`(map: "${cmd}" didn't move you — marked as refused)`);
+        // Manual move refused: say so quietly, with the game's reason. "Marked" only when the map did mark the exit
+        // refused (red): not for a passing reason like "You are too tired to move in that direction.", nor an answer
+        // that wasn't the game turning him back (mapper.ts isRefusal). It said "marked" for every one (2026-12-28).
+        const d = normalizeDir(cmd), marked = !!mapper.current?.blocked?.[d] && mapper.current.blocked[d] === message;
+        const why = message && message !== '(no response)' ? `: ${message.length > 90 ? message.slice(0, 90) + '…' : message}` : '';
+        output.system(`(map: "${cmd}" didn't move you${why}${marked ? ' (marked as refused on the map)' : ''})`);
       }
       walk.onResponse(id, cmd, outcome, message);
     },
