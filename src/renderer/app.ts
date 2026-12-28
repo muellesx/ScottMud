@@ -7750,7 +7750,7 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
   if (!supplies) return [];
   const spells = Object.values(supplies.data.spells ?? {}).filter(s => s.components.length).sort((a, b) => Number(isCombatSpell(b)) - Number(isCombatSpell(a)) || a.name.localeCompare(b.name));
   if (!spells.length) return [];
-  const key = 'spells', shut = herbGroupsShut.has(key);
+  const key = 'spells', shut = herbShut(key);
   const herbs = new Set([...(herbStock()).filter(h => !h.type || /^herbs?$/i.test(h.type)).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)]);
   // (each thing he has once, however many spells take it; and each component he has none of once)
   const have = new Map<string, { x: SpellStock; for: Set<string> }>();
@@ -9019,6 +9019,8 @@ function herbSkills(): Skill[] {
  * typed ("mana", "blue berry", "attanar"), the rest hidden, and a heading with none left under it. Applied after each
  * redraw (the panel is drawn afresh often), so it holds while the herbs change. Escape clears it.
  */
+/** A Herbs panel group folded: never while searching, so what's in it can be found (herbFilter). */
+function herbShut(group: string): boolean { return herbGroupsShut.has(group) && !(document.getElementById('herbs-q') as HTMLInputElement | null)?.value.trim(); }
 function herbFilter() {
   const box = document.getElementById('herbs-body'), q = document.getElementById('herbs-q') as HTMLInputElement | null;
   if (!box || !q) return;
@@ -9043,8 +9045,16 @@ function herbFilter() {
 }
 {
   const q = document.getElementById('herbs-q') as HTMLInputElement | null;
-  q?.addEventListener('input', herbFilter);
-  q?.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { q.value = ''; herbFilter(); q.blur(); } });
+  // (a search begun or cleared: drawn again, folded groups open while it lasts; then the rows filtered, at the top)
+  let was = '';
+  q?.addEventListener('input', () => {
+    const now = q.value.trim();
+    if (!!now !== !!was) renderHerbs();
+    was = now;
+    herbFilter();
+    const box = document.getElementById('herbs-body'); if (box) box.scrollTop = 0;
+  });
+  q?.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { q.value = ''; q.dispatchEvent(new Event('input')); q.blur(); } });
   const box = document.getElementById('herbs-body');
   if (box) new MutationObserver(() => { if (q?.value.trim()) herbFilter(); }).observe(box, { childList: true });
 }
@@ -9188,7 +9198,7 @@ function renderHerbs() {
     // ticks); then those never seen, by what the jar says (strengthOf); then by name)
     const of = rows.filter(x => x.use === g.use && !x.sellable).sort((a, b) => (a.shown === undefined ? 1 : 0) - (b.shown === undefined ? 1 : 0) || (b.shown ?? 0) - (a.shown ?? 0) || b.strength - a.strength || a.sort.localeCompare(b.sort));
     if (!of.length) continue;
-    const shut = herbGroupsShut.has(g.use);
+    const shut = herbShut(g.use);
     const h = document.createElement('div'); h.className = `herb-group herb-group-${g.use}${shut ? ' shut' : ''}`; h.dataset.group = g.use;
     h.textContent = `${shut ? '▸' : '▾'} ${g.label} · ${of.reduce((t, x) => t + x.count, 0)}`; // (how many herbs in all, not how many kinds)
     h.title = `${of.reduce((t, x) => t + x.count, 0)} herbs of ${of.length} kind${of.length === 1 ? '' : 's'}.\n\n${g.about}\n\nRead from the words of each herb's identified description (the game doesn't state an herb's effect): hover an herb for its whole description.\n\nClick to ${shut ? 'show' : 'hide'} these herbs.`;
@@ -9199,7 +9209,7 @@ function renderHerbs() {
   {
     const of = rows.filter(x => x.sellable).sort((a, b) => a.sort.localeCompare(b.sort));
     if (of.length) {
-      const shut = herbGroupsShut.has('sellable');
+      const shut = herbShut('sellable');
       const h = document.createElement('div'); h.className = `herb-group herb-group-sellable${shut ? ' shut' : ''}`; h.dataset.group = 'sellable';
       h.textContent = `${shut ? '▸' : '▾'} Sellable · ${of.reduce((t, x) => t + x.count, 0)}`;
       h.title = `Herbs marked sellable (right-click one to unmark): sold together where herbs are bought.\n\nClick to ${shut ? 'show' : 'hide'} these herbs.`;
