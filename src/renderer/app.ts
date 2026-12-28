@@ -815,8 +815,10 @@ function onText(text: string) {
   }
   window.clearTimeout(partialTimer);
   if (buffer) {
-    // Show the unfinished line now (copy the parser so styles aren't applied twice).
-    output.setPartial(ansi.clone().parse(buffer));
+    // Show the unfinished line now (copy the parser so styles aren't applied twice). Not while a folded check's reply
+    // is arriving: it would show in the game window, then move into the fold when the line is whole (the flicker the
+    // player saw, 2026-12-27)
+    if (quietFoldAnswering()) output.clearPartial(); else output.setPartial(ansi.clone().parse(buffer));
     lastLine = stripAnsi(buffer);
     // No GA/EOR? Treat a stalled line that looks like a prompt (or the "-- More --" pager) as one.
     partialTimer = window.setTimeout(() => {
@@ -1888,6 +1890,13 @@ function nextQuiet() {
   if (q.fold || folded) { quiet.fold = q.fold ?? gagFold(folded!.title); quiet.askedIn = mapper.current?.id; quiet.fold.add([{ text: `[ScottMud] ${q.cmd}`, style: {} }], null, 'echo'); }
   else if (q.mine) echoCmd(`[Claude] ${q.cmd}`); else if (settings.echoCommands) echoCmd(`[ScottMud] ${q.cmd}`); // (its checks too: their replies show)
   mud.send(q.cmd, false);
+}
+/** A folded check is out and it's its turn to be answered (no command sent before it still waiting): what comes is its. */
+function quietFoldAnswering(): boolean {
+  const q = quiet;
+  if (!q?.fold) return false;
+  const a = mapper.answering();
+  return q.pid === undefined || a === null || a >= q.pid;
 }
 /** A check's wait run out: still in line behind a command being answered, it waits on (up to 20 s); else it's over. */
 function quietTimeout() {
