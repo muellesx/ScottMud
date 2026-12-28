@@ -362,7 +362,7 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 .sb-btn.sb-item { text-align: left; }
 
 /* grind mode in the command bar: a red pill between the skill slots and the panel buttons, its home room under it */
-#control-bar > #grind-banner { flex: 0 0 auto; width: auto; max-width: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 6px 12px; border: 1px solid #b3402e; border-radius: 8px; background: linear-gradient(#7d2222, #5a1818); box-shadow: 0 0 8px rgba(200, 30, 20, 0.45), inset 0 1px 0 rgba(255,255,255,0.12); color: #f6e9e2; font: 600 12px -apple-system, sans-serif; line-height: 1.25; text-align: center; cursor: pointer; }
+#control-bar > #grind-banner { flex: 0 0 auto; margin-left: auto; /* (with the panel buttons' own auto margin: centred in the space between) */ width: auto; max-width: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 6px 12px; border: 1px solid #b3402e; border-radius: 8px; background: linear-gradient(#7d2222, #5a1818); box-shadow: 0 0 8px rgba(200, 30, 20, 0.45), inset 0 1px 0 rgba(255,255,255,0.12); color: #f6e9e2; font: 600 12px -apple-system, sans-serif; line-height: 1.25; text-align: center; cursor: pointer; }
 #control-bar > #grind-banner:hover { background: linear-gradient(#933026, #6b1d1d); }
 #control-bar > #grind-banner[hidden] { display: none; }
 #control-bar > #grind-banner .gb-sub { font-weight: 400; font-size: 10.5px; opacity: 0.85; max-width: 166px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
