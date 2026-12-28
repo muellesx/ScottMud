@@ -2447,7 +2447,7 @@ function stoneLine(line: string) {
     stone.crumbleAt = stone.diedAt = Date.now(); stone.drops = [];
     if (stone.crumbled) stone.crumbled();
     // (crumbled a while after the kill, the kill's looting long done: what it dropped is looted now)
-    else if (late) window.setTimeout(() => { if (!encounter.active && stone.drops.length) void (lootMode ? lootKill() : lootImbued()); }, 800);
+    else if (late) window.setTimeout(() => { if (!encounter.active && stone.drops.length) { if (lootMode) void lootKill(); } }, 800);
   }
 }
 
@@ -2516,7 +2516,7 @@ function grindLine(line: string) {
     const fold = () => (lootFold = gagFold(`Autolooting corpse of ${who ? `${/^[aeiou]/.test(who) ? 'an' : 'a'} ${who}` : 'the kill'}`));
     const done = () => { lootFold = null; next(); };
     if (lootMode) after(() => { fold(); void lootKill().then(cutTeeth).finally(done); });
-    else after(() => { void lootImbued().then(cutTeeth).finally(done); }); // (Loot off: only what's imbued, rare and never sold)
+    else after(() => { void cutTeeth().finally(done); }); // (Loot off: nothing taken, the corpse not looked in: the player's wish, 2026-12-27)
     return;
   }
   if (/\b(?:too heavy|can(?:no|')t carry|carrying too much|you are (?:too )?(?:heavily )?(?:loaded|encumbered)|is too much for you to carry)\b/i.test(t)) lootHeavy = true;
@@ -2595,40 +2595,6 @@ async function packAway(step: (cmd: string) => Promise<string>): Promise<boolean
   const pc = supplies?.packCommands();
   if (pc) { await step(pc.fill); return true; }
   return false;
-}
-
-/**
- * Loot off: the corpse is still looked in, and anything imbued on it taken (rare: the game names every imbued thing
- * unusual, peculiar or exotic). A corpse lists what's on it as "A heavy mace and an unusual dagger are on the corpse
- * of …" ("There is nothing on the corpse of …" when bare: std/container.c describe_contents, a corpse being
- * CONT_I_ATTACH). Turned to stone, there's no corpse: what it dropped lies on the floor.
- */
-async function lootImbued() {
-  if (!connected || sellStage !== 'none') return;
-  const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res, false, lootFold ?? undefined));
-  const got: string[] = [];
-  if (stone.drops.length && Date.now() - stone.diedAt < 15000) {
-    for (const d of stone.drops.splice(0)) {
-      if (isCoins(d)) continue;
-      const name = oneOfItem(counted(d).desc);
-      if (!isImbued(name)) continue;
-      const r = await itemCmd(step, n_ => `get ${n_}`, name);
-      if (/You (?:get|take|pick up)\b/i.test(r)) got.push(name);
-    }
-  } else {
-    const reply = await step('look in corpse');
-    const on = reply.split('\n').map(l => /^(.+?) (?:is|are) on the corpse of .+\.$/i.exec(l.replace(/^(?:>\s*)+/, '').trim())).find(Boolean);
-    if (!on) return;
-    for (const item of parseLoot(on[1]).items.map(x => oneOfItem(x))) {
-      if (!isImbued(item)) continue;
-      const r = await itemCmd(step, n_ => `get ${n_} from corpse`, item);
-      if (/You (?:get|take|pick up)\b/i.test(r)) got.push(item);
-    }
-  }
-  if (!got.length) return;
-  output.system(`Loot is off, but the corpse had something imbued: took the ${got.join(', the ')} (imbued things are rare and never sold).`);
-  keepImbued();
-  await packAway(step);
 }
 
 /**
