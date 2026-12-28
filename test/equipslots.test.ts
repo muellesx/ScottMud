@@ -152,3 +152,13 @@ test('the herb jar: a true name cut at 16 letters is finished from the herb\'s o
   ]) sp.qlistLine(l.trim());
   assert.deepEqual(sp.herbStock().map(h => h.name), ['[three-leaf clover] small trifoliate leaf']);
 });
+
+test('skill grid: a saved 15-wide layout carried into 10 a row (row and column kept, the rest in the first free slots)', async () => {
+  const { fitLayout, COLS, ROWS } = await import('../src/renderer/skillbar');
+  const old: (string | null)[] = Array(30).fill(null);
+  old[8] = 'lamp'; old[10] = 'herb:x'; old[14] = 'far'; old[15] = 'grind'; old[20] = 'loot';
+  const n = fitLayout(old);
+  assert.equal(n.length, COLS * ROWS);
+  assert.equal(n[8], 'lamp'); assert.equal(n[10], 'grind'); assert.equal(n[15], 'loot');
+  assert.deepEqual(n.filter(Boolean).sort(), ['far', 'grind', 'herb:x', 'lamp', 'loot']);
+});

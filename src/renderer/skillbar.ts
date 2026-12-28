@@ -1,4 +1,4 @@
-// The skill grid above the prompt: 15 slots by 2, as LOTRO's quickslot bars. Anything Scar can do with a click is a
+// The skill grid above the prompt: 10 slots by 2, as LOTRO's quickslot bars. Anything Scar can do with a click is a
 // skill: a spell, a stance (afocus), his lamp, a mode (Grind, Loot), one of Claude's jobs, a macro. Skills are dragged
 // between slots to rearrange them, dragged off the grid to take them off, and put in from a slot's right-click menu.
 //
@@ -43,7 +43,25 @@ export interface Skill {
   menu?: () => { label: string; run: () => void }[];
 }
 
-export const COLS = 15, ROWS = 2;
+export const COLS = 10, ROWS = 2; // (15 until 2026-12-27: a saved layout of another width is carried over, fitLayout)
+
+/**
+ * A saved layout of another width (15 a row, before) made this one's: each skill at its row and column where the row
+ * still has that column, the rest in the first free slots, in order; any that don't fit are left off (put back from a
+ * slot's menu).
+ */
+export function fitLayout(saved: (string | null)[]): (string | null)[] {
+  if (saved.length === COLS * ROWS) return saved;
+  const was = saved.length % ROWS === 0 ? saved.length / ROWS : saved.length;
+  const out: (string | null)[] = Array(COLS * ROWS).fill(null), rest: string[] = [];
+  saved.forEach((id, i) => {
+    if (!id) return;
+    const r = Math.floor(i / was), c = i % was;
+    if (r < ROWS && c < COLS && out[r * COLS + c] === null) out[r * COLS + c] = id; else rest.push(id);
+  });
+  for (const id of rest) { const j = out.indexOf(null); if (j < 0) break; out[j] = id; }
+  return out;
+}
 
 export class SkillBar {
   private slots: (string | null)[];
@@ -54,7 +72,7 @@ export class SkillBar {
   constructor(private box: HTMLElement, private skills: () => Skill[], private extraMenu: (slot: number) => { label: string; run: () => void }[], private defaults: () => string[]) {
     let saved: unknown = null;
     try { saved = JSON.parse(localStorage.getItem('skillSlots') ?? 'null'); } catch { /* none */ }
-    this.slots = Array.isArray(saved) && saved.length === COLS * ROWS ? (saved as (string | null)[]) : Array(COLS * ROWS).fill(null);
+    this.slots = Array.isArray(saved) ? fitLayout(saved as (string | null)[]) : Array(COLS * ROWS).fill(null);
     if (!Array.isArray(saved)) this.defaults().slice(0, COLS * ROWS).forEach((id, i) => { this.slots[i] = id; });
     this.build();
     this.save();

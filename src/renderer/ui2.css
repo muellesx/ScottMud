@@ -218,7 +218,7 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 
 /* ---------------------------------------------------------------- the control bar */
 #control-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 25; height: 86px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: linear-gradient(#262019, #17130e); border-top: 2px solid #6f5a2a; box-shadow: 0 -2px 10px rgba(0,0,0,0.7); }
-#control-bar > #skill-grid { flex: 0 1 auto; min-width: 0; grid-template-columns: repeat(15, minmax(24px, 34px)); gap: 3px; height: auto; margin: 0; padding: 0; background: none; border: none; box-shadow: none; }
+#control-bar > #skill-grid { flex: 0 1 auto; min-width: 0; grid-template-columns: repeat(10, minmax(24px, 34px)); gap: 3px; height: auto; margin: 0; padding: 0; background: none; border: none; box-shadow: none; }
 /* (every slot shows, filled or not: a row of sockets) */
 #control-bar > #skill-grid .skill-slot:not(:has(.skill-icon)) { background: #0b0c0e !important; border-color: #3a2e1e !important; box-shadow: inset 0 0 4px #000 !important; }
 #control-bar > #spell-bar { display: none !important; }
