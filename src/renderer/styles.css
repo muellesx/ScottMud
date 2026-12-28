@@ -1722,3 +1722,5 @@ details.fold > .fold-body { margin-left: 1.1em; padding-left: 8px; border-left: 
 #herbs-q { width: 100%; box-sizing: border-box; padding: 4px 8px; border: 1px solid #5a5348; border-radius: 5px; background: #1e1b17; color: #e6dfd2; font: 12px -apple-system, sans-serif; outline: none; }
 #herbs-q:focus { border-color: #9a8f7c; }
 #herbs-body .herb-search-none { padding: 10px 8px; color: #a59f94; font-style: italic; }
+/* (the search row never shrinks: only the list under it scrolls) */
+#herbs-card > #herbs-search { flex: 0 0 auto !important; min-height: auto !important; overflow: visible !important; }
