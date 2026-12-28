@@ -8936,7 +8936,7 @@ function herbShortcutsPrune(now: Map<string, { count: number }>) {
  * minute (F_FATIGUE_FORMULA, by how full his stomach is now: 5 to 50 points). A resistance: how long it lasted. Null
  * when no use shows it.
  */
-function herbTicks(key: string, name: string): { short: string; long: string } | null {
+function herbTicks(key: string, name: string): { short: string; long: string; value?: number } | null {
   // (uses are kept by description, which look-alikes share: only this herb's (by true name, where the use knows it),
   // and only what the jar says it does, so attanar's healing isn't the blueberry's)
   const tn = (bracketName(name) ?? supplies?.data.herbInfo?.[herbInfoKey(name)]?.trueName)?.toLowerCase();
@@ -8948,7 +8948,7 @@ function herbTicks(key: string, name: string): { short: string; long: string } |
   const mid = (b: { lo: number; hi: number } | null) => b ? (b.lo + b.hi) / 2 : null;
   const tick = (avg: number, per: number, unit: string, every: string, n: number, how: string) => {
     const t = avg / per;
-    return { short: `${t < 0.1 ? '<0.1' : t < 10 ? t.toFixed(1).replace(/\.0$/, '') : Math.round(t)} ${unit}`, long: `Seen to restore about ${Math.round(avg)} ${unit.replace(/ ticks?$/, '')} on average over ${n} use${n === 1 ? '' : 's'}: ≈ ${t.toFixed(1)} of his ${every} ticks (${Math.round(per)} each, ${how}).` };
+    return { value: t, short: `${t < 0.1 ? '<0.1' : t < 10 ? t.toFixed(1).replace(/\.0$/, '') : Math.round(t)} ${unit}`, long: `Seen to restore about ${Math.round(avg)} ${unit.replace(/ ticks?$/, '')} on average over ${n} use${n === 1 ? '' : 's'}: ≈ ${t.toFixed(1)} of his ${every} ticks (${Math.round(per)} each, ${how}).` };
   };
   const con = mid(statBounds('constitution')), wis = mid(statBounds('wisdom'));
   const want = (k: EffectKind) => !only || only === k;
@@ -8963,7 +8963,7 @@ function herbTicks(key: string, name: string): { short: string; long: string } |
     return tick(rest.avg * maxFatigue(con), fatiguePerMinute(stuffed), 'rest ticks', 'one-minute', rest.uses, `F_FATIGUE_FORMULA at ${food < 0 ? 'a half-full stomach' : `his stomach now ("can ${STOMACH[food]}")`}; max fatigue ${maxFatigue(con)}`);
   }
   const timed = uses.filter(u => u.resistEnded).map(u => Date.parse(u.resistEnded!) - Date.parse(u.at));
-  if (timed.length) { const a = timed.reduce((x, y) => x + y, 0) / timed.length, m = `${Math.floor(a / 60000)}:${String(Math.round(a / 1000) % 60).padStart(2, '0')}`; return { short: `${m} min`, long: `Its resistance lasted ${m} (min:s) on average over ${timed.length} use${timed.length === 1 ? '' : 's'}.` }; }
+  if (timed.length) { const a = timed.reduce((x, y) => x + y, 0) / timed.length, m = `${Math.floor(a / 60000)}:${String(Math.round(a / 1000) % 60).padStart(2, '0')}`; return { value: a / 60000, short: `${m} min`, long: `Its resistance lasted ${m} (min:s) on average over ${timed.length} use${timed.length === 1 ? '' : 's'}.` }; }
   const lasts = herbLasts(key);
   if (lasts) return { short: lasts.text.replace(/^lasted (.+?) \(min:s\).*/, '$1'), long: `Its raise ${lasts.text}.` };
   return null;
@@ -9156,7 +9156,7 @@ function renderHerbs() {
     { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }
     if (isSellable(name)) { r.classList.add('sellable'); r.title += '\n\n💰 Marked sellable: sold with the rest where herbs are bought (right-click to unmark).'; }
     r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), ...(herbPrice(name) ? [Object.assign(document.createElement('span'), { className: 'herb-price', textContent: priceShort(herbPrice(name)!.each) })] : []), v, c);
-    return { el: r, use: useOf(name), sort: (trueName ?? key), strength: strengthOf(name), sellable: isSellable(name), count };
+    return { el: r, use: useOf(name), sort: (trueName ?? key), strength: strengthOf(name), shown: tk?.value, sellable: isSellable(name), count };
   };
   const comps = spellComponentRows((name, count, note, usable) => row(name, count, note, usable).el);
   // (two stacks of one name in the qarraba: herbs of two makers that look alike (std/herb.c: a heap merges only with
@@ -9178,7 +9178,9 @@ function renderHerbs() {
   if (!rows.length) { const e = document.createElement('div'); e.className = 'herbs-empty'; e.textContent = jar ? `No herbs in the ${hbw()}.` : 'No herbs.'; replaceIfChanged(box, [...comps, e]); return; }
   const out: HTMLElement[] = [...comps];
   for (const g of HERB_GROUPS) {
-    const of = rows.filter(x => x.use === g.use && !x.sellable).sort((a, b) => b.strength - a.strength || a.sort.localeCompare(b.sort)); // (strongest first: strengthOf)
+    // (what it was seen to do first, most first (herbTicks: one group's herbs restore the same vital, so the same
+    // ticks); then those never seen, by what the jar says (strengthOf); then by name)
+    const of = rows.filter(x => x.use === g.use && !x.sellable).sort((a, b) => (a.shown === undefined ? 1 : 0) - (b.shown === undefined ? 1 : 0) || (b.shown ?? 0) - (a.shown ?? 0) || b.strength - a.strength || a.sort.localeCompare(b.sort));
     if (!of.length) continue;
     const shut = herbGroupsShut.has(g.use);
     const h = document.createElement('div'); h.className = `herb-group herb-group-${g.use}${shut ? ' shut' : ''}`; h.dataset.group = g.use;
