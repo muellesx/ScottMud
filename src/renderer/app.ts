@@ -1754,7 +1754,7 @@ let quiet: { cmd: string; lines: string[]; done: (reply: string) => void; timer:
  * ScottMud's own checks shown folded: the command and its whole reply out of sight under one line that opens to show
  * them (the player's wish, 2026-12-25: "qlist" as "Checking Qarraba"). More can be added here.
  */
-const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }, { re: /^exa(?:mine)? (?:herb )?jar$/i, title: 'Checking herb jar' }, { re: /^(?:i|inv|inventory)$/i, title: 'Checking inventory' }, { re: /^read spellbook$/i, title: 'Reading the spellbook' }, { re: /^spells$/i, title: 'Checking spells' }, { re: /^spelleffects$/i, title: 'Checking spell effects' }];
+const FOLDED: { re: RegExp; title: string }[] = [{ re: /^qlist$/i, title: 'Checking Qarraba' }, { re: /^exa(?:mine)? (?:herb )?jar$/i, title: 'Checking herb jar' }, { re: /^exa(?:mine)? me$/i, title: 'Checking Scar' }, /* (his look at himself every 20 min, selfExamDue; a fight's has the post-battle fold) */ { re: /^(?:i|inv|inventory)$/i, title: 'Checking inventory' }, { re: /^read spellbook$/i, title: 'Reading the spellbook' }, { re: /^spells$/i, title: 'Checking spells' }, { re: /^spelleffects$/i, title: 'Checking spell effects' }];
 /**
  * Whether a line read while a folded check waits is that check's reply, to go in its fold. The quiet queue takes every
  * line until the prompt as the reply, and lines that only came meanwhile (an NPC's emote, the room he walked into, a
