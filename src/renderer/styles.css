@@ -1724,3 +1724,4 @@ details.fold > .fold-body { margin-left: 1.1em; padding-left: 8px; border-left: 
 #herbs-body .herb-search-none { padding: 10px 8px; color: #a59f94; font-style: italic; }
 /* (the search row never shrinks: only the list under it scrolls) */
 #herbs-card > #herbs-search { flex: 0 0 auto !important; min-height: auto !important; overflow: visible !important; }
+#herbs-body .herb-group-quest { color: #e0c060; } /* (Quest items: kept for someone) */

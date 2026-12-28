@@ -12,7 +12,7 @@
  * This reads those words; it is a reading of prose, not the game's own figure, and says which sentence it went by.
  */
 
-export type HerbUse = 'healing' | 'fatigue' | 'mana' | 'curing' | 'enhancing' | 'poison' | 'other' | 'unknown';
+export type HerbUse = 'healing' | 'fatigue' | 'mana' | 'curing' | 'enhancing' | 'quest' | 'poison' | 'other' | 'unknown';
 
 /** The panel's groups, in order, with what each means (the type names are sys/herb.h's). */
 export const HERB_GROUPS: { use: HerbUse; label: string; about: string }[] = [
@@ -22,6 +22,9 @@ export const HERB_GROUPS: { use: HerbUse; label: string; about: string }[] = [
   { use: 'mana', label: 'Mana', about: 'Restores mana (HERB_HEALING: add_mana; "You feel mentally healthier.").' },
   { use: 'curing', label: 'Curing', about: 'Cures poison or an ailment (HERB_CURING).' },
   { use: 'enhancing', label: 'Enhancing', about: 'Raises a stat, skill or sense for a while (HERB_ENHANCING).' },
+  // (kept for someone, not used: an open quest wants it, or the player put it here, saskatoon for the old man near
+  // Solace, 2026-12-27)
+  { use: 'quest', label: 'Quest items', about: 'Kept for a quest, not to be used: one an open quest asks for, or one you put here.' },
   { use: 'other', label: 'Other uses', about: 'Identified, but its description names no healing, curing or enhancing use (HERB_SPECIAL, or a herb for cooking or trade).' },
   { use: 'poison', label: 'Poisonous', about: 'Its description warns it is poisonous (HERB_POISONING): not to be eaten.' },
   { use: 'unknown', label: 'Not identified', about: "Scar's herbalism is below what it takes to know it. Each is examined again when his herbalism improves." },

@@ -2951,8 +2951,9 @@ async function herbStatus() {
   const said = (n: string) => (lore?.search(n.replace(/^(?:bits?|pinch(?:es)?|handfuls?|sprigs?|bunch(?:es)?) of /, '').split(' ').slice(-1)[0] ?? n) ?? []).slice(-3).map(x => ({ topic: x.topic, text: x.text, said_by: x.saidBy }));
   return {
     herb_container: supplies?.herbBox() ?? null,
-    in_container: inBox ? inBox.contents.map(c => { const je = c.jar && jarEffect(c.jar); return { herb: c.name, count: c.count, ...(je ? { jar_says: je.text } : {}) }; }) : null,
-    loose: supplies?.looseHerbs() ?? [],
+    in_container: inBox ? inBox.contents.map(c => { const je = c.jar && jarEffect(c.jar); return { herb: c.name, count: c.count, ...(je ? { jar_says: je.text } : {}), ...(herbForQuest(c.name) ? { for_quest: true } : {}) }; }) : null,
+    loose: (supplies?.looseHerbs() ?? []).map(h => herbForQuest(h.name) ? { ...h, for_quest: true } : h),
+    ...(names.some(herbForQuest) ? { note: 'Herbs marked for_quest are kept for a quest: never eat, use or sell them.' } : {}),
     lore: Object.fromEntries(names.map(n => [n, said(n)]).filter(([, l]) => (l as unknown[]).length)),
   };
 }
@@ -7193,6 +7194,8 @@ function herbMenu(ev: MouseEvent, rawName: string) {
   window.addEventListener('mousedown', away, true);
 }
 /** The player's word on which category a herb goes in (or what it does): by the herb, else by how it looks. */
+/** A herb kept for a quest (the Herbs panel's Quest items): the player put it there, or an open quest asks for it. */
+function herbForQuest(name: string): boolean { const t = herbToldOf(name); return t ? t.use === 'quest' : questWants(name); }
 function herbToldOf(name: string) { const t = supplies?.data.herbTold; return t?.[herbInfoKey(name)] ?? t?.[herbKey(name)]; }
 /**
  * The Herbs panel, under the inventory: what's in the qarraba (from its "qlist") and any herbs carried loose, a line
@@ -9165,6 +9168,7 @@ function renderHerbs() {
   const useOf = (name: string): HerbUse => {
     const told = herbToldOf(name);
     if (told) return told.use;
+    if (questWants(name)) return 'quest'; // (an open quest asks for it: kept for that)
     const je = jarSays(name);
     if (je) return je.use;
     const k = meas(name)?.kinds ?? [];
