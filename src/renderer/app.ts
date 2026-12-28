@@ -39,6 +39,7 @@ import { pickWord, ORDINALS } from './pickword';
 import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
+import { thingWord, thingNumber, livingAt, livingIndex, learnItemsBefore, itemsFirst, type StackPart } from './pickword';
 import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
 import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob, ungender, headWords } from './combat';
 import { Team, type Mate } from './team';
@@ -998,9 +999,7 @@ function aimFromCommand(cmd: string) {
 /** A click on a mob's portrait: his attack turned on it (cmd/live/social.c kill: in a fight, it changes his target). */
 function strikeMob(m: RosterMob) {
   if (!connected) return;
-  const id = mapper.current?.id, here = id ? livingCounts(id) : undefined;
-  const w = here?.has(m.desc) ? sizeUpWord(m.desc, m.copy, here) : npcWord(m.desc); // (an ordinal over all that answer to its words)
-  sendCommand(`kill ${w}`);
+  sendCommand(`kill ${mobWord(mapper.current?.id, m.desc, m.copy)}`); // (an ordinal over the room's count, or over all that answer to its words)
 }
 /** Scar in combat (combat.ts: a blow either way, an attack, the game naming his fight; until the last foe is gone, he
  *  leaves it, or the game says he's fighting no one): a red halo round his portrait. */
@@ -2671,7 +2670,7 @@ function attackNext() {
       for (let k = before + 1; k <= before + of; k++) {
         const r = here ? copyRank(here, desc, k) : undefined;
         if (r !== undefined ? rankLevel(r) >= 3 : kindHard) continue;
-        mobs.push(here ? sizeUpWord(desc, k, livingCounts(here)) : copyWord(desc, k, before + of)); // (an ordinal over all that answer to its words)
+        mobs.push(here ? mobWord(here, desc, k) : copyWord(desc, k, before + of)); // (an ordinal over the room's count, or all that answer to its words)
         break;
       }
     }
@@ -4758,6 +4757,55 @@ function sizeUpWord(desc: string, k: number, counts: Map<string, number>): strin
   return pickWord(desc, k, counts, n ? npcs!.wordFor(n, desc) ?? undefined : undefined);
 }
 /**
+ * The room's things and living as its listing gave them, in order, for "thing" ordinals (pickword.ts thingWord); null
+ * when the living have changed since (one killed: the count isn't the listing's any more).
+ */
+function thingStack(roomId: string): StackPart[] | null {
+  const seen = lastContents.get(roomId);
+  if (!seen) return null;
+  const living = seen.living ?? [];
+  const stack = seen.parts.map(p => { const c = counted(p); return { desc: c.desc, n: c.n, living: living.includes(c.desc) && !/\bcorpses?\b/i.test(p) }; });
+  const now = livingCounts(roomId), listed = new Map<string, number>();
+  for (const p of stack) if (p.living) listed.set(p.desc, (listed.get(p.desc) ?? 0) + p.n);
+  if (now.size !== listed.size || [...now].some(([d, n]) => listed.get(d) !== n)) return null;
+  return stack;
+}
+const stackSig = (stack: StackPart[]) => stack.map(p => `${p.desc}×${p.n}${p.living ? '·' : ''}`).join('|');
+/** Where the living start in the room's count, learnt from a compare's reply (sure), while the room stays as listed. */
+const thingLearnt = new Map<string, { sig: string; itemsBefore: number; sure: boolean }>();
+function thingBase(roomId: string, stack: StackPart[]): { itemsBefore: number; sure: boolean } {
+  const l = thingLearnt.get(roomId);
+  return l && l.sig === stackSig(stack) ? l : { itemsBefore: itemsFirst(stack), sure: false };
+}
+/** The living description a compare's reply names, among the room's (the longest that fits: "the strong cityguard"). */
+function comparedIn(stack: StackPart[], reply: string): string | null {
+  const t = reply.toLowerCase();
+  return stack.filter(p => p.living && t.includes(p.desc)).map(p => p.desc).sort((a, b) => b.length - a.length)[0] ?? null;
+}
+/** A compare sent to place n of the room's count answered: what's learnt of where the living start, and whom it named. */
+function learnThing(roomId: string, stack: StackPart[], n: number, reply: string): string | null {
+  const named = comparedIn(stack, reply);
+  const ib = named ? learnItemsBefore(stack, n, named) : null;
+  if (ib !== null) thingLearnt.set(roomId, { sig: stackSig(stack), itemsBefore: ib, sure: true });
+  else if (/only compare your stats to those of another living/i.test(reply)) {
+    // (a thing, not someone: the living start further on than thought)
+    const b = thingBase(roomId, stack);
+    thingLearnt.set(roomId, { sig: stackSig(stack), itemsBefore: b.itemsBefore + 1, sure: false });
+  }
+  return named;
+}
+/**
+ * The words that pick this copy for kill: "third thing" once a compare here has said where the living start (a guess
+ * never aims an attack), else its own words (pickword.ts). kill counts the room's contents (cmd/live/social.c), the
+ * same as compare does before Scar's own things.
+ */
+function mobWord(roomId: string | undefined, desc: string, k: number): string {
+  const here = roomId ? livingCounts(roomId) : undefined;
+  const stack = roomId ? thingStack(roomId) : null;
+  if (roomId && stack) { const b = thingBase(roomId, stack); const w = b.sure ? thingWord(stack, desc, k, b.itemsBefore) : null; if (w) return w; }
+  return here?.has(desc) ? sizeUpWord(desc, Math.min(k, here.get(desc)!), here) : npcWord(desc);
+}
+/**
  * The copies sized up in the room he's in: each one's own stats (foeStats: its reply against his stats then), or,
  * with his own not known, the reply's words as said (rank0).
  */
@@ -4862,6 +4910,48 @@ function sizeUpRoom() {
     sizedHere.tried.add(`${d.desc}#${d.k}`);
     // (one of its description, but another here answers to the same word, "orc" for two kinds of orc: its first
     // and last words, "rabid orc", so the game picks this one)
+    // (by its place in the room's count, "compare stats with third thing": no noun to get wrong; the reply names whom
+    // it sized up, which says where the living start in the count; asked again from there, at most twice more)
+    const stack = thingStack(roomId);
+    if (stack && livingIndex(stack, d.desc, d.k) !== null) {
+      const byThing = (tries: number) => {
+        const b = thingBase(roomId, stack);
+        const tw = tries < 3 ? thingWord(stack, d.desc, d.k, b.itemsBefore) : null;
+        if (!tw) { byWords(); return; }
+        const at = thingNumber(tw)!;
+        quietly(`compare stats with ${tw}`, reply => {
+          if (mapper.current?.id !== roomId) { window.setTimeout(() => go(i + 1), 300); return; }
+          const named = learnThing(roomId, stack, at, reply);
+          const rank = rankOfCompare(reply);
+          // (someone else, or a thing: asked again from what that says; a reply that says neither: by its words)
+          if (named !== d.desc || rank === null) {
+            if (named || /only compare your stats to those of another living/i.test(reply)) window.setTimeout(() => byThing(tries + 1), 300);
+            else byWords();
+            return;
+          }
+          const keep = (n: import('./npcs').Npc | undefined) => {
+            const st = foeStats(reply, scarStatsNow());
+            sizedHere.copies.set(`${d.desc}#${d.k}`, { stats: st, rank0: rank, text: reply.trim(), of: d.of, id: n?.id });
+            if (d.of === 1 && st) foeRank.set(d.desc, { stats: st, roomId, at: Date.now() });
+            if (n) npcs!.appraised(n.id, reply, roomId);
+            window.setTimeout(() => go(i + 1), 300);
+          };
+          if (d.n) { keep(d.n); return; }
+          // (one the Codex doesn't have: examined, which files it; by its words where a corpse lies, whose open
+          // contents examine counts too (cmd/live/things.c), else at the same place; filed as its description)
+          const ew = stack.some(p => /\bcorpses?\b/i.test(p.desc)) ? sizeUpWord(d.desc, d.k, counts) : tw;
+          quietly(`exa ${ew}`, exa => {
+            const said = examinedDesc(exa);
+            if (looksLiving(exa) && (!said || said === d.desc)) npcFromReply(`exa ${d.desc}`, exa, roomId);
+            keep(npcs!.find(d.desc) ?? npcHere(d.desc, roomId));
+          }, false, fold);
+        }, false, fold);
+      };
+      byThing(0);
+      return;
+    }
+    byWords();
+    function byWords() {
     const word = sizeUpWord(d.desc, d.k, counts);
     const compare = (n: import('./npcs').Npc | undefined) => quietly(`compare stats with ${word}`, reply => {
       const rank = rankOfCompare(reply);
@@ -4876,6 +4966,7 @@ function sizeUpRoom() {
     }, false, fold);
     if (d.n) compare(d.n);
     else quietly(`exa ${word}`, exa => { npcFromReply(`exa ${word}`, exa, roomId); compare(npcs!.find(d.desc) ?? npcHere(d.desc, roomId)); }, false, fold);
+    }
   };
   go(0);
 }
@@ -4912,6 +5003,10 @@ function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
   if (!npcs) return;
   // "compare stats with impressive human": sizing it up, kept on its entry with Scar's appraise skill then
   const cmp = /^compare\s+(?:stats\s+)?(?:with|to)\s+(.+)$/i.exec(cmd.trim());
+  // ("compare stats with third thing", typed: what it says of where the living start in the count is kept; filed
+  // as whom it names)
+  const cn = cmp ? thingNumber(cmp[1]) : null, cst = cn && roomId ? thingStack(roomId) : null;
+  if (cmp && cn && cst && reply.trim()) { const named = learnThing(roomId!, cst, cn, reply); if (named) cmp[1] = named; }
   if (cmp && reply.trim()) {
     // the reply names it in full ("The serene swarthy male dwarf is stronger than you.", "You are stronger than
     // the orcish runt."): filed by that, never by whichever NPC anywhere the short word fits
@@ -4922,6 +5017,14 @@ function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
   const exa = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(cmd.trim())
     ?? (/^\w{1,4}$/.test(cmd.trim()) && !/^(?:l|look|i|inv|n|s|e|w|ne|nw|se|sw|u|d|v|h|who|sc|score)$/i.test(cmd.trim()) && looksLiving(reply) ? [cmd, examinedDesc(reply) ?? encounter.focus?.desc ?? cmd.trim()] : null);
   if (!exa) return;
+  // "exa third thing": filed as who that is, by the examine's own words or the room's count; never as "thing"
+  const tn = thingNumber(exa[1]);
+  if (tn) {
+    const st = roomId ? thingStack(roomId) : null;
+    const who = examinedDesc(reply) ?? (st && roomId ? livingAt(st, tn, thingBase(roomId, st).itemsBefore) : null);
+    if (!who || !looksLiving(reply)) return;
+    exa[1] = who;
+  }
   // "exa enemy": the one Scar is fighting
   // (the examine not saying which: the focus's words, a guess while several fight him, used for its kind only)
   let guessed = false;
@@ -5740,8 +5843,7 @@ function renderHere() {
         if (!ev.shiftKey) { open?.(); return; }
         ev.preventDefault();
         if (!connected) return;
-        const here = livingCounts(r.id);
-        sendCommand(`kill ${here.has(first) ? sizeUpWord(first, Math.min(nth, here.get(first)!), here) : npcWord(first)}`);
+        sendCommand(`kill ${mobWord(r.id, first, nth)}`);
       };
     }
     // right-click: fixed here (hidden) or not
@@ -5869,7 +5971,16 @@ function describeFollow(e: { cmd: string; reply: string; roomId: string; by: str
   if (!connected || (e.by !== 'player' && e.by !== 'claude')) return;
   const m = /^(?:exa|examine|x|look at|l at)\s+(.+)$/i.exec(e.cmd.trim());
   if (!m || !e.reply.trim() || USELESS.test(e.reply.trim())) return;
-  const target = m[1].trim();
+  let target = m[1].trim();
+  // ("exa third thing": who or what that was, by the examine's words or the room's count; a thing that can't be
+  // told isn't followed up: there's no name to file it by)
+  const tn = thingNumber(target);
+  if (tn) {
+    const st = thingStack(e.roomId);
+    const who = looksLiving(e.reply) ? examinedDesc(e.reply) ?? (st ? livingAt(st, tn, thingBase(e.roomId, st).itemsBefore) : null) : null;
+    if (!who) return;
+    target = who;
+  }
   if (e.by === 'claude' && claudePanel?.running && looksLiving(e.reply)) { codexPortrait(e.reply, target); const d = examinedDesc(e.reply); window.setTimeout(() => { const pl = d && playerDesc(d) ? players?.find(d) : undefined; if (pl) void codexPlayerPortrait(pl); }, 600); }
   // Claude's examines, while it's at work: ScottMud sends nothing in among its commands (their replies would
   // cross). Someone living: Claude is told to size it up itself (codexNote, in its command's result); something
@@ -5892,7 +6003,7 @@ function describeFollow(e: { cmd: string; reply: string; roomId: string; by: str
     if (comparedThisSession.has(key)) return;
     comparedThisSession.add(key);
     const fold = sizingFold([n?.descs[0] ?? target]);
-    describing = describing.then(async () => { const reply = await q(`compare stats with ${target}`, fold); fileCompare(reply, e.roomId, n, target); });
+    describing = describing.then(async () => { const reply = await q(`compare stats with ${tn ? m[1].trim() : target}`, fold); fileCompare(reply, e.roomId, n, target); });
     return;
   }
   // an object: only one Scar carries or that lies in the room (not the room's fixed features)
