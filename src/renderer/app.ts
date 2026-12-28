@@ -5848,8 +5848,15 @@ let placeFrame = 0;
 function placeRoomPanel() {
   const box = document.getElementById('room-here'), pane = document.getElementById('room-pane');
   if (!box || !pane || box.hidden) return;
+  // (its width: three cards narrower than half the game panel, wider (up to half) only as far as a row of cards needs
+  // to sit unwrapped; the description wraps to whatever it is. The player's wish, 2026-12-27)
+  const root = getComputedStyle(document.documentElement), px = (v: string, d: number) => parseFloat(root.getPropertyValue(v)) || d;
+  const cw = px('--card-w', 72), gap = px('--card-gap', 6), full = pane.clientWidth * 0.5, chrome = box.offsetWidth - box.clientWidth + 20; // (border, scrollbar, and its 10px padding each side)
+  const most = Math.max(0, ...[...box.querySelectorAll('.here-row')].map(r => r.querySelectorAll(':scope > .here-card').length));
+  const want = Math.min(full, Math.max(full - 3 * (cw + gap), most ? most * cw + (most - 1) * gap + chrome : 0));
+  if (Math.abs(box.offsetWidth - want) > 1) box.style.width = `${Math.round(want)}px`;
   const H = pane.clientHeight, h = box.offsetHeight;
-  const card = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--card-h')) || 104;
+  const card = px('--card-h', 104);
   box.style.top = `${Math.max(42, H - card / 2 - h)}px`;
 }
 { const ro = new ResizeObserver(() => placeRoomPanel()); for (const id of ['room-here', 'room-pane']) { const el = document.getElementById(id); if (el) ro.observe(el); } }
