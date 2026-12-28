@@ -77,7 +77,6 @@
       <!-- the game panel's top bar: the room's name -->
       <div id="game-bar"><h3 id="room-name">—</h3></div>
       <div id="hud-title">
-        <button id="grind-banner" hidden title="Grind mode is on: click to end it (Stop only stops what Claude is doing)"></button>
         <div id="room-picture-status" hidden></div>
       </div>
 
@@ -184,6 +183,8 @@
       <!-- the control bar: skill slots at the left, Claude, what applies here, the panels' buttons at the right -->
       <div id="control-bar">
         <div id="skill-grid" aria-label="Skills"></div>
+        <!-- grind mode, while it's on: in the command bar between the skills and the panel buttons, not over the picture -->
+        <button id="grind-banner" hidden title="Grind mode is on: click to end it (Stop only stops what Claude is doing)"></button>
         <div id="spell-bar" aria-label="Spells" hidden></div>
         <div id="claude-control">
           <div id="cc-row">

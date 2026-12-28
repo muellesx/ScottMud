@@ -2420,13 +2420,16 @@ function grindStart(roomId: string) {
   if (focus !== 'on') window.setTimeout(() => refocus(), 500);
   renderSpellBar();
 }
-/** The banner above the map while grinding: clicking it ends grind mode. */
+/** Grind mode's button in the command bar, while it's on: clicking it ends grind mode. */
 function renderGrindBanner() {
   const b = document.getElementById('grind-banner');
   if (!b) return;
   b.hidden = !grind.active;
   const home = grind.home ? mapper.data.rooms[grind.home] : undefined;
-  b.textContent = `⚔ Grind mode${home ? ` · ${roomTitle(home)}` : ''}${grind.awaitingReturn ? ' · waiting in the shop' : ''} · click to end`;
+  b.replaceChildren(Object.assign(document.createElement('span'), { textContent: '⚔ Grinding' }));
+  const sub = [home ? roomTitle(home) : '', grind.awaitingReturn ? 'waiting in the shop' : ''].filter(Boolean).join(' · ');
+  if (sub) b.append(Object.assign(document.createElement('span'), { className: 'gb-sub', textContent: sub }));
+  b.title = `Grind mode is on${home ? ` (home: ${roomTitle(home)})` : ''}${grind.awaitingReturn ? ', waiting in the shop' : ''}. Click to end it (Clear only stops what Claude is doing).`;
 }
 function grindStop() {
   if (!grind.active) return;
