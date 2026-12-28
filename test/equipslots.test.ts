@@ -101,3 +101,21 @@ test('the herb jar: two herbs that look alike keep their own word (attanar is he
   assert.equal(sp.data.herbJar?.['[blueberry] little blue berry']?.type, 'fatigue');
   assert.deepEqual(sp.herbStock().map(h => [h.name, h.jar?.str]), [['[attanar] little blue berry', 'maj'], ['[blueberry] little blue berry', 'min']]);
 });
+
+test('the herb jar: its "Unidentified" section is read as one, and says nothing of what it holds', async () => {
+  const { Supplies } = await import('../src/renderer/supplies');
+  const sp = new Supplies({ carried: [{ name: 'blue glass herb jar', count: 1, category: 'other' }], worn: [], wielded: [] });
+  for (const l of [
+    '  Herb (Cure)        Description                        Type       Str    Qty  ',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '| alfirin          | golden flower                    | snake    | maj  |   9 |',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '',
+    '  Unidentified       Description                        Type       Str    Qty  ',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '|         -        | red mushroom                     |    -     |  -   |   1 |',
+    '+------------------+----------------------------------+----------+------+-----+',
+  ]) sp.qlistLine(l.trim());
+  assert.deepEqual(sp.herbStock().map(h => [h.name, h.jar?.section]), [['[alfirin] golden flower', 'cure'], ['red mushroom', 'unidentified']]);
+  assert.equal(sp.data.herbJar?.['red mushroom'], undefined);
+});

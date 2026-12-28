@@ -1776,7 +1776,7 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (c === 'hpack') return /^[|+]/.test(t) || /\bsaddlebag\b|^You (?:are not|aren't|have no)\b/i.test(t);
   if (c === 'qlist') return /^[|+]/.test(t) || /^You are busy with other things\b/.test(t);
   // (the herb jar's examine: its description, open or closed, and its table; supplies.ts HERB_BOX)
-  if (/^exa(?:mine)? (?:herb )?jar$/.test(c)) return /^[|+]|^Herb \(|^It is (?:open|closed)\.|^A large transparent blue jar\b/.test(t) || /^You are busy with other things\b/.test(t);
+  if (/^exa(?:mine)? (?:herb )?jar$/.test(c)) return /^[|+]|\bDescription\s+Type\s+Str\s+Qty$|^It is (?:open|closed)\.|^A large transparent blue jar\b/.test(t) || /^You are busy with other things\b/.test(t);
   if (/^compare\b/.test(c)) return /\b(?:than|as \w+ as) (?:you|the [\w' -]+)\.$|^You are (?:as|equally)\b|^Compare\b|^You find no\b|^Compare <whom/i.test(t);
   if (isPasserBy(t) || /\b(?:says|asks|shouts|whispers|tells you|exclaims|sings|says to you)\b.*:/i.test(t)) return false;
   // (an examine is about it: "He is wielding…". A line of his own ("You close your eyes and focus…", a blow of his) or

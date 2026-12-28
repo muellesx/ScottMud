@@ -586,9 +586,12 @@ export class Supplies {
    */
   private jarLine(t: string): boolean {
     const fresh = Date.now() - this.jarLast > 3000;
-    const head = /^Herb \(([\w -]+)\)\s+Description\s+Type\s+Str\s+Qty$/i.exec(t);
-    if (head) { if (!this.jrows || fresh) this.jrows = []; this.jarSection = head[1].trim().toLowerCase(); this.jarLast = Date.now(); return true; }
+    // (a section for each kind: "Herb (Restore)", "Herb (Cure)"… and "Unidentified", herbs he can't name, every column
+    // but the description and count "-", 2026-12-27)
+    const head = /^(?:Herb \(([\w -]+)\)|(Unidentified))\s+Description\s+Type\s+Str\s+Qty$/i.exec(t);
+    if (head) { if (!this.jrows || fresh) this.jrows = []; this.jarSection = (head[1] ?? head[2]).trim().toLowerCase(); this.jarLast = Date.now(); return true; }
     if (!this.jrows || fresh) { this.jrows = null; return false; }
+    if (!t.trim()) return true; // (the blank line between two sections)
     const m = /^\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(\d+)\s*\|$/.exec(t);
     if (m) {
       // (named as the qarraba named an identified herb, "[true name] description", so the rest reads it the same way;
@@ -608,9 +611,12 @@ export class Supplies {
       // (by its whole listed name, true name and all: two herbs can look alike, "[attanar] little blue berry" (health,
       // maj) and "[blueberry] little blue berry" (fatigue, min), 2026-12-27. By the description too, with its true name,
       // for a herb out of the jar that names no true name: used only where that's the one it can be)
+      // (an unidentified one: the jar says nothing of it, so nothing is kept)
       const at = new Date().toISOString(), says = { ...jar, ...(named ? { trueName: truth } : {}), at };
-      (this.data.herbJar ??= {})[named ? `[${truth}] ${desc}` : desc] = says;
-      if (named) this.data.herbJar[desc] = says;
+      if (this.jarSection !== 'unidentified') {
+        (this.data.herbJar ??= {})[named ? `[${truth}] ${desc}` : desc] = says;
+        if (named) this.data.herbJar[desc] = says;
+      }
       this.jarLast = Date.now();
       return true;
     }
