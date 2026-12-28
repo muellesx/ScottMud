@@ -119,3 +119,23 @@ test('the herb jar: its "Unidentified" section is read as one, and says nothing 
   assert.deepEqual(sp.herbStock().map(h => [h.name, h.jar?.section]), [['[alfirin] golden flower', 'cure'], ['red mushroom', 'unidentified']]);
   assert.equal(sp.data.herbJar?.['red mushroom'], undefined);
 });
+
+test('the herb jar kept in step without examining it: herbs in and out change its rows by description', async () => {
+  const { Supplies } = await import('../src/renderer/supplies');
+  const sp = new Supplies({ carried: [{ name: 'blue glass herb jar', count: 1, category: 'other' }, { name: 'golden flower', count: 2, category: 'herbs' }], worn: [], wielded: [] });
+  for (const l of [
+    '  Herb (Cure)        Description                        Type       Str    Qty  ',
+    '+------------------+----------------------------------+----------+------+-----+',
+    '| alfirin          | golden flower                    | snake    | maj  |   9 |',
+    '| savory           | handful of small stiff aromatic  | bee      | maj  |   8 |',
+    '+------------------+----------------------------------+----------+------+-----+',
+  ]) sp.qlistLine(l.trim());
+  assert.equal(sp.jarMoved, false);
+  sp.onItemEvent('You put two golden flowers into your blue glass herb jar (open).');
+  sp.onItemEvent('You get a handful of small stiff aromatic leaves from your blue glass herb jar.');
+  const rows = Object.fromEntries(sp.herbStock().map(h => [h.name, h.count]));
+  assert.equal(rows['[alfirin] golden flower'], 11);
+  assert.equal(rows['[savory] handful of small stiff aromatic'], 7);
+  assert.equal(sp.jarMoved, true);
+  assert.ok(!sp.data.carried?.some(c => c.name === 'golden flower'));
+});

@@ -2500,7 +2500,7 @@ async function cutTeeth() {
       if (!/^\s*(?:>\s*)*You put\b/im.test(r)) await act_(`put tooth in ${hbw()}`);
       await act_(`close ${hbw()}`);
     } finally { herbBusy = false; }
-    await new Promise<string>(res => quietly(hbList(), res, false, fold));
+    await relist(cmd => new Promise<string>(res => quietly(cmd, res, false, fold)));
   }
   await new Promise<string>(res => quietly('i', res, false, fold));
   stashComponentsSoon();
@@ -2850,7 +2850,22 @@ function toggleBottle() {
 // is read from "qlist" (it lists even closed), and Claude takes one out when it's wanted. It's kept closed between uses.
 let herbStashAt = 0, qlistTimer: number | undefined;
 /** What's in the qarraba, read again (quietly) shortly: after something went in or came out. */
-function qlistSoon() { window.clearTimeout(qlistTimer); qlistTimer = window.setTimeout(() => { if (connected && supplies?.herbBox()) quietly(hbList(), () => { renderHere(); }); }, 5000); } // (one for a run of herbs in or out)
+/**
+ * The herb jar trued up: it's kept in step with each herb in or out (supplies.ts onItemEvent), and examined only when
+ * something moved and its last listing is four minutes old, when he's free (no fight, no herb, sale or search under
+ * way): not after every put and take (the player's wish, 2026-12-27). A qarraba's qlist is cheap and stays as it was.
+ */
+const JAR_TRUE_UP_MS = 4 * 60_000;
+window.setInterval(() => {
+  const sp = supplies;
+  if (!sp || !connected || sp.herbBoxKind() !== 'jar' || !sp.jarMoved) return;
+  if (Date.now() - Date.parse(sp.data.containers?.[HERB_KEY]?.at ?? '0') < JAR_TRUE_UP_MS) return;
+  if (herbBusy || encounter.active || sellingNow || walk.active || Date.now() < searchingUntil || claudePanel?.running) return;
+  quietly(hbList(), () => { renderHerbs(); renderHere(); });
+}, 30_000);
+/** After herbs went in or out: a qarraba listed again (qlist, cheap); the jar left to its periodic true-up (above). */
+const relist = (step: (cmd: string) => Promise<string>) => supplies?.herbBoxKind() === 'jar' ? Promise.resolve('') : step(hbList());
+function qlistSoon() { if (supplies?.herbBoxKind() === 'jar') { renderHerbs(); return; } window.clearTimeout(qlistTimer); qlistTimer = window.setTimeout(() => { if (connected && supplies?.herbBox()) quietly(hbList(), () => { renderHere(); }); }, 5000); } // (one for a run of herbs in or out)
 /** A game line about herbs: the inventory showing loose ones (put them away), or something going in or out of the qarraba. */
 function herbLine(line: string) {
   const t = line.replace(/^(?:>\s*)+/, '').trim();
@@ -2879,7 +2894,7 @@ async function stashHerbs(force = false): Promise<{ stashed: string[]; reply?: s
   // (loose spell components too, in the same opening: not a second round for them)
   if (supplies?.herbBoxKind() !== 'jar') for (const c of looseComponents()) { componentStashTried.add(c.name); await itemCmd(act, w => `put ${c.count > 1 ? pluralWord(w) : w} in ${hbw()}`, oneOfItem(c.name)); } // (the jar: herbs only, all in already)
   await act(`close ${hbw()}`);
-  await act(hbList());
+  await relist(act);
   await act('i');
   renderHere();
   // (they didn't go in: not again for a while, and say so once)
@@ -2894,14 +2909,14 @@ async function takeHerb(name: string, count = 1): Promise<{ ok: boolean; reply: 
   const replies: string[] = [];
   for (let i = 0; i < n; i++) replies.push(await act(`get ${name} from ${hbw()}`));
   await act(`close ${hbw()}`);
-  await act(hbList());
+  await relist(act);
   renderHere();
   const reply = replies.join('\n');
   return { ok: !/\b(?:no |isn't|aren't|can't|What\?|not find|You find no)\b/i.test(reply), reply };
 }
 /** His herbs: loose, in the qarraba (read fresh), and what Lore says of each. */
 async function herbStatus() {
-  if (connected && supplies?.herbBox()) await act(hbList());
+  if (connected && supplies?.herbBox() && (supplies.herbBoxKind() !== 'jar' || supplies.jarMoved)) await act(hbList()); // (the jar: kept in step, examined only when something moved since)
   const inBox = supplies?.data.containers?.[HERB_KEY];
   const names = [...new Set([...(supplies?.looseHerbs() ?? []).map(h => h.name), ...(inBox?.contents ?? []).map(c => c.name)])];
   const said = (n: string) => (lore?.search(n.replace(/^(?:bits?|pinch(?:es)?|handfuls?|sprigs?|bunch(?:es)?) of /, '').split(' ').slice(-1)[0] ?? n) ?? []).slice(-3).map(x => ({ topic: x.topic, text: x.text, said_by: x.saidBy }));
@@ -7043,7 +7058,7 @@ async function useHerb(rawName: string, loose: boolean) {
     sp.touch();
   } finally {
     herbBusy = false;
-    if (sp.herbBox()) await step(hbList());
+    if (sp.herbBox()) await relist(step);
     renderHere();
   }
 }
@@ -7618,7 +7633,7 @@ function stashComponentsSoon() {
       await step(`close ${hbw()}`);
     } finally {
       herbBusy = false;
-      await step(hbList());
+      await relist(step);
       recountSoon();
       renderSpells();
       for (const c of loose) flashHerb(c.name);
@@ -8091,7 +8106,7 @@ async function castSpell(s: Spell) {
     // (what the cast used up, counted: only for a spell that takes components. Cheiropoto takes none, and its every cast
     // in a fight was followed by an "i" for nothing, 2026-12-25)
     if (s.components.length) recountSoon();
-    if (supplies.herbBox() && s.components.some(c => spellStock(c).some(x => x.box === HERB_KEY))) window.setTimeout(() => quietly(hbList(), () => renderSpells()), 1500);
+    if (supplies.herbBox() && supplies.herbBoxKind() !== 'jar' && s.components.some(c => spellStock(c).some(x => x.box === HERB_KEY))) window.setTimeout(() => quietly(hbList(), () => renderSpells()), 1500);
     renderSpells();
   }
 }
@@ -8263,7 +8278,7 @@ function stashFoundHerb(name: string, tries = 0, fold?: ReturnType<Output['fold'
       }
     } finally {
       herbBusy = false;
-      if (supplies.herbBox()) await step(hbList()); // (in the herb spot's fold too, not a Checking Qarraba of its own)
+      if (supplies.herbBox()) await relist(step); // (in the herb spot's fold too, not a Checking Qarraba of its own)
       renderHerbs();
       flashHerb(name);
     }
@@ -8505,7 +8520,7 @@ async function sellHerbStacks(names: string[]) {
   let opened = false;
   try {
     for (const n of names) { const o = await sellOneStack(step, n, opened); opened ||= o; }
-    if (opened) { await step(`close ${hbw()}`); window.clearTimeout(qlistTimer); await step(hbList()); }
+    if (opened) { await step(`close ${hbw()}`); window.clearTimeout(qlistTimer); await relist(step); }
   } finally {
     herbBusy = false; renderHerbs();
   }
@@ -8600,7 +8615,7 @@ async function identifyHerb(rawName: string, loose: boolean) {
   } finally {
     if (!loose) { await step(`open ${hbw()}`); await putHerbsIn(step, () => itemCmd(step, w => `put ${w} in ${hbw()}`, word)); await step(`close ${hbw()}`); }
     herbBusy = false;
-    if (sp.herbBox()) await step(hbList());
+    if (sp.herbBox()) await relist(step);
     renderHerbs();
   }
 }

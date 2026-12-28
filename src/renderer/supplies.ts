@@ -425,7 +425,29 @@ export class Supplies {
     };
     let m: RegExpExecArray | null;
     // taking from one of his containers: out of it, onto the top of what he carries
-    if ((m = /^You (?:get|take|remove|retrieve|fetch|pull|draw|withdraw|fish|take out) (.+?)(?: out)? from (?:the |your )?(.+?)\.?$/i.exec(t)) && containerOf(m[2]) && !notAPickup(m[1])) {
+    // (the herb jar's rows are named as its table names them, "[attanar] little blue berry", the description cut at 32
+    // letters: a herb going in or out is its row by description, so the jar is kept in step without examining it
+    // each time (the player's wish, 2026-12-27; a periodic examine trues it up: app.ts jarTrueUp). Of two look-alike
+    // rows, the first: the next examine sorts them)
+    const jarRow = (name: string, rows: (It & { type?: string; jar?: JarSays })[]) => rows.findIndex(r => { const d = r.name.replace(/^\[[^\]]*\]\s*/, ''); return d === name || (d.length >= 30 && name.startsWith(d)); /* (32 letters, less a trailing space) */ });
+    if ((m = /^You (?:get|take|remove|retrieve|fetch|pull|draw|withdraw|fish|take out) (.+?)(?: out)? from (?:the |your )?(.+?)\.?$/i.exec(t)) && containerOf(m[2]) === HERB_KEY && this.herbBoxKind() === 'jar' && !notAPickup(m[1])) {
+      const box = this.data.containers![HERB_KEY];
+      for (const it of list(m[1])) {
+        const i = jarRow(it.name, box.contents);
+        if (i >= 0) { if (box.contents[i].count > it.count) box.contents[i] = { ...box.contents[i], count: box.contents[i].count - it.count }; else box.contents.splice(i, 1); }
+        give(it, carried, 'other');
+      }
+      this.jarMoved = true;
+    } else if ((m = /^You (?:put|store|place|stow|pack|slip|stuff|tuck|insert) (.+?) (?:in|into|inside) (?:the |your )?(.+?)\.?$/i.exec(t)) && containerOf(m[2]) === HERB_KEY && this.herbBoxKind() === 'jar') {
+      const box = this.data.containers![HERB_KEY];
+      for (const it of list(m[1])) {
+        take(it, carried);
+        const i = jarRow(it.name, box.contents);
+        if (i >= 0) box.contents[i] = { ...box.contents[i], count: box.contents[i].count + it.count };
+        else { const j = this.data.herbJar?.[it.name]; box.contents.push({ name: j?.trueName ? `[${j.trueName}] ${it.name}` : it.name, count: it.count, type: 'Herb', ...(j ? { jar: { section: j.section, type: j.type, str: j.str } } : {}) }); }
+      }
+      this.jarMoved = true;
+    } else if ((m = /^You (?:get|take|remove|retrieve|fetch|pull|draw|withdraw|fish|take out) (.+?)(?: out)? from (?:the |your )?(.+?)\.?$/i.exec(t)) && containerOf(m[2]) && !notAPickup(m[1])) {
       const box = this.data.containers![containerOf(m[2])!];
       for (const it of list(m[1])) give(take(it, box.contents), carried, 'other');
     } else if ((m = /^You (?:get|take|pick up) (.+?)(?: from .+)?\.?$/i.exec(t)) && !notAPickup(m[1])) {
@@ -578,6 +600,8 @@ export class Supplies {
   private jrows: FoodCarried[] | null = null;
   private jarLast = 0;
   private jarSection = '';
+  /** Something went in or out of the herb jar since it was last examined (kept in step meanwhile: onItemEvent). */
+  jarMoved = false;
   /**
    * A line of the herb jar's examine table ("Herb (Restore)  Description  Type  Str  Qty", then "| true name | description |
    * type | str | qty |" rows between "+---+" borders, a section for each kind). A header with no table just before it
@@ -621,7 +645,7 @@ export class Supplies {
       return true;
     }
     if (/^\+[-+]+\+$/.test(t)) {
-      if (this.jrows.length) { (this.data.containers ??= {})[HERB_KEY] = { contents: [...this.jrows], at: new Date().toISOString() }; this.changed(); }
+      if (this.jrows.length) { (this.data.containers ??= {})[HERB_KEY] = { contents: [...this.jrows], at: new Date().toISOString() }; this.jarMoved = false; this.changed(); }
       this.jarLast = Date.now();
       return true;
     }
