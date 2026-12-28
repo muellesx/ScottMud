@@ -916,6 +916,11 @@ export class Mapper {
     this.gmcpRooms = true;
     let att: { dir: string | null; p: Pending | null };
     if (this.heldText) { clearTimeout(this.heldText.timer); att = { dir: this.heldText.dir, p: this.heldText.p }; this.heldText = null; }
+    // (the room he's in, sent again (30 times in a session of 1655, with no move to answer: Scar's gmcp log of
+    // 2026-12-28): it answers no step. Taken for the next one typed ahead, that step was spent standing still, the map's
+    // "where he'll be" fell back a room, and on again when the real room came: the map jumping back and forth.
+    // No way on his map leads back into its own room)
+    else if ('g' + String(id) === this.data.currentId && this.head?.dir && !this.head.roomDone) att = { dir: null, p: null };
     else att = this.attribute();
     const exits: Record<string, string> = {};
     const ex = info.exits;

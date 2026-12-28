@@ -1880,3 +1880,20 @@ test('typed ahead: a step through a door, or one the map has no way for, is refu
   assert.equal(m.stepRefusal('s'), null, 'back south: known, no door');
   assert.equal(m.stepRefusal('look'), null, 'not a move');
 });
+
+test('typed ahead: the room he is in, sent again by the game, answers no step (the map stays on where he will be)', () => {
+  const { m } = mk();
+  const info = (id: string, short: string, exits: string[]) => { m.gmcpRoomInfo({ id, short, long: `The description of ${short}.`, exits, doors: [] }); m.feedLine('> ', true); };
+  info('A', 'Yard', ['north']);
+  m.noteCommand('n'); info('B', 'Hall', ['south', 'north']);
+  m.noteCommand('n'); info('C', 'Attic', ['south']);
+  m.noteCommand('s'); info('B', 'Hall', ['south', 'north']);
+  m.noteCommand('s'); info('A', 'Yard', ['north']);
+  m.noteCommand('n'); m.noteCommand('n');
+  assert.equal(m.predicted()?.id, 'gC');
+  m.gmcpRoomInfo({ id: 'A', short: 'Yard', long: 'The description of Yard.', exits: ['north'], doors: [] }); // (the yard again: no move)
+  assert.equal(m.predicted()?.id, 'gC', 'still two steps to the attic');
+  assert.equal(m.data.currentId, 'gA');
+  m.gmcpRoomInfo({ id: 'B', short: 'Hall', long: 'The description of Hall.', exits: ['south', 'north'], doors: [] }); m.feedLine('> ', true);
+  assert.equal(m.predicted()?.id, 'gC');
+});
