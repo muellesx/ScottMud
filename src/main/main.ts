@@ -178,7 +178,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: was?.width ?? 1400, height: was?.height ?? 900, ...(was ? { x: was.x, y: was.y } : {}), minWidth: 800, minHeight: 500,
     title: `${APP_NAME} — Genesis`,
-    backgroundColor: '#101317',
+    backgroundColor: '#17130e',
     ...(REPLAY ? { show: false } : {}),
     ...(PREVIEW ? { width: 1680, height: 1000, x: 40, y: 40, title: `${APP_NAME} — PREVIEW (not connected to the game)`, show: !process.argv.includes('--preview-hidden') } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, ...(REPLAY ? { backgroundThrottling: false } : {}) },
@@ -214,7 +214,7 @@ function createWindow() {
     const b = popBounds()[frameName];
     return { action: 'allow', overrideBrowserWindowOptions: {
       width: b?.width ?? 1100, height: b?.height ?? 800, ...(b ? { x: b.x, y: b.y } : {}),
-      minWidth: 420, minHeight: 300, backgroundColor: '#101317', autoHideMenuBar: true,
+      minWidth: 420, minHeight: 300, backgroundColor: '#17130e', autoHideMenuBar: true,
     } };
   });
   win.webContents.on('did-create-window', (child, { frameName }) => {

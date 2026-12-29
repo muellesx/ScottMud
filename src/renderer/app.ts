@@ -8638,26 +8638,17 @@ function wordCount(w: string): number | undefined {
   return n >= 0 ? n : /^\d+$/.test(w) ? Number(w) : undefined;
 }
 async function sellHerbs(rawName: string) { await sellHerbStacks([rawName]); }
-/** The Herbs/Components header: how many sellable stacks he has; where herbs are bought, a click sells them all. */
-function renderSellableBadge() {
+/** The Herbs/Components header: where someone names herbs, one click shows them every unidentified herb. */
+function renderIdentifyButton() {
   const head = document.getElementById('herbs-head');
   if (!head) return;
-  let b = document.getElementById('herbs-sell') as HTMLButtonElement | null;
-  if (!b) { b = document.createElement('button'); b.id = 'herbs-sell'; b.type = 'button'; b.className = 'herbs-sell'; b.onclick = ev => { ev.stopPropagation(); if (herbBuyerHere()) void sellHerbStacks(sellableStacks()); }; head.append(b); }
-  // (where someone names herbs: one click shows them every unidentified herb)
   let idb = document.getElementById('herbs-identify') as HTMLButtonElement | null;
-  if (!idb) { idb = document.createElement('button'); idb.id = 'herbs-identify'; idb.type = 'button'; idb.className = 'herbs-sell herbs-identify can-sell'; idb.onclick = ev => { ev.stopPropagation(); void identifyAllHerbs(); }; head.insertBefore(idb, b); }
+  if (!idb) { idb = document.createElement('button'); idb.id = 'herbs-identify'; idb.type = 'button'; idb.className = 'herbs-sell herbs-identify can-sell'; idb.onclick = ev => { ev.stopPropagation(); void identifyAllHerbs(); }; head.append(idb); }
   const unid = unidentifiedHerbs(), who = mapper.current?.herbIdentifier;
   idb.hidden = !who || !unid.length;
   idb.textContent = `🔎 Identify ${unid.length}`;
   idb.disabled = herbBusy || !connected;
   idb.title = `Show the ${who ?? 'herbalist'} every unidentified herb, one after another: ${unid.map(h => herbKey(h.name)).join(', ')}.`;
-  const n = sellableStacks().length, buyer = herbBuyerHere();
-  b.hidden = !n;
-  b.textContent = buyer ? `💰 Sell ${n}` : `💰 ${n}`;
-  b.classList.toggle('can-sell', buyer);
-  b.disabled = !buyer || herbBusy || !connected;
-  b.title = buyer ? `Sell every herb marked sellable here, in one go: ${sellableStacks().map(herbKey).join(', ')}` : `${n} sellable stack${n === 1 ? '' : 's'}: ${sellableStacks().map(herbKey).join(', ')}. Sold in one go at an herbalist.`;
 }
 /** The herbs he holds that aren't identified: not named by the qarraba (its brackets) nor by an herbalist. */
 function unidentifiedHerbs(): { name: string; loose: boolean }[] {
@@ -8677,7 +8668,7 @@ async function identifyAllHerbs() {
     if (!connected || !mapper.current?.herbIdentifier) break;
     await identifyHerb(h.name, h.loose);
   }
-  renderSellableBadge();
+  renderIdentifyButton();
 }
 /** An herb's price, short: "4g 2s", "11c". */
 function priceShort(cc: number): string {
@@ -8687,7 +8678,14 @@ function priceShort(cc: number): string {
   return out.join(' ') || '<1c';
 }
 /** What an herb fetched last at an herbalist, for one, or undefined. */
-function herbPrice(name: string) { return supplies?.data.herbPrices?.[herbKey(name)]; }
+function herbPrice(name: string) {
+  const all = supplies?.data.herbPrices, key = herbKey(name);
+  if (!all || all[key]) return all?.[key];
+  // (the herb jar's table cuts a name off at 32 letters, "handful of small dark green leav": the one herb it begins)
+  if (key.length < 31 || key.length > 32) return undefined;
+  const whole = Object.keys(all).filter(k => k.length > key.length && k.startsWith(key));
+  return whole.length === 1 ? all[whole[0]] : undefined;
+}
 /** Whether he marked this herb sellable. */
 function isSellable(name: string): boolean { return !!supplies?.data.herbSellable?.includes(herbKey(name)); }
 /** The herbs he marked sellable that he has now, in the qarraba or loose. */
@@ -9281,7 +9279,7 @@ function renderHerbs() {
   const loose = supplies.looseHerbs().filter(h => !isSpellComponent(h.name) || isSellable(h.name));
   const jar = supplies.herbBox();
   card.hidden = !jar && !loose.length && !inBox.length && !Object.values(supplies.data.spells ?? {}).some(s => s.components.length);
-  renderSellableBadge();
+  renderIdentifyButton();
   renderSpells(false);
   // (one in the qarraba listed without a bracketed true name isn't identified: the listing is the game's own word on it,
   // and outranks a reading of its description that took "This is a very large berry" for a name)
@@ -9383,8 +9381,8 @@ function renderHerbs() {
     if (tk) r.title += `\n\n${tk.long}`;
     { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }
     if (isSellable(name)) { r.classList.add('sellable'); r.title += '\n\n💰 Marked sellable: sold with the rest where herbs are bought (right-click to unmark).'; }
-    r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), ...(herbPrice(name) ? [Object.assign(document.createElement('span'), { className: 'herb-price', textContent: priceShort(herbPrice(name)!.each) })] : []), v, c);
-    return { el: r, use: useOf(name), sort: (trueName ?? key), strength: strengthOf(name), shown: tk?.value, sellable: isSellable(name), count };
+    r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), v, c);
+    return { el: r, use: useOf(name), sort: (trueName ?? key), strength: strengthOf(name), shown: tk?.value, sellable: isSellable(name), count, each: herbPrice(name)?.each };
   };
   const comps = spellComponentRows((name, count, note, usable) => row(name, count, note, usable).el);
   // (two stacks of one name in the qarraba: herbs of two makers that look alike (std/herb.c: a heap merges only with
@@ -9423,8 +9421,11 @@ function renderHerbs() {
     if (of.length) {
       const shut = herbShut('sellable');
       const h = document.createElement('div'); h.className = `herb-group herb-group-sellable${shut ? ' shut' : ''}`; h.dataset.group = 'sellable';
+      // (what they'd fetch, at what each last sold for; "+" when some have never been sold, so aren't in it)
+      const worth = of.reduce((t, x) => t + (x.each ?? 0) * x.count, 0), unsold = of.filter(x => x.each === undefined).map(x => x.sort);
       h.textContent = `${shut ? '▸' : '▾'} Sellable · ${of.reduce((t, x) => t + x.count, 0)}`;
-      h.title = `Herbs marked sellable (right-click one to unmark): sold together where herbs are bought.\n\nClick to ${shut ? 'show' : 'hide'} these herbs.`;
+      if (worth) h.append(Object.assign(document.createElement('span'), { className: 'herb-group-worth', textContent: ` (${priceShort(worth)}${unsold.length ? '+' : ''})` }));
+      h.title = `${worth ? `Worth about ${ccToWords(worth)}, at what each last sold for.` : 'None of these has been sold yet, so there\'s no estimate.'}${worth && unsold.length ? ` Not counted, never sold: ${unsold.join(', ')}.` : ''}\n\nHerbs marked sellable (right-click one to unmark): sold together where herbs are bought.\n\nClick to ${shut ? 'show' : 'hide'} these herbs.`;
       out.push(h, ...(shut ? of.filter(x => Date.now() - (herbFlashAt.get(x.el.dataset.herb ?? '') ?? 0) < HERB_FLASH_MS + 3000) : of).map(x => x.el));
     }
   }
@@ -10468,7 +10469,7 @@ function renderRoomNow() {
   updateMapButtons();
   renderShipBar();
   shopWatch();
-  renderSellableBadge(); // (an herbalist here or not: the herb panel's Sell button)
+  renderIdentifyButton(); // (someone here who names herbs or not)
   const r = shownRoom();
   renderMiniTitle(r);
   pictures?.show(r);

@@ -1,7 +1,7 @@
 :root {
-  --bg: #090b0e; --panel: #1b2029; --panel-2: #262c37; --border: #323a46;
+  --bg: #17130e; --panel: #1f1a14; --panel-2: #30281d; --border: #463a2a;
   --fg: #d7dde4; --muted: #8b95a1; --accent: #e0a526; --accent-2: #4a90e2; --error: #f14c4c;
-  --map-bg: #0d1014; --map-room: #3b4654; --map-hover: #59687a; --map-border: #6c7a8a;
+  --map-bg: #17130e; --map-room: #3b4654; --map-hover: #59687a; --map-border: #6c7a8a;
   --map-link: #c3cdd8; --map-stub: #7d8896; --map-mark: #d7dde4; --map-blocked: #e05252; --st-described: #4cd07d; --st-partial: #9fd8b4; --st-nothing: #8b95a1;
   --st-described-fill: #9fd4ae; --map-mark-dark: #1d2630; --map-interest: #c678dd;
   --font-mono: "SF Mono", Menlo, Monaco, Consolas, monospace;
@@ -99,7 +99,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
 #spell-bar .spell-btn.queued { outline: 2px dashed #7fd4ff; outline-offset: 2px; animation: spell-queued 1s ease-in-out infinite; }
 @keyframes spell-queued { 50% { outline-color: rgba(127, 212, 255, 0.25); } }
 /* a special's countdown: seconds till it's ready */
-#spell-bar .spell-n.spell-cd { background: #3a3f48; color: #e6e1d6; min-width: 16px; }
+#spell-bar .spell-n.spell-cd { background: #493d2f; color: #e6e1d6; min-width: 16px; }
 #spell-bar .spell-col-academic.focus-fading { animation: focus-fade 1.6s ease-in-out infinite; }
 @keyframes focus-fade { 50% { box-shadow: 0 0 2px var(--el-glow); filter: saturate(0.5); } }
 #spell-bar .spell-none { color: #8f8a80; font-size: 12px; }
@@ -476,7 +476,7 @@ dialog#room-details[open] { display: flex; flex-direction: column; }
 .pl-split { flex: 1; min-height: 0; display: flex; gap: 12px; }
 .pl-list { width: 260px; flex-shrink: 0; overflow: auto; border-right: 1px solid var(--border); padding-right: 8px; }
 /* the NPC Codex: the domain list at the top of its list, staying there as the list scrolls; its areas beneath */
-.npc-domain-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; margin-bottom: 4px; background: var(--panel, #15181d); border-bottom: 1px solid var(--border); }
+.npc-domain-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; margin-bottom: 4px; background: var(--panel, #1c1712); border-bottom: 1px solid var(--border); }
 .npc-domain-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #8a8f98); }
 .npc-domain-pick { flex: 1; min-width: 0; }
 .pl-detail { flex: 1; overflow: auto; min-width: 0; }
@@ -974,12 +974,12 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 
 /* Claude's mode buttons: slightly skeuomorphic, raised keys that sit pressed in and lit when on */
 .cc-mode {
-  border: 1px solid #0c0e12; border-radius: 8px; color: #d8d3c6; text-shadow: 0 -1px 0 rgba(0,0,0,0.6);
-  background: linear-gradient(180deg, #3a414e 0%, #2a303a 48%, #232832 52%, #1d2129 100%);
+  border: 1px solid #100e0a; border-radius: 8px; color: #d8d3c6; text-shadow: 0 -1px 0 rgba(0,0,0,0.6);
+  background: linear-gradient(180deg, #4b3f30 0%, #372e24 48%, #2e271e 52%, #262019 100%);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -1px 0 rgba(0,0,0,0.35), 0 2px 3px rgba(0,0,0,0.5), 0 1px 0 rgba(0,0,0,0.6);
   transition: background 0.12s, box-shadow 0.12s, transform 0.06s;
 }
-.cc-mode:hover { background: linear-gradient(180deg, #444c5a 0%, #313844 48%, #2a2f3a 52%, #22262f 100%); color: #fff; }
+.cc-mode:hover { background: linear-gradient(180deg, #584a39 0%, #40362a 48%, #362e23 52%, #2c251c 100%); color: #fff; }
 .cc-mode:active { transform: translateY(1px); box-shadow: inset 0 2px 4px rgba(0,0,0,0.6), 0 0 0 rgba(0,0,0,0); }
 .cc-mode.on {
   border-color: #241640; color: #fff; text-shadow: 0 0 6px rgba(200,170,255,0.7), 0 -1px 0 rgba(0,0,0,0.5);
@@ -997,17 +997,17 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
    it dips when pressed, and a toggle that's on (.active) sits pressed in. Menus, banners, close crosses and the
    see-through buttons over the room's picture stay flat. */
 :root {
-  --key-bg: linear-gradient(180deg, #3a414e 0%, #2a303a 48%, #232832 52%, #1d2129 100%);
-  --key-bg-hover: linear-gradient(180deg, #444c5a 0%, #313844 48%, #2a2f3a 52%, #22262f 100%);
+  --key-bg: linear-gradient(180deg, #4b3f30 0%, #372e24 48%, #2e271e 52%, #262019 100%);
+  --key-bg-hover: linear-gradient(180deg, #584a39 0%, #40362a 48%, #362e23 52%, #2c251c 100%);
   --key-shadow: inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -1px 0 rgba(0,0,0,0.35), 0 2px 3px rgba(0,0,0,0.5), 0 1px 0 rgba(0,0,0,0.6);
   --key-pressed: inset 0 2px 5px rgba(0,0,0,0.6), inset 0 -1px 0 rgba(255,255,255,0.06);
 }
 button {
-  border: 1px solid #0c0e12; border-radius: 7px; color: #d8d3c6; text-shadow: 0 -1px 0 rgba(0,0,0,0.6);
+  border: 1px solid #100e0a; border-radius: 7px; color: #d8d3c6; text-shadow: 0 -1px 0 rgba(0,0,0,0.6);
   background: var(--key-bg); box-shadow: var(--key-shadow);
   transition: background 0.12s, box-shadow 0.12s, transform 0.06s;
 }
-button:hover:not(:disabled) { background: var(--key-bg-hover); border-color: #0c0e12; color: #fff; }
+button:hover:not(:disabled) { background: var(--key-bg-hover); border-color: #100e0a; color: #fff; }
 button:active:not(:disabled) { transform: translateY(1px); box-shadow: var(--key-pressed); }
 button:disabled { box-shadow: inset 0 1px 0 rgba(255,255,255,0.05); }
 button.primary {
@@ -1016,8 +1016,8 @@ button.primary {
 }
 button.primary:hover:not(:disabled) { color: #1a1204; border-color: #4a340a; background: linear-gradient(180deg, #fbd97f 0%, #ebb842 48%, #dca52b 52%, #c38e1f 100%); }
 button.active, button.active:hover:not(:disabled) {
-  color: var(--accent); border-color: #0c0e12; transform: translateY(1px); box-shadow: var(--key-pressed);
-  background: linear-gradient(180deg, #1a1e25, #232832);
+  color: var(--accent); border-color: #100e0a; transform: translateY(1px); box-shadow: var(--key-pressed);
+  background: linear-gradient(180deg, #231d16, #2e271e);
 }
 #room-exits button.blocked, #room-other-exits button.blocked { border-color: var(--map-blocked); }
 #room-other-exits button.hidden-exit { border-color: var(--accent); }
@@ -1119,7 +1119,7 @@ button.active, button.active:hover:not(:disabled) {
 
 /* an item's card: over the main window, centred, the Objects entry alone */
 dialog.item-overlay { width: min(760px, 92vw); max-height: 86vh; padding: 14px 18px 16px; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 60px rgba(0,0,0,0.6); overflow: auto; }
-dialog.item-overlay::backdrop { background: rgba(5,7,10,0.55); backdrop-filter: blur(2px); }
+dialog.item-overlay::backdrop { background: rgba(8, 7, 5,0.55); backdrop-filter: blur(2px); }
 dialog.item-overlay .item-close { position: absolute; top: 8px; right: 10px; z-index: 10; }
 #item-dlg-body > .pl-tools, #item-dlg-body .pl-split > .pl-list, #npc-dlg-body > .pl-tools, #npc-dlg-body .pl-split > .pl-list { display: none !important; }
 #item-dlg-body .pl-split, #npc-dlg-body .pl-split { display: block; }
@@ -1189,7 +1189,7 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
   background:
     radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--rare) 42%, transparent) 0%, color-mix(in srgb, var(--rare) 14%, transparent) 55%, transparent 80%),
     repeating-linear-gradient(45deg, color-mix(in srgb, var(--rare) 9%, transparent) 0 2px, transparent 2px 7px),
-    linear-gradient(160deg, color-mix(in srgb, var(--rare) 22%, #14161a) 0%, #101216 100%);
+    linear-gradient(160deg, color-mix(in srgb, var(--rare) 22%, #191510) 0%, #15110d 100%);
   overflow: hidden;
   isolation: isolate;
 }
@@ -1314,7 +1314,7 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 /* the progress bars (experience, quest experience) inside the bottom of Scar's portrait */
 #scar-body .scar-portrait { position: relative; }
 #scar-body .scar-portrait #stats-vitals { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 6px 6px; gap: 3px; background: linear-gradient(to top, rgba(0,0,0,0.7), rgba(0,0,0,0)); pointer-events: auto; }
-#scar-body .scar-portrait #stats-vitals .vital { height: 14px; background: rgba(20, 22, 28, 0.55); }
+#scar-body .scar-portrait #stats-vitals .vital { height: 14px; background: rgba(26, 21, 17, 0.55); }
 #scar-body .scar-portrait #stats-vitals .vital-label { line-height: 14px; }
 
 /* under the doll: estimated hit / pen and armour class */
@@ -1388,7 +1388,7 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 /* panel titles: keys, like the buttons (raised, lit from above, a gloss over any meter in them) */
 #character > .side-card > .fold-head, #character > .side-card > .panel-head, #character-head, #room-head {
   position: relative; user-select: none; cursor: default;
-  background: var(--key-bg) !important; box-shadow: var(--key-shadow); border-bottom: 1px solid #0c0e12;
+  background: var(--key-bg) !important; box-shadow: var(--key-shadow); border-bottom: 1px solid #100e0a;
   text-shadow: 0 1px 2px #000;
 }
 #character > .side-card > .fold-head::after, #character > .side-card > .panel-head::after, #character-head::after, #room-head::after {
@@ -1431,7 +1431,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 #paper-doll .doll-body .doll-figure { position: absolute !important; inset: 0 !important; left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; transform: none !important; color: rgba(255, 255, 255, 0.09) !important; }
 #paper-doll .slot { width: var(--slot) !important; height: var(--slot) !important; aspect-ratio: auto !important; flex: 0 0 auto; }
 #paper-doll .slot.on-body { position: absolute; transform: translate(-50%, -50%); z-index: 1; }
-#paper-doll .slot.on-body:not(.filled) { background: rgba(10, 12, 16, 0.55); }
+#paper-doll .slot.on-body:not(.filled) { background: rgba(14, 12, 9, 0.55); }
 #paper-doll .slot.on-body.filled { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
 #paper-doll .slot-letter { font-size: calc(var(--slot) * 0.42); }
 
@@ -1445,12 +1445,12 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 /* (the picture covers the panel's body only, which is as tall as what's in it: it ends a padding below the
    hit/pen/AC box, the body's last thing, and the panel under that stays plain) */
 #scar-card.scar-has-bg #scar-body {
-  background: linear-gradient(to bottom, rgba(14, 16, 20, 0.35), rgba(14, 16, 20, 0.6) 45%, rgba(14, 16, 20, 0.85)), var(--scar-bg) 85% 15% / cover no-repeat; /* (the face toward the left, beside the doll) */
+  background: linear-gradient(to bottom, rgba(18, 15, 12, 0.35), rgba(18, 15, 12, 0.6) 45%, rgba(18, 15, 12, 0.85)), var(--scar-bg) 85% 15% / cover no-repeat; /* (the face toward the left, beside the doll) */
   padding-bottom: 12px !important;
 }
 #scar-card.scar-has-bg #scar-body .scar-portrait { display: none !important; }
 #scar-card.scar-has-bg #scar-body .scar-titles { text-shadow: 0 1px 3px #000, 0 0 2px #000; }
-#scar-card.scar-has-bg #scar-combat { background: rgba(14, 16, 20, 0.7); }
+#scar-card.scar-has-bg #scar-combat { background: rgba(18, 15, 12, 0.7); }
 
 /* the health, mana and fatigue meters pressed very slightly into the surface: a soft shade along the inside top
    edge, a faint catch of light along the bottom lip (an overlay, so it sits over the fill as well as the empty track) */
@@ -1466,14 +1466,14 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 
 /* the repaint-in-gear button: small, top right of the portrait */
 #scar-card.scar-has-bg #scar-body { position: relative; }
-#scar-body .scar-repaint { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 2px 7px; font: 12px -apple-system, sans-serif; color: #f2efe8; background: rgba(10, 12, 16, 0.6); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 5px; cursor: pointer; }
-#scar-body .scar-repaint:hover:not(:disabled) { background: rgba(10, 12, 16, 0.85); border-color: rgba(255, 255, 255, 0.5); }
+#scar-body .scar-repaint { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 2px 7px; font: 12px -apple-system, sans-serif; color: #f2efe8; background: rgba(14, 12, 9, 0.6); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 5px; cursor: pointer; }
+#scar-body .scar-repaint:hover:not(:disabled) { background: rgba(14, 12, 9, 0.85); border-color: rgba(255, 255, 255, 0.5); }
 #scar-body .scar-repaint:disabled { cursor: default; opacity: 0.8; }
 
 /* a portrait in his gear (head to toe, standing at its left): shown from its left edge, his whole height in view, so the
    doll on the right covers only the empty background */
 #scar-card.scar-has-bg.scar-bg-full #scar-body {
-  background: linear-gradient(to bottom, rgba(14, 16, 20, 0.2), rgba(14, 16, 20, 0.35) 60%, rgba(14, 16, 20, 0.6)), var(--scar-bg) left center / cover no-repeat;
+  background: linear-gradient(to bottom, rgba(18, 15, 12, 0.2), rgba(18, 15, 12, 0.35) 60%, rgba(18, 15, 12, 0.6)), var(--scar-bg) left center / cover no-repeat;
 }
 
 /* the doll's outline: dark (it was a faint white line, lost over the portrait) */
@@ -1521,9 +1521,9 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
   margin-top: 4px; background: linear-gradient(#17130e, #0e0c09); border-top: 1px solid #5a4528; border-bottom: 1px solid #2b2116;
   box-shadow: inset 0 1px 0 rgba(255, 220, 150, 0.08); }
 .skill-slot { position: relative; aspect-ratio: 1; border-radius: 3px; cursor: pointer; overflow: hidden; user-select: none;
-  background: radial-gradient(circle at 50% 40%, #232428, #0b0c0e 75%);
+  background: radial-gradient(circle at 50% 40%, #2a231b, #0e0c09 75%);
   border: 1px solid #6b5432; box-shadow: inset 0 0 0 1px #1a140c, inset 0 0 6px rgba(0, 0, 0, 0.8), 0 0 0 1px #000; }
-.skill-slot:not(:has(.skill-icon)) { cursor: default; background: #0b0c0e; border-color: #3a2e1e; }
+.skill-slot:not(:has(.skill-icon)) { cursor: default; background: #0e0c09; border-color: #3a2e1e; }
 .skill-slot:hover:not(.disabled):has(.skill-icon) { border-color: #c9a060; box-shadow: inset 0 0 0 1px #1a140c, inset 0 0 10px rgba(255, 210, 120, 0.25), 0 0 0 1px #000; }
 .skill-slot:active:not(.disabled):has(.skill-icon) .skill-icon { transform: scale(0.92); }
 .skill-slot .skill-icon { position: absolute; inset: 0; display: grid; place-items: center; font-size: 21px; line-height: 1; filter: drop-shadow(0 1px 1px #000); transition: transform 60ms; }
@@ -1543,7 +1543,7 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 /* a cast under way: shaded over, the shade drawing back from the bottom as it goes */
 @property --cast { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 @property --cool { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-.skill-slot .skill-cast { position: absolute; inset: 0; background: linear-gradient(to top, rgba(255, 236, 170, 0.18) 0 var(--cast), rgba(6, 8, 14, 0.72) var(--cast) 100%);
+.skill-slot .skill-cast { position: absolute; inset: 0; background: linear-gradient(to top, rgba(255, 236, 170, 0.18) 0 var(--cast), rgba(9, 8, 6, 0.72) var(--cast) 100%);
   animation: skill-cast 4s linear forwards; }
 @keyframes skill-cast { from { --cast: 0%; } to { --cast: 100%; } }
 /* (how long isn't known yet: half shaded, breathing) */
@@ -1617,7 +1617,6 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 #room-herb-search.spent { border-color: #6b3a35; background: #2a1715; color: #c9a19c; }
 #room-herb-search.wanted:not(.spent) { border-color: #d9a93a; box-shadow: 0 0 6px rgba(255, 210, 74, 0.35); }
 #herbs-body .spell-comp-go { margin-left: 4px; padding: 0 6px; font-size: 11px; line-height: 16px; border-radius: 8px; border: 1px solid #4e7a3a; background: #1d2a17; color: #cfe8bf; cursor: pointer; }
-#herbs-body .herb-price { flex: 0 0 auto; font-size: 10.5px; color: #d9b45a; margin-right: 4px; font-variant-numeric: tabular-nums; }
 #room-loot-all { margin: 0 10px 8px 4px; padding: 5px 4px; font-size: 11.5px; border-color: #7a6a3a; background: #2a2414; color: #ecdcae; }
 #room-loot-all:disabled { opacity: 0.55; }
 #room-sell { margin: 0 10px 8px 4px; padding: 5px 4px; font-size: 11.5px; border-color: #3a7a52; background: #142a1d; color: #b8e6c6; }
@@ -1635,6 +1634,7 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 /* (an NPC's class(es) beside its name in the Codex heading) */
 .pl-title .npc-head-class { margin-left: 10px; font-size: 12px; font-weight: 500; color: #a59f94; cursor: help; vertical-align: middle; }
 #herbs-body .herb-group-sellable { color: #d9b45a; }
+#herbs-body .herb-group-worth { text-transform: none; letter-spacing: 0; }
 /* (each right-side panel's minimize / restore / maximize buttons, at the right of its title bar) */
 #character > .side-card > .fold-head { padding-right: 58px !important; }
 #character > .side-card > .fold-head > .panel-wins { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); z-index: 3; display: flex; gap: 2px; }
