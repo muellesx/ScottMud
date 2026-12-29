@@ -36,6 +36,13 @@ function herbTip(r: Room, m: Mapper, wanted: (r: Room) => string[] = () => []): 
   return `${want.map(w => `\n🎯 ${w}`).join('')}\n● Herb spot${f.length ? `: ${f.map(([n, x]) => `${n}${x.n > 1 ? ` ×${x.n}` : ''}`).join(', ')}` : ' (nothing found here yet)'}${now}`;
 }
 
+/** How the dot, the map under it and the phantom glide (ms: the time constant of each; a step looks done in about three). */
+const DOT_MS = 28, CAMERA_MS = 70, PHANTOM_MS = 60;
+/** The game must be this far behind (ms) before the phantom shows. */
+const PHANTOM_AFTER = 250;
+/** Further than this in one go (squares) isn't glided over. */
+const GLIDE_MAX = 8;
+
 export class MapView {
   private ctx: CanvasRenderingContext2D;
   private scale = 1.3;
@@ -359,7 +366,7 @@ export class MapView {
     const door = this.mapper.doorsOf(zn.id).map(d => this.mapper.data.rooms[d.outside]).find(r => r?.zone === zn.parent);
     const spot = at ?? door;
     if (!spot) { this.showZone(zn.parent); return; }
-    this.viewZone = zn.parent === this.mapper.current?.zone ? null : zn.parent;
+    this.viewZone = zn.parent === this.focus()?.zone ? null : zn.parent;
     this.viewZ = spot.z; this.follow = false; this.anchor = { x: spot.x, y: spot.y }; this.offset = { x: 0, y: 0 };
     this.draw();
   }
@@ -493,6 +500,13 @@ export class MapView {
    * to the sub-map's tile, as a way in would. Up and down are left to the markers, as everywhere.
    */
   private oneWayTileLinks(): { room: Room; at: { x: number; y: number; z: number } }[] {
+    const k = this.kept.tileLinks;
+    if (k && k.zone === this.zone && k.z === this.z) return k.links;
+    const links = this.findTileLinks();
+    this.kept.tileLinks = { zone: this.zone, z: this.z, links };
+    return links;
+  }
+  private findTileLinks(): { room: Room; at: { x: number; y: number; z: number } }[] {
     const out: { room: Room; at: { x: number; y: number; z: number } }[] = [];
     const rooms = this.mapper.data.rooms;
     for (const z of this.mapper.subMapsOf(this.zone)) {
@@ -516,10 +530,10 @@ export class MapView {
 
   center() { this.follow = true; this.viewZ = null; this.viewZone = null; this.offset = { x: 0, y: 0 }; this.draw(); }
   /** The zone shown: the one being looked at, else the one you're in. */
-  get zone(): string | undefined { return this.viewZone ?? this.mapper.current?.zone; }
+  get zone(): string | undefined { return this.viewZone ?? this.focus()?.zone; }
   /** Look at another zone's map (centred on its first room), or your own (null). */
   showZone(id: string | null) {
-    if (!id || id === this.mapper.current?.zone) { this.center(); return; }
+    if (!id || id === this.focus()?.zone) { this.center(); return; }
     const rs = Object.values(this.mapper.data.rooms).filter(r => r.zone === id);
     if (!rs.length) return;
     const first = rs.sort((a, b) => b.visits - a.visits)[0];
@@ -530,8 +544,8 @@ export class MapView {
   reveal(id: string) {
     const r = this.mapper.data.rooms[id];
     this.selected = id;
-    if (!r || (r.zone === this.mapper.current?.zone && r.z === this.mapper.current?.z)) { this.center(); return; }
-    this.viewZone = r.zone === this.mapper.current?.zone ? null : r.zone ?? null;
+    if (!r || (r.zone === this.focus()?.zone && r.z === this.focus()?.z)) { this.center(); return; }
+    this.viewZone = r.zone === this.focus()?.zone ? null : r.zone ?? null;
     this.viewZ = r.z; this.follow = false; this.anchor = { x: r.x, y: r.y }; this.offset = { x: 0, y: 0 };
     this.draw();
   }
@@ -540,28 +554,64 @@ export class MapView {
   changeLevel(dz: number) { this.viewZ = this.z + dz; this.draw(); }
   showLevel(z: number) { this.viewZ = z; this.draw(); }
   get z(): number { return this.viewZ ?? this.focus()?.z ?? 0; }
-  /**
-   * The room the map follows: where he'll be once his typed-ahead steps are answered (mapper.predicted), else where the
-   * game has him. Only within his own area: a step into another area's map waits for the game to put him there.
-   */
-  private focus(): Room | null {
-    const cur = this.mapper.current;
-    if (!cur) return null;
-    // (steps that go on into another area's map: the last room of his own on the way, not back to where the game has
-    // him, which jumped the map back and then on again as the game caught up, 2026-12-27)
-    const a = this.mapper.predicted();
-    const own = (a?.path ?? []).map(id => this.mapper.data.rooms[id]).filter((r): r is Room => !!r && r.zone === cur.zone);
-    return own.at(-1) ?? cur;
-  }
-  private get viewingOther(): boolean { return this.viewZone !== null && this.viewZone !== this.mapper.current?.zone; }
+  /** The room the map follows: the blue dot's (lead.ts), which the player's steps move, not the game catching up. */
+  private focus(): Room | null { return this.mapper.leadRoom ?? this.mapper.current; }
+  private get viewingOther(): boolean { return this.viewZone !== null && this.viewZone !== this.focus()?.zone; }
 
   private origin(): { ox: number; oy: number } {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     const cur = this.focus();
-    if (this.follow && cur && !this.viewingOther) { this.offset = { x: 0, y: 0 }; this.anchor = { x: cur.x, y: cur.y }; }
+    if (this.follow && cur && !this.viewingOther) { this.offset = { x: 0, y: 0 }; this.anchor = { x: this.cam.x, y: this.cam.y }; }
     return { ox: w / 2 - this.anchor.x * this.cell + this.offset.x, oy: h / 2 - this.anchor.y * this.cell + this.offset.y };
   }
   private anchor = { x: 0, y: 0 };
+
+  // ---- moving smoothly: the dot, the map under it and the phantom dot each glide to where they belong (grid squares)
+
+  /** What the map is centred on while it follows him, and the blue dot: both on their way to the dot's room. */
+  private cam = { x: 0, y: 0 };
+  private dot = { x: 0, y: 0 };
+  /** The map and level they're on: on another, they're put there, with no glide across. */
+  private glideOn = '';
+  private glideAt = 0;
+  /** The phantom dot: where the game has him so far, when that's behind. `since`: when it fell behind. */
+  private phantom: { x: number; y: number; since: number; alpha: number } | null = null;
+
+  /** Move everything on by the time gone since the last frame. What still has some way to go. */
+  private glide(now: number): { map: boolean; dots: boolean } {
+    const dt = Math.min(100, now - this.glideAt);
+    this.glideAt = now;
+    const to = this.focus();
+    if (!to) { this.phantom = null; return { map: false, dots: false }; }
+    const ease = (p: { x: number; y: number }, t: { x: number; y: number }, tau: number): boolean => {
+      const dx = t.x - p.x, dy = t.y - p.y, k = 1 - Math.exp(-dt / tau);
+      if (Math.hypot(dx, dy) < 0.015) { p.x = t.x; p.y = t.y; return false; }
+      p.x += dx * k; p.y += dy * k;
+      return true;
+    };
+    const on = `${to.zone}|${to.z}`;
+    // (another map or level, or a way that jumps across this one: there at once)
+    if (on !== this.glideOn || Math.hypot(to.x - this.dot.x, to.y - this.dot.y) > GLIDE_MAX) {
+      this.glideOn = on; this.cam = { x: to.x, y: to.y }; this.dot = { x: to.x, y: to.y };
+    }
+    const dotMoving = ease(this.dot, to, DOT_MS), map = ease(this.cam, to, CAMERA_MS);
+    // the phantom: only once the game is really behind (a step answered at once would flash it at every step)
+    const game = this.mapper.current;
+    const behind = !!game && game.id !== to.id && game.zone === to.zone && game.z === to.z;
+    let ghost = false;
+    if (behind && !this.phantom) this.phantom = { x: game.x, y: game.y, since: now, alpha: 0 };
+    const g = this.phantom;
+    if (g) {
+      if (!game || game.zone !== to.zone || game.z !== to.z) this.phantom = null;
+      else {
+        const going = ease(g, game, PHANTOM_MS), show = behind && now - g.since > PHANTOM_AFTER;
+        g.alpha = Math.max(0, Math.min(1, g.alpha + (show ? dt : behind ? 0 : -dt) / 120));
+        if (!behind && (g.alpha === 0 || !going)) this.phantom = null; // (caught up)
+        else ghost = going || !behind || g.alpha < 1;
+      }
+    }
+    return { map: map && this.follow, dots: dotMoving || map || ghost };
+  }
   private lastRoom: string | null = null;
 
   /** Rooms on this level whose squares touch the selection box. */
@@ -800,29 +850,30 @@ export class MapView {
    * Redraw, at most once a frame: hover, drags, map changes and game text can ask many times in a
    * row, and only the last picture is ever seen.
    */
-  draw() {
+  draw() { this.mapDue = true; this.moved(); }
+  /** The dot or the phantom moved: the next frame glides on (the map is drawn again only if it moves with them). */
+  moved() {
     if (this.drawQueued) return;
     this.drawQueued = true;
-    requestAnimationFrame(() => { this.drawQueued = false; this.drawNow(); });
+    requestAnimationFrame(() => { this.drawQueued = false; this.frame(); });
   }
   private drawQueued = false;
+  private mapDue = false;
 
   /** Set in a replay (REPLAY.md): nothing is drawn. */
   silent = false;
-  drawNow() {
-    // (Scar moved: the map comes back to him, however it was panned, leveled or turned to another area)
-    // (and when a step typed ahead moves where he'll be: the map follows that)
-    { const cur = this.focus(); if (cur && cur.id !== this.lastRoom) { if (this.lastRoom !== null) { this.follow = true; this.viewZ = null; this.viewZone = null; } this.lastRoom = cur.id; } }
+  drawNow() { this.mapDue = true; this.frame(); }
+  private frame() {
+    // (he stepped: the map comes back to him, however it was panned, leveled or turned to another area. The game
+    // catching up behind him is no step: it leaves the map as it is)
+    { const cur = this.focus(); if (cur && cur.id !== this.lastRoom) { if (this.lastRoom !== null) { this.follow = true; this.viewZ = null; this.viewZone = null; } this.lastRoom = cur.id; this.mapDue = true; } }
     if (this.silent) return;
-    this.markerAt = null; this.aheadAt = null;
-    this.drawMap();
+    const going = this.glide(performance.now());
+    if (this.mapDue || going.map) { this.mapDue = false; this.drawMap(); }
     this.drawOverlay();
+    if (going.map || going.dots) this.moved();
   }
 
-  /** Where he'll be once his typed-ahead steps are answered (mapper.predicted), set while drawing: his marker goes there. */
-  private aheadAt: { x: number; y: number; rad: number; lost: boolean } | null = null;
-  /** Where Scar's marker goes (set while drawing the map), drawn on the overlay above it. */
-  private markerAt: { x: number; y: number; rad: number; alpha: number } | null = null;
   private overlay: HTMLCanvasElement | null = null;
   private pulsing = false;
 
@@ -844,26 +895,26 @@ export class MapView {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, o.width, o.height);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const game = this.markerAt;
     const mk = this.scarMarker();
-    // Typed ahead of a slow game: his marker goes where his typed steps put him (mapper.predicted), and where the game
-    // has him so far is a lighter solid dot, lagging behind, a dashed line between; where the known map runs out, an
-    // amber "?" by his marker (at the last room it knows)
-    const ah = this.aheadAt;
-    const split = !!ah && !!game && !(ah.x === game.x && ah.y === game.y);
-    const at = ah && game ? { ...game, x: ah.x, y: ah.y } : game;
-    if (split && ah && game) {
-      ctx.save();
-      ctx.globalAlpha = game.alpha * 0.9;
-      ctx.setLineDash([3, 3]); ctx.strokeStyle = '#9fd4ff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(game.x, game.y); ctx.lineTo(ah.x, ah.y); ctx.stroke(); ctx.setLineDash([]);
+    const { ox, oy } = this.origin();
+    const rad = Math.max(4, this.size * 0.24);
+    // (turned with the map in walk mode)
+    const spot = (p: { x: number; y: number }) => {
+      const x = ox + p.x * this.cell - w / 2, y = oy + p.y * this.cell - h / 2, c = Math.cos(this.rotation), sn = Math.sin(this.rotation);
+      return { x: w / 2 + x * c - y * sn, y: h / 2 + x * sn + y * c, rad };
+    };
+    const me = this.focus(), here = !!me && this.shown(me);
+    // Ahead of the game: the phantom dot, where it has him so far, follows him along
+    if (here && this.phantom && this.phantom.alpha > 0) {
+      const g = spot(this.phantom);
+      ctx.globalAlpha = this.phantom.alpha * 0.65;
       ctx.fillStyle = '#9fd4ff'; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(game.x, game.y, game.rad * 0.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.restore();
+      ctx.beginPath(); ctx.arc(g.x, g.y, rad * 0.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.globalAlpha = 1;
     }
-    if (ah?.lost && at) { ctx.save(); ctx.fillStyle = '#e0a030'; ctx.font = `bold ${Math.max(9, at.rad * 1.6)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('?', at.x + at.rad * 1.9, at.y - at.rad * 1.2); ctx.restore(); }
+    const at = here ? spot(this.dot) : null;
     const pulse = mk.color === 'purple';
     if (at) {
-      ctx.globalAlpha = at.alpha;
       if (pulse) {
         // Claude at work: a soft ring swells out from the marker, and the marker breathes
         const t = (performance.now() % 1400) / 1400;
@@ -874,7 +925,6 @@ export class MapView {
         this.drawMarker(ctx, at.x, at.y, at.rad, mk);
         ctx.restore();
       } else this.drawMarker(ctx, at.x, at.y, at.rad, mk);
-      ctx.globalAlpha = 1;
     }
     // keep pulsing while Claude is in control (only the overlay is redrawn)
     if (pulse && at && !this.pulsing) {
@@ -883,10 +933,29 @@ export class MapView {
     }
   }
 
+  private kept: { rev: number; rooms: Record<string, Room> | null; frame: NonNullable<Mapper['frame']>; byZone?: Map<string | undefined, Room[]>; tileLinks?: { zone: string | undefined; z: number; links: { room: Room; at: { x: number; y: number; z: number } }[] } } = { rev: -1, rooms: null, frame: {} };
   private drawMap() {
-    // (the map can't change mid-draw: what's looked up again and again in one draw is found once: mapper.ts frame)
-    this.mapper.frame = {};
+    // (the map can't change mid-draw: what's looked up again and again in one draw is found once: mapper.ts frame; and
+    // kept for the next, while the map is the same: gliding draws it every frame)
+    if (this.kept.rev !== this.mapper.rev || this.kept.rooms !== this.mapper.data.rooms) this.kept = { rev: this.mapper.rev, rooms: this.mapper.data.rooms, frame: {} };
+    this.mapper.frame = this.kept.frame;
     try { this.drawMapNow(); } finally { this.mapper.frame = null; }
+  }
+  private secretRev = -1;
+  /** The rooms reached only by ways the game doesn't list: worked out from the whole map, so only when it has changed and he isn't on the move. */
+  private secretNow(all: Room[]): Set<string> {
+    if (this.secretRev >= 0 && (this.secretRev === this.mapper.rev || this.mapper.lead.ahead || this.cam.x !== this.focus()?.x || this.cam.y !== this.focus()?.y)) return this.secretRooms;
+    const reached = new Set<string>(), plainly = new Set<string>();
+    for (const r of all) {
+      const hid = r.hidden?.length || r.findings?.length ? hiddenExits(r) : null;
+      for (const [e, to] of Object.entries(r.exits)) {
+        if (!to || to === r.id) continue;
+        reached.add(to);
+        if (!hid?.has(e)) plainly.add(to);
+      }
+    }
+    this.secretRev = this.mapper.rev;
+    return this.secretRooms = new Set([...reached].filter(id => !plainly.has(id)));
   }
   private drawMapNow() {
     const c = this.canvas, dpr = window.devicePixelRatio || 1;
@@ -903,20 +972,36 @@ export class MapView {
     const { ox, oy } = this.origin();
     const z = this.z;
     const rooms = this.mapper.data.rooms;
-    const cur = this.mapper.current;
-    const ahead = this.mapper.predicted();
+    const cur = this.focus();
     const s = this.size, cell = this.cell;
     const pos = (r: Room) => ({ x: ox + r.x * cell, y: oy + r.y * cell });
     const alpha = (r: Room) => this.alphaOf(r, cur);
-    let zoneIndex: Map<string | undefined, Room[]> | null = null;
-    const byZone = () => { if (!zoneIndex) { zoneIndex = new Map(); for (const r of Object.values(rooms)) { const l = zoneIndex.get(r.zone); if (l) l.push(r); else zoneIndex.set(r.zone, [r]); } } return zoneIndex; };
+    // The rooms on the map and level shown, those in sight, and those with a link that is: found once, so a frame costs
+    // what it shows and not what the whole map holds (8,392 rooms gone over ten times took 35 ms, 2026-12-28)
+    const turned = this.rotation ? Math.hypot(w, h) / 2 : 0;
+    const view = turned ? { x0: w / 2 - turned, x1: w / 2 + turned, y0: h / 2 - turned, y1: h / 2 + turned } : { x0: 0, x1: w, y0: 0, y1: h };
+    const inSight = (x0: number, y0: number, x1: number, y1: number, m: number) => x1 >= view.x0 - m && x0 <= view.x1 + m && y1 >= view.y0 - m && y0 <= view.y1 + m;
+    const zoneShown = this.zone, all = Object.values(rooms), level = all.filter(r => r.z === z && r.zone === zoneShown);
+    const near = level.filter(r => { const p = pos(r); return inSight(p.x, p.y, p.x, p.y, cell * 3); });
+    const linked = level.filter(r => {
+      const p = pos(r);
+      let x0 = p.x, x1 = p.x, y0 = p.y, y1 = p.y;
+      for (const e in r.exits) {
+        const to = r.exits[e], t = to ? rooms[to] : undefined;
+        if (!t || t.z !== z || t.zone !== zoneShown) continue;
+        const q = pos(t);
+        x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+      }
+      return inSight(x0, y0, x1, y1, cell * 3);
+    });
+    const byZone = () => { let ix = this.kept.byZone; if (!ix) { ix = this.kept.byZone = new Map(); for (const r of all) { const l = ix.get(r.zone); if (l) l.push(r); else ix.set(r.zone, [r]); } } return ix; };
     if (bg) this.drawBackground(bg, w, h, dpr, col('--map-bg'), (m: CanvasRenderingContext2D) => {
       // the area the map covers, tightly: a slightly padded square around each room on this level and a narrow band along each link
       const pad = Math.max(4, s * 0.2);
       m.lineCap = 'round'; m.lineJoin = 'round';
       m.lineWidth = Math.max(7, s * 0.4);
       // each room and link as faded as the room itself, so the dark ground fades out with the map
-      for (const r of Object.values(rooms)) {
+      for (const r of linked) {
         if (!this.shown(r)) continue;
         const ar = alpha(r);
         if (ar <= 0.01) continue;
@@ -965,7 +1050,7 @@ export class MapView {
       type Cell = { gx: number; gy: number; x: number; y: number };
       const spots = new Map<string, { cells: Cell[]; a: number }>();
       const add = (id: string, c: Cell, a: number) => { const sp = spots.get(id) ?? { cells: [], a: 0 }; sp.cells.push(c); sp.a = Math.max(sp.a, a); spots.set(id, sp); };
-      for (const r of Object.values(rooms)) {
+      for (const r of near) {
         if (!r.areaId || !this.shown(r)) continue;
         const ar = alpha(r);
         if (ar <= 0.01) continue;
@@ -1015,7 +1100,7 @@ export class MapView {
       }
       // where a stretch was split: a short bar across the cut link
       ctx.save();
-      for (const r of Object.values(rooms)) {
+      for (const r of near) {
         if (!r.stretchCut || !this.shown(r)) continue;
         const v = dirVector(r.stretchCut) ?? dirVector(normalizeDir(r.stretchCut));
         if (!v || v[2] !== 0) continue;
@@ -1038,8 +1123,7 @@ export class MapView {
     // a two-way link, so a way that's obvious from one side only is half solid, half dotted.
     const dotted = [Math.max(1, this.scale), Math.max(3, 3 * this.scale)];
     ctx.lineCap = 'round';
-    for (const r of Object.values(rooms)) {
-      if (!this.shown(r)) continue;
+    for (const r of linked) {
       const a = pos(r);
       const hid = hiddenExits(r);
       for (const [ex, to] of Object.entries(r.exits)) {
@@ -1151,10 +1235,7 @@ export class MapView {
     // their drop shadows, all at once (a shadow per room is slow): one shape per fade step
     {
       const groups = new Map<number, Room[]>();
-      for (const r of Object.values(rooms)) {
-        if (!this.shown(r)) continue;
-        const p = pos(r);
-        if (p.x < -cell || p.y < -cell || p.x > w + cell || p.y > h + cell) continue;
+      for (const r of near) {
         const a = Math.round(alpha(r) * 10) / 10;
         if (a <= 0.01) continue;
         if (!groups.has(a)) groups.set(a, []);
@@ -1172,24 +1253,9 @@ export class MapView {
       ctx.restore();
     }
     // rooms reached only by ways the game doesn't list (hidden exits, unlisted commands): hatched
-    const secret = new Set<string>();
-    {
-      const reached = new Set<string>(), plainly = new Set<string>();
-      for (const r of Object.values(rooms)) {
-        const hid = r.hidden?.length || r.findings?.length ? hiddenExits(r) : null;
-        for (const [e, to] of Object.entries(r.exits)) {
-          if (!to || to === r.id) continue;
-          reached.add(to);
-          if (!hid?.has(e)) plainly.add(to);
-        }
-      }
-      for (const id of reached) if (!plainly.has(id)) secret.add(id);
-    }
-    this.secretRooms = secret;
-    for (const r of Object.values(rooms)) {
-      if (!this.shown(r)) continue;
+    const secret = this.secretNow(all);
+    for (const r of near) {
       const p = pos(r);
-      if (p.x < -cell || p.y < -cell || p.x > w + cell || p.y > h + cell) continue;
       ctx.globalAlpha = alpha(r);
       if (ctx.globalAlpha <= 0.01) continue;
       const isCur = cur?.id === r.id;
@@ -1246,8 +1312,6 @@ export class MapView {
         if (this.wantedHerbs(r).length) { ctx.strokeStyle = '#ffd24a'; ctx.lineWidth = Math.max(1.5, s * 0.05); ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(4, s * 0.21), 0, Math.PI * 2); ctx.stroke(); }
         ctx.restore(); }
       // (a way to another zone, a ship's berth or gangway: the anchor among the room's icons)
-      if (isCur) this.markerAt = { x: p.x, y: p.y, rad: Math.max(4, s * 0.24), alpha: ctx.globalAlpha }; // drawn on its own layer, on top
-      if (ahead && r.id === ahead.id) this.aheadAt = { x: p.x, y: p.y, rad: Math.max(4, s * 0.24), lost: ahead.lost };
     }
     ctx.globalAlpha = 1;
 
@@ -1353,13 +1417,13 @@ export class MapView {
       const shown = (mine: typeof icons) => (mine.length > 3 ? [market] : mine.map(([, d]) => d));
       // where rooms and tiles stand on this level, to keep icons off them
       const occupied = new Set<string>();
-      for (const r of Object.values(rooms)) if (this.shown(r)) occupied.add(`${r.x},${r.y}`);
+      for (const r of near) occupied.add(`${r.x},${r.y}`);
       for (const t of this.tiles()) occupied.add(`${t.x},${t.y}`);
       // below first (like a caption: area names sit above rooms), then above, right, left; corners last
       const SIDES: [number, number][] = [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]];
       const sz = s * 0.68, gap = s * 0.1, step = sz + s * 0.06;
       // the centres of everything on this level, to check an icon is clearly nearest its own room
-      const centres: [number, number][] = [...Object.values(rooms).filter(r => this.shown(r)).map(r => [r.x, r.y] as [number, number]), ...this.tiles().map(t => [t.x, t.y] as [number, number])];
+      const centres: [number, number][] = [...near.map(r => [r.x, r.y] as [number, number]), ...this.tiles().map(t => [t.x, t.y] as [number, number])];
       /** Where each icon would go on a side (grid units, from the room's centre). */
       const spots = (n: number, [dx, dy]: [number, number]): [number, number][] => {
         const out = (s / 2 + gap + sz / 2) / cell, st = step / cell;
@@ -1394,8 +1458,8 @@ export class MapView {
       };
       const subOf = (set: Set<string>) => { const z2 = new Set<string>(); for (const id of set) { let z = this.mapper.zone(rooms[id]?.zone); for (let i = 0; z && z.kind === 'interior' && i < 8; i++) { z2.add(z.id); z = this.mapper.zone(z.parent); } } return z2; };
       const subs = icons.map(([set]) => subOf(set));
-      for (const r of Object.values(rooms)) {
-        if (!this.shown(r) || alpha(r) <= 0.01) continue;
+      for (const r of near) {
+        if (alpha(r) <= 0.01) continue;
         const mine = icons.filter(([set]) => set.has(r.id));
         if (!mine.length) continue;
         const p = pos(r);

@@ -1,6 +1,7 @@
 // Auto-mapper core: recognises rooms (GMCP Room.Info or text), tracks movement,
 // builds a graph with grid coordinates and finds paths. No DOM code here.
 
+import { Lead } from './lead';
 import type { MapperConfig } from '../shared/types';
 import { sectionId, sectionTitle } from '../shared/mapsection';
 import { ROOM_RESET_MIN_MS } from './mechanics';
@@ -358,6 +359,8 @@ export interface MapperEvents {
 const NO_EVENTS: MapperEvents = { responded() {}, recovered() {}, notice() {} };
 const RESPONSE_TIMEOUT = 4000; // no prompt at all after a command
 const QUIET_TIMEOUT = 1500;    // response lines stopped arriving
+/** How long a door walked through is taken to be open still. */
+const DOOR_OPEN = 60_000;
 const TYPED_AHEAD_LIMIT = 20_000; // with commands waiting behind it: how long a reply's prompt is waited for
 /** A portal: arriving somewhere else this long after a command that wasn't a move ("move me" to the statues:
  *  the spell takes a few seconds, the command's own reply is long over by then). */
@@ -442,52 +445,55 @@ export class Mapper {
   private pending: Pending[] = [];
   /** The command whose reply is arriving now (the oldest one not answered yet), or null. */
   answering(): number | null { return this.pending[0]?.id ?? null; }
+  /** The blue dot: where the player's steps have taken him, whether or not the game has answered them yet (lead.ts). */
+  readonly lead = new Lead(() => this.data.currentId, id => !!this.data.rooms[id], () => this.onLead?.());
+  /** The dot's room: where a command typed now will be carried out. */
+  get leadRoom(): Room | null { const id = this.lead.room; return id ? this.data.rooms[id] ?? null : null; }
+  /** Called when the dot moves, or a step behind it is answered. */
+  onLead: (() => void) | null = null;
+  /** Counts the map's changes: what's worked out from the whole map is kept until it goes up. */
+  rev = 0;
+
   /**
-   * Where he'll be once the game has answered every step sent (typed ahead faster than its rooms come): from the room
-   * he's in now, along each step not answered yet by the map's known exits. `lost`: a step the map has no room for
-   * (an exit not walked yet, or none that way), so the walk stops at the last known room. Null with no step waiting.
+   * What to send for a direction typed in this room: a special exit that goes that way on the map ("u" -> "climb up"),
+   * or a sub-map's door or way out lying that way ("enter smial", "out"). Null: the command as it is.
    */
-  predicted(): { id: string; steps: number; lost: boolean; path: string[] } | null {
-    const steps = this.pending.filter(p => p.dir && !p.roomDone && !p.transit && Date.now() - p.sentAt < TYPED_AHEAD_LIMIT);
-    if (!steps.length || !this.data.currentId) return null;
-    let id = this.data.currentId, n = 0;
-    const path: string[] = []; // (each room the steps pass through, in order, the last where he'll be)
-    for (const p of steps) {
-      const to = this.data.rooms[id]?.exits[p.dir!];
-      if (!to || !this.data.rooms[to]) return { id, steps: n, lost: true, path };
-      id = to; n++; path.push(id);
-    }
-    return { id, steps: n, lost: false, path };
+  exitMeant(r: Room | null, cmd: string): string | null {
+    return this.exitTowardTile(r, cmd) ?? this.exitOutToward(r, cmd) ?? specialExitFor(r, cmd, this.data.rooms);
   }
-  /**
-   * Whether a step typed now may go to the game: with no step still waiting (he's where the game says he is) any may;
-   * typed ahead, only one the map knows leads somewhere from where those steps will put him (predicted). Null: not a move.
-   */
-  stepGoes(cmd: string): boolean | null {
-    const d = this.enabled ? this.isMove(cmd) : null;
-    if (!d) return null;
-    return this.stepRefusal(cmd) === null;
-  }
-  /**
-   * Typed ahead (steps still waiting): why this step can't be taken on trust, or null if it can (or he's caught up, or
-   * it isn't a move). An earlier step already off the map; no way that way on the map from where he'll be; or a door
-   * that way (it may be shut: the game must answer first) or a way that turned him back last time.
-   */
-  stepRefusal(cmd: string): string | null {
-    const d = this.enabled ? this.isMove(cmd) : null;
-    if (!d) return null;
-    const ahead = this.predicted();
-    if (!ahead) return null;
-    const at = this.data.rooms[ahead.id], name = at?.name || 'there';
-    if (ahead.lost) return 'a step before it goes off the map, so the game has to catch up first';
-    const to = at?.exits[d];
-    if (!to || !this.data.rooms[to]) return `the map has no way ${d} from ${name}`;
-    if (at.doors?.includes(d)) return `there's a door ${d} of ${name} that may be shut`;
-    if (at.blocked?.[d]) return `${d} from ${name} turned him back last time ("${at.blocked[d]}")`;
+  /** Doors walked through, and when ("room|way"): open a moment ago, so not in the way. */
+  private throughDoor = new Map<string, number>();
+  /** What may stop him going this way from a room, so that only the game can say he's through; or null. */
+  private impediment(r: Room, d: string): string | null {
+    const name = r.name || 'there';
+    if (r.fallback?.[d]?.length) return `the way ${d} from ${name} may need "${r.fallback[d].join('", "')}"`;
+    if (this.prereqFor(r, d).length) return `"${this.prereqFor(r, d).join('", "')}" comes before ${d} from ${name}`;
+    if (r.doors?.includes(d) && Date.now() - (this.throughDoor.get(`${r.id}|${d}`) ?? 0) > DOOR_OPEN) return `there's a door ${d} of ${name} that may be shut`;
+    if (r.blocked?.[d]) return `${d} from ${name} turned him back last time ("${r.blocked[d]}")`;
     return null;
   }
-  /** Called when a step goes out or is answered: the map's "where he'll be" marker follows (predicted). */
-  onPending: (() => void) | null = null;
+  /** Turned back for how he is (too tired, overloaded, fighting) since he last moved: the next step may be too. */
+  private spent = false;
+  /** The room a step leads to from the dot's, or null when only the game can say. */
+  private stepTo(d: string): string | null {
+    if (this.spent) return null;
+    const r = this.leadRoom, to = r?.exits[d];
+    return r && to && this.data.rooms[to] && !r.transit?.[d] && !this.impediment(r, d) ? to : null;
+  }
+  /**
+   * Typed ahead (steps still waiting): why this step can't be taken on trust from the dot's room, or null if it can (or
+   * the game has caught up, and decides; or it isn't a step).
+   */
+  stepRefusal(cmd: string): string | null {
+    if (!this.enabled || !this.lead.ahead) return null;
+    const r = this.leadRoom, d = this.isMove(this.exitMeant(r, cmd) ?? cmd);
+    if (!d || !r) return null;
+    if (this.lead.turnedBack) return 'the game turned him back';
+    if (this.lead.unsure) return 'the game has to say where the last step went';
+    const to = r.exits[d];
+    if (!to || !this.data.rooms[to]) return `the map has no way ${d} from ${r.name || 'there'}`;
+    return this.impediment(r, d);
+  }
   /** A step sent and its room not come yet (at most 4 s): a check sent now would be answered after the room's text. */
   moving(): boolean { return this.pending.some(p => (p.dir || p.tryMove || p.transit) && !p.roomDone && Date.now() - p.sentAt < 4000); }
   private nextPendingId = 1;
@@ -506,8 +512,10 @@ export class Mapper {
   /** What the game has said on its own since you arrived in this room (a ship docking while you're aboard). */
   linesHere(): string[] { return this.unprompted.filter(u => u.roomId === this.data.currentId && u.seq > this.enteredAt).map(u => u.line); }
   ev: MapperEvents = NO_EVENTS;
+  private onChange: () => void;
 
-  constructor(data: MapData | null, cfg: MapperConfig, private onChange: () => void = () => {}) {
+  constructor(data: MapData | null, cfg: MapperConfig, changed: () => void = () => {}) {
+    this.onChange = () => { this.rev++; changed(); };
     this.data = data ?? emptyMap();
     this.configure(cfg);
     // A map built from GMCP Room.Info (ids "g…") means this server sends it: keep trusting it after a
@@ -598,7 +606,7 @@ export class Mapper {
   private isMove(cmd: string): string | null {
     const d = normalizeDir(cmd);
     if (isStdDir(d)) return d;
-    const cur = this.current;
+    const cur = this.leadRoom; // (typed ahead: the exits of the room it will be carried out in)
     if (cur && d in cur.exits) return d; // "enter", "out", "climb tree", ...
     return null;
   }
@@ -689,7 +697,7 @@ export class Mapper {
     else if (!p.dir && ACTION_RE.test(cmd.trim())) { this.actionsHere.push(cmd.trim()); this.movesSinceAction = []; if (this.actionsHere.length > 5) this.actionsHere.shift(); }
     else if (p.dir) this.movesSinceAction.push(p.dir);
     this.pending.push(p);
-    if (p.dir) this.onPending?.();
+    if (p.dir) this.lead.sent(p.id, p.transit ? null : this.stepTo(p.dir));
     if (this.pending.length === 1) { this.headSince = Date.now(); this.armHead(RESPONSE_TIMEOUT); }
     if (this.pending.length > 100) this.pending.shift();
     return p.id;
@@ -704,9 +712,10 @@ export class Mapper {
       // The game answers every command with exactly one prompt (Scar's raw log of 2026-12-23: 1134 prompts for 1135
       // commands, the odd one his password). So with more commands typed ahead, a reply that's slow or goes quiet is
       // still coming: giving up on it would let its prompt close the next command, and every step after would be
-      // filed a command late. Waited for, up to a safety limit, for a prompt really lost.
+      // filed a command late. Waited for, up to a safety limit, for a prompt really lost. (A step on its own too: a
+      // slow one was called refused, and its late prompt then closed the command after it.)
       const h = this.pending[0];
-      if (h && this.promptsWork && this.pending.length > 1 && Date.now() - this.headSince < TYPED_AHEAD_LIMIT) { this.armHead(Math.min(ms, 1000)); return; }
+      if (h && this.promptsWork && (this.pending.length > 1 || h.dir) && Date.now() - this.headSince < TYPED_AHEAD_LIMIT) { this.armHead(Math.min(ms, 1000)); return; }
       this.closeHead();
     }, ms);
     (t as unknown as { unref?: () => void }).unref?.();
@@ -716,7 +725,7 @@ export class Mapper {
   /** The current command's response is complete: decide whether a move worked. */
   private closeHead() {
     const p = this.pending.shift();
-    if (p?.dir) this.onPending?.();
+    if (p?.dir && !p.roomDone) this.lead.refused(p.id, p.lines.some(l => l && !this.cfg.prompt.test(l)));
     this.headSince = Date.now();
     this.armHead(RESPONSE_TIMEOUT);
     if (!p) return;
@@ -738,11 +747,13 @@ export class Mapper {
     }
     // No room appeared in answer to a movement command: the game refused it.
     const message = p.lines.filter(l => l && !this.cfg.prompt.test(l)).slice(0, 2).join(' ').slice(0, 160) || '(no response)';
+    this.spent = PASSING_REFUSAL.test(message);
     const cur = this.current;
     if (cur && this.enabled) {
       this.snapshot();
       // A listed exit that turned us away is "refused"; a direction the room doesn't list is just "tested, nothing there".
-      this.arrival?.refused.add(p.dir);
+      // (not for how he is: too tired to go, he opened his herb jar and ate, and "open jar" was learnt as what opens the way)
+      if (!this.spent) this.arrival?.refused.add(p.dir);
       // A special exit the game doesn't even understand here ("enter light": "What?", only there when
       // you're dead) isn't an exit: take it off the map, for good.
       if (p.dir in cur.exits && !isStdDir(p.dir) && !cur.transit?.[p.dir] && !transitKind(p.dir) && /^what\s*\?$/i.test(message.trim())) {
@@ -2192,11 +2203,20 @@ export class Mapper {
   private applyRoom(seen: SeenRoom, attributedDir: string | null, p: Pending | null) {
     const before = this.data.currentId;
     this.applyRoomStep(seen, attributedDir, p);
+    this.lead.arrived(p?.dir ? p.id : undefined);
+    if (before !== this.data.currentId) this.spent = false;
+    if (attributedDir && before && this.data.currentId && before !== this.data.currentId) this.wentThrough(before, attributedDir, this.data.currentId);
     // (a link filed the wrong way out, by a reply matched to the wrong command, put right now by the game's grid
     // rather than at the next start: the room left and the room reached)
     const after = this.data.currentId;
     const n = this.fixGridLinks([before, after]);
     if (n) this.ev.notice(`(map: ${n} link${n === 1 ? '' : 's'} filed under the wrong way out put right by the game's grid)`);
+  }
+  private wentThrough(from: string, d: string, to: string) {
+    const now = Date.now(), back = opposite(d);
+    if (this.data.rooms[from]?.doors?.includes(d)) this.throughDoor.set(`${from}|${d}`, now);
+    if (back) this.throughDoor.set(`${to}|${back}`, now);
+    if (this.throughDoor.size > 200) for (const [k, t] of this.throughDoor) if (now - t > DOOR_OPEN) this.throughDoor.delete(k);
   }
   private applyRoomStep(seen: SeenRoom, attributedDir: string | null, p: Pending | null) {
     // Too dark to see: the game names it "A dark room." and lists no exits. A room already known by its
@@ -2270,7 +2290,9 @@ export class Mapper {
     // (in a fight, the map as it was before this arrival, and the arrival itself: if he turns out to have fled
     // (the game says so only after the new room), it's put right: fled())
     if (this.inFight() && !this.refleeing) this.fightArrival = { at: Date.now(), before: JSON.stringify(this.data), undoLen: this.undoDepth, seen, fromId: cur?.id ?? null, toId: seen.gmcpId };
-    this.snapshot();
+    // (a step along a way the map has already changes nothing worth undoing. The snapshot writes out all 8,000 rooms, 20 ms
+    // on every step walked; the next real change takes one first, so it can still be undone on its own)
+    if (!(dir && cur && !portal && !viaFallback && !recovered && seen.gmcpId && cur.exits[dir] === seen.gmcpId && rooms[seen.gmcpId])) this.snapshot();
     /** boarding or leaving a ship: this move goes to another zone */
     const tk = p?.transit ?? (dir ? transitKind(dir) : null);
 
@@ -3297,7 +3319,7 @@ export class Mapper {
   arrivalLines(roomId: string, exit: string, dest: string): string[] { return this.data.rooms[roomId]?.transit?.[exit]?.arrivals?.[dest] ?? []; }
   /** Forget outstanding commands (e.g. on disconnect). */
   clearPendingMoves() {
-    this.pending = []; this.lastRefused = null; this.promptsWork = false;
+    this.pending = []; this.lead.reset(); this.lastRefused = null; this.promptsWork = false;
     if (this.headTimer) clearTimeout(this.headTimer);
     this.headTimer = null;
   }

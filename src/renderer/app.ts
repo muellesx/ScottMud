@@ -27,7 +27,7 @@ import { DEFAULT_SETTINGS, migrateAgent, meantForClaude, isChatPassthrough, isCh
 import { AnsiParser, stripAnsi } from './ansi';
 import { Output } from './output';
 import { Automation } from './automation';
-import { Mapper, MapData, MoveOutcome, Room, describePath, emptyMap, isStdDir, normalizeDir, exploreStatus, specialExitFor, roomTitle, dirVector, isTimedAction } from './mapper';
+import { Mapper, MapData, MoveOutcome, Room, describePath, emptyMap, isStdDir, normalizeDir, exploreStatus, roomTitle, dirVector, isTimedAction } from './mapper';
 import { chime, askTone, arrivedTone, alarm, celebrate, chaChing } from './sound';
 import { RoomDetails } from './roomdetails';
 import { Links, refKind, refId } from './links';
@@ -3752,6 +3752,8 @@ function minimizeBeforeDeposit(cmd: string) {
   if (/^deposit\b/i.test(cmd.trim())) { lampLast = { cmd: '', at: 0 }; claudeSend('minimize coins'); }
 }
 
+/** When a step last went out: what can wait (the room's panels) waits until he stops (renderRoom). */
+let lastStepAt = 0;
 function sendCommand(cmd: string, echo = true): number {
   if (REPLAY) return -1;
   if (!connected) { if (!offlineWalk(cmd)) output.system('Not connected. Click Connect or type /connect. (Offline, directions and room exits walk the map, and "look" shows the room.)'); return -1; }
@@ -3759,13 +3761,15 @@ function sendCommand(cmd: string, echo = true): number {
   aimFromCommand(cmd);
   minimizeBeforeDeposit(cmd);
   // A prompt still sitting unfinished on screen belongs to earlier output: close it before this command.
-  if (buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer))) onPrompt();
+  if (promptWaiting()) onPrompt();
   // A plain direction the room doesn't have, standing for a special exit that goes that way on the map ("u" -> "climb up").
   // (and a direction pointing at a sub-map's tile stands for its door: "enter smial")
-  const special = serverEchoes ? null : mapper.exitTowardTile(mapper.current, cmd) ?? mapper.exitOutToward(mapper.current, cmd) ?? specialExitFor(mapper.current, cmd, mapper.data.rooms);
+  // (in the room it will be carried out in: typed ahead, that's the dot's, not the one the game has him in so far)
+  const at = mapper.leadRoom;
+  const special = serverEchoes ? null : mapper.exitMeant(at, cmd);
   if (special) cmd = special;
   // an exit that only opens after an action ("pull leather-bound book"): do that first
-  for (const pre of serverEchoes ? [] : mapper.prereqFor(mapper.current, cmd)) {
+  for (const pre of serverEchoes ? [] : mapper.prereqFor(at, cmd)) {
     const pid = mapper.noteCommand(pre);
     if (pid >= 0) transcriber.sent(pid, pre, 'player', mapper.current, Object.keys(mapper.current?.exits ?? {}));
     if (echo && settings.echoCommands) echoCmd(pre);
@@ -3778,8 +3782,9 @@ function sendCommand(cmd: string, echo = true): number {
       return -1;
     }
   }
+  if (isStdDir(normalizeDir(cmd))) lastStepAt = Date.now();
   const id = serverEchoes ? -1 : mapper.noteCommand(cmd);
-  if (id >= 0) playerSent.set(id, mapper.current?.id ?? '');
+  if (id >= 0) playerSent.set(id, at?.id ?? '');
   if (id >= 0) transcriber.sent(id, cmd, 'player', mapper.current, Object.keys(mapper.current?.exits ?? {}));
   if (echo && settings.echoCommands && !serverEchoes) echoCmd(cmd);
   if (!serverEchoes) notePlay({ cmd });
@@ -3924,10 +3929,9 @@ function handleInput(line: string) {
 }
 
 /**
- * Typed ahead of a slow game: a step that can't be taken on trust from where his typed steps put him (mapper.ts
- * stepRefusal: no such way on the map, a step before it off the map, a door that may be shut, a way that turned him
- * back) is dropped, not sent: the player types it again once Scar has caught up (the player's wish, 2026-12-27; it was
- * held and sent later). Caught up, every step goes to the game, which decides.
+ * Typed ahead of a slow game: a step that can't be taken on trust from where the blue dot is (mapper.ts stepRefusal: no
+ * such way on the map, a gate that may need knocking on or a door that may be shut, a way that turned him back) is
+ * dropped, not sent (the player's wish, 2026-12-27). Caught up, every step goes to the game, which decides.
  */
 let droppedSaidAt = 0;
 function sendTyped(cmd: string): number {
@@ -4059,7 +4063,7 @@ function offlineWalk(raw: string, dryRun = false): boolean {
   if (dryRun) {
     if (/^(?:l|look|glance)$/i.test(cmd)) return true;
     const d = normalizeDir(cmd);
-    return cmd in r.exits || d in r.exits || Object.keys(r.exits).some(e => normalizeDir(e) === d) || !!(mapper.exitTowardTile(r, cmd) ?? mapper.exitOutToward(r, cmd) ?? specialExitFor(r, cmd, mapper.data.rooms));
+    return cmd in r.exits || d in r.exits || Object.keys(r.exits).some(e => normalizeDir(e) === d) || !!mapper.exitMeant(r, cmd);
   }
   const show = (room: Room, how?: string) => {
     const a = mapper.areaOf(room);
@@ -4071,7 +4075,7 @@ function offlineWalk(raw: string, dryRun = false): boolean {
   const dir = normalizeDir(cmd);
   const exit = cmd in r.exits ? cmd : dir in r.exits ? dir
     : Object.keys(r.exits).find(e => normalizeDir(e) === dir)
-    ?? mapper.exitTowardTile(r, cmd) ?? mapper.exitOutToward(r, cmd) ?? specialExitFor(r, cmd, mapper.data.rooms) ?? undefined;
+    ?? mapper.exitMeant(r, cmd) ?? undefined;
   if (!exit || !(exit in r.exits)) return false;
   const to = r.exits[exit] ? mapper.data.rooms[r.exits[exit]!] : undefined;
   if (!to) { output.system(`[offline] ${exit}: not explored yet, so there's nothing on the map that way.`); return true; }
@@ -4514,7 +4518,7 @@ function onEvent(ev: TelnetEvent) {
 function replaySent(cmd: string) {
   if (serverEchoes || cmd === '********') return; // (a password: never logged, nothing to note)
   if (/^\s*quit\s*$/i.test(cmd)) quitting();
-  if (buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer))) onPrompt();
+  if (promptWaiting()) onPrompt();
   const id = mapper.noteCommand(cmd);
   if (id >= 0) { playerSent.set(id, mapper.current?.id ?? ''); transcriber.sent(id, cmd, 'player', mapper.current, Object.keys(mapper.current?.exits ?? {})); }
   notePlay({ cmd });
@@ -4579,7 +4583,14 @@ async function runReplay() {
   });
 }
 
+/** The unfinished line on screen is a whole prompt ("> "). */
+const promptWaiting = () => !!buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer));
+
 function onGmcp(pkg: string, data: unknown) {
+  // With another command already waiting, Genesis ends a reply with "> " and no GA after it, and the next one's room
+  // follows at once (96 of the 99 steps typed ahead on 2026-12-28; never a GA later). The prompt closes the reply before
+  // it: left open, the room was put down to the command before its own, and every step after it was a room out.
+  if (promptWaiting()) onPrompt();
   gmcpLatest.set(pkg, data);
   const p = pkg.toLowerCase();
   // only the vitals get bars; Char.Status (strength, wisdom, race, mail…) is still kept for Claude
@@ -4633,6 +4644,22 @@ function onGmcp(pkg: string, data: unknown) {
 
 // ------------------------------------------------------------------ map persistence & room panel
 let saveTimer: number | undefined;
+let unsavedSince = 0;
+/**
+ * Handing the map over to be saved stops the window for 170 ms (it's 12 MB): a second after every step he paused on, as
+ * it was. Saved once he has stood still a few seconds, or half a minute after it changed whatever he's doing (and on
+ * closing the window: beforeunload).
+ */
+function saveMapSoon() {
+  unsavedSince ||= Date.now();
+  window.clearTimeout(saveTimer);
+  const go = () => {
+    if (stillIn(4000) > 0 && Date.now() - unsavedSince < 30_000) { saveTimer = window.setTimeout(go, 1000); return; }
+    unsavedSince = 0;
+    void mud.saveMap(mapper.data);
+  };
+  saveTimer = window.setTimeout(go, 1000);
+}
 let lastCurrent: string | null | undefined;
 function mapChanged() {
   territories.clear();
@@ -4653,8 +4680,7 @@ function mapChanged() {
   lastCurrent = cur;
   mapView?.draw();
   renderRoom();
-  window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => mud.saveMap(mapper.data), 1000);
+  saveMapSoon();
 }
 
 /** Show a thing a connection points at: a room on the map, a quest, a book passage, the open questions. */
@@ -5294,16 +5320,16 @@ function setWalkMode(on: boolean) {
   if (pictures) pictures.show(shownRoom());
   output.system(on ? 'Walk mode on: ↑ walks the way you face, ← and → turn to the room\'s ways out, ↓ turns back. ⌥↑/⌥↓ bring back earlier commands.' : 'Walk mode off.');
 }
-/** An arrow key in walk mode. */
+/** An arrow key in walk mode (from the dot's room: he may be ahead of the game). */
 function walkKey(key: string) {
-  const r = mapper.current;
+  const r = mapper.leadRoom;
   if (!r) return;
   const ways = Object.keys(r.exits).map(e => ({ exit: e, dir: normalizeDir(e), ang: planarAngle(e) })).filter((x): x is { exit: string; dir: string; ang: number } => x.ang !== null);
   const cur = walkMode.heading ? planarAngle(walkMode.heading) : null;
   if (key === 'ArrowUp') {
     const ahead = walkMode.heading ? Object.keys(r.exits).find(e => normalizeDir(e) === walkMode.heading) : undefined;
     if (!ahead) { output.system(`No way ${walkMode.heading ?? 'ahead'} from here. ${ways.length ? `← → turn to the ways out (${ways.map(w => w.dir).join(', ')}).` : 'This room has no compass ways out: type the exit.'}`); return; }
-    sendCommand(ahead);
+    sendTyped(ahead);
     return;
   }
   if (!ways.length) { output.system('This room has no compass ways out to turn to: type the exit.'); return; }
@@ -10245,7 +10271,7 @@ window.setInterval(() => {
   const from = entry.roomId ? mapper.data.rooms[entry.roomId] : undefined;
   const exit = from ? Object.entries(from.exits).find(([, to]) => to === cur)?.[0] : undefined;
   entry.prev = entry.roomId; entry.roomId = cur; entry.facing = exit ? normalizeDir(exit) : undefined;
-  if (entry.facing && planarAngle(entry.facing) !== null) { walkMode.heading = entry.facing; if (walkMode.on) applyHeading(); }
+  if (entry.facing && !mapper.lead.ahead && planarAngle(entry.facing) !== null) { walkMode.heading = entry.facing; if (walkMode.on) applyHeading(); }
   if (pictures && cur && shownRoom()?.id === cur) pictures.show(shownRoom());
 }, 250);
 /** Claude's style guide for an art group: saved, then its rooms without a picture painted to it (never one that has a picture). */
@@ -10426,9 +10452,22 @@ function renderMiniTitle(r: Room | null) {
  * inventory too (profiled live 2026-12-23).
  */
 let roomFrame = 0;
+/** This long after his last step he's taken to have stopped. */
+const STILL_MS = 250;
+/** How long (ms) until he has stood still for `ms`: 0 when he has. Steps the game hasn't answered are still walking. */
+function stillIn(ms: number): number {
+  return mapper.lead.ahead ? 100 : Math.max(0, ms - (Date.now() - lastStepAt));
+}
 function renderRoom() {
   if (REPLAY || roomFrame) return;
-  roomFrame = requestAnimationFrame(() => { roomFrame = 0; renderRoomNow(); });
+  // (walking: the panels take 25 ms and more to redraw, frames the map needs to move smoothly. They wait until he has
+  // stopped for a moment, and show the room he stopped in)
+  const go = () => {
+    const still = stillIn(STILL_MS);
+    if (still > 0) { roomFrame = window.setTimeout(go, still); return; }
+    roomFrame = requestAnimationFrame(() => { roomFrame = 0; renderRoomNow(); });
+  };
+  go();
 }
 function renderRoomNow() {
   renderPad();
@@ -10657,7 +10696,7 @@ async function main() {
   applySettings(await mud.loadSettings());
   const saved = (await mud.loadMap()) as MapData | null;
   mapper = new Mapper(saved && saved.version === 1 ? saved : emptyMap(), settings.mapper, mapChanged);
-  mapper.onPending = () => mapView?.draw(); // (the "where he'll be" ring follows each step typed ahead)
+  mapper.onLead = () => mapView?.moved(); // (the blue dot stepped, or the game caught up some of the way)
   // (a find at a count where even the easiest herb (difficulty 1) had under a 1-in-200 chance: the room reset since)
   mapper.herbImpossible = count => { const o = herbOdds({ herbs: { spot: 'spot', count, lastAt: new Date().toISOString() } } as Room); return !!o && o.at(1) < 0.005; };
   if (REPLAY) mapper.noUndo = true;
@@ -11411,7 +11450,7 @@ async function main() {
     send: cmd => {
       if (!connected || REPLAY) return -1;
       minimizeBeforeDeposit(cmd);
-      if (buffer && new RegExp(settings.mapper.promptRegex + '\\s*$').test(stripAnsi(buffer))) onPrompt();
+      if (promptWaiting()) onPrompt();
       const id = mapper.noteCommand(cmd);
       transcriber.sent(id, cmd, 'claude', mapper.current, Object.keys(mapper.current?.exits ?? {}));
       echoCmd(cmd ? `[Claude] ${cmd}` : '[Claude] (next page)');

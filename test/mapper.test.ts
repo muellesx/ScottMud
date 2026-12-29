@@ -1815,31 +1815,79 @@ test('undo keeps only what each change altered, and goes back step by step to ex
   }
 });
 
-test('typed ahead: where he will be, by the known exits, until the rooms come', () => {
+test('typed ahead: the dot goes where his steps lead at once, and the game catching up never moves it', () => {
   const { m } = mk();
+  const seen: (string | null)[] = [];
   room(m, 'Square', 'There are two obvious exits: north and east.');
-  const sq = m.current!;
+  const sq = m.current!.id;
+  m.noteCommand('n'); room(m, 'Road', 'There are two obvious exits: south and north.');
+  const road = m.current!.id;
+  m.noteCommand('s'); room(m, 'Square', 'There are two obvious exits: north and east.');
+  assert.equal(m.lead.ahead, false);
+  assert.equal(m.stepRefusal('w'), null, 'caught up: any step goes, known or not');
+  m.onLead = () => seen.push(m.lead.room);
   m.noteCommand('n');
+  assert.equal(m.lead.room, road); assert.equal(m.current!.id, sq);
+  assert.equal(m.stepRefusal('s'), null, 'back south from the road: known');
+  assert.match(m.stepRefusal('n') ?? '', /no way north/);
+  assert.equal(m.stepRefusal('look'), null, 'not a move');
+  m.noteCommand('s'); m.noteCommand('n');
   room(m, 'Road', 'There are two obvious exits: south and north.');
-  const road = m.current!;
-  m.noteCommand('s');
   room(m, 'Square', 'There are two obvious exits: north and east.');
-  assert.equal(m.predicted(), null, 'nothing waiting');
-  assert.equal(m.stepGoes('w'), true, 'caught up: any step goes, known or not');
-  // two steps typed at once: north, then north again past the map's edge
-  m.noteCommand('n');
-  assert.deepEqual(m.predicted(), { id: road.id, steps: 1, lost: false, path: [road.id] });
-  assert.equal(m.stepGoes('s'), true, 'back south from the road: known');
-  assert.equal(m.stepGoes('n'), false, 'north of the road: not on the map, so it waits for the game');
-  assert.equal(m.stepGoes('look'), null, 'not a move');
-  m.noteCommand('n');
-  assert.deepEqual(m.predicted(), { id: road.id, steps: 1, lost: true, path: [road.id] }, 'the second north is off the known map');
+  assert.equal(m.lead.room, road, 'the game is a room behind; the dot stays');
   room(m, 'Road', 'There are two obvious exits: south and north.');
-  assert.equal(m.current!.id, road.id);
-  assert.deepEqual(m.predicted(), { id: road.id, steps: 0, lost: true, path: [] });
+  assert.equal(m.lead.ahead, false);
+  assert.deepEqual(seen.filter((x, i) => x !== seen[i - 1]), [road, sq, road], 'moved by the three steps, and by nothing else');
+  // caught up, a step off the map: the dot waits for the game to say where it went
+  m.noteCommand('n');
+  assert.equal(m.lead.room, road);
+  assert.match(m.stepRefusal('s') ?? '', /has to say/);
   room(m, 'Hill', 'There is one obvious exit: south.');
-  assert.equal(m.predicted(), null, 'all answered');
-  assert.notEqual(m.current!.id, sq.id);
+  assert.equal(m.lead.room, m.current!.id);
+});
+
+test('typed ahead: turned back at a step, the dot waits for the rest of the answers and goes back once', () => {
+  const { m } = mk();
+  const info = (id: string, exits: string[]) => { m.gmcpRoomInfo({ id, short: `Room ${id}`, long: `The description of ${id}.`, exits, doors: [] }); m.feedLine('> ', true); };
+  info('A', ['north']); m.noteCommand('n'); info('B', ['south', 'north']); m.noteCommand('n'); info('C', ['south']);
+  m.noteCommand('s'); info('B', ['south', 'north']); m.noteCommand('s'); info('A', ['north']);
+  const seen: (string | null)[] = [m.lead.room];
+  m.onLead = () => { if (m.lead.room !== seen.at(-1)) seen.push(m.lead.room); };
+  m.noteCommand('n'); m.noteCommand('n');
+  m.feedLine('You are too tired to move in that direction.'); m.feedLine('> ', true);
+  assert.equal(m.lead.room, 'gC', 'one answer still to come');
+  assert.match(m.stepRefusal('s') ?? '', /turned him back/);
+  m.feedLine('You are too tired to move in that direction.'); m.feedLine('> ', true);
+  assert.equal(m.lead.room, 'gA');
+  assert.equal(m.lead.ahead, false);
+  assert.deepEqual(seen, ['gA', 'gB', 'gC', 'gA']);
+  m.noteCommand('n');
+  assert.equal(m.lead.room, 'gA', 'too tired a moment ago: the next step waits for the game, not there and back again');
+  info('B', ['south', 'north']);
+  assert.equal(m.lead.room, 'gB');
+});
+
+test('the dot follows Scar when he is taken somewhere with no step of his', () => {
+  const { m } = mk();
+  const info = (id: string) => m.gmcpRoomInfo({ id, short: `Room ${id}`, long: `The description of ${id}.`, exits: ['north'], doors: [] });
+  info('A'); assert.equal(m.lead.room, 'gA');
+  info('B'); assert.equal(m.lead.room, 'gB');
+  m.data.currentId = 'gA'; // (the map walked offline)
+  assert.equal(m.lead.room, 'gA');
+});
+
+test('a gate that needs knocking on: the dot waits at it, and typed ahead it is refused', () => {
+  const { m } = mk();
+  const info = (id: string, exits: string[]) => { m.gmcpRoomInfo({ id, short: `Room ${id}`, long: `The description of ${id}.`, exits, doors: [] }); m.feedLine('> ', true); };
+  info('A', ['north']); m.noteCommand('n'); info('B', ['south', 'north']); m.noteCommand('n'); info('C', ['south']);
+  m.noteCommand('s'); info('B', ['south', 'north']);
+  m.setFallback('gB', 'north', ['knock']);
+  assert.equal(m.stepRefusal('n'), null, 'caught up: it goes');
+  m.noteCommand('n');
+  assert.equal(m.lead.room, 'gB', 'not through until the game says so');
+  info('C', ['south']);
+  assert.equal(m.lead.room, 'gC');
+  m.noteCommand('s'); assert.match(m.stepRefusal('n') ?? '', /knock/);
 });
 
 test('through a portal into a room on another of the game\'s maps: it goes with that map\'s rooms, not into the zone he came from', () => {
@@ -1864,7 +1912,7 @@ test('through a portal into a room on another of the game\'s maps: it goes with 
   assert.equal(house.z, walk.z);
 });
 
-test('typed ahead: a step through a door, or one the map has no way for, is refused (dropped); caught up, any step goes', () => {
+test('typed ahead: a step through a door not just walked through, or one the map has no way for, is refused (dropped); caught up, any step goes', () => {
   const { m } = mk();
   const info = (id: string, short: string, exits: string[], doors: string[] = []) => { m.gmcpRoomInfo({ id, short, long: `The description of ${short}.`, exits, doors }); m.feedLine('> ', true); };
   info('A', 'Yard', ['north']);
@@ -1874,6 +1922,7 @@ test('typed ahead: a step through a door, or one the map has no way for, is refu
   m.noteCommand('s'); info('A', 'Yard', ['north']);
   assert.deepEqual(m.data.rooms['gB'].doors, ['east']);
   assert.equal(m.stepRefusal('e'), null, 'caught up: the game decides');
+  (m as unknown as { throughDoor: Map<string, number> }).throughDoor.clear(); // (as if he'd been through it a while ago)
   m.noteCommand('n'); // typed ahead: he'll be in the hall
   assert.match(m.stepRefusal('e') ?? '', /door east/);
   assert.match(m.stepRefusal('w') ?? '', /no way west/);
@@ -1890,12 +1939,12 @@ test('typed ahead: the room he is in, sent again by the game, answers no step (t
   m.noteCommand('s'); info('B', 'Hall', ['south', 'north']);
   m.noteCommand('s'); info('A', 'Yard', ['north']);
   m.noteCommand('n'); m.noteCommand('n');
-  assert.equal(m.predicted()?.id, 'gC');
+  assert.equal(m.lead.room, 'gC');
   m.gmcpRoomInfo({ id: 'A', short: 'Yard', long: 'The description of Yard.', exits: ['north'], doors: [] }); // (the yard again: no move)
-  assert.equal(m.predicted()?.id, 'gC', 'still two steps to the attic');
+  assert.equal(m.lead.room, 'gC', 'still two steps to the attic');
   assert.equal(m.data.currentId, 'gA');
   m.gmcpRoomInfo({ id: 'B', short: 'Hall', long: 'The description of Hall.', exits: ['south', 'north'], doors: [] }); m.feedLine('> ', true);
-  assert.equal(m.predicted()?.id, 'gC');
+  assert.equal(m.lead.room, 'gC');
 });
 
 test('an exit is marked blocked only when the answer reads as the game turning him back', async () => {
