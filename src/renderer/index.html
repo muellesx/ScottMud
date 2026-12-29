@@ -52,6 +52,9 @@
     </section>
 
     <!-- the game panel: the room's picture fills it; everything else sits on top of the picture -->
+    <!-- the room's name on the board, over the game panel -->
+    <div id="right-col">
+      <div id="game-bar"><h3 id="room-name">—</h3></div>
     <aside id="right">
       <img id="room-picture-under" alt="" hidden />
       <img id="room-picture-img" alt="" hidden />
@@ -69,8 +72,6 @@
       </div>
 
       <!-- top centre: the room's name, and what's going on (painting, grind mode) -->
-      <!-- the game panel's top bar: the room's name -->
-      <div id="game-bar"><h3 id="room-name">—</h3></div>
       <div id="hud-title">
         <div id="room-picture-status" hidden></div>
       </div>
@@ -203,6 +204,7 @@
         <div id="money" title="Coins"><div id="finances-body"></div></div>
       </div>
     </aside>
+    </div>
   </main>
 
   <dialog id="quests-dlg" class="app-overlay">
