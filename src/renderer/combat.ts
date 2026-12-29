@@ -403,7 +403,7 @@ export function counted(text: string): { n: number; desc: string } {
   return { n, desc: w.join(' ') };
 }
 
-/** How to name a foe in a command so the game picks that one: its first adjective and its noun ("stunted male kobold" -> "stunted kobold"). */
+/** A short label for a foe, for matching what was said of it (never for a command: naming.ts): its first adjective and its noun ("stunted male kobold" -> "stunted kobold"). */
 export const foeWord = (f: Foe) => { const w = headWords(f.desc); return w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]; };
 /** A description's words up to its head noun: "elite guardsman of kabal" -> elite, guardsman (what it's called is before "of"). */
 export function headWords(desc: string): string[] { const w = desc.split(' '); const of = w.indexOf('of'); return of > 0 ? w.slice(0, of) : w; }

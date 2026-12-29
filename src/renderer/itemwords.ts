@@ -15,15 +15,6 @@ const STOP = new Set(['the', 'a', 'an', 'on', 'in', 'of', 'at', 'by', 'to', 'wit
 
 export function emptyLearnt(): ItemWordsLearnt { return { names: {}, notAdj: [] }; }
 
-/** The forms to try, in order: what worked before first, then the rest; a form with a word known not to work goes last. */
-export function orderWords(key: string, cands: string[], l: ItemWordsLearnt): string[] {
-  const bad = new Set(l.notAdj);
-  const known = l.names[key];
-  const clean = cands.filter(c => !c.split(' ').some(w => bad.has(w)));
-  const dirty = cands.filter(c => !clean.includes(c));
-  return [...new Set([...(known ? [known] : []), ...clean, ...dirty])];
-}
-
 /** After a command went through with `worked` (having failed with `failed` first): remember it. True when anything changed. */
 export function learnWords(key: string, failed: string[], worked: string, l: ItemWordsLearnt): boolean {
   let changed = false;
@@ -52,18 +43,9 @@ export function itemNoun(name: string): string {
   const n = name.replace(/\s*\(.*?\)\s*$/, '').toLowerCase().replace(/^(?:an?|the|some|\d+|two|three|four|five|six|seven|eight|nine|ten|many)\s+/, '')
     .replace(/\b(?:burning|lit|unlit|open|opened|closed|empty|full|lighted|extinguished)\s+/g, '')
     // (what it's with, or what's on it, describes it: not its noun)
-    .replace(/\s+(?:with|bearing|showing|covered|decorated|adorned|engraved|inlaid|set|made|that|which)\b.*$/, '').trim();
+    .replace(/\s+(?:with|bearing|showing|covered|decorated|adorned|engraved|inlaid|set|made|marked|that|which)\b.*$/, '').trim();
   const last = (s: string) => s.split(' ').pop() ?? s;
   const of = /^(.+?) of (?:the |an? )?(.+)$/.exec(n);
   if (of) return PORTION_WORDS.test(last(of[1])) ? last(of[2]) : last(of[1]);
   return last(n);
-}
-/** Its noun with the adjective just before it, to tell two of a kind apart ("orange helm", "leather armour"). */
-export function itemNounAdj(name: string): string {
-  const noun = itemNoun(name);
-  const n = name.replace(/\s*\(.*?\)\s*$/, '').toLowerCase().replace(/\s+(?:with|bearing|showing|covered|decorated|adorned|engraved|inlaid|set|made|that|which)\b.*$/, '');
-  const words = (/ of /.test(n) && PORTION_WORDS.test(n.split(' of ')[0].split(' ').pop() ?? '') ? n.split(' of ').slice(1).join(' of ') : n.split(' of ')[0]).split(' ');
-  const i = words.lastIndexOf(noun);
-  const adj = i > 0 ? words[i - 1] : undefined;
-  return adj && !/^(?:an?|the|some|burning|lit|unlit|open|opened|closed|empty|full)$/.test(adj) ? `${adj} ${noun}` : noun;
 }

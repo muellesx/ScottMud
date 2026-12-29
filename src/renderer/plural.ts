@@ -25,3 +25,21 @@ export function singular(w: string): string {
   if (/axes$/i.test(w)) return w.slice(0, -1); // (an axe, a battleaxe: not "ax")
   return w.replace(/([^aeiou])ies$/i, '$1y').replace(/(ch|sh|x|ss)es$/i, '$1').replace(/([^s])s$/i, '$1');
 }
+
+/** Words the game leaves as they are in the plural (its irregular_plural table), and its plurals this file reads another way. */
+const SAME = new Set('barracks bison buffalo carp chassis cod deer drow elk firmware fish gallows grouse hovercraft kakapo means media moose news offspring salmon series sheep shrimp spacecraft species squid swine trout tuna watercraft'.split(' '));
+const NOT_THE_GAMES = new Set(['staves', 'sheaves']); // (undone above, but the game itself says "staffs")
+const FORWARD: Record<string, string> = { ...Object.fromEntries(Object.entries(IRREGULAR).filter(([p]) => !NOT_THE_GAMES.has(p)).map(([p, s]) => [s, p])), axis: 'axes', medium: 'media', fez: 'fezes' };
+/** One word made plural, word for word as the game does it (plural_word): "potatoes", "berries", "keys", "guies". */
+export function plural(w: string): string {
+  const low = w.toLowerCase();
+  if (FORWARD[low]) return FORWARD[low];
+  if (SAME.has(low) || w.length <= 2) return w;
+  if (/[sxh]$/i.test(w)) return `${w}es`;
+  if (/[aeo]y$/i.test(w)) return `${w}s`;
+  if (/y$/i.test(w)) return `${w.slice(0, -1)}ies`;
+  if (/fe$/i.test(w)) return `${w.slice(0, -2)}ves`;
+  return `${w}s`;
+}
+/** Whether a word is plural already ("leaves", "berries"; "moss", "fungus" and "iris" are one). */
+export function isPlural(w: string): boolean { const low = w.toLowerCase(); return !FORWARD[low] && !SAME.has(low) && !/(?:ss|us|is)$/.test(low) && singular(low) !== low; }

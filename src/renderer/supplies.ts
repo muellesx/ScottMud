@@ -181,9 +181,6 @@ export function oneOf(text: string): { name: string; count: number; atLeast?: bo
   return { name: rest.toLowerCase(), count: n, ...(/^(?:many|several|some)$/i.test(m?.[1] ?? '') ? { atLeast: true } : {}) };
 }
 
-/** The word to eat a food by: its last word ("cup of creamed oats" -> "oats"). */
-export const eatWord = (name: string) => name.split(' ').pop()!;
-
 export const ATE = /^You eat (.+?)\.$/i;
 /** A look inside: "The leather backpack (open) contains …" / "The wicker basket (open) is empty." */
 export const CONTAINER_LINE = /^The ([\w' -]+?)(?: \((?:open|closed)\))? (?:contains (.+?)|is empty)\.?$/i;
@@ -866,7 +863,7 @@ export class Supplies {
     }
     if (d.pack === null) out.push({ id: 'pack', need: 'a backpack', buy: ['backpack'],
       steps: 'buy a backpack (a rucksack, knapsack, haversack or dufflebag does too) at the nearest shop that sells one (supply_status: pack_places), wear it if it\'s worn, then examine it ("exa backpack") so ScottMud learns how it\'s used' });
-    if (d.empties > 0) out.push({ id: 'empties', need: `drop ${d.empties} empty flask${d.empties === 1 ? '' : 's'}`, buy: [], steps: '"drop empty flask" for each empty one' });
+    if (d.empties > 0) out.push({ id: 'empties', need: `drop ${d.empties} empty flask${d.empties === 1 ? '' : 's'}`, buy: [], steps: 'drop each empty one by its place among his flasks: "appraise first flask", "appraise second flask" and so on says which is which ("empty" isn\'t a word to name it by), then "drop <that ordinal> flask"' });
     return out;
   }
 

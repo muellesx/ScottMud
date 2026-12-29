@@ -12,7 +12,6 @@
 #left > * + *:not([hidden]) { margin-top: 0; }
 #left > #toolbar { flex: 0 0 auto; height: 34px; padding: 0 6px; gap: 5px; border: none; border-radius: 6px; background: var(--panel); -webkit-app-region: no-drag; }
 #left > #toolbar button { padding: 3px 8px; font-size: 12px; }
-#left > #toolbar .codex-label { font-size: 10px; }
 #left > #toolbar #status { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #left > #output-wrap { flex: 1 1 auto; min-height: 0; margin: 0; }
 #left > #input-row { flex: 0 0 auto; margin: 0; border: none; border-radius: 6px; background: var(--panel); padding: 8px 10px; }
@@ -309,11 +308,8 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #hud #map-health .effect-icon.herb-effect.down { border-color: rgba(220,80,60,0.8); }
 #hud #map-health .effect-icon.herb-effect.down::before { background: conic-gradient(#e0583d calc(var(--left) * 360deg), transparent 0); }
 
-/* the Codex as a dropdown (its four buttons in a menu under it) */
-#left > #toolbar .codex-group { position: relative; border: none; padding: 0; }
-#codex-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 50; display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
-#codex-menu[hidden] { display: none; }
-#codex-menu button { text-align: left; white-space: nowrap; }
+/* the two output panels and the input box: black (the player's wish), in the brown window */
+#left > #claude-console, #left > #output-wrap, #left #input, #left #claude-input { background: #000; }
 /* the game's response time (latencyview.ts) */
 #btn-latency { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #btn-latency.lat-good { color: #7fd48a; }

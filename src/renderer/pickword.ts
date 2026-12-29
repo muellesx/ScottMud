@@ -1,43 +1,33 @@
 /**
- * The words that pick one living thing out of a room, for "compare stats with …", "exa …" and "kill …".
+ * The words that pick one living thing out of a room, for "compare stats with …", "exa …" and "kill …": its noun, and
+ * an ordinal when anything else there answers to that noun too. Never an adjective (naming.ts, the player's rule).
  *
- * The game matches the words given against every living thing there and counts an ordinal over all that answer to
- * them ("second gullible aghar" is the second of everything "gullible aghar" fits: parse_command), not over one
- * description. So: its first word and its noun ("gullible aghar"), or a word learnt for its kind when that fits nothing
- * else here; and where other descriptions answer to the words too, an ordinal over all of them, in the room's order.
- * ("A gullible chubby male aghar, a gullible chubby female aghar and a scared sickly female aghar.": "gullible aghar"
- * was the male every time, and the female was never sized up. Scar's log, 2026-12-22.)
+ * The game counts an ordinal over everything that answers to the noun (parse_command), not over one description, in the
+ * room's order: with a gullible chubby male aghar, a gullible chubby female one and a scared sickly female one, the last
+ * is "third aghar". Its noun isn't always its description's last word (a strong cityguard answers only to "human"): what
+ * the game has taken or refused for its kind says so (`nounsOf`, the likeliest first).
  */
-export const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+import { ORDINALS } from './naming';
+export { ORDINALS };
 
 /** Its words up to its noun: what someone's called comes before "of" ("elite guardsman of kabal" is a guardsman). */
 const headOf = (desc: string) => { const w = desc.split(' '); const of = w.indexOf('of'); return of > 0 ? w.slice(0, of) : w; };
-
-/** Whether a description answers to these words: each one is among its words, the last its noun. */
-function answers(desc: string, words: string[]): boolean {
-  const dw = headOf(desc);
-  return dw[dw.length - 1] === words[words.length - 1] && words.every(x => dw.includes(x));
-}
+/** The noun a description ends in. */
+export const headNoun = (desc: string) => headOf(desc).pop()!.toLowerCase();
 
 /**
- * desc: the description ("gullible chubby female aghar"); k: which copy of it (1 for the first); counts: the room's
- * living, by description, in the game's order, with how many of each; learnt: a word the game took for its kind before.
+ * desc: the description; k: which copy of it (1 for the first); counts: the room's living, by description, in the game's
+ * order, with how many of each; nounsOf: the nouns a description answers to.
  */
-export function pickWord(desc: string, k: number, counts: Map<string, number>, learnt?: string): string {
-  const w = headOf(desc), noun = w[w.length - 1];
-  const pick = w.length > 1 ? [w[0], noun] : [noun];
-  const all = [...counts].filter(([d]) => answers(d, pick));
+export function pickWord(desc: string, k: number, counts: Map<string, number>, nounsOf: (desc: string) => string[] = d => [headNoun(d)]): string {
+  const noun = nounsOf(desc)[0] ?? headNoun(desc);
+  const all = [...counts].filter(([d]) => d === desc || nounsOf(d).includes(noun));
   const total = all.reduce((t, [, n]) => t + n, 0) || 1;
-  if (total <= 1) {
-    // (a learnt word, as long as nothing else here answers to it)
-    const lw = learnt?.trim().toLowerCase().split(/\s+/);
-    if (lw?.length && [...counts.keys()].every(d => d === desc || !answers(d, lw))) return learnt!;
-    return pick.join(' ');
-  }
+  if (total <= 1) return noun;
   let before = 0;
   for (const [d, n] of all) { if (d === desc) break; before += n; }
   const i = before + k;
-  return `${ORDINALS[i - 1] ?? i} ${pick.join(' ')}`;
+  return `${ORDINALS[i - 1] ?? i} ${noun}`;
 }
 
 /**

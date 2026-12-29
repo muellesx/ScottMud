@@ -123,7 +123,8 @@ export function skillWeight(skill: string): number {
   return 0.25 + 0.65 * Math.min(1, k / 50);
 }
 
-import { itemNoun, itemNounAdj } from './itemwords';
+import { itemNoun } from './itemwords';
+import { itemNouns } from './naming';
 import { conditionFactor, hitPenFor, acFor, weaponWear, armourWear } from './mechanics';
 import { imbuementsIn, unknownMarks, type Imbuement } from './imbuements';
 
@@ -376,20 +377,13 @@ export class Equipment {
     this.notify();
   }
 
-  /**
-   * How to name it in a command so the game takes it: the shortest phrase the game has taken for it, else
-   * its last word (its main name, usually), unless that was refused; then adjective and name.
-   */
-  wordFor(name: string): string {
+  /** The single words it may answer to, the likeliest first (naming.ts itemNouns), from what the game took and refused. */
+  nounsFor(name: string): string[] {
     const it = this.find(name);
-    const n = norm(it?.name ?? name);
-    const ok = [...(it?.words ?? [])].sort((a, b) => a.split(' ').length - b.split(' ').length || a.length - b.length)[0];
-    if (ok) return ok;
-    // (its noun, the simplest word the game takes: "helm" for the helm with horns, "armour" for a suit of armour)
-    const noun = itemNoun(n);
-    if (!it?.notWords?.includes(noun)) return noun;
-    return itemNounAdj(n);
+    return itemNouns(name, it?.words, it?.notWords);
   }
+  /** Its noun: how to name it when nothing else there answers to it. */
+  wordFor(name: string): string { return this.nounsFor(name)[0] ?? itemNoun(name); }
 
   /**
    * Its kind: objects with the same long description come from the same file (random adjectives in their

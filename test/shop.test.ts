@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseShopList, buyWord, coinsShort } from '../src/renderer/shop';
+import { parseShopList, coinsShort } from '../src/renderer/shop';
 
 // (lines as Scar's logs have them, from a smithy's "list": lib/shop.c shop_hook_list_object)
 const LIVE = [
@@ -38,9 +38,7 @@ test('shop: a cheap thing, a truncated list, an empty store, and a reply that is
   assert.equal(no.empty, false);
 });
 
-test('shop: what to buy a ware by, and prices short', () => {
-  assert.equal(buyWord('pair of old gloves'), 'old gloves');
-  assert.equal(buyWord('sharp longsword'), 'sharp longsword');
+test('shop: prices short', () => {
   assert.equal(coinsShort(6 * 144 + 9 * 12 + 10), '6g 9s 10c');
   assert.equal(coinsShort(1728 + 12), '1p 1s');
   assert.equal(coinsShort(0), 'next to nothing');

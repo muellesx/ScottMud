@@ -1575,7 +1575,7 @@ export class Agent {
             todo.nouns.length ? `examine ${todo.nouns.slice(0, 15).map(n => `"${n}"`).join(', ')}${todo.nouns.length > 15 ? ` and ${todo.nouns.length - 15} more` : ''} (named by the room or by what you examined; follow whatever those name in turn)` : '',
             !todo.searched ? '"search here"' : '',
             todo.people.length ? `examine everyone seen here: ${todo.people.join(', ')}` : '',
-            todo.unintroduced.length ? `introduce Scar to each of ${todo.unintroduced.join(', ')}, one at a time ("introduce myself to <adjective> <noun>", never to the whole room), so they may give their name` : '',
+            todo.unintroduced.length ? `introduce Scar to each of ${todo.unintroduced.join(', ')}, one at a time ("introduce myself to <noun>, with an ordinal if several share it", never to the whole room), so they may give their name` : '',
             todo.unasked.length ? `talk to ${todo.unasked.join(', ')}: ask help, quest and task, then what their examine mentions (what they sell, make, know, want), as the routine says` : '',
           ].filter(Boolean);
           throw new Error(`Not yet: this is the one chance to know everything in this room. Still to do: ${parts.join('; ')}. Then call set_room_summary again. A thing that plainly can't hold anything (a word the game uses for scenery only) can be skipped: list it in skipped with a short reason.`);
@@ -2488,7 +2488,7 @@ export class Agent {
     if (this.busy) throw new Error('Still waiting for the reply to the previous command. Send one command at a time.');
 
     // introducing Scar to everyone in the room gives his name away to passers-by: only to one NPC
-    if (/^introduce\s+(?:myself|me)\s*$/i.test(cmd.trim())) throw new Error('Not to everyone in the room: that tells passing players who Scar is. Introduce him to the one NPC: "introduce myself to <adjective> <noun>", e.g. "introduce myself to impressive human".');
+    if (/^introduce\s+(?:myself|me)\s*$/i.test(cmd.trim())) throw new Error('Not to everyone in the room: that tells passing players who Scar is. Introduce him to the one NPC: "introduce myself to <noun>, with an ordinal if several share it", e.g. "introduce myself to second human".');
     const v = classify(cmd, cfg, new Set([...this.alsoAllowed, ...this.jobAllowed]), Object.keys(this.d.mapper().current?.exits ?? {}), this.jobOverride);
     if (v.kind === 'deny') throw new Error(`Refused by ScottMud: ${v.reason}`);
     const into = this.d.mapper().leadsTo(this.d.mapper().current, cmd);

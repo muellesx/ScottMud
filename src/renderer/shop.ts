@@ -114,11 +114,6 @@ export function parseShopList(text: string): ShopListing {
   return { wares: [...by.values()], truncated, empty: !by.size && EMPTY.test(text) };
 }
 
-/** What to call a ware in "buy": its name without "pair of" (lib/shop.c finds it among the store's objects by name). */
-export function buyWord(name: string): string {
-  return name.replace(/^(?:a\s+)?pairs? of\s+/i, '').trim();
-}
-
 /** A price in coins, short: "6g 9s 10c". */
 export function coinsShort(cc: number): string {
   cc = Math.round(cc);

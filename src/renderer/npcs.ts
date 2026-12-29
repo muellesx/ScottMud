@@ -19,6 +19,7 @@ import { descKey, examSigns, LIKELY_AT, possessionsIn, playerLike, stripPosture 
 import type { LootDrop } from './loot';
 
 import { compareRatio } from './mechanics';
+import { headNoun } from './pickword';
 import { TITLES, TITLE_LEVELS } from './character';
 import { LADDERS } from './stats';
 export interface NpcLook { at: string; roomId?: string; text: string; possessions: string[] }
@@ -719,13 +720,15 @@ export class Npcs {
     this.notify();
   }
   /**
-   * How to name one of this kind in a command, for the description it goes by here: a phrase the game took
-   * for it whose words are all in that description (two words before one: more specific), else null.
+   * The nouns one of this kind answers to, for the description it goes by here, the likeliest first: the description's
+   * own, then single words the game took for it that aren't its adjectives. Its own noun left out when the game refused
+   * it (a strong cityguard is a "human", never a "cityguard").
    */
-  wordFor(n: Npc, desc: string): string | null {
-    const have = new Set(desc.toLowerCase().split(/\s+/));
-    const fit = (n.words ?? []).filter(w => w.split(' ').every(x => have.has(x)));
-    return fit.sort((a, b) => b.split(' ').length - a.split(' ').length || a.length - b.length)[0] ?? null;
+  nounsFor(n: Npc, desc: string): string[] {
+    const own = headNoun(desc), adj = desc.toLowerCase().split(/\s+/).filter(w => w !== own);
+    const learnt = (n.words ?? []).filter(w => !w.includes(' ') && w.length > 2 && !adj.includes(w) && !/^(?:thing|one|item|enemy)$/.test(w));
+    const refused = !!n.notWords?.includes(own) && !n.words?.includes(own);
+    return [...new Set(refused && learnt.length ? learnt : [own, ...learnt])];
   }
   /** It attacked Scar unprompted. */
   /** What asking it showed: it answers (talks), or it said nothing to help, quest and task (doesn't). */

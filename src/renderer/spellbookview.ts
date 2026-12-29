@@ -19,7 +19,9 @@ export interface SpellbookDeps {
   /** A spell's "Target:" (from its details), if known. */
   targetOf(name: string): string | undefined;
   /** What he carries, to cast at: each thing's name, the word a command takes for it, its Codex slot. */
-  items(): { name: string; word: string; count: number; slot?: string; category: string }[];
+  /** Cast at one of his things (named by its noun, or its ordinal when several answer to it). */
+  castAt(spell: string, item: string): void;
+  items(): { name: string; count: number; slot?: string; category: string }[];
 }
 
 const ago = (iso?: string) => {
@@ -159,7 +161,7 @@ export class SpellbookView {
     for (const [cat, list] of groups) {
       box.append(h('div', 'sb-picker-cat', cat));
       const row = h('div', 'sb-picker-items');
-      for (const i of list) row.append(btn(`${i.name}${i.count > 1 ? ` ×${i.count}` : ''}`, `cast ${name} ${i.word}`, () => { this.picking = null; this.d.send(`cast ${name} ${i.word}`); this.render(); }, 'sb-item'));
+      for (const i of list) row.append(btn(`${i.name}${i.count > 1 ? ` ×${i.count}` : ''}`, `cast ${name} at the ${i.name}`, () => { this.picking = null; this.d.castAt(name, i.name); this.render(); }, 'sb-item'));
       box.append(row);
     }
     return box;

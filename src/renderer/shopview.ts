@@ -1,7 +1,8 @@
 // The Shop panel: opened by itself when Scar walks into a shop (app.ts lists the shop quietly), one row per ware: its
 // picture, its full name, what the Codex makes of it (to-hit and penetration, or armour class; its worth, what it
 // sells back for) and its price, with a Buy button at the end. A click on a row shows the ware's whole Codex card in
-// the pane at the right. At the foot: List again, and Sell all (the Sell macro).
+// the pane at the right. At the foot: List again, and Sell all (the Sell macro; in a herb shop, the
+// herbs marked sellable).
 
 import type { Equipment, Item } from './equipment';
 import { coinsShort, type ShopListing, type ShopWare } from './shop';
@@ -16,6 +17,8 @@ export interface ShopViewDeps {
   buy: (ware: ShopWare) => Promise<void>;
   relist: () => void;
   sellAll: () => void;
+  /** In a herb shop: how many stacks of herbs he marked sellable he has (Sell all sells those, nothing else); null in any other shop. */
+  herbStacks: () => number | null;
   /** Can Scar act now (connected, not fighting)? */
   canAct: () => boolean;
 }
@@ -130,11 +133,13 @@ export class ShopView {
     this.status = el('span', 'shop-status');
     const again = el('button', 'shop-again', '↻ List again'); again.type = 'button'; again.title = 'Ask the shop for its list again ("list")'; again.onclick = () => this.d.relist();
     this.sellBtn = el('button', 'shop-sell', '💰 Sell all'); this.sellBtn.type = 'button';
-    this.sellBtn.title = 'Sell all: the Sell macro (everything in his pack that isn\'t kept, as /sell does)';
     this.sellBtn.onclick = () => this.d.sellAll();
     foot.append(this.status, el('span', 'spacer'), again, this.sellBtn);
     card.append(head, this.sortBar, body, foot);
   }
+
+  /** What the shop has, as last listed. */
+  wares(): ShopWare[] { return this.listing?.wares ?? []; }
 
   /** A shop's list, freshly read. */
   show(shopName: string, listing: ShopListing, note?: string) {
@@ -145,11 +150,20 @@ export class ShopView {
     this.render();
   }
 
+  /** The Sell button for the kind of shop this is: herbs where herbs are bought, else his loot. */
+  sellState() {
+    const n = this.d.herbStacks(), ok = this.d.canAct();
+    this.sellBtn.textContent = n === null ? '💰 Sell all' : '💰 Sell all herbs';
+    this.sellBtn.disabled = !ok || n === 0;
+    this.sellBtn.title = n === null ? 'Sell all: the Sell macro (everything in his pack that isn\'t kept, as /sell does)'
+      : n ? `Sell every herb marked sellable (${n} stack${n === 1 ? '' : 's'}), and nothing else` : 'No herb he has is marked sellable (right-click one in Herbs to mark it)';
+  }
+
   render() {
     const l = this.listing;
     this.list.replaceChildren();
     const ok = this.d.canAct();
-    this.sellBtn.disabled = !ok;
+    this.sellState();
     if (!l) { this.status.textContent = ''; return; }
     const n = l.wares.reduce((a, w) => a + w.count, 0);
     this.status.textContent = `${l.empty || !n ? 'Nothing for sale.' : `${n} for sale${l.truncated ? ' (the shop shows only the first 30)' : ''}`}${this.note ? ` · ${this.note}${ok ? '' : ' (not connected)'}` : ''}`;

@@ -32,16 +32,16 @@ import { chime, askTone, arrivedTone, alarm, celebrate, chaChing } from './sound
 import { RoomDetails } from './roomdetails';
 import { Links, refKind, refId } from './links';
 import { Correlator, scanAllAsync } from './correlate';
-import { singular, specialPlaces, smithPlaces, lightPlaces, trainingPlaces, gearPlaces, foodPlaces, bankPlaces, drinkPlaces, sellPlaces, Supplies, STOMACH, HUNGRY_AT, eatWord, PACK, HERB_BOX, HERB_KEY, oneOf as oneOfSupply } from './supplies';
+import { singular, specialPlaces, smithPlaces, lightPlaces, trainingPlaces, gearPlaces, foodPlaces, bankPlaces, drinkPlaces, sellPlaces, Supplies, STOMACH, HUNGRY_AT, PACK, HERB_BOX, HERB_KEY, oneOf as oneOfSupply } from './supplies';
 import { ConnectionsView } from './connectionsview';
 import { PAGER_RE, isAttackLine, LOOK_ONLY } from './agent';
-import { pickWord, ORDINALS } from './pickword';
+import { pickWord, headNoun, ORDINALS } from './pickword';
 import { travel, VoyageIO } from './voyage';
 import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
 import { thingWord, thingNumber, livingAt, livingIndex, orderFrom, THING_ORDERS, type StackPart, type ThingOrder } from './pickword';
 import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
-import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob, ungender, headWords } from './combat';
+import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob, ungender } from './combat';
 import { Team, type Mate } from './team';
 import { GamePanels, type PanelGroup } from './panels';
 import { EncounterView, healthFill, manaBar, vitalBar, type RosterMob } from './encounterview';
@@ -55,7 +55,7 @@ import { penLoss, breakChance, weaponWear, armourWear, capacityKg, encBand, COIN
 import { CombatModel } from './combatmodel';
 import { Equipment, skillLevel, ARMOUR_COMPARE, Item, LOOT, notAPickup, COMPARE_REPLY, OFFER, NOT_INTERESTING, coinsToCc } from './equipment';
 import { EquipmentView, type EquipmentViewDeps } from './equipmentview';
-import { parseShopList, buyWord, coinsShort as ccShort, type ShopWare } from './shop';
+import { parseShopList, coinsShort as ccShort, type ShopWare } from './shop';
 import { ShopView } from './shopview';
 import { NpcsView } from './npcsview';
 import { PlayersView } from './playersview';
@@ -66,7 +66,9 @@ import { SettingsDialog } from './settings';
 import { Agent, AgentState } from './agent';
 import { Transcriber } from './transcript';
 import type { XpGuild } from './xpmeter';
-import { orderWords, learnWords, emptyLearnt, itemNoun, itemNounAdj, PORTION_WORDS, type ItemWordsLearnt } from './itemwords';
+import { learnWords, emptyLearnt, itemNoun, type ItemWordsLearnt } from './itemwords';
+import { thingCommands } from './thingcmds';
+import { gotten, itemNouns, mayAnswer, nth, pluralName, sameThing, splitOrdinal } from './naming';
 import { MapSearch } from './search';
 import { ClaudePanel } from './claudepanel';
 import { QuestBook, questKnowhow } from './quests';
@@ -93,12 +95,21 @@ function imbuedSellGuard(cmd: string): boolean {
   // (and the ones last seen in a container: one may have just come out, unseen yet. The game takes commands in order,
   // so the keep lands before the sale; one still inside just gets "Keep what?": keep reaches only what's in hand)
   const inside = Object.values(supplies.data.containers ?? {}).flatMap(b => b.contents.map(c => c.name));
-  const done = new Set<string>();
-  for (const n of [...(supplies.data.carried ?? []).map(c => c.name), ...inside]) {
-    const w = itemWord(oneOfItem(n.replace(/\s*\(.*?\)\s*$/, '')));
-    if (isImbued(n) && !supplies.isKept(n) && !done.has(w)) { done.add(w); if (settings.echoCommands) echoCmd(`[ScottMud] keep ${w}`); window.mud.send(`keep ${w}`, false); }
-  }
-  return false;
+  const names = [...new Set([...(supplies.data.carried ?? []).map(c => c.name), ...inside].filter(n => isImbued(n) && !supplies!.isKept(n)).map(n => oneOfItem(n)))];
+  if (!names.length) return false;
+  const keep = (w: string) => { if (settings.echoCommands) echoCmd(`[ScottMud] keep ${w}`); window.mud.send(`keep ${w}`, false); };
+  const alone = names.map(n => aloneWord(n));
+  if (alone.every(w => w)) { for (const w of new Set(alone)) keep(w!); return false; }
+  // (another thing he has answers to its noun: which ordinal it is, is asked first, and the sale goes out after)
+  void (async () => {
+    for (const n of names) {
+      const f = await findHeld(quietStep, n);
+      if (f) keep(f.word);
+      else if ((supplies!.data.carried ?? []).some(c => oneOfItem(c.name) === n)) { tell(`Not sold: ScottMud couldn't tell which of his things is the imbued ${n}, to keep it first. Nothing was sent.`); return; }
+    }
+    window.mud.send(cmd, false);
+  })();
+  return true;
 }
 /**
  * Imbued: the game calls every imbued thing unusual, peculiar or exotic (by how rare its imbuement is, imbuements.ts),
@@ -117,7 +128,7 @@ function keepImbued() {
   for (const n of (supplies.data.carried ?? []).map(c => c.name)) {
     if (!isImbued(n) || supplies.isKept(n) || Date.now() - (imbuedKeepAsked.get(n) ?? 0) < 60_000) continue;
     imbuedKeepAsked.set(n, Date.now());
-    { const c = `keep ${itemWord(oneOfItem(n.replace(/\s*\(.*?\)\s*$/, '')))}`; if (settings.echoCommands) echoCmd(`[ScottMud] ${c}`); window.mud.send(c, false); }
+    withHeld(oneOfItem(n), w => { const c = `keep ${w}`; if (settings.echoCommands) echoCmd(`[ScottMud] ${c}`); window.mud.send(c, false); });
   }
 }
 /**
@@ -999,30 +1010,33 @@ function mobPicture(desc: string): string | null {
  */
 function aimFromCommand(cmd: string) {
   const m = /^\s*(?:kill|attack)\s+(?:the\s+)?(.+?)!?\s*$/i.exec(cmd);
-  const id = mapper.current?.id;
-  if (!m || !id) return;
-  let words = m[1].toLowerCase().split(/\s+/), nth = 1;
-  const o = ORDINALS.indexOf(words[0]), num = /^(\d+)(?:st|nd|rd|th)?$/.exec(words[0]);
-  if (o >= 0) { nth = o + 1; words = words.slice(1); } else if (num && words.length > 1) { nth = +num[1]; words = words.slice(1); }
-  if (!words.length) return;
-  for (const [desc, n] of livingCounts(id)) {
+  const t = m && livingByWords(m[1]);
+  if (!t) return;
+  // (the one he's on, of this description: the copy its card shows, so the tracker can tell a turn to another
+  // from an attack on the same one; alone of its kind in the room, the first)
+  const top = encounter.focus;
+  if (top && sameMob(t.desc, top.desc) && top.copy === undefined) top.copy = t.of === 1 ? 1 : fightRoster().find(x => x.foe === top)?.copy;
+  encounter.aim(t.desc, t.k);
+}
+/** Which of the room's living a command's words pick, as the game counts them ("second orc"): its description, and which copy of `of`. */
+function livingByWords(said: string): { desc: string; k: number; of: number } | null {
+  const id = mapper.current?.id, o = splitOrdinal(said.toLowerCase());
+  if (!id) return null;
+  const words = (o ? o.rest : said.toLowerCase()).split(/\s+/).filter(Boolean);
+  let n = o ? o.n : 1;
+  if (!words.length) return null;
+  for (const [desc, of] of livingCounts(id)) {
     const dw = desc.toLowerCase().split(/\s+/);
-    if (!words.every(w => dw.includes(w))) continue;
-    if (nth <= n) {
-      // (the one he's on, of this description: the copy its card shows, so the tracker can tell a turn to another
-      // from an attack on the same one; alone of its kind in the room, the first)
-      const top = encounter.focus;
-      if (top && sameMob(desc, top.desc) && top.copy === undefined) top.copy = n === 1 ? 1 : fightRoster().find(r => r.foe === top)?.copy;
-      encounter.aim(desc, nth);
-      return;
-    }
-    nth -= n;
+    if (!words.every(w => dw.includes(w)) && !(words.length === 1 && creatureNouns(desc).includes(words[0]))) continue;
+    if (n <= of) return { desc, k: n, of };
+    n -= of;
   }
+  return null;
 }
 /** A click on a mob's portrait: his attack turned on it (cmd/live/social.c kill: in a fight, it changes his target). */
 function strikeMob(m: RosterMob) {
   if (!connected) return;
-  sendCommand(`kill ${mobWord(mapper.current?.id, m.desc, m.copy)}`); // (an ordinal over the room's count, or over all that answer to its words)
+  void attackMob(m.desc, m.copy, w => sendCommand(`kill ${w}`));
 }
 /** Scar in combat (combat.ts: a blow either way, an attack, the game naming his fight; until the last foe is gone, he
  *  leaves it, or the game says he's fighting no one): a red halo round his portrait. */
@@ -1228,19 +1242,18 @@ const foeErrors = new Map<string, string>();
 let healthAskedAt = 0;
 /**
  * What to call a foe in a command: "enemy" for the one Scar is fighting (the game's own word for it: exact,
- * even with two of the same description in the room), else its adjective and noun ("thin orc").
+ * even with two of the same description in the room), else its noun ("orc", "second orc").
  */
 const target = (f: Foe) => (encounter.focus === f ? 'enemy' : npcWord(f.desc));
-/** How to name a creature in a command: words the game took for its kind before, else adjective and noun. */
-function npcWord(desc: string): string {
+/** The nouns a creature answers to, the likeliest first: what the game took for its kind, else its description's own. */
+function creatureNouns(desc: string): string[] {
   const n = npcs ? npcs.find(desc) ?? npcHere(desc, mapper.current?.id) : undefined;
-  const w = headWords(desc);
-  const learnt = (n && npcs!.wordFor(n, desc)) ?? undefined;
-  // (others here answering to the same words: an ordinal over all of them, as the game counts (pickword.ts); its
-  // first copy, as the plain words would have meant)
+  return n ? npcs!.nounsFor(n, desc) : [headNoun(desc)];
+}
+/** How to name a creature in a command: its noun, with an ordinal when others here answer to it too (its first copy). */
+function npcWord(desc: string): string {
   const here = mapper.current?.id ? livingCounts(mapper.current.id) : undefined;
-  if (here?.has(desc) && here.size > 1) return pickWord(desc, 1, here, learnt);
-  return learnt ?? (w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]);
+  return here?.has(desc) ? pickWord(desc, 1, here, creatureNouns) : creatureNouns(desc)[0];
 }
 let healthBurst: { desc: string; n: number; at: number } | null = null;
 function askFoeHealth(f: Foe) {
@@ -1299,8 +1312,8 @@ function finishCompare() {
 // same room; "You are already fighting the X." when he is). Health of the team asked quietly while one fights
 // (cmd/live/state.c health team: their words, one line each), at most every 6 s.
 let assistAt = 0, teamHealthAt = 0;
-/** The word to name a teammate by in a command: their name, or their description's first word and noun. */
-function mateWord(m: Mate): string { const w = m.name.replace(/^(?:an?|the)\s+/i, '').split(' '); return /^[A-Z]/.test(m.name) && !/^(?:A|An|The)\s/.test(m.name) ? m.name.toLowerCase() : w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]; }
+/** The word to name a teammate by in a command: their name, or their noun (and an ordinal, if others here share it). */
+function mateWord(m: Mate): string { return /^[A-Z]/.test(m.name) && !/^(?:A|An|The)\s/.test(m.name) ? m.name.toLowerCase() : npcWord(m.name.replace(/^(?:an?|the)\s+/i, '').toLowerCase()); }
 /** Join the teammate's fight: he attacks whom they're attacking. */
 function assistMate(m: Mate, typed = false) {
   if (!connected || REPLAY) return;
@@ -1599,7 +1612,7 @@ window.setInterval(() => {
   if (unread) {
     sessionStorage.setItem(`unread:${unread}`, String(Date.now())); // (one try each ten minutes: a refusal mustn't loop)
     appraisingNow.add(unread);
-    appraiseObject(unread, equipment.find(unread) ? equipment.wordFor(unread) : undefined, reply => { appraisingNow.delete(unread); const it = equipment!.appraised(unread, reply); if (it) { supplies?.keepFromText(it.name, reply); localStorage.setItem(`checkup:${it.name}`, String(Date.now())); renderSlots(); } });
+    appraiseObject(unread, reply => { appraisingNow.delete(unread); const it = equipment!.appraised(unread, reply); if (it) { supplies?.keepFromText(it.name, reply); localStorage.setItem(`checkup:${it.name}`, String(Date.now())); renderSlots(); } });
     return;
   }
   const last = (n: string) => Number(localStorage.getItem(`checkup:${n}`) ?? 0);
@@ -1613,7 +1626,7 @@ window.setInterval(() => {
   if (!x) return;
   const it = equipment.find(x.n)!;
   localStorage.setItem(`checkup:${it.name}`, String(Date.now()));
-  quietly(`appraise ${equipment.wordFor(it.name) ?? itemWord(it.name)}`, reply => { if (equipment!.appraised(it.name, reply)) ownWear(it.name, reply); });
+  appraiseObject(x.n, reply => { if (equipment!.appraised(it.name, reply)) ownWear(it.name, reply); });
 }, 60_000);
 
 const scarForFights = () => combatModel.scarNow();
@@ -1872,6 +1885,7 @@ function infoKey(cmd: string): string | null {
   if (c === 'qlist' || c === 'exa me' || c === 'exa bottle' || c === 'exa jar') return c;
   const m = /^(?:exa|examine|look in|l in) (?:my )?([\w ]+)$/.exec(c);
   if (!m || !supplies) return null;
+  if (/ (?:in|from|on) /.test(m[1]) || splitOrdinal(m[1])) return null; // ("exa second berry in jar" is about the berry, not the jar)
   const noun = m[1].split(' ').pop()!;
   const boxes = [...supplies.containerNames(), supplies.data.pack?.name ?? ''].filter(Boolean);
   return boxes.some(b => b.split(' ').pop() === noun) ? `in:${noun}` : null;
@@ -1978,7 +1992,7 @@ function checkInventory(): Promise<{ carried: unknown; containers: unknown; to_s
       let left = boxes.length;
       const done = () => { keepSupplies(); resolve({ carried: sp.data.carried, containers: sp.data.containers ?? {}, ...(tradeHold.size ? { hold: [...tradeHold].map(n => `${n}: looks better than what Scar has on; the player is deciding whether to trade up. Don't sell it.`) } : {}), to_sell: sp.toSell().filter(x => { const n = oneOfItem(x.replace(/ \(in the .*\)$/, '').replace(/^\d+ × /, '')); return !tradeHold.has(n) && !isImbued(n); }).map(x => { const n = x.replace(/ \(in the .*\)$/, '').replace(/^\d+ × /, ''); return `${x} [${itemKind(x)}]${equipment && !equipment.valuedNow(n) ? ' [value?]' : ''}`; }), kept: [...(sp.data.kept ?? []), ...(sp.data.unsellable ?? []).map(n => `${n} (won't sell: kept or a quest item)`)] }); };
       if (!left) { done(); return; }
-      for (const b of boxes) quietly(`exa ${itemWord(b)}`, reply => { for (const l of reply.split('\n')) sp.onLine(l); if (--left === 0) done(); });
+      for (const b of boxes) quietly(`exa ${itemNoun(b)}`, reply => { for (const l of reply.split('\n')) sp.onLine(l); if (--left === 0) done(); });
     });
   });
 }
@@ -2001,20 +2015,13 @@ const keepAsked = new Set<string>();
 /** A supply Scar depends on: his lamp, oil flasks, food, the pack. */
 const isSupplyItem = (name: string, category = '') => /\blamp\b|\bflasks? of (?:lamp-)?oil\b|\boil-?flasks?\b/i.test(name) || PACK.test(name) || category === 'food' || !!supplies?.data.foods[name] || FOOD_WORD.test(name);
 const FOOD_WORD = /\b(?:bread|loaf|cheese|soup|stew|meat|steak|duck|chicken|fish|pie|sandwich|oats|porridge|apple|berr(?:y|ies)|nuts|ham|bacon|sausage|roast|cake|biscuits?|ration|egg|potato|jerky|pastry|bun|muffin)s?$/i;
-/** The words to keep it by: "flask of oil" -> "flask" ("flasks" for several), "leather backpack" -> "leather backpack". */
-function keepWords(name: string, count = 1) {
-  const head = name.split(' of ')[0].split(' ');
-  const noun = head[head.length - 1];
-  return count > 1 ? `${noun}s` : name.includes(' of ') ? noun : itemWord(name);
-}
-
 function keepSupplies() {
   if (!supplies || !connected) return;
   for (const c of supplies.data.carried ?? []) {
     // only what's known not to be kept (the game has said so), and never what it says can't be kept (food)
     if (!isSupplyItem(c.name, c.category) || c.category === 'food' || !supplies.isKnownNotKept(c.name) || supplies.isNotKeepable(c.name) || keepAsked.has(c.name)) continue;
     keepAsked.add(c.name);
-    claudeSend(`keep ${keepWords(c.name, c.count)}`);
+    withHeld(oneOfItem(c.name), (w, alone) => claudeSend(`keep ${c.count > 1 && alone ? pluralName(w) : w}`));
   }
   // supplies that went into a container ("fill backpack" takes whatever isn't kept): out again, and kept
   for (const [box, { contents }] of Object.entries(supplies.data.containers ?? {})) for (const c of contents) {
@@ -2022,8 +2029,11 @@ function keepSupplies() {
     if (box === HERB_KEY || HERB_BOX.test(box)) continue;
     if (!isSupplyItem(c.name) || supplies.isNotKeepable(c.name) || supplies.isKept(c.name) || keepAsked.has(`out:${c.name}`)) continue;
     keepAsked.add(`out:${c.name}`);
-    claudeSend(`get ${keepWords(c.name, c.count)} from ${box.split(' ').pop()}`);
-    window.setTimeout(() => claudeSend(`keep ${keepWords(c.name, c.count)}`), 800);
+    void (async () => {
+      const one = oneOfItem(c.name);
+      const r = await itemCmdAll(act, w => `get ${w} from ${box.split(' ').pop()}`, one, c.count, { box });
+      if (gotten(r)) await itemCmdAll(act, w => `keep ${w}`, one, c.count);
+    })();
   }
 }
 
@@ -2113,7 +2123,7 @@ function keepBought(line: string) {
   boughtToKeep.set(name, (boughtToKeep.get(name) ?? 0) + 1);
   window.clearTimeout(keepTimer);
   keepTimer = window.setTimeout(() => {
-    for (const [n, k] of boughtToKeep) { lampLast = { cmd: '', at: 0 }; claudeSend(`keep ${keepWords(n, k)}`); }
+    for (const [n, k] of boughtToKeep) { lampLast = { cmd: '', at: 0 }; withHeld(oneOfItem(n), (w, alone) => claudeSend(`keep ${k > 1 && alone ? pluralName(w) : w}`)); }
     boughtToKeep.clear();
   }, 1500);
 }
@@ -2132,12 +2142,6 @@ function oneOfItem(text: string): string {
   if (of > 0) { const head = rest.slice(0, of).split(' '); head[head.length - 1] = sing(head[head.length - 1]); return `${head.join(' ')}${rest.slice(of)}`; }
   const w = rest.split(' '); w[w.length - 1] = sing(w[w.length - 1]); return w.join(' ');
 }
-
-/** How to name an item in a command so the game picks it: first word and last ("splintered wooden spear" -> "splintered spear"). */
-// (a state the inventory shows isn't part of the name the game takes: "closed qarraba" is "You find no closed qarraba.", "qarraba" works)
-const STATE_WORDS = /\b(?:burning|lit|unlit|open|opened|closed|empty|full|lighted|extinguished)\s+/gi;
-/** Its noun with the adjective before it ("leather armour"), to tell two of a kind apart (itemwords.ts itemNounAdj). */
-const itemWord = (name: string) => itemNounAdj(name.replace(STATE_WORDS, ''));
 
 /** Is this thing something an open quest is after (then it's never detritus)? */
 function questWants(name: string): boolean {
@@ -2186,19 +2190,13 @@ const herbStock = () => supplies?.herbStock() ?? [];
  * herb by name, as before (`one`).
  */
 const putHerbsIn = (step: (cmd: string) => Promise<string>, one: () => Promise<string>) => supplies?.herbBoxKind() === 'jar' ? step(`put herbs in ${hbw()}`) : one();
-/** How to name an object in a command: the words the game took for it before (Codex · Objects), else a guess. */
-const objWord = (name: string) => equipment?.wordFor(name) ?? itemWord(name);
-/** An appraise of an object, by the best word for it, then another if refused; learning which words the game takes. */
-function appraiseObject(name: string, first: string | undefined, done: (reply: string) => void) {
-  const tries = [...new Set([first, objWord(name), itemWord(name)].filter((x): x is string => !!x))];
-  const next = (i: number) => quietly(`appraise ${tries[i]}`, reply => {
-    const refused = /^appraise what/i.test(reply.trim());
-    // (refused while it lies on the floor says nothing about its name: only what he holds teaches that)
-    const held = (supplies?.data.carried ?? []).some(c => oneOfItem(c.name) === name) || Object.values(supplies?.data.containers ?? {}).some(b => b.contents.some(c => oneOfItem(c.name) === name));
-    if (!refused) equipment?.learnWords(name, tries[i], true); else if (held) equipment?.learnWords(name, tries[i], false);
-    if (refused && i + 1 < tries.length) next(i + 1); else done(reply);
-  });
-  next(0);
+/** An appraise of one of his things (which names what it read, so the right one of several is known by its answer). */
+function appraiseObject(name: string, done: (reply: string) => void) {
+  void (async () => {
+    const f = await findHeld(quietStep, name);
+    if (f?.reply) { done(f.reply); return; }
+    done(await itemCmd(quietStep, w => `appraise ${w}`, name));
+  })();
 }
 
 /** Things whose first word marks them rare: kept at once (never sold or dropped by mistake), with a fanfare. */
@@ -2214,7 +2212,7 @@ function equipLoot(line: string) {
     if (!RARE.test(part)) continue;
     // (one of them, by the game's own plural: "a black iron greaves" stays greaves; "two ... bracerses" is bracers)
     const name = counted(part).desc.replace(/^(?:an?|the)\s+/i, '');
-    claudeSend(`keep ${itemWord(name)}`);
+    withHeld(name, w => claudeSend(`keep ${w}`));
     celebrate();
     tell(`A rare find: the ${name}! Kept, so it's never sold or dropped by mistake.`);
   }
@@ -2227,7 +2225,7 @@ function equipLoot(line: string) {
     const name = oneOfItem(raw);
     const known = equipment.find(name);
     if (known?.readings.length) { compareWithMine(known); continue; }
-    appraiseObject(name, undefined, reply => { const it = equipment!.appraised(name, reply); supplies?.keepFromText(it?.name ?? name, reply); if (it) compareWithMine(it); });
+    appraiseObject(name, reply => { const it = equipment!.appraised(name, reply); supplies?.keepFromText(it?.name ?? name, reply); if (it) compareWithMine(it); });
   }
 }
 
@@ -2243,7 +2241,7 @@ function boughtGear(name: string) {
     const E = equipment!;
     const known = E.find(name);
     if (known?.readings.length) compareWithMine(known);
-    else appraiseObject(name, undefined, reply => { const it = E.appraised(name, reply); supplies?.keepFromText(it?.name ?? name, reply); if (it) compareWithMine(it); });
+    else appraiseObject(name, reply => { const it = E.appraised(name, reply); supplies?.keepFromText(it?.name ?? name, reply); if (it) compareWithMine(it); });
   }, 1200);
 }
 /** Is this item Scar's and not on him (carried, in his pack's top level, or just bought)? */
@@ -2273,14 +2271,13 @@ function compareWithMine(it: Item) {
   const go = (mine: Item) => {
     if (mine === it || mine.slot !== it.slot || !mine.kind || !it.kind || mine.kind !== it.kind) return; // (the same kind of gear only: never a pin against a helmet)
     const tell = () => { if (E.judge(it, mine) === 'better') offerTradeUp(it, mine, held); };
-    if (!it.comparisons.some(c => c.other === mine.id) && itemWord(it.name) !== itemWord(mine.name))
-      quietly(`compare ${itemWord(it.name)} with ${itemWord(mine.name)}`, reply => { E.compared(reply.split('\n').find(l => COMPARE_REPLY.test(l) || ARMOUR_COMPARE.test(l)) ?? reply); tell(); });
+    if (!it.comparisons.some(c => c.other === mine.id)) void compareHeld(quietStep, it.name, mine.name).then(reply => { if (reply) E.compared(reply.split('\n').find(l => COMPARE_REPLY.test(l) || ARMOUR_COMPARE.test(l)) ?? reply); tell(); });
     else tell();
   };
   const known = E.find(mineName);
   // his own never appraised: appraise it too, so there's something to judge against
   if (known?.readings.length) go(known);
-  else quietly(`appraise ${itemWord(mineName)}`, reply => { const m = E.appraised(mineName, reply); if (m) go(m); });
+  else appraiseObject(oneOfItem(mineName), reply => { const m = E.appraised(mineName, reply); if (m) go(m); });
 }
 
 /**
@@ -2305,9 +2302,11 @@ function offerTradeUp(it: Item, mine: Item, held = true) {
     tradeHold.delete(it.name);
     if (c.id !== 'yes') { void sellRefused(it.name); return; }
     // (the old one stays in his pack: a shop run sells it)
-    if (!held) { claudeSend(`wield ${itemWord(it.name)}`); window.setTimeout(() => quietly('i', () => {}), 1200); return; }
-    claudeSend(`${weapon ? 'unwield' : 'remove'} ${itemWord(mine.name)}`);
-    window.setTimeout(() => { claudeSend(`${weapon ? 'wield' : 'wear'} ${itemWord(it.name)}`); window.setTimeout(() => quietly('i', () => {}), 1200); }, 900);
+    void (async () => {
+      if (held) { await itemCmd(act, w => `${weapon ? 'unwield' : 'remove'} ${w}`, mine.name); }
+      await itemCmd(act, w => `${weapon ? 'wield' : 'wear'} ${w}`, it.name);
+      quietly('i', () => {});
+    })();
   });
 }
 /** Held back from a sale (kept with the game's "keep") while he decided whether to trade up: the keep comes off if he says no. */
@@ -2318,17 +2317,16 @@ const tradeKept = new Set<string>();
  */
 async function sellRefused(name: string) {
   if (!connected || !supplies || isImbued(name)) return; // (imbued things are never sold)
-  const word = equipment?.wordFor(name) ?? itemWord(name);
   const unkept = tradeKept.delete(name);
-  if (unkept) { await act(`unkeep ${word}`); supplies.setKept([name], false); }
+  if (unkept) { await itemCmd(act, w => `unkeep ${w}`, name); supplies.setKept([name], false); }
   for (let i = 0; i < 120 && sellingNow; i++) await new Promise(r => window.setTimeout(r, 500));
   if (!connected || supplies.isKept(name)) return; // (kept by him: his to sell)
   const has = (supplies.data.carried ?? []).some(x => oneOfItem(x.name) === name);
   if (!has && !(supplies.toSell() ?? []).some(x => x.includes(name))) return; // (gone already: sold with the rest)
   if (!isShop(mapper.current?.id)) { if (unkept) tell(`The ${name} isn't kept any more: the next sale sells it.`); return; }
-  let r = await act(`sell ${word}`);
-  const pack = supplies.data.pack?.name.split(' ').pop();
-  if (!SALE_MONEY.test(r.replace(/\s*\n\s*/g, ' ')) && pack) { await act(`get ${word} from ${pack}`); r = await act(`sell ${word}`); }
+  let r = await itemCmd(act, w => `sell ${w}`, name);
+  const pack = supplies.data.pack?.name;
+  if (!SALE_MONEY.test(r.replace(/\s*\n\s*/g, ' ')) && pack && gotten(await itemCmd(act, w => `get ${w} from ${pack.split(' ').pop()}`, name, { box: pack }))) r = await itemCmd(act, w => `sell ${w}`, name);
   const flat = r.replace(/\s*\n\s*/g, ' ');
   const money = SALE_MONEY.exec(flat);
   if (money) { const cc = coinsToCc(money[1]) ?? coinWords(money[1]); if (cc) { equipment?.quoted(name, cc, mapper.current?.id); chaChing(); } tell(`Sold the ${name} you turned down, for ${money[1]}.`); }
@@ -2491,7 +2489,7 @@ function stoneLine(line: string) {
       if (!crumbled) { tell(`The ${weapons.join(' and ') || 'weapon'} is still stuck in the draconian's stone statue: it gives it up when the statue crumbles.`); return; }
       const back: string[] = [];
       for (const w of weapons) {
-        const g = await itemCmd(step, n_ => `get ${n_}`, w);
+        const g = await itemCmd(step, n_ => `get ${n_}`, w, { ground: true });
         if (!/You (?:get|take|pick up)\b/i.test(g)) { tell(`The ${w} fell out of the crumbled statue, but couldn't be picked up: ${g.split('\n').find(l => l.trim()) ?? ''}`); continue; }
         const r = await itemCmd(step, n_ => `wield ${n_}`, w);
         if (/You (?:wield|are already wielding)\b/i.test(r)) back.push(w); else tell(`Picked up the ${w}, but couldn't wield it again: ${r.split('\n').find(l => l.trim()) ?? ''}`);
@@ -2615,7 +2613,7 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
     const name = oneOfItem(c.desc);
     if (junk(part) || groundRefused.has(`${roomId}|${name}`) || cantTake.has(name)) continue;
     for (let i = 0; i < Math.min(c.n, 5); i++) {
-      const r = await itemCmd(step, n_ => `get ${n_}`, name);
+      const r = await itemCmd(step, n_ => `get ${n_}`, name, { ground: true });
       if (!/^You (?:get|take|pick up)\b/im.test(r)) { groundRefused.add(`${roomId}|${name}`); if (/\bcannot be taken\b/i.test(r)) { cantTake.add(name); localStorage.setItem('cantTake', JSON.stringify([...cantTake])); } break; }
       if (i === 0) took.push(c.n > 1 ? `${c.n} × ${name}` : name);
     }
@@ -2639,7 +2637,7 @@ async function lootKill() {
       if (isCoins(d)) { await step('get coins'); continue; }
       const name = oneOfItem(counted(d).desc);
       if (mine.has(full(name))) continue;
-      await itemCmd(step, n_ => `get ${n_}`, name);
+      await itemCmd(step, n_ => `get ${n_}`, name, { ground: true });
     }
   } else await step('get all from corpse');
   await packAway(step);
@@ -2676,7 +2674,7 @@ function attackNext() {
     const exitsAt = lines.findIndex(l => settings.mapper.exitsRegex.some(s => { try { return new RegExp(s).test(l); } catch { return false; } }));
     if (exitsAt < 0) return;
     const NUM = /^(?:an?|one|two|three|four|five|six|seven|eight|nine|ten)\s/i;
-    const mobs: string[] = [];
+    const mobs: { desc: string; k: number }[] = [];
     const counts = new Map<string, number>(); // (for each one's ordinal among those of its description)
     for (const l of lines.slice(exitsAt + 1)) for (const part of splitContents(l)) {
       const p = part.trim();
@@ -2697,13 +2695,13 @@ function attackNext() {
       for (let k = before + 1; k <= before + of; k++) {
         const r = here ? copyRank(here, desc, k) : undefined;
         if (r !== undefined ? rankLevel(r) >= 3 : kindHard) continue;
-        mobs.push(here ? mobWord(here, desc, k) : copyWord(desc, k, before + of)); // (an ordinal over the room's count, or all that answer to its words)
+        mobs.push({ desc, k });
         break;
       }
     }
     const next = mobs[0];
     if (!next) return;
-    claudeSend(`kill ${next}`);
+    void attackMob(next.desc, next.k, w => claudeSend(`kill ${w}`));
   }, false, postBattleFold() ?? gagFold('Looking for the next foe')); // (in the post-battle assessment's fold: the player's wish, 2026-12-27)
 }
 
@@ -2947,7 +2945,7 @@ async function stashHerbs(force = false): Promise<{ stashed: string[]; reply?: s
   await act(`open ${hbw()}`);
   const reply = await act(`put herbs in ${hbw()}`);
   // (loose spell components too, in the same opening: not a second round for them)
-  if (supplies?.herbBoxKind() !== 'jar') for (const c of looseComponents()) { componentStashTried.add(c.name); await itemCmd(act, w => `put ${c.count > 1 ? pluralWord(w) : w} in ${hbw()}`, oneOfItem(c.name)); } // (the jar: herbs only, all in already)
+  if (supplies?.herbBoxKind() !== 'jar') for (const c of looseComponents()) { componentStashTried.add(c.name); await itemCmdAll(act, w => `put ${w} in ${hbw()}`, oneOfItem(c.name), c.count); } // (the jar: herbs only, all in already)
   await act(`close ${hbw()}`);
   await relist(act);
   await act('i');
@@ -2960,14 +2958,16 @@ async function stashHerbs(force = false): Promise<{ stashed: string[]; reply?: s
 async function takeHerb(name: string, count = 1): Promise<{ ok: boolean; reply: string }> {
   if (!supplies?.herbBox()) return { ok: false, reply: 'Scar has no herb container (qarraba or herb jar).' };
   const n = Math.max(1, Math.min(10, Math.round(count)));
+  const want = name.trim().toLowerCase();
+  const fits = herbStock().filter(h => bracketName(h.name)?.toLowerCase() === want || sameThing(herbKey(h.name), want));
+  const near = fits.length ? fits : herbStock().filter(h => mayAnswer(h.name, want.split(' ').pop()!) && want.split(' ').every(w => h.name.toLowerCase().includes(singular(w))));
+  if (near.length !== 1) return { ok: false, reply: near.length ? `More than one herb in there fits "${name}": ${near.map(h => h.name).join(', ')}. Use the name as listed.` : `No herb in there is called "${name}": use the name as herb_status lists it.` };
   await act(`open ${hbw()}`);
-  const replies: string[] = [];
-  for (let i = 0; i < n; i++) replies.push(await act(`get ${name} from ${hbw()}`));
+  const got = await takeHerbs(act, near[0].name, Math.min(n, near[0].count));
   await act(`close ${hbw()}`);
   await relist(act);
   renderHere();
-  const reply = replies.join('\n');
-  return { ok: !/\b(?:no |isn't|aren't|can't|What\?|not find|You find no)\b/i.test(reply), reply };
+  return { ok: got.ok, reply: got.reply };
 }
 /** His herbs: loose, in the qarraba (read fresh), and what Lore says of each. */
 async function herbStatus() {
@@ -3027,8 +3027,9 @@ function shopPanel(): ShopView | null {
     detail: (box, w) => shopDetail(box, w),
     buy: w => shopBuy(w),
     relist: () => shopList(true),
-    sellAll: () => { const m = macros.find(x => x.id === 'macro:sell'); if (m) void runMacro(m); else void sellRun(); },
-    canAct: () => connected && !encounter.active,
+    herbStacks: () => (herbBuyerHere() ? sellableStacks().length : null),
+    sellAll: () => { if (herbBuyerHere()) { void sellHerbStacks(sellableStacks()); return; } const m = macros.find(x => x.id === 'macro:sell'); if (m) void runMacro(m); else void sellRun(); },
+    canAct: () => connected && !encounter.active && !herbBusy,
   });
 }
 /** The last list each shop gave (kept, so the panel has something to show offline): ScottMud's own quiet "list"s,
@@ -3089,7 +3090,9 @@ function shopList(force: boolean) {
 /** Buy one (as typed, so the shop's answer shows), then the list again. */
 async function shopBuy(w: ShopWare) {
   if (!connected) return;
-  sendCommand(`buy ${buyWord(w.name)}`);
+  const word = await wareWord(w.name);
+  if (!word) { tell(`Not bought: ScottMud couldn't tell which of the shop's things is the ${w.name}.`); return; }
+  sendCommand(`buy ${word}`);
   await new Promise(r => window.setTimeout(r, 1500));
   shopList(true);
 }
@@ -3109,7 +3112,7 @@ function shopDetail(box: HTMLElement, w: ShopWare) {
   b.disabled = !connected;
   b.onclick = () => {
     b.disabled = true; b.textContent = 'Looking…';
-    quietly(`show ${buyWord(w.name)}`, reply => { equipment?.appraised(w.name, reply); shopView?.render(); });
+    void wareWord(w.name).then(word => { if (word) quietly(`show ${word}`, reply => { equipment?.appraised(w.name, reply); shopView?.render(); }); else { tell(`ScottMud couldn't tell which of the shop's things is the ${w.name}.`); shopView?.render(); } });
   };
   box.append(h, p, b);
 }
@@ -3167,7 +3170,7 @@ async function sellHere(): Promise<SellResult> {
     // A shop-like name isn't enough: "On Old Circle in the west of the merchant quarter" is a street, and the pack
     // went down on it (2026-12-22)
     if (!soldHere(roomId)) {
-      const probe = await act(`value ${E?.wordFor(baseName(list[0])) ?? itemWord(baseName(list[0]))}`);
+      const probe = await act(`value ${itemNoun(baseName(list[0]))}`); // (a question only: whichever answers)
       if (/^What\s?\?|no(?:body| one) (?:here )?to|There is no shopkeeper/im.test(probe.trim())) { if (steedEmptied) await packAway(act); res.note = 'Scar isn\'t in a shop.'; return res; }
     }
 
@@ -3198,30 +3201,26 @@ async function sellHere(): Promise<SellResult> {
       const needPrice = !!E && !E.valuedNow(name);
       const hasPic = await mud.imageLoad(`obj:${it?.name ?? name}`).then(Boolean).catch(() => false);
       if (!needCodex && !needPrice && hasPic) continue;
-      // the word the game takes for it, unless something else he has answers to it too ("hatchet" for the crude
-      // and the chipped stone hatchet): then its adjective as well ("chipped hatchet")
-      let word = E?.wordFor(name) ?? itemWord(name);
-      if (list.some(x => baseName(x) !== name && (` ${baseName(x)}`).endsWith(` ${word.split(' ').pop()}`)) && word.split(' ').length < 2) word = itemWord(name);
       if (inPack(entry) && packOff) {
-        const got = await act(`get ${word}${from}`);
-        if (!/^You (?:get|take|pick up)\b/im.test(got)) continue; // (too heavy, or not the word for it)
-        takenOut.push(word);
+        const got = await itemCmd(act, w => `get ${w}${from}`, name, { box: pack! });
+        if (!gotten(got)) continue; // (too heavy, or not the word for it)
+        takenOut.push(name);
       }
       if (needCodex && E) {
-        const ap = await act(`appraise ${word}`);
+        const ap = await new Promise<string>(ok => appraiseObject(name, ok));
         const a = E.appraised(name, ap);
         if (!it) res.codexNew.push(name);
         if (a) { supplies?.keepFromText(a.name, ap); compareWithMine(a); }
-        const look = await act(`exa ${word}`);
+        const look = await itemCmd(act, w => `exa ${w}`, name);
         if (a && !a.desc && look.trim() && !/^(?:Examine what|You find no)/i.test(look.trim())) { a.desc = look.trim(); E.looked(); }
       }
       const known = E?.find(name);
       if (known && !needCodex) compareWithMine(known); // (wearing or wielding one of its kind: compared first, for the Codex)
       if (known && !hasPic && (known.desc || known.readings.length)) { res.painting.push(known.name); void describeFollowPicture(known.name, known.desc ?? known.readings.at(-1)?.text ?? known.name); }
       await settled(); // (any compare it set off answered before deciding)
-      if (tradeHold.has(name)) { await act(`keep ${word}`); tradeKept.add(name); res.kept.push(name); continue; }
+      if (tradeHold.has(name)) { await itemCmd(act, w => `keep ${w}`, name); tradeKept.add(name); res.kept.push(name); continue; }
       if (!needCodex && !needPrice) continue; // (only a picture was missing: it sells with the rest)
-      const r = await act(`sell ${word}`);
+      const r = await itemCmd(act, w => `sell ${w}`, name);
       if (refused(r)) { notShop = true; break; }
       const cc = sale(r);
       if (cc && E) { const soldName = soldList(r.replace(/\s*\n\s*/g, ' ')); E.quoted(soldName ? oneOfItem(soldName) : name, cc, roomId); res.oneByOne.push(`${soldName ?? name} (${cc} cc)`); }
@@ -3239,7 +3238,7 @@ async function sellHere(): Promise<SellResult> {
         took = /^You (?:get|take|pick up)\b/im.test(g);
       }
       await settled(); // (appraisals and compares of what came out, done before anything's sold)
-      for (const n of tradeHold) if (!res.kept.includes(n)) { await act(`keep ${E?.wordFor(n) ?? itemWord(n)}`); tradeKept.add(n); res.kept.push(n); }
+      for (const n of tradeHold) if (!res.kept.includes(n)) { await itemCmd(act, w => `keep ${w}`, n); tradeKept.add(n); res.kept.push(n); }
       let soldAny = false;
       for (let k = 0; k < 10; k++) { // (a shop takes 20 things a time: lib/shop.c query_max_sell)
         const r = await act('sell all');
@@ -3256,7 +3255,7 @@ async function sellHere(): Promise<SellResult> {
     if (notShop) {
       res.note = 'Nobody here buys ("sell" is "What?"): not a shop. Nothing was sold; the pack is going back on.';
       tell(`⚠ ${res.note}`);
-      if (packOff) for (const w of takenOut.reverse()) await act(`put ${w} in ${packNoun}`);
+      if (packOff) for (const n of takenOut.reverse()) await itemCmd(act, w => `put ${w} in ${packNoun}`, n);
       if (steedEmptied) await packAway(act);
     }
     // the pack back on, with whatever didn't sell back in it
@@ -3347,13 +3346,11 @@ async function catchUp() {
     tell(`Catch-up: bringing the Codex up to Scar's skills (appraise object ${E.skill}, appraise value ${E.valueSkill}, trading ${E.trading})…`);
     await checkInventory();
     const names = [...new Set([...(sp.data.wielded ?? []), ...(sp.data.worn ?? []), ...(sp.data.carried ?? []).filter(c => !/^(?:food|herbs|torches)$/.test(c.category) && !isCoins(c.name)).map(c => c.name)].map(n => oneOfItem(n)))];
-    // two of a kind he has the same words for ("hatchet"): its adjective too
-    const wordOf = (n: string) => { const w = E.wordFor(n); return names.some(x => x !== n && ` ${x}`.endsWith(` ${w.split(' ').pop()}`)) && w.split(' ').length < 2 ? itemWord(n) : w; };
     for (const n of names) {
       if (!connected) break;
       const it = E.find(n);
       if (it?.readings.some(r => r.skill === E.skill && (r.valueSkill ?? r.skill) === E.valueSkill)) continue;
-      const r = await act(`appraise ${wordOf(n)}`);
+      const r = await new Promise<string>(ok => appraiseObject(n, ok));
       const a = E.appraised(n, r);
       if (a) { sp.keepFromText(a.name, r); appraised++; }
     }
@@ -3369,11 +3366,9 @@ async function catchUp() {
         if (!connected) break;
         const a = list[i], b = list[j];
         if (a.comparisons.some(c => c.other === b.id && c.skill === E.skill)) continue;
-        // (adjective and noun: a word learnt from an appraise can belong to another thing he has, "stone" for the
-        // nullstone dagger and the stone hatchet alike)
-        const wa = itemWord(a.name), wb = itemWord(b.name);
-        if (wa === wb || notComparable.has(`${a.id}|${b.id}`)) continue; // (the game couldn't tell them apart, or said they don't compare)
-        const r = await act(`compare ${wa} with ${wb}`);
+        if (notComparable.has(`${a.id}|${b.id}`)) continue; // (the game said they don't compare)
+        const r = await compareHeld(act, a.name, b.name);
+        if (!r) continue; // (which is which couldn't be told)
         if (/does not seem possible to compare|can only be compared/i.test(r)) { notComparable.add(`${a.id}|${b.id}`); continue; }
         if (E.compared(r.split('\n').find(l => COMPARE_REPLY.test(l) || ARMOUR_COMPARE.test(l)) ?? r)) compared++;
       }
@@ -3425,7 +3420,7 @@ function eatIfHungry() {
   const meal = supplies.nextMeal();
   if (!meal) return; // nothing he can eat: the next supply check offers a run
   eatAt = Date.now();
-  claudeSend(`eat ${eatWord(meal.name)}`);
+  withHeld(oneOfItem(meal.name), w => claudeSend(`eat ${w}`));
 }
 
 /**
@@ -3443,7 +3438,7 @@ function eatToRest() {
   if (!meal) return;
   restAteAt = Date.now();
   tell('Scar eats before resting: a fuller stomach rests faster (5 + 45 × fullness fatigue a minute).');
-  claudeSend(`eat ${eatWord(meal.name)}`);
+  withHeld(oneOfItem(meal.name), w => claudeSend(`eat ${w}`));
 }
 
 /** The supply check, at login and by /assess_supplies: says what Scar is short of (lamp, oil, food), if anything. */
@@ -3876,9 +3871,7 @@ function toClaude(text: string) {
 }
 
 /** A bare "kill": the first mob in the room (the Codex's word that it's a mob, not an NPC that's only maybe one,
- *  never a player), named the way the game parses it: its first adjective and its last word ("widemouthed
- *  female gibberer" -> "widemouthed gibberer"). The gender isn't one of its adjectives (genesis-mudlib
- *  std/living/description.c builds the name as adjectives, gender, race), so it's left out. */
+ *  never a player), by its description: attackMob finds the words for it. */
 /** How rare an item is, by the word the game puts in its name (unusual < peculiar < exotic): its icon's border colour. */
 function rarityClass(name: string | undefined): string {
   const m = /\b(unusual|peculiar|exotic)\b/i.exec(name ?? '');
@@ -3894,8 +3887,7 @@ function firstMobHere(): string | null {
     if (players?.find(d)) continue;
     const n = npcs.find(d) ?? npcHere(d, id) ?? copyOfMob(d);
     if (!n || npcs.classify(n).cls !== 'mob') continue;
-    const w = d.toLowerCase().replace(/^(?:an?|the) /, '').split(' ').filter(x => x !== 'male' && x !== 'female');
-    return w.length <= 2 ? w.join(' ') : `${w[0]} ${w[w.length - 1]}`;
+    return d;
   }
   return null;
 }
@@ -3914,11 +3906,11 @@ function handleInput(line: string) {
   if (meantForClaude(line, v => gameVerbs?.status(v)) && automation.matchAlias(line.trim()) === null) { toClaude(line.trim()); return; }
   if (/^\s*\\/.test(line)) line = line.replace(/^\s*\\\s*/, '');
   // "kill" with nothing to kill: the room's first mob
-  if (/^\s*kill\s*$/i.test(line)) { const mob = firstMobHere(); if (mob) line = `kill ${mob}`; else output.system('No mob here that the Codex knows for one: "kill" goes to the game as it is.'); }
+  if (/^\s*kill\s*$/i.test(line)) { const mob = firstMobHere(); if (mob) { void attackMob(mob, 1, w => handleInput(`kill ${w}`)); return; } output.system('No mob here that the Codex knows for one: "kill" goes to the game as it is.'); }
   // a fight with something sized up as hard or deadly: one line first, once a session for each (dying costs a
   // quarter of his experience: sys/formulas.h F_DIE_REDUCE_XP). It isn't stopped: it's his call.
   // (that very one's reading here when there is one; else by its kind: how its copies have varied, or its last sizing up)
-  { const k = /^\s*(?:kill|attack)\s+(.+?)\s*$/i.exec(line); const n = k && npcs ? npcHere(k[1], mapper.current?.id) : undefined;
+  { const k = /^\s*(?:kill|attack)\s+(.+?)\s*$/i.exec(line); const n = k && npcs ? npcHere(livingByWords(k[1])?.desc ?? k[1], mapper.current?.id) : undefined;
     if (n && !riskTold.has(n.id)) {
       const here = mapper.current?.id, desc = here ? [...livingCounts(here)].find(([d2]) => npcs!.find(d2) === n || n.descs.includes(d2)) : undefined;
       const own = here && desc && desc[1] === 1 ? copyRank(here, desc[0], 1) : undefined;
@@ -4497,6 +4489,7 @@ function setStatus(isConnected: boolean, message: string) {
   connected = isConnected;
   spellbookView?.render();
   $('status').textContent = message;
+  $('status').hidden = isConnected; // (connected, the Disconnect button says so; the words are kept for whoever reads them)
   window.setTimeout(renderClaudeControl, 0);
   window.setTimeout(renderHerbs, 0); // (its buttons work only in the game)
   const b = $('btn-connect');
@@ -4762,9 +4755,8 @@ function maybeExamine(p: Person, how: string) {
     if ($<HTMLInputElement>('input').value.trim()) return; // you're typing
     const last = p.sightings.at(-1);
     if (last?.how === 'left' && last.roomId === room) return;
-    // "exa volin", or "exa cheery half-elf" (first adjective and race) for someone not introduced
-    const w = (p.descs[0] ?? '').split(' ');
-    const target = p.name ? p.name.toLowerCase() : w.length >= 4 ? `${w[0]} ${w[w.length - 1]}` : p.descs[0];
+    // "exa volin", or "exa second half-elf" (the race, by its place among those here) for someone not introduced
+    const target = p.name ? p.name.toLowerCase() : p.descs[0] ? npcWord(p.descs[0].toLowerCase()) : undefined;
     if (!target) return;
     lastAutoExa.set(p.id, Date.now());
     tell(`(Codex: examining ${players.label(p)})`);
@@ -4800,21 +4792,8 @@ let lastExamined: { id: string; roomId?: string; at: number } | null = null;
  * order, not a name: when the room's living change, readings of a description that has more than one copy are dropped
  * (and taken again while he stays). Until a copy is sized up, its card shows how its kind's copies have varied.
  */
-/**
- * The word for the k-th of `of` with a description: alone, its usual word; one of several, an ordinal with its first
- * adjective and its noun ("second brutal orc"). The game counts an ordinal among everything the words fit, so never a
- * bare noun ("second orc" would count the other orcs too).
- */
-function copyWord(desc: string, k: number, of: number): string {
-  if (of <= 1) return npcWord(desc);
-  const w = headWords(desc);
-  return `${ORDINALS[k - 1] ?? k} ${w.length > 1 ? `${w[0]} ${w[w.length - 1]}` : w[0]}`;
-}
 /** The words that pick this copy out of the room's living (pickword.ts). */
-function sizeUpWord(desc: string, k: number, counts: Map<string, number>): string {
-  const n = npcs ? npcs.find(desc) ?? npcHere(desc, mapper.current?.id) : undefined;
-  return pickWord(desc, k, counts, n ? npcs!.wordFor(n, desc) ?? undefined : undefined);
-}
+const sizeUpWord = (desc: string, k: number, counts: Map<string, number>) => pickWord(desc, k, counts, creatureNouns);
 /**
  * The room's things and living as its listing gave them, in order, for "thing" ordinals (pickword.ts thingWord); null
  * when the living have changed since (one killed: the count isn't the listing's any more), or the record is loose (a
@@ -4872,6 +4851,28 @@ function mobWord(roomId: string | undefined, desc: string, k: number): string {
   const stack = roomId ? thingStack(roomId) : null;
   if (roomId && stack) { const b = thingBase(roomId, stack); const w = b.sure && b.order ? thingWord(stack, desc, k, b.order) : null; if (w) return w; }
   return here?.has(desc) ? sizeUpWord(desc, Math.min(k, here.get(desc)!), here) : npcWord(desc);
+}
+/**
+ * An attack on one of the room's living, by the words that pick it. When others here answer to the same noun, the
+ * ordinal is checked first: a compare names whom it points at; if that isn't the one meant, the others are tried, and if
+ * none is, nobody is attacked. ("thing" ordinals are used only once a compare here has confirmed the count: mobWord.)
+ */
+async function attackMob(desc: string, copy: number | undefined, send: (word: string) => void) {
+  const roomId = mapper.current?.id, word = mobWord(roomId, desc, copy ?? 1);
+  const o = splitOrdinal(word), here = roomId ? livingCounts(roomId) : new Map<string, number>();
+  if (!o || o.rest === 'thing' || here.size < 2) { send(word); return; }
+  const names = [...here.keys()].sort((a, b) => b.length - a.length);
+  const isIt = async (w: string) => { const r = (await quietStep(`compare stats with ${w}`)).replace(/\s*\n\s*/g, ' ').toLowerCase(); return names.find(d => r.includes(d)); };
+  const total = [...here].filter(([d]) => creatureNouns(d).includes(o.rest)).reduce((t, [, n]) => t + n, 0);
+  const others = Array.from({ length: Math.min(total, 6) }, (_, i) => i + 1).filter(n => n !== o.n);
+  for (const n of [o.n, ...others]) {
+    const w = nth(n, o.rest);
+    if (!w) break;
+    const who = await isIt(w);
+    if (!connected || mapper.current?.id !== roomId) return; // (he's gone on)
+    if (who === desc) { send(w); return; }
+  }
+  tell(`No attack: ScottMud couldn't tell which "${o.rest}" here is the ${desc}.`);
 }
 /**
  * The copies sized up in the room he's in: each one's own stats (foeStats: its reply against his stats then), or,
@@ -5027,6 +5028,7 @@ function sizeUpRoom() {
     const word = sizeUpWord(d.desc, d.k, counts);
     const compare = (n: import('./npcs').Npc | undefined) => quietly(`compare stats with ${word}`, reply => {
       const rank = rankOfCompare(reply);
+      if (n && rank === null && NOT_UNDERSTOOD.test(reply)) npcs!.learnWords(n.id, splitOrdinal(word)?.rest ?? word, false); // (not its noun: another next time)
       // (its reply names whom it sized up: only kept if that's the one asked about)
       if (rank !== null && mapper.current?.id === roomId && reply.toLowerCase().includes(d.desc)) {
         const st = foeStats(reply, scarStatsNow());
@@ -5108,19 +5110,18 @@ function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
   if (!n) return;
   lastExamined = { id: n.id, roomId, at: Date.now() };
   npcs.assignTemplate(n, placeName(roomId), roomId ? npcs.territoryOf?.(roomId)?.key : undefined);
-  if (!/^enemy$/i.test(exa[1].trim()) && /^(?:exa|examine|x|look at|l at)\s/i.test(cmd.trim())) npcs.learnWords(n.id, exa[1].replace(/^(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)\s+/i, ''), true); // (not the "third" of "third dwarf") // (the game took that word for it)
+  if (!/^enemy$/i.test(exa[1].trim()) && /^(?:exa|examine|x|look at|l at)\s/i.test(cmd.trim())) npcs.learnWords(n.id, splitOrdinal(exa[1])?.rest ?? exa[1], true); // (not the "third" of "third dwarf") // (the game took that word for it)
   // examined by a description of its own ("stunted male kobold") whose reply doesn't say it: that's one of its looks too
   const said = examinedDesc(reply);
   const short = exa[1].trim().toLowerCase();
   // the description it goes by here: a foe's, or one of the room's people the command names ("exa seadog" for the brawny salty seadog)
   // (when the examine names it, "serene swarthy dwarf", only the room's description that has all its words: not another dwarf there)
   const people = roomId ? roomPeople.get(roomId) ?? [] : [];
-  const ORD = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
-  const ord = /^(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+)(?:st|nd|rd|th)?\s+(.+)$/i.exec(short);
-  const word = ord ? ord[2] : short;
+  const ord = splitOrdinal(short);
+  const word = ord ? ord.rest : short;
   const fitsWord = (d: string) => word.split(/\s+/).every(w => d.split(' ').includes(w));
   // "exa third dwarf": the third of the room's people the word fits, in the game's order
-  const byOrd = ord ? people.filter(fitsWord)[(ORD.indexOf(ord[1].toLowerCase()) + 1 || Number(ord[1])) - 1] : undefined;
+  const byOrd = ord ? people.filter(fitsWord)[ord.n - 1] : undefined;
   // else the one with all of the examine's words, or all but one ("mean short-legged off-duty dwarf" for the room's
   // "mean short-legged male dwarf"), and only if just one person here fits that
   const near = (d: string) => { if (!said) return false; const sw = said.split(' '), dw = d.split(' '); return sw[sw.length - 1] === dw[dw.length - 1] && sw.filter(w => !dw.includes(w)).length <= 1; };
@@ -5382,14 +5383,14 @@ const CREATURE = /\b(?:grasshoppers?|midges?|insects?|beetles?|flies|fly|bees?|w
 /** Genesis's player races: a description ending in one may be a player. */
 const PLAYER_RACES = /^(?:humans?|elf|elves|dwarf|dwarves|hobbits?|gnomes?|goblins?|half-elf|half-elves)$/;
 /** The head noun of a description: "deranged female gibberer" -> "gibberer". */
-const headNoun = (d: string) => d.toLowerCase().trim().split(/\s+/).pop() ?? '';
+const lastWord = (d: string) => d.toLowerCase().trim().split(/\s+/).pop() ?? '';
 /** A mob the Codex knows comes in random-adjective copies (each "deranged female gibberer", "jabbering male
  *  gibberer" a new one), whose kind this description shares: a new copy, not yet seen itself. */
 function copyOfMob(desc: string): import('./npcs').Npc | undefined {
-  const k = headNoun(desc);
+  const k = lastWord(desc);
   // (never by a player race: a player not introduced is shown just so, "tall thin male human")
   if (!npcs || k.length < 3 || PLAYER_RACES.test(k)) return undefined;
-  return npcs.all.find(n => n.descs.length >= 3 && n.descs.some(d => headNoun(d) === k) && npcs!.classify(n).cls === 'mob');
+  return npcs.all.find(n => n.descs.length >= 3 && n.descs.some(d => lastWord(d) === k) && npcs!.classify(n).cls === 'mob');
 }
 
 function livingGuess(part: string, roomId: string): boolean {
@@ -5902,7 +5903,7 @@ function renderHere() {
         if (!ev.shiftKey) { open?.(); return; }
         ev.preventDefault();
         if (!connected) return;
-        sendCommand(`kill ${mobWord(r.id, first, nth)}`);
+        void attackMob(first, nth, w => sendCommand(`kill ${w}`));
       };
     }
     // right-click: fixed here (hidden) or not
@@ -6083,8 +6084,8 @@ function describeFollow(e: { cmd: string; reply: string; roomId: string; by: str
   // the head", lib/wearable_item.c; "The <type> can be wielded …", std/weapon.c)
   const isGear = /\bis made to be worn\b|\bcan be wielded\b/i.test(e.reply);
   if (!isGear && junk(name)) { tell(`Codex maintenance: the ${name} is odds and ends, not filed (nothing about it marks it out, and no quest is after it).`); return; }
-  const word = objWord(name);
-  equipment.learnWords(name, target, true); // (the game took it: the examine worked)
+  const word = splitOrdinal(target) ? target : itemNoun(name); // (as he was just asked about it)
+  equipment.learnWords(name, splitOrdinal(target)?.rest ?? target, true); // (the game took it: the examine worked)
   // recorded already: left alone, without a word (only a picture it never got is painted)
   if (!e.fresh && equipment.recorded(name)) { void describeFollowPicture(name, e.reply); return; }
   const queued = describingCount++;
@@ -6124,7 +6125,7 @@ function describeFollow(e: { cmd: string; reply: string; roomId: string; by: str
     const known = equipment!.find(name);
     if (e.fresh || !known?.readings.length) {
       // the word the player used first (the game took it), then the Codex's
-      const ap = await new Promise<string>(res => { let done = false; const t = window.setTimeout(() => { if (!done) { done = true; res(''); } }, 20_000); appraiseObject(name, target, r => { if (!done) { done = true; window.clearTimeout(t); res(r); } }); });
+      const ap = await new Promise<string>(res => { let done = false; const t = window.setTimeout(() => { if (!done) { done = true; res(''); } }, 20_000); appraiseObject(name, r => { if (!done) { done = true; window.clearTimeout(t); res(r); } }); });
       if (USELESS.test(ap.trim())) tell(`Codex maintenance: the game wouldn't appraise the ${name}. It's filed from its examine for now.`);
       else { const it = equipment!.appraised(name, ap); supplies?.keepFromText(it?.name ?? name, ap); }
     }
@@ -6709,7 +6710,7 @@ function appraiseGemsSoon() {
     const g = due[k];
     gemAppraised.add(g);
     // (a quiet command isn't transcribed: its reply goes into the Codex here; Finances reads the worth off the line itself)
-    appraiseObject(g, undefined, reply => { equipment?.appraised(g, reply); window.setTimeout(() => next(k + 1), 400); });
+    appraiseObject(g, reply => { equipment?.appraised(g, reply); window.setTimeout(() => next(k + 1), 400); });
   };
   if (due.length > 1) tell(`Appraising ${due.length} gems for the Codex: ${due.join(', ')}.`);
   window.setTimeout(() => next(0), 800);
@@ -7163,12 +7164,6 @@ function renderHerbCooldown() {
 const HERB_VERBS: Record<string, string> = { eat: '🌿', apply: '🩹', chew: '🦷', smoke: '💨', inhale: '👃', drink: '💧' };
 /** A herb's name as the game takes it: "[green onion] little green onion" is the little green onion. */
 function herbKey(name: string): string { return name.replace(/^\[[^\]]*\]\s*/, '').trim().toLowerCase(); }
-/**
- * The word to name a herb by in a command: its true name once he can identify it (std/herb.c parse_command_id_list
- * adds it; "exa rushwash" seen working through the closed qarraba), which no other herb shares, unlike "red berry"
- * (the game took the frosty red berry for it); else its own name.
- */
-const herbWord = (name: string) => bracketName(name)?.toLowerCase() ?? herbKey(name);
 const herbVerb = (name: string) => supplies?.data.herbVerbProven?.[herbKey(name)] ?? supplies?.data.herbVerbs?.[herbKey(name)] ?? 'eat';
 /**
  * The ways a herb can be taken, as far as the game has shown (std/herb.c): "eat" always goes down, and the herb's own
@@ -7229,19 +7224,19 @@ async function useHerb(rawName: string, loose: boolean) {
   try {
     if (!loose) {
       await step(`open ${hbw()}`);
-      const g = await itemCmd(step, w => `get ${w} from ${hbw()}`, herbWord(rawName));
+      const t = await takeHerbs(step, rawName), g = t.reply;
       await step(`close ${hbw()}`);
-      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { tell(`Couldn't take the ${name} out of the ${hbw()}: ${first(g) || 'no reply'}`); return; }
+      if (!t.ok) { tell(`Couldn't take the ${name} out of the ${hbw()}: ${first(g) || 'no reply'}`); return; }
     }
     herbUseStart(rawName, verb);
-    const r = await itemCmd(step, w => `${verb} ${w}`, herbWord(rawName));
+    const r = await herbCmd(step, w => `${verb} ${w}`, rawName);
     for (const l of r.split('\n')) herbEffectLine(l); // (a quiet command's reply may not pass the line reader)
     herbVerbResult(name, verb, r);
     const refused = !r.trim() || NOT_UNDERSTOOD.test(r) || /\b(?:You can(?:no|')t|You are unable|unable to|You don't have|You have no|too soon|can't stomach|is too much for you)\b/i.test(r);
     tell(`${verb[0].toUpperCase()}${verb.slice(1)} ${name}: ${first(r) || 'no reply'}`);
     if (refused) {
       // (still in his hands: back into the qarraba)
-      if (!loose) { await step(`open ${hbw()}`); await putHerbsIn(step, () => itemCmd(step, w => `put ${w} in ${hbw()}`, herbWord(rawName))); await step(`close ${hbw()}`); }
+      if (!loose) { await step(`open ${hbw()}`); await putHerbsIn(step, () => herbCmd(step, w => `put ${w} in ${hbw()}`, rawName)); await step(`close ${hbw()}`); }
       return;
     }
     const none = sp.data.herbNoEffect ??= [];
@@ -7528,14 +7523,10 @@ function initSpellbook() {
     connected: () => connected,
     // (its details' "Target:" line: the School's help read like the Academy's scrolls, spells.ts parseSpellHelp)
     targetOf: name => supplies?.data.spells?.[name]?.target ?? (supplies?.data.spellbook?.help?.[name] ? parseSpellHelp(supplies.data.spellbook.help[name])?.target : undefined),
+    castAt: (spell, item) => withHeld(oneOfItem(item), w => sendCommand(`cast ${spell} ${w}`)),
     items: () => {
       const all = (supplies?.data.carried ?? []).filter(c => !isCoins(c.name));
-      // (the short word, unless it fits something else he carries too: "sword" is the longsword or the two-handed
-      // one, so the whole name, adjectives and all, which the game's parse takes)
-      const fitsOther = (w: string, self: string) => all.some(o => o.name !== self && o.name.toLowerCase().includes(w.toLowerCase().replace(/s$/, ''))); // (substring: a longsword is a "sword" to the game too)
-      return all.map(c => { const w = objWord(c.name); // (never a word that means someone: "me" was learnt for the mermaid ring, and would cast it at Scar)
-        const risky = w.length < 3 || /^(?:me|myself|self|all|it|him|her|them|everything|enemy)$/i.test(w);
-        return { name: c.name, word: risky || fitsOther(w, c.name) ? c.name : w, count: c.count, slot: equipment?.find(c.name)?.slot, category: c.category }; });
+      return all.map(c => ({ name: c.name, count: c.count, slot: equipment?.find(c.name)?.slot, category: c.category }));
     },
   });
   spellbookView.render();
@@ -7793,21 +7784,6 @@ function looseComponents() {
   return (supplies?.data.carried ?? []).filter(c => !/^(?:worn|wielded)$/i.test(c.category) && !HERB_BOX.test(c.name) && !isShard(c.name) && !componentStashTried.has(c.name) && isSpellComponent(c.name)
     && (!!supplies?.herbBoxHoldsParts() || /^herbs?$/i.test(c.category))); // (the herb jar: herbs only, never a tooth)
 }
-/**
- * The plural the game takes for several ("put teeth in qarraba" moves all five; "put all orc tooth" is "Put what?",
- * live 2026-12-20): the last word made plural.
- */
-function pluralWord(w: string): string {
-  // ("bunch of leaves" is "bunches of leaves": the word before "of" takes the plural)
-  const of = / of /.exec(w);
-  if (of) return `${pluralWord(w.slice(0, of.index))}${w.slice(of.index)}`;
-  const ws = w.split(' '), last = ws.pop()!;
-  const irr: Record<string, string> = { tooth: 'teeth', foot: 'feet', leaf: 'leaves', mouse: 'mice', man: 'men', knife: 'knives', loaf: 'loaves', fungus: 'fungi', handful: 'handfuls' };
-  // (a word that's plural already stays: "green leaves" isn't "green leaveses", 2026-12-21's herb sale)
-  if (Object.values(irr).includes(last) || /(?:[^sui]s|ies|ves)$/.test(last) && !/(?:ss|us|is)$/.test(last)) return w;
-  const p = irr[last] ?? (/[^aeiou]y$/.test(last) ? last.slice(0, -1) + 'ies' : /(?:s|x|z|ch|sh)$/.test(last) ? last + 'es' : last + 's');
-  return [...ws, p].join(' ');
-}
 function stashComponentsSoon() {
   window.clearTimeout(componentStashT);
   componentStashT = window.setTimeout(async () => {
@@ -7823,7 +7799,7 @@ function stashComponentsSoon() {
       if (supplies.herbBoxKind() === 'jar') { for (const c of loose) componentStashTried.add(c.name); await step(`put herbs in ${hbw()}`); }
       else for (const c of loose) {
         componentStashTried.add(c.name);
-        const r = await itemCmd(step, w => `put ${c.count > 1 ? pluralWord(w) : w} in ${hbw()}`, oneOfItem(c.name));
+        const r = await itemCmdAll(step, w => `put ${w} in ${hbw()}`, oneOfItem(c.name), c.count);
         if (!/^\s*(?:>\s*)*You put\b/im.test(r)) tell(`Couldn't put the ${oneOfItem(c.name)} in the ${hbw()}: ${r.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`);
       }
       await step(`close ${hbw()}`);
@@ -7993,7 +7969,7 @@ function spellComponentRows(herbRow: (name: string, count: number, note: string 
   }
   for (const g of parts.values()) {
     const total = g.stock.reduce((a, x) => a + x.count, 0);
-    const label = pluralWord(g.comp);
+    const label = pluralName(g.comp);
     const el = herbRow(label, total, undefined, false);
     el.title = `${label[0].toUpperCase()}${label.slice(1)}: ${total} in all, for ${forText(g.for)}. Any kind does.\n\n${g.stock.map(x => `${x.count} × ${x.name} — ${x.where === 'carried' ? 'loose (going into the ${hbw()})' : `in the ${x.where}`}`).join('\n')}`;
     rows.push({ sort: label, el, count: total });
@@ -8289,7 +8265,7 @@ async function castSpell(s: Spell) {
       const x = stock[0], box = x.box === HERB_KEY ? hbw() : x.box!.split(/\s+/).pop()!;
       const shut = x.box === HERB_KEY || HERB_BOX.test(x.box!) || SHARD_BOX.test(x.box!); // (both kept closed between uses)
       if (shut) await step(`open ${box}`);
-      await itemCmd(step, w => `get ${w} from ${box}`, herbWord(x.name));
+      if (x.box === HERB_KEY) await takeHerbs(step, x.name); else await itemCmd(step, w => `get ${w} from ${box}`, oneOfItem(x.name), { box: x.box! });
       if (shut) await step(`close ${box}`);
     }
     castWatch = { spell: s, at: Date.now(), retried: false };
@@ -8640,6 +8616,7 @@ function wordCount(w: string): number | undefined {
 async function sellHerbs(rawName: string) { await sellHerbStacks([rawName]); }
 /** The Herbs/Components header: where someone names herbs, one click shows them every unidentified herb. */
 function renderIdentifyButton() {
+  shopView?.sellState(); // (the shop's Sell all: herbs marked, sold or being sold)
   const head = document.getElementById('herbs-head');
   if (!head) return;
   let idb = document.getElementById('herbs-identify') as HTMLButtonElement | null;
@@ -8724,43 +8701,30 @@ async function sellHerbStacks(names: string[]) {
 async function sellOneStack(step: (cmd: string) => Promise<string>, rawName: string, open: boolean): Promise<boolean> {
   const sp = supplies!;
   const { count, loose } = herbStack(rawName);
-  const key = herbKey(rawName), many = (w: string) => count > 1 ? pluralWord(w) : w;
+  const key = herbKey(rawName);
   const first = (t: string) => t.split('\n').map(x => x.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' ');
   {
-    // (the words to ask for it by: its own name first when it's identified, std/herb.c parse_command_id_list, which no
-    // other herb answers to; then its description's, less and less of it)
-    const br = bracketName(rawName)?.toLowerCase() ?? herbInfoOf(rawName)?.trueName?.toLowerCase();
-    const words = [...new Set([...(br ? [br, br.split(' ').pop()!] : []), ...itemWords(oneOfItem(key))].map(many))];
-    // (what the game handed over is this herb: "You get a handful of small purple berries" isn't the purplish flowers)
-    const norm = (x: string) => x.toLowerCase().replace(/^(?:an?|the|\w+)\s+(?=\S+\s)/, m0 => (/^(?:an?|the|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|many|several|\d+)\s+$/.test(m0) ? '' : m0)).replace(/\b(?:an?|the)\s+/g, '').replace(/ies\b/g, 'y').replace(/ves\b/g, 'f').replace(/(?<!s)s\b/g, '').replace(/\s+/g, ' ').trim();
-    const isIt = (t: string) => { const g = /You (?:get|take) (.+?) from your\b/i.exec(t)?.[1]; return !!g && norm(g) === norm(key); };
-    let word = words[0];
+    let n = count;
     if (!loose) {
       if (!open) { await step(`open ${hbw()}`); open = true; }
-      let g = '', ok = false;
-      for (const w of words) {
-        g = await step(`get ${w} from ${hbw()}`);
-        if (NOT_UNDERSTOOD.test(g)) continue;
-        if (isIt(g)) { ok = true; word = w; break; }
-        // (another herb came out: back in, by the words the game used for it, and the next word tried)
-        const other = /You (?:get|take) (.+?) from your\b/i.exec(g)?.[1];
-        if (other) await putHerbsIn(step, () => itemCmd(step, x => `put ${counted(other).n > 1 ? pluralWord(x) : x} in ${hbw()}`, oneOfItem(counted(other).desc)));
-      }
-      if (!ok) { tell(`Couldn't take the ${key} out of the ${hbw()}: ${first(g) || 'no reply'}`); return open; }
+      const t = await takeHerbs(step, rawName, count);
+      if (!t.ok) { tell(`Couldn't take the ${key} out of the ${hbw()}: ${first(t.reply) || 'no reply'}`); return open; }
+      n = t.n;
     }
-    let r = await step(`sell ${word}`);
-    if (NOT_UNDERSTOOD.test(r) || /^\s*(?:>\s*)*Can't find\b/im.test(r)) for (const w of words) { if (w === word) continue; r = await step(`sell ${w}`); if (!NOT_UNDERSTOOD.test(r) && !/^\s*(?:>\s*)*Can't find\b/im.test(r)) { word = w; break; } }
+    // (only this herb is sold: by its true name, else its noun if nothing else in his hands answers to it, else by ordinal)
+    const r = await herbCmd(step, w => `sell ${w}`, rawName, n);
     const sold = /\b(?:You sold|You got|gives you)\b/i.test(r);
     tell(sold ? `Sold the ${key}: ${first(r)}` : `The ${key} didn't sell: ${first(r) || 'no reply'}`);
     if (sold && mapper.current && !mapper.current.herbShop) { mapper.current.herbShop = true; mapChanged(); }
     // (what wasn't bought goes back; when the shop took them all ("You sold four bits of strange moss.") there is
     // nothing to put back, and trying each wording of it only draws "Put what?")
-    const all = /You sold (.+?)\.?\s*$/im.exec(r)?.[1];
+    const flat = r.replace(/\s*\n(?!\s*(?:>\s*)*You )\s*/g, ' ');
+    const sales = [...flat.matchAll(/You sold (.+?)\.?\s*$/gim)].map(m => m[1]), all = sales[0]; // (one a line when sold one at a time)
     // (what one fetched: "You got 16 gold and 8 silver coins." for "four bits of strange moss")
-    const got = coinsToCc(/You got (.+?)\.?\s*$/im.exec(r)?.[1] ?? '');
-    const k = all ? (/^an?\b/i.test(all) ? 1 : wordCount(all.split(' ')[0])) : undefined;
+    const got = [...flat.matchAll(/You got (.+?)\.?\s*$/gim)].reduce((t, m) => t + (coinsToCc(m[1]) ?? 0), 0);
+    const k = all ? sales.reduce((t, x) => t + (/^an?\b/i.test(x) ? 1 : wordCount(x.split(' ')[0]) ?? 0), 0) || undefined : undefined;
     if (sold && got && k) { (sp.data.herbPrices ??= {})[key] = { each: got / k, n: k, at: new Date().toISOString() }; sp.touch(); }
-    const soldAll = !!all && (count === 1 || /^(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+|many)\b/i.test(all) && (wordCount(all.split(' ')[0]) ?? count) >= count);
+    const soldAll = !!all && (k ? k >= count : /^many\b/i.test(all));
     // (gone from the panel as soon as the shop says so, not when the qarraba is next listed)
     if (soldAll) {
       const box = sp.data.containers?.[HERB_KEY];
@@ -8768,7 +8732,7 @@ async function sellOneStack(step: (cmd: string) => Promise<string>, rawName: str
       if (loose) sp.data.carried = (sp.data.carried ?? []).filter(c => c.name !== rawName);
       sp.touch(); renderHerbs(); // (still busy: the qarraba is closed and listed at the end)
     }
-    if (!loose && !soldAll) await putHerbsIn(step, async () => { const p = await step(`put ${word} in ${hbw()}`); if (NOT_UNDERSTOOD.test(p)) await itemCmd(step, w => `put ${many(w)} in ${hbw()}`, oneOfItem(key)); return p; });
+    if (!loose && !soldAll) await putHerbsIn(step, () => herbCmd(step, w => `put ${w} in ${hbw()}`, rawName, Math.max(1, n - (k ?? 0))));
   }
   return open;
 }
@@ -8779,22 +8743,19 @@ async function identifyHerb(rawName: string, loose: boolean) {
   herbBusy = true; renderHerbs();
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   let key = herbKey(rawName);
-  const word = herbWord(rawName);
   // (what the game handed over, by its reply: a shorter word can take another herb ("root": the red flameroot for the
   // tiny black root, Scar's identify of 2026-12-20, filed under the wrong herb); what's said is kept for that one)
   const gotKey = (reply: string, re: RegExp) => { const m = re.exec(reply.replace(/\s*\n\s*/g, ' ')); return m ? herbKey(m[1].replace(/^(?:an?|the|your)\s+/i, '')) : undefined; };
   try {
     if (!loose) {
       await step(`open ${hbw()}`);
-      const g = await itemCmd(step, w => `get ${w} from ${hbw()}`, word);
+      const t = await takeHerbs(step, rawName), g = t.reply;
       await step(`close ${hbw()}`);
-      if (!/^\s*(?:>\s*)*You (?:get|take|pick)\b/im.test(g)) { tell(`Couldn't take the ${key} out of the ${hbw()}: ${g.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`); return; }
-      const k = gotKey(g, /You (?:get|take|pick up) (.+?) from\b/i);
-      if (k && k !== key) { tell(`(the game handed over the ${k}, not the ${key}: it's the ${k} that's shown)`); key = k; }
+      if (!t.ok) { tell(`Couldn't take the ${key} out of the ${hbw()}: ${g.split('\n')[0].replace(/^(?:>\s*)+/, '') || 'no reply'}`); return; }
     }
     // (what they say comes as lines after the show's own reply: waited for, up to a few seconds)
     const told = new Promise<{ name?: string; text?: string; said: string[] }>(res => { herbShown = { who, at: Date.now(), said: [], done: res }; window.setTimeout(() => { if (herbShown?.done === res) { const p = herbShown; herbShown = null; res({ name: p.name, text: p.text, said: p.said }); } }, 8000); });
-    const shown = await itemCmd(step, w => `show ${w} to ${who}`, word);
+    const shown = await herbCmd(step, w => `show ${w} to ${who}`, rawName);
     { const k = gotKey(shown, /You show (.+?) to\b/i); if (k && k !== key) { tell(`(it was the ${k} that was shown, not the ${key})`); key = k; } }
     const r = await told;
     if (r.name) {
@@ -8807,7 +8768,7 @@ async function identifyHerb(rawName: string, loose: boolean) {
       herbFlashAt.set(key, Date.now());
     } else tell(`The ${who} didn't name the ${key}${r.said.length ? `: "${r.said.join(' ')}"` : '.'}`);
   } finally {
-    if (!loose) { await step(`open ${hbw()}`); await putHerbsIn(step, () => itemCmd(step, w => `put ${w} in ${hbw()}`, word)); await step(`close ${hbw()}`); }
+    if (!loose) { await step(`open ${hbw()}`); await putHerbsIn(step, () => herbCmd(step, w => `put ${w} in ${hbw()}`, rawName)); await step(`close ${hbw()}`); }
     herbBusy = false;
     if (sp.herbBox()) await relist(step);
     renderHerbs();
@@ -9468,7 +9429,7 @@ async function equipSwap(rawName: string, fromBox?: string) {
   tell(`Putting on the ${name}…`);
   // out of the container
   if (fromBox) {
-    const r = await itemCmd(step, n_ => `get ${n_} from ${fromBox.split(' ').pop()}`, name);
+    const r = await itemCmd(step, n_ => `get ${n_} from ${fromBox.split(' ').pop()}`, name, { box: fromBox });
     if (!/^You (?:get|take)\b/im.test(r)) { tell(`Couldn't take the ${name} out of the ${fromBox}: ${r.split('\n')[0]}`); return; }
   }
   // what it replaces: the weapon(s) he wields, or what he wears where it goes
@@ -9499,40 +9460,31 @@ async function equipSwap(rawName: string, fromBox?: string) {
  * "put … in …", by the item's full name so two swords aren't mistaken for each other. A closed container is opened
  * for it and closed again. One at a time (a stack: the top one). Then "i" and "look in" to see where things are.
  */
-/**
- * The words to call one of his things by, most specific first. The game knows a thing by its noun and its own
- * adjectives, not by everything shown: "burning", "lit", "open" are its state, and "bowl of onion soup" is a soup
- * ("eat soup"; "eat bowl of onion soup" is "Eat what?"). So: the whole name without its state, then its noun with
- * and without its adjective (itemwords.ts itemNoun), then its last two words and last word (for "X of Y": Y's, then X's).
- */
-const PORTION = PORTION_WORDS; // (itemwords.ts)
-function itemWords(name: string): string[] {
-  const n = oneOfItem(name.replace(/\s*\(.*?\)\s*$/, '')).toLowerCase().replace(/^(?:an?|the|some)\s+/, '')
-    .replace(/\b(?:burning|lit|unlit|open|opened|closed|empty|full|lighted|extinguished)\s+/g, '').trim();
-  // (then its noun, with and without the adjective before it: "helm with two short straight orange horns" is "helm")
-  const out: string[] = [n, itemNounAdj(n), itemNoun(n)];
-  const last = (s: string, k: number) => s.split(' ').slice(-k).join(' ');
-  const of = /^(.+?) of (?:the |an? )?(.+)$/.exec(n);
-  // "X of Y": a portion or vessel of something is known by what's in it ("bowl of onion soup": soup); anything
-  // else by X, with Y only a name ("staff of the Medusa" is a staff: "medusa" and "the medusa" are "What?")
-  if (of && PORTION.test(last(of[1], 1))) out.push(last(of[2], 2), last(of[2], 1), last(of[1], 1));
-  else if (of) out.push(last(of[1], 2), last(of[1], 1));
-  else out.push(last(n, 2), last(n, 1));
-  return [...new Set(out.filter(Boolean))];
-}
 // ("Drop what?", "What?", "You find no plate of spiced potatoes." to an exa, "What do you mean by put of?" to a drop)
 const NOT_UNDERSTOOD = /^\s*(?:>\s*)*(?:[A-Z][a-z]+ what(?: (?:in|into|from|on|with) what)?\?|What\?|You find no .+\.|What do you mean by .+\?)\s*$/m;
-/** A command about one of his things: tried by its whole name, then less of it, while the game doesn't know what's meant. */
-async function itemCmd(step: (cmd: string) => Promise<string>, make: (word: string) => string, name: string): Promise<string> {
-  let r = '';
-  const cands = itemWords(name), key = cands[0], failed: string[] = [];
-  for (const w of orderWords(key, cands, itemWordsLearnt)) {
-    r = await step(make(w));
-    if (!NOT_UNDERSTOOD.test(r)) { if (learnWords(key, failed, w, itemWordsLearnt)) localStorage.setItem('itemWordsLearnt', JSON.stringify(itemWordsLearnt)); return r; }
-    failed.push(w);
-  }
-  return r;
-}
+/** Commands about his things and herbs, each named by its noun or an ordinal (thingcmds.ts has all of it). */
+const quietStep = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
+const things = thingCommands({
+  carried: () => (supplies?.data.carried ?? []).filter(c => !isCoins(c.name)),
+  inBox: box => supplies?.data.containers?.[box]?.contents ?? [],
+  onGround: () => (lastContents.get(mapper.current?.id ?? '')?.parts ?? []).map(p => { const c = counted(p); return { name: c.desc, count: c.n }; }),
+  wares: () => shopView?.wares() ?? [],
+  oneOf: oneOfItem,
+  count: words => counted(words).n,
+  nouns: name => { const known = itemWordsLearnt.names[name], all = equipment?.nounsFor(name) ?? itemNouns(name); return known && all.includes(known) ? [known, ...all.filter(w => w !== known)] : all; },
+  words: name => equipment?.find(name)?.words,
+  learn: (key, failed, worked) => { if (learnWords(key, failed, worked, itemWordsLearnt)) localStorage.setItem('itemWordsLearnt', JSON.stringify(itemWordsLearnt)); },
+  unknown: reply => NOT_UNDERSTOOD.test(reply),
+  listed: reply => { const l = parseShopList(reply).wares; return l.length === 1 && l[0].count === 1 ? l[0].name : null; },
+  quiet: quietStep,
+  tell: text => tell(text),
+  jarWord: () => hbw(),
+  jar: () => herbStock(),
+  herbKey, herbTrue: name => bracketName(name)?.toLowerCase() ?? herbInfoOf(name)?.trueName?.toLowerCase(),
+  herbText: name => herbInfoOf(name)?.text,
+  putHerbs: (step, one) => putHerbsIn(step, one),
+});
+const { itemCmd, itemCmdAll, withHeld, findHeld, aloneWord, compareHeld, nounsOf, wareWord, herbCmd, takeHerbs } = things;
 /** What the game turned out to call his things (see itemwords.ts), kept between sessions. */
 const itemWordsLearnt: ItemWordsLearnt = (() => { try { return { ...emptyLearnt(), ...JSON.parse(localStorage.getItem('itemWordsLearnt') ?? '{}') }; } catch { return emptyLearnt(); } })();
 /**
@@ -9543,7 +9495,16 @@ const itemWordsLearnt: ItemWordsLearnt = (() => { try { return { ...emptyLearnt(
 async function examineAndShow(rawName: string, box?: string) {
   if (!connected || !equipment) { tell(`The ${rawName} isn't in the Codex yet, and Scar has to be in the game to examine it.`); return; }
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
-  const reply = await itemCmd(step, w => (box ? `exa ${w} in ${box.split(' ').pop()}` : `exa ${w}`), rawName);
+  // (in a container with others that answer to its noun, its place can't be checked by an examine: out, looked at, and back)
+  const noun = nounsOf(rawName)[0], one = oneOfItem(rawName);
+  const shared = !!box && (supplies?.data.containers?.[box]?.contents ?? []).some(c => !sameThing(oneOfItem(c.name), one) && mayAnswer(c.name, noun));
+  let reply: string;
+  if (box && shared) {
+    const g = await itemCmd(step, w => `get ${w} from ${box.split(' ').pop()}`, one, { box });
+    if (!gotten(g)) { tell(`Couldn't take the ${one} out of the ${box} to examine it: ${g.split('\n')[0]}`); return; }
+    reply = await itemCmd(step, w => `exa ${w}`, one);
+    await itemCmd(step, w => `put ${w} in ${box.split(' ').pop()}`, one);
+  } else reply = await itemCmd(step, w => (box ? `exa ${w} in ${box.split(' ').pop()}` : `exa ${w}`), one, box ? { box } : {});
   const look = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).join('\n');
   if (!look || NOT_UNDERSTOOD.test(reply) || USELESS.test(look)) { tell(`Couldn't examine the ${rawName}: ${look || 'no answer'}`); return; }
   const name = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, ''));
@@ -9559,7 +9520,7 @@ async function useItem(rawName: string, verb: 'eat' | 'drink' | 'light' | 'extin
   if (!connected) { tell('Not connected.'); return; }
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   const full = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, '')).replace(/^(?:an?|the)\s+/i, '').toLowerCase();
-  if (box) { const r = await itemCmd(step, n_ => `get ${n_} from ${box.split(' ').pop()}`, full); if (!/You (?:get|take)\b/i.test(r)) { tell(`Couldn't take the ${full} out of the ${box}: ${r.split('\n').find(l => l.trim()) ?? ''}`); return; } }
+  if (box) { const r = await itemCmd(step, n_ => `get ${n_} from ${box.split(' ').pop()}`, full, { box }); if (!/You (?:get|take)\b/i.test(r)) { tell(`Couldn't take the ${full} out of the ${box}: ${r.split('\n').find(l => l.trim()) ?? ''}`); return; } }
   { const r = await itemCmd(step, n_ => `${verb} ${n_}`, full); const said = (r: string) => r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' '); if (said(r)) tell(said(r)); }
   if (box && (verb === 'light' || verb === 'extinguish')) await itemCmd(step, n_ => `put ${n_} in ${box.split(' ').pop()}`, full);
 }
@@ -9568,7 +9529,7 @@ async function dropItem(rawName: string, box?: string) {
   if (!connected) { tell('Not connected.'); return; }
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   const full = oneOfItem(rawName.replace(/\s*\(.*?\)\s*$/, '')).replace(/^(?:an?|the)\s+/i, '').toLowerCase();
-  if (box) { const r = await itemCmd(step, n_ => `get ${n_} from ${box.split(' ').pop()}`, full); if (!/You (?:get|take)\b/i.test(r)) { tell(`Couldn't take the ${full} out of the ${box}: ${r.split('\n').find(l => l.trim()) ?? ''}`); return; } }
+  if (box) { const r = await itemCmd(step, n_ => `get ${n_} from ${box.split(' ').pop()}`, full, { box }); if (!/You (?:get|take)\b/i.test(r)) { tell(`Couldn't take the ${full} out of the ${box}: ${r.split('\n').find(l => l.trim()) ?? ''}`); return; } }
   { const r = await itemCmd(step, n_ => `drop ${n_}`, full); const said = (r: string) => r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' '); if (said(r)) tell(said(r)); }
   if (box) await step(`look in ${box.split(' ').pop()}`);
 }
@@ -9585,8 +9546,9 @@ async function moveItem(rawName: string, from: string | null, to: string | null)
   const closed = (r: string) => /\bis closed\b|\bin a closed container\b/i.test(r); // ("Five orc teeth can't be put in a closed container.")
   // (a closed container: open, do it, close again)
   const inBox = async (box: string, make: (w: string) => string, done: RegExp) => {
-    let r = await itemCmd(step, make, full);
-    if (closed(r)) { await step(`open ${noun(box)}`); r = await itemCmd(step, make, full); await step(`close ${noun(box)}`); }
+    const where = /^get /.test(make('x')) ? { box } : {}; // (taken out of it; put in, the thing is in his hands)
+    let r = await itemCmd(step, make, full, where);
+    if (closed(r)) { await step(`open ${noun(box)}`); r = await itemCmd(step, make, full, where); await step(`close ${noun(box)}`); }
     if (!done.test(r)) { tell(`Couldn't: ${make(full)} (${r.split('\n').find(l => l.trim()) ?? 'no answer'})`); return false; }
     return true;
   };
@@ -9600,7 +9562,7 @@ async function moveItem(rawName: string, from: string | null, to: string | null)
   }
   // off the ground: picked up (then on into a container, if that's where it was dragged)
   if (from === GROUND) {
-    const r = await itemCmd(step, w => `get ${w}`, full);
+    const r = await itemCmd(step, w => `get ${w}`, full, { ground: true });
     if (!/^\s*(?:>\s*)*You (?:get|take|pick up)\b/im.test(r)) { tell(`Couldn't pick up the ${name}: ${r.split('\n').find(l => l.trim()) ?? 'no answer'}`); return; }
     from = null;
     if (!to) { await step('i'); return; }
@@ -10247,13 +10209,13 @@ function objectFromExamine(e: { cmd: string; reply: string; roomId: string; by?:
   if (!m || !e.reply.trim() || looksLiving(e.reply) || USELESS.test(e.reply.trim())) return;
   const name = examinedObject(m[1], e.reply, e.roomId, true);
   if (!name || (junk(name) && !/\bis made to be worn\b|\bcan be wielded\b/i.test(e.reply))) return; // (gear by its examine: describeFollow)
-  equipment.learnWords(name, m[1], true); // (the game took it: the examine worked)
+  equipment.learnWords(name, splitOrdinal(m[1])?.rest ?? m[1], true); // (the game took it: the examine worked)
   if (appraisingNow.has(name)) return;
   const known = equipment.find(name);
   if (known?.readings.length) { if (ownsSpare(known)) compareWithMine(known); return; }
   if (e.by === 'player') return; // (codex maintenance appraises it itself, after its hints)
   appraisingNow.add(name);
-  appraiseObject(name, m[1], reply => { appraisingNow.delete(name); const it = equipment!.appraised(name, reply); supplies?.keepFromText(it?.name ?? name, reply); if (it && ownsSpare(it)) compareWithMine(it); });
+  appraiseObject(name, reply => { appraisingNow.delete(name); const it = equipment!.appraised(name, reply); supplies?.keepFromText(it?.name ?? name, reply); if (it && ownsSpare(it)) compareWithMine(it); });
 }
 /** Why a described room is due another look (empty: it isn't). */
 function roomStale(r: Room): string[] { return staleWhy(r, s => growth?.trained(s) ?? 0); }
@@ -10619,13 +10581,6 @@ function setupLayout() {
       if (name === 'quests') questView?.render();
     };
   }
-  // the Codex: one button, its four parts in a menu under it
-  const codexBtn = $<HTMLButtonElement>('btn-codex'), codexMenu = $('codex-menu');
-  const codexShow = (on: boolean) => { codexMenu.hidden = !on; codexBtn.setAttribute('aria-expanded', String(on)); };
-  codexBtn.onclick = e => { e.stopPropagation(); codexShow(codexMenu.hidden); };
-  codexMenu.addEventListener('click', () => codexShow(false));
-  document.addEventListener('click', e => { if (!codexMenu.hidden && !codexMenu.contains(e.target as Node)) codexShow(false); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !codexMenu.hidden) codexShow(false); });
   latencyView = new LatencyView($<HTMLButtonElement>('btn-latency'), $<HTMLDialogElement>('latency-dlg'));
   const leftCol = $('left');
   fitColumns = () => {
@@ -10910,7 +10865,7 @@ async function main() {
     celebrate();
     tell(`✦ Imbued: the ${it.name} carries ${describeImbuements(it.imbuements ?? [])}. It's kept, and will never be sold.`);
     const carried = (supplies?.data.carried ?? []).find(c => oneOfItem(c.name) === it.name || equipment!.find(oneOfItem(c.name)) === it);
-    if (carried && !supplies!.isKept(carried.name)) claudeSend(`keep ${itemWord(it.name)}`);
+    if (carried && !supplies!.isKept(carried.name)) withHeld(oneOfItem(carried.name), w => claudeSend(`keep ${w}`));
   };
   window.setTimeout(() => { const gone = equipment?.removeWhere(it => junk(it.name)) ?? 0; if (gone) tell(`Codex · Objects: ${gone} entr${gone === 1 ? 'y' : 'ies'} of odds and ends (bones, rocks, broken leavings) taken out.`); }, 2500);
   players.npcIntroduced = (desc, title, roomId) => !playerDesc(descKey(desc)) && !!npcs?.introduced(desc, title, roomId);

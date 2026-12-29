@@ -107,8 +107,13 @@ test('npcs: mobs and NPCs, from what has been seen of them', () => {
   N.markAggressive(k.id); N.fight(k.id, 'started', 'r1'); N.fight(k.id, 'won', 'r1');
   assert.equal(N.classify(k).cls, 'mob');
   N.learnWords(k.id, 'stunted kobold', true); N.learnWords(k.id, 'kobold', true);
-  assert.equal(N.wordFor(k, 'stunted male kobold'), 'stunted kobold');
-  assert.equal(N.wordFor(k, 'lethargic male kobold'), 'kobold', 'only words that fit this one');
+  assert.deepEqual(N.nounsFor(k, 'stunted male kobold'), ['kobold'], 'nouns only, never "stunted kobold"');
+  // (a strong cityguard answers only to "human": learnt from what the game took and refused)
+  const g = N.examined('human', 'He is a strong cityguard.\nHe is tall for a human.\nHe seems to be feeling very well.', 'r2', 'z1')!;
+  N.learnWords(g.id, 'human', true); N.learnWords(g.id, 'strong', true);
+  assert.deepEqual(N.nounsFor(g, 'strong cityguard'), ['cityguard', 'human']);
+  N.learnWords(g.id, 'cityguard', false);
+  assert.deepEqual(N.nounsFor(g, 'strong cityguard'), ['human']);
 });
 
 test('talking to a mob never makes it look like an NPC; silence to help, quest and task marks it mute', () => {

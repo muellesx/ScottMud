@@ -550,7 +550,6 @@ a.person-link:hover { text-decoration: underline solid #8fb8ff; background: #8fb
 .npc-fight.f-fled { color: #e0b050; }
 
 /* the Codex's buttons, grouped in the top bar */
-.codex-group { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--border); border-radius: 8px; }
 .codex-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #999); margin-right: 2px; }
 .npc-reappraise { color: #e0b050; font-size: 12px; margin-bottom: 4px; }
 .npc-due .pl-name::after { content: ' ⟳'; color: #e0b050; }
