@@ -344,10 +344,13 @@ export class Equipment {
   /** Is this item (by name) one known to be imbued? */
   imbued(name: string): Item | undefined { const it = this.find(name); return it?.imbuements?.length ? it : undefined; }
 
-  /** Gone through fully already (hints chased, appraised at his skill now): nothing more to learn by looking again. */
-  fullyDescribed(name: string): boolean {
+  /**
+   * Its details are in the Codex already: gone through once, or described and appraised, at whatever skill. The first
+   * record stands, a better appraise skill since or not: only the player asks for a fresh one (/fresh; his rule, 2026-12-28).
+   */
+  recorded(name: string): boolean {
     const it = this.find(name);
-    return !!it?.describedAt && it.describedSkill === this.skill && it.readings.some(r => r.skill === this.skill);
+    return !!it && (!!it.describedAt || (!!it.desc && it.readings.length > 0));
   }
 
   find(name: string) {

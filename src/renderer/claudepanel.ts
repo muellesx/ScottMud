@@ -84,7 +84,7 @@ export class ClaudePanel {
     this.log = $('claude-log');
     const pane = $('claude-console');
     $('cc-clear').onclick = () => { this.log.replaceChildren(); this.current = null; };
-    $('cc-hide').onclick = () => { pane.hidden = true; };
+    $('cc-hide').onclick = () => { pane.hidden = true; this.putAway = true; };
     const h = localStorage.getItem('claudeConsoleH');
     if (h) pane.style.setProperty('--cc-h', h);
     $('cc-size').addEventListener('mousedown', ev => {
@@ -467,6 +467,21 @@ export class ClaudePanel {
     this.scroll();
   }
 
+  /** ✕ was clicked: ScottMud's routine lines don't open the pane again (Claude's words and warnings do). */
+  private putAway = false;
+  private statusLines: HTMLElement[] = [];
+  /** ScottMud's own word on what it's doing (app.ts tell). Only the last few hundred are kept: they come all session. */
+  status(text: string) {
+    const warn = text.startsWith('⚠');
+    const el = document.createElement('div');
+    el.className = `${warn ? 'claude-error' : 'claude-note'} scottmud-status`;
+    el.textContent = text;
+    this.log.append(el);
+    this.statusLines.push(el);
+    if (this.statusLines.length > 400) this.statusLines.shift()!.remove();
+    if (warn || !this.putAway) this.scroll();
+  }
+
   note(text: string, kind: 'note' | 'error' = 'note') {
     const el = document.createElement('div');
     el.className = kind === 'error' ? 'claude-error' : 'claude-note';
@@ -523,7 +538,7 @@ export class ClaudePanel {
   private scroll() {
     // (its pane shows whenever Claude writes; it follows the bottom unless the reader has scrolled up in it)
     const pane = document.getElementById('claude-console');
-    if (pane?.hidden) { pane.hidden = false; this.log.scrollTop = this.log.scrollHeight; return; }
+    if (pane?.hidden) { pane.hidden = false; this.putAway = false; this.log.scrollTop = this.log.scrollHeight; return; }
     const near = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 80;
     if (near || this.log.lastElementChild?.classList.contains('claude-turn')) this.log.scrollTop = this.log.scrollHeight;
   }

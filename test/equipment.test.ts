@@ -164,3 +164,13 @@ test('equipment: a plain item never finds its imbued copy\'s entry (wooden buckl
   assert.equal(E.find('wooden buckler'), p);
   assert.notEqual(p, u);
 });
+
+test('equipment: once recorded, a better appraise skill does not make it due again', () => {
+  const E = new Equipment({ version: 1, skill: 'novice', items: [] } as never, () => {});
+  assert.ok(!E.recorded('short broad cutlass'));
+  E.appraised('short broad cutlass', cutlass);
+  assert.ok(E.recorded('short broad cutlass'), 'described and appraised');
+  E.described('blue glass jar', 'A large transparent blue jar.', []);
+  E.setSkill('journeyman');
+  assert.ok(E.recorded('short broad cutlass') && E.recorded('blue glass jar'), 'the first record stands');
+});
