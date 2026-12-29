@@ -14,7 +14,7 @@
 #left > #toolbar button { padding: 3px 8px; font-size: 12px; }
 #left > #toolbar #status { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #left > #output-wrap { flex: 1 1 auto; min-height: 0; margin: 0; }
-#left > #input-row { flex: 0 0 auto; margin: 0; border: none; border-radius: 6px; background: var(--panel); padding: 8px 10px; }
+#left > #input-row { flex: 0 0 auto; margin: 0; padding: 0; gap: 0; position: relative; }
 #left > #agent-ask { margin: 0; }
 
 /* ---------------------------------------------------------------- right: the game panel */
@@ -309,7 +309,7 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #hud #map-health .effect-icon.herb-effect.down::before { background: conic-gradient(#e0583d calc(var(--left) * 360deg), transparent 0); }
 
 /* the two output panels and the input box: black (the player's wish), in the brown window */
-#left > #claude-console, #left > #output-wrap, #left #input, #left #claude-input { background: #000; }
+#left > #claude-console, #left > #output-wrap, #left > #input-row, #left #input, #left #claude-input { background: #000; }
 /* the game's response time (latencyview.ts) */
 #btn-latency { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #btn-latency.lat-good { color: #7fd48a; }
@@ -362,3 +362,19 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #control-bar > #grind-banner:hover { background: linear-gradient(#933026, #6b1d1d); }
 #control-bar > #grind-banner[hidden] { display: none; }
 #control-bar > #grind-banner .gb-sub { font-weight: 400; font-size: 10.5px; opacity: 0.85; max-width: 166px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Claude's panel, the game's output and the input box: three black consoles sunk into the brown window, each in the same
+   thin brown frame. Lit from above: its upper edge in shade, its lower edge catching the light, the shade falling on
+   the console just inside (drawn over what's in it: text scrolls under the lip). */
+#left > #claude-console, #left > #output-wrap, #left > #input-row {
+  border: 3px solid; border-color: #2b1e11 #4d3820 #7d5e35 #3d2c19; border-radius: 7px;
+  box-shadow: 0 0 0 1px #0d0a06, 0 2px 0 rgba(255, 222, 170, 0.10);
+}
+#left > #claude-console:not([hidden]) ~ #output-wrap { margin-top: 0; }
+#left > #claude-console::after, #left > #output-wrap::after, #left > #input-row::after {
+  content: ''; position: absolute; inset: 0; border-radius: 4px; pointer-events: none; z-index: 5;
+  box-shadow: inset 0 0 0 1px #000, inset 0 5px 6px -2px rgba(0, 0, 0, 0.9), inset 3px 0 4px -2px rgba(0, 0, 0, 0.8), inset 0 -2px 0 -1px rgba(255, 222, 170, 0.16);
+}
+#left > #input-row #input, #left > #input-row #claude-input { border: none; border-radius: 4px; box-shadow: none; outline: none; padding: 9px 12px; }
+/* (which one is being typed to: Claude's in its purple, just inside the frame; waiting to be sent, amber) */
+#left > #input-row.claude-active::after { box-shadow: inset 0 0 0 1px #a07ce0, inset 0 5px 6px -2px rgba(0, 0, 0, 0.9); }
+#left > #input-row.claude-active:has(#claude-input.armed)::after { box-shadow: inset 0 0 0 1px #e0b84c, inset 0 5px 6px -2px rgba(0, 0, 0, 0.9); }

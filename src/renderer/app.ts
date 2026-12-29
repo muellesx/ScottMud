@@ -9775,6 +9775,7 @@ const PANEL_GROUPS: PanelGroup[] = [
   { key: 'quests', label: 'Quests', icon: '📜', tip: 'Quests\nThe quests of the area he is in.\nClick to open or close.', owns: c => c.id === 'quests-card' },
   { key: 'shop', label: 'Shop', icon: '🏪', tip: 'Shop', owns: c => c.id === 'shop-card', noButton: true }, // (opens by itself in a shop)
   { key: 'map', label: 'Map', icon: '🗺️', tip: 'Map\nThe map around him (its corner button: the whole map, with its tools).\nClick to open or close.', owns: c => c.id === 'mini' },
+  { key: 'room', label: 'Room', icon: '🚪', tip: 'Room\nEverything known about the room Scar is in, and it goes with him (right-click a room on the map to see another).\nClick to open or close.', owns: c => c.id === 'room-details' },
   { key: 'spellbook', label: 'Spellbook', icon: '📖', tip: 'Spellbook\nThe spells scribed in his book: memorise, unmemorise, cast, read their details; what he maintains, to dispel.\nClick to open or close.', owns: c => c.id === 'spellbook-card' },
 ];
 let gamePanels: GamePanels | null = null;
@@ -9783,7 +9784,7 @@ function initPanelFolding() {
   if (!layer || !bar) return;
   if (!gamePanels) {
     gamePanels = new GamePanels(layer, bar, PANEL_GROUPS);
-    gamePanels.onChange = card => { if (!card || card.id === 'scar-card') window.requestAnimationFrame(layoutScarCard); mapView?.draw(); };
+    gamePanels.onChange = card => { if (!card || card.id === 'scar-card') window.requestAnimationFrame(layoutScarCard); mapView?.draw(); if (!card) roomDetails?.refresh(); };
     document.getElementById('hud-portrait')?.addEventListener('click', () => { if (hudDragged) { hudDragged = false; return; } gamePanels?.toggle('character'); });
     initHudCrop();
     gamePanels.setButton('inventory', knapsackIcon());
@@ -10958,6 +10959,7 @@ async function main() {
   // (an area's one picture: painted once the last of its rooms is described)
   mapper.onExplored = r => { if (r.areaId && pictures && !REPLAY) void pictures.areaDescribed(r.areaId); };
   roomDetails = new RoomDetails({ ...cx,
+    isOpen: () => !!gamePanels?.isOpen('room'), setOpen: () => gamePanels?.toggle('room', true),
     mapper: () => mapper, quests: () => quests, library: () => library,
     transcript: id => transcriber.forRoom(id, true),
     revealBook: id => libraryView?.reveal(id),
@@ -11140,7 +11142,7 @@ async function main() {
     };
     const title = document.createElement('div');
     title.className = 'ctx-title';
-    title.textContent = n > 1 ? `${n} rooms` : roomTitle(rooms[0]);
+    title.textContent = `${n} rooms`; // (one room: no heading, the map shows which)
     // a berth or a ship's gangway: where it has taken you (each one's map)
     const transits = n === 1 ? Object.entries(rooms[0].transit ?? {}).flatMap(([ex, tr]) => tr.dests.filter(d => mapper.data.rooms[d]).map(d => {
       const z = mapper.zoneOf(d);
@@ -11168,7 +11170,7 @@ async function main() {
       mapView.draw(); renderRoom(); return;
     }) : null;
     const allDangerous = rooms.every(r => r.dangerous);
-    const danger = item(allDangerous ? (n > 1 ? `Not dangerous (${n} rooms)` : 'Not dangerous') : (n > 1 ? `Mark these ${n} rooms dangerous (Claude never goes in)` : 'Mark dangerous (Claude never goes in)'), () => {
+    const danger = item(allDangerous ? (n > 1 ? `Not dangerous (${n} rooms)` : 'Not dangerous') : (n > 1 ? `Mark these ${n} rooms dangerous` : 'Mark dangerous'), () => {
       mapper.setDangerous(rooms.map(r => r.id), !allDangerous);
       tell(allDangerous ? `${n > 1 ? `${n} rooms are` : `"${roomTitle(rooms[0])}" is`} no longer marked dangerous.` : `${n > 1 ? `${n} rooms are` : `"${roomTitle(rooms[0])}" is`} marked dangerous: Claude will never go in (its routes go around), and if it ever stumbles in by an unknown way it's paused at once.`);
       mapView.draw(); renderRoom();
@@ -11245,10 +11247,9 @@ async function main() {
         }));
       }
     }
-    menu.replaceChildren(title,
+    menu.replaceChildren(...(n > 1 ? [title] : []),
       ...(n === 1 ? [item('Room details…', () => roomDetails?.open(rooms[0].id)), document.createElement('hr')] : []),
       ...(areaItems.length ? [...areaItems, document.createElement('hr')] : []),
-      danger, document.createElement('hr'),
       ...(outer ? [outer] : []), ...intoSub,
       ...(transits.length || doors.length || unportal.length ? [...transits, ...doors, ...unportal, document.createElement('hr')] : []),
       ...(interior ? [interior] : []),
@@ -11257,6 +11258,7 @@ async function main() {
       item(n > 1 ? 'Raise these rooms one level' : 'Raise one level', () => shiftLevel(rooms, 1)),
       item(n > 1 ? 'Lower these rooms one level' : 'Lower one level', () => shiftLevel(rooms, -1)),
       document.createElement('hr'),
+      danger,
       item(n > 1 ? `Delete ${n} rooms…` : 'Delete room…', () => deleteRooms(rooms), 'danger'));
     menu.hidden = false;
     const w = menu.offsetWidth, h = menu.offsetHeight;

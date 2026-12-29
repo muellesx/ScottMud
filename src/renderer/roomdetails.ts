@@ -1,5 +1,6 @@
-// "Room details": everything known about one room, in a dialog centred on the whole window, opened
-// from a room's right-click menu on the map. Overview has what matters at a glance: status and
+// "Room details": everything known about one room, in a panel on the game picture (panels.ts), opened
+// by its button or from a room's right-click menu on the map. Left open, it goes with Scar: whenever he enters another
+// room it shows that one, on the same tab. Overview has what matters at a glance: status and
 // flag, quest tie-ins, Claude's write-up laid out by its sections and bullets (quest mentions
 // highlighted), the items/features and people found, and the game's description. The other tabs:
 // Exits, Books, Quests (full detail), Game text (every command and reply in the room, in order)
@@ -18,7 +19,10 @@ export interface RoomDetailsDeps {
   transcript(roomId: string): TranscriptEntry[];
   /** Open a book in the Library tab. */
   revealBook(bookId: string): void;
-  /** Show another room (an exit's destination) on the map and in the dialog. */
+  /** Whether the panel is open; opening it. */
+  isOpen(): boolean;
+  setOpen(): void;
+  /** Show another room (an exit's destination) on the map and in the panel. */
   showRoom(roomId: string): void;
   connections?(ref: string): HTMLElement | null;
   connectionCount?(ref: string): number;
@@ -37,32 +41,48 @@ const KIND_LABEL: Record<Finding['kind'], string> = { feature: 'Features', item:
 const fmt = (iso: string) => { const d = new Date(iso); return isNaN(+d) ? iso : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
 
 export class RoomDetails {
-  private dlg = document.getElementById('room-details') as HTMLDialogElement;
+  private at: string | null = null; // (the room Scar was in when last drawn: another now, and the panel follows him)
+  private timer: number | undefined;
+  private drawn = '';
   private roomId: string | null = null;
   private tab: TabId = 'overview';
   private hideMinor = false;
 
-  constructor(private d: RoomDetailsDeps) {
-    this.dlg.addEventListener('click', e => { if (e.target === this.dlg) this.dlg.close(); }); // click outside the box
-    document.getElementById('room-details-close')!.onclick = () => this.dlg.close();
-  }
+  constructor(private d: RoomDetailsDeps) {}
 
-  get isOpen() { return this.dlg.open; }
+  get isOpen() { return this.d.isOpen(); }
 
   open(roomId: string, tab: TabId = 'overview') {
     this.roomId = roomId;
     this.tab = tab;
+    this.at = this.d.mapper().current?.id ?? null; // (the room asked for stays until he next moves)
+    this.d.setOpen();
     this.render();
-    if (!this.dlg.open) this.dlg.showModal();
   }
 
-  /** Redraw if open (the map or the room changed). */
-  refresh() { if (this.dlg.open) this.render(); }
+  /** Redraw if open (the map or the room changed, or Scar moved): once, a moment later, so walking never waits on it. */
+  refresh() {
+    if (!this.isOpen || this.timer !== undefined) return;
+    this.timer = window.setTimeout(() => {
+      this.timer = undefined;
+      if (!this.isOpen) return;
+      const cur = this.d.mapper().current?.id ?? null;
+      if (cur && (cur !== this.at || !this.roomId)) { this.at = cur; this.roomId = cur; }
+      this.render();
+    }, 120);
+  }
 
   private render() {
     const r = this.roomId ? this.d.mapper().data.rooms[this.roomId] : undefined;
-    if (!r) { this.dlg.close(); return; }
-    document.getElementById('room-details-title')!.textContent = roomTitle(r);
+    const title = document.getElementById('room-details-title')!;
+    if (!r) {
+      this.roomId = null; this.drawn = ''; // (deleted, or not known yet: his own room next)
+      title.textContent = 'Room';
+      document.getElementById('room-details-tabs')!.replaceChildren();
+      document.getElementById('room-details-body')!.replaceChildren(el('p', 'muted', 'No room to show yet.'));
+      return;
+    }
+    title.textContent = roomTitle(r);
     const tabs = this.tabs(r);
     if (!tabs.some(t => t.id === this.tab)) this.tab = 'overview';
     const nav = document.getElementById('room-details-tabs')!;
@@ -74,8 +94,12 @@ export class RoomDetails {
       return b;
     }));
     const body = document.getElementById('room-details-body')!;
+    const was = body.scrollTop;
     body.replaceChildren(tabs.find(t => t.id === this.tab)!.draw());
-    body.scrollTop = 0;
+    // (drawn again where it was read to; from the top for another room or tab)
+    const key = `${r.id}|${this.tab}`;
+    body.scrollTop = key === this.drawn ? was : 0;
+    this.drawn = key;
   }
 
   private tabs(r: Room): { id: TabId; label: string; count?: number; draw: () => HTMLElement }[] {
@@ -209,7 +233,7 @@ export class RoomDetails {
       const head = el('div', 'rd-card-head');
       const a = el('a', 'room-link', b.title);
       a.href = '#';
-      a.onclick = e => { e.preventDefault(); this.dlg.close(); this.d.revealBook(b.id); };
+      a.onclick = e => { e.preventDefault(); this.d.revealBook(b.id); };
       head.append(a, el('span', 'muted', ` · ${b.subject} · ${b.pages.length} page${b.pages.length === 1 ? '' : 's'}`));
       card.append(head);
       if (b.summary) card.append(el('div', 'rd-card-text', b.summary));
