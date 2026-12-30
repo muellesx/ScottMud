@@ -4,6 +4,8 @@
 // dragging a room (or any selected one) moves it (the whole group). Pan with the right mouse button
 // held (or Ctrl and the left); a right click that doesn't move opens the menu. Esc clears the selection.
 
+import { type PlaceId, yes } from './roomfacts';
+import { herbLabel, herbsOnlyPossible } from './herbs';
 import type { Mapper, Room } from './mapper';
 import { dirVector, linkMatchesExit, exploreStatus, roomTitle, hiddenExits, normalizeDir } from './mapper';
 
@@ -33,7 +35,7 @@ function herbTip(r: Room, m: Mapper, wanted: (r: Room) => string[] = () => []): 
     : st.state === 'picked' ? (lastFound ? '\n   One found: one more may still be there' : '\n   Searched twice, nothing found: one more try may still work')
     : st.state === 'missed' ? '\n   Searched once, nothing found: worth another try' : '';
   const want = wanted(r);
-  return `${want.map(w => `\n🎯 ${w}`).join('')}\n● Herb spot${f.length ? `: ${f.map(([n, x]) => `${n}${x.n > 1 ? ` ×${x.n}` : ''}`).join(', ')}` : ' (nothing found here yet)'}${now}`;
+  return `${want.map(w => `\n🎯 ${w}`).join('')}\n${herbsOnlyPossible(r) ? '○ Possible herb spot' : '● Herb spot'}${f.length ? `: ${f.map(([n, x]) => `${herbLabel(n)}${x.n > 1 ? ` ×${x.n}` : ''}`).join(', ')}` : ' (nothing found here yet)'}${now}`;
 }
 
 /** How the dot, the map under it and the phantom glide (ms: the time constant of each; a step looks done in about three). */
@@ -225,7 +227,7 @@ export class MapView {
       if (r) {
         this.tooltip.hidden = false;
         const refused = Object.entries(r.blocked ?? {}).map(([e, m]) => `\n✕ ${e}: ${m}`).join('');
-        this.tooltip.textContent = `[${r.id}] ${roomTitle(r)}${r.area ? ` — ${r.area}` : ''}\nExits: ${Object.keys(r.exits).join(', ') || 'none'}${refused}\n${statusLine(r)}${(w => w.length ? `\n◌ Due another look: ${w.join('; ')}` : '')(this.staleWhy(r))}${(m => m ? `\n◆ ${m}` : '')(this.marker(r))}${this.secretRooms.has(r.id) ? '\n▨ Only reached by ways the game doesn\'t list' : ''}${herbTip(r, this.mapper, this.wantedHerbs)}${r.dangerous ? '\n⚠ Dangerous: Claude never goes in' : ''}${r.lock ? `\n▪ Locked with ${this.mapper.lockMates(r.id).length - 1} other room${this.mapper.lockMates(r.id).length === 2 ? '' : 's'}: Arrange keeps their layout` : ''}`;
+        this.tooltip.textContent = `[${r.id}] ${roomTitle(r)}${r.area ? ` — ${r.area}` : ''}\nExits: ${Object.keys(r.exits).join(', ') || 'none'}${refused}\n${statusLine(r)}${(w => w.length ? `\n◌ Due another look: ${w.join('; ')}` : '')(this.staleWhy(r))}${(m => m ? `\n◆ ${m}` : '')(this.marker(r))}${this.secretRooms.has(r.id) ? '\n▨ Only reached by ways the game doesn\'t list' : ''}${herbTip(r, this.mapper, this.wantedHerbs)}${yes(r, 'dangerous') ? '\n⚠ Dangerous: Claude never goes in' : ''}${r.lock ? `\n▪ Locked with ${this.mapper.lockMates(r.id).length - 1} other room${this.mapper.lockMates(r.id).length === 2 ? '' : 's'}: Arrange keeps their layout` : ''}`;
         this.tooltip.style.left = `${e.offsetX + 14}px`;
         this.tooltip.style.top = `${e.offsetY + 14}px`;
       } else if (this.backBtn && Math.hypot(e.offsetX - this.backBtn.x, e.offsetY - this.backBtn.y) <= this.backBtn.r + 2) {
@@ -455,31 +457,8 @@ export class MapView {
 
   /** Why a described room is due another look (its green fades): empty when it isn't. */
   staleWhy: (r: Room) => string[] = () => [];
-  /** Rooms where drinks can be bought: a small beer bottle in the corner (and on a sub-map holding one). */
-  drinkRooms: Set<string> = new Set();
-  /** Rooms where food can be bought: a small red apple in the corner. */
-  foodRooms: Set<string> = new Set();
-  /** Shops that buy and sell weapons (a sword), and armour (a shield). */
-  weaponRooms: Set<string> = new Set();
-  armourRooms: Set<string> = new Set();
-  /** Light for sale (lamps and oil; torches where lamps can't be had), training, libraries, ships, portals. */
-  lampRooms: Set<string> = new Set();
-  /** Gem shops and jewellers, healers, herbalists, post offices, magic shops. */
-  gemRooms: Set<string> = new Set();
-  healerRooms: Set<string> = new Set();
-  herbRooms: Set<string> = new Set();
-  postRooms: Set<string> = new Set();
-  magicRooms: Set<string> = new Set();
-  /** Smiths: who work on weapons, and who repair armour. */
-  weaponSmithRooms: Set<string> = new Set();
-  armourSmithRooms: Set<string> = new Set();
-  torchRooms: Set<string> = new Set();
-  trainRooms: Set<string> = new Set();
-  libraryRooms: Set<string> = new Set();
-  shipRooms: Set<string> = new Set();
-  portalRooms: Set<string> = new Set();
-  /** Rooms with a bank (deposit coins): a small stack of coins in the corner (and on a sub-map holding one). */
-  bankRooms: Set<string> = new Set();
+  /** The rooms that are a kind of place (a shop, a bank, a pier…): each has its icon beside the room, and on a sub-map holding one. */
+  placeRooms: (id: PlaceId) => Set<string> = () => new Set();
   /** Walk mode's heading up: the map turned by this much (radians) around its centre, so the way Scar faces points up. */
   rotation = 0;
   /** A point on the screen as it is on the unturned map (for finding what was clicked). */
@@ -1288,7 +1267,7 @@ export class MapView {
       if (inGroup) { ctx.strokeRect(p.x - s / 2 - 3, p.y - s / 2 - 3, s + 6, s + 6); }
       // locked with others (Arrange keeps their layout): a small padlock-ish mark, bottom left
       if (r.lock) { ctx.save(); ctx.fillStyle = col('--accent-2'); ctx.globalAlpha *= 0.9; const k = Math.max(2.5, s * 0.15); ctx.fillRect(p.x - s / 2 + 2, p.y + s / 2 - k - 2, k, k); ctx.restore(); }
-      if (r.dangerous) { ctx.strokeStyle = '#e0362c'; ctx.lineWidth = Math.max(2.5, s * 0.16); ctx.strokeRect(p.x - s / 2 - 1, p.y - s / 2 - 1, s + 2, s + 2); }
+      if (yes(r, 'dangerous')) { ctx.strokeStyle = '#e0362c'; ctx.lineWidth = Math.max(2.5, s * 0.16); ctx.strokeRect(p.x - s / 2 - 1, p.y - s / 2 - 1, s + 2, s + 2); }
       // up/down/other markers
       const has = (e: string) => e in r.exits;
       ctx.fillStyle = shaded && r.id !== this.hover ? col('--map-mark-dark') : col('--map-mark');
@@ -1306,8 +1285,8 @@ export class MapView {
       if (has('down')) { ctx.beginPath(); ctx.moveTo(p.x, p.y + s * 0.35); ctx.lineTo(p.x - s * 0.22, p.y + s * 0.05); ctx.lineTo(p.x + s * 0.22, p.y + s * 0.05); ctx.fill(); }
       if (Object.keys(r.exits).some(e => !dirVector(e) && !r.transit?.[e] && !r.implied?.[e])) { ctx.beginPath(); ctx.arc(p.x + s * 0.32, p.y - s * 0.32, Math.max(2, s * 0.12), 0, Math.PI * 2); ctx.fill(); }
       // a herb spot (searching it for herbs works here): a dot in the bottom-left corner, green fresh, amber searched
-      // since it last grew back (a find or a miss), red searched out
-      if (r.herbs?.spot === 'spot') { const hs = this.mapper.herbState(r).state; ctx.save(); ctx.fillStyle = hs === 'spent' ? '#e5483d' : hs === 'picked' || hs === 'missed' ? '#e0a030' : '#3fbf4f'; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(2.2, s * 0.13), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      // since it last grew back (a find or a miss), red searched out; a ring with a dark middle while no herb was ever found there
+      if (r.herbs?.spot === 'spot') { const hs = this.mapper.herbState(r).state; ctx.save(); ctx.fillStyle = hs === 'spent' ? '#e5483d' : hs === 'picked' || hs === 'missed' ? '#e0a030' : '#3fbf4f'; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(2.2, s * 0.13), 0, Math.PI * 2); if (herbsOnlyPossible(r)) { ctx.strokeStyle = ctx.fillStyle; ctx.fillStyle = '#1b1f27'; ctx.lineWidth = Math.max(1.4, s * 0.07); } ctx.fill(); ctx.stroke();
         // (a herb he's short of for a spell grows here: a gold ring round the dot)
         if (this.wantedHerbs(r).length) { ctx.strokeStyle = '#ffd24a'; ctx.lineWidth = Math.max(1.5, s * 0.05); ctx.beginPath(); ctx.arc(p.x - s * 0.32, p.y + s * 0.32, Math.max(4, s * 0.21), 0, Math.PI * 2); ctx.stroke(); }
         ctx.restore(); }
@@ -1390,28 +1369,27 @@ export class MapView {
     // what a room offers, as icons beside its square (a building's tile: beside its raised square), on the
     // side that's clear of its links and its neighbours: a row above or below, a column left or right, or
     // a row out from a corner; more than three become a marketplace
-    if ([this.drinkRooms, this.bankRooms, this.foodRooms, this.weaponRooms, this.armourRooms, this.lampRooms, this.torchRooms, this.trainRooms, this.libraryRooms, this.shipRooms, this.portalRooms, this.weaponSmithRooms, this.armourSmithRooms, this.gemRooms, this.healerRooms, this.herbRooms, this.postRooms, this.magicRooms].some(x => x.size)) {
+    {
       const halo = col('--map-bg');
       // each drawn into a box of side `sz` centred on (cx, cy)
       const icons: [Set<string>, (cx: number, cy: number, sz: number) => void][] = [
-        [this.foodRooms, (cx, cy, sz) => drawApple(ctx, cx, cy - sz * 0.5, sz, halo)],
-        [this.drinkRooms, (cx, cy, sz) => drawBottle(ctx, cx - sz * 0.06, cy - sz * 0.48, sz, halo)],
-        [this.bankRooms, (cx, cy, sz) => drawCoins(ctx, cx, cy - sz * 0.48, sz, halo)],
-        [this.weaponRooms, (cx, cy, sz) => drawSword(ctx, cx, cy, sz, halo)],
-        [this.armourRooms, (cx, cy, sz) => drawShield(ctx, cx, cy, sz, halo)],
-        [this.weaponSmithRooms, (cx, cy, sz) => drawSmith(ctx, cx, cy, sz, halo, 'weapon')],
-        [this.armourSmithRooms, (cx, cy, sz) => drawSmith(ctx, cx, cy, sz, halo, 'armour')],
-        [this.lampRooms, (cx, cy, sz) => drawLamp(ctx, cx, cy, sz, halo)],
-        [this.gemRooms, (cx, cy, sz) => drawGem(ctx, cx, cy, sz, halo)],
-        [this.healerRooms, (cx, cy, sz) => drawHealer(ctx, cx, cy, sz, halo)],
-        [this.herbRooms, (cx, cy, sz) => drawHerb(ctx, cx, cy, sz, halo)],
-        [this.postRooms, (cx, cy, sz) => drawPost(ctx, cx, cy, sz, halo)],
-        [this.magicRooms, (cx, cy, sz) => drawPotion(ctx, cx, cy, sz, halo)],
-        [this.torchRooms, (cx, cy, sz) => drawTorch(ctx, cx, cy, sz, halo)],
-        [this.trainRooms, (cx, cy, sz) => drawScroll(ctx, cx, cy, sz, halo)],
-        [this.libraryRooms, (cx, cy, sz) => drawBook(ctx, cx, cy, sz, halo)],
-        [this.shipRooms, (cx, cy, sz) => drawAnchor(ctx, cx, cy, sz, halo)],
-        [this.portalRooms, (cx, cy, sz) => drawPortal(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('food'), (cx, cy, sz) => drawApple(ctx, cx, cy - sz * 0.5, sz, halo)],
+        [this.placeRooms('drink'), (cx, cy, sz) => drawBottle(ctx, cx - sz * 0.06, cy - sz * 0.48, sz, halo)],
+        [new Set([...this.placeRooms('bank'), ...this.placeRooms('deposit')]), (cx, cy, sz) => drawCoins(ctx, cx, cy - sz * 0.48, sz, halo)],
+        [this.placeRooms('weapons'), (cx, cy, sz) => drawSword(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('armour'), (cx, cy, sz) => drawShield(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('weaponSmith'), (cx, cy, sz) => drawSmith(ctx, cx, cy, sz, halo, 'weapon')],
+        [this.placeRooms('armourSmith'), (cx, cy, sz) => drawSmith(ctx, cx, cy, sz, halo, 'armour')],
+        [this.placeRooms('equipment'), (cx, cy, sz) => drawLamp(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('gems'), (cx, cy, sz) => drawGem(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('healer'), (cx, cy, sz) => drawHealer(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('herbs'), (cx, cy, sz) => drawHerb(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('post'), (cx, cy, sz) => drawPost(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('magic'), (cx, cy, sz) => drawPotion(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('trainer'), (cx, cy, sz) => drawScroll(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('library'), (cx, cy, sz) => drawBook(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('ship'), (cx, cy, sz) => drawAnchor(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('portal'), (cx, cy, sz) => drawPortal(ctx, cx, cy, sz, halo)],
       ];
       const market = (cx: number, cy: number, sz: number) => drawMarket(ctx, cx, cy - sz * 0.5, sz, halo);
       const shown = (mine: typeof icons) => (mine.length > 3 ? [market] : mine.map(([, d]) => d));
@@ -1754,20 +1732,6 @@ function drawLamp(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: n
   ctx.beginPath(); ctx.moveTo(cx, t); ctx.lineTo(cx, t + h); ctx.stroke();
   // the base
   ctx.fillStyle = '#2b2f35'; ctx.fillRect(l - size * 0.04, t + h, w + size * 0.08, size * 0.07);
-  ctx.restore();
-}
-
-/** A torch: a wooden stick with an orange flame (torches for sale, where lamps can't be had). */
-function drawTorch(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, halo: string) {
-  ctx.save();
-  ctx.translate(cx, cy); ctx.rotate(Math.PI / 9);
-  const stick = () => { ctx.beginPath(); ctx.moveTo(-size * 0.06, -size * 0.12); ctx.lineTo(size * 0.06, -size * 0.12); ctx.lineTo(size * 0.04, size * 0.45); ctx.lineTo(-size * 0.04, size * 0.45); ctx.closePath(); };
-  const flame = () => { ctx.beginPath(); ctx.moveTo(0, -size * 0.48); ctx.quadraticCurveTo(size * 0.2, -size * 0.25, size * 0.1, -size * 0.1); ctx.lineTo(-size * 0.1, -size * 0.1); ctx.quadraticCurveTo(-size * 0.2, -size * 0.25, 0, -size * 0.48); };
-  ctx.lineWidth = Math.max(1.5, size * 0.13); ctx.strokeStyle = halo; ctx.lineJoin = 'round';
-  stick(); ctx.stroke(); flame(); ctx.stroke();
-  stick(); ctx.fillStyle = '#7a4f28'; ctx.fill();
-  flame(); ctx.fillStyle = '#f26b1d'; ctx.fill();
-  ctx.fillStyle = '#ffd34d'; ctx.beginPath(); ctx.ellipse(0, -size * 0.2, size * 0.05, size * 0.1, 0, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 }
 

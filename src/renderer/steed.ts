@@ -38,3 +38,52 @@ export function steedNeedFill(word: string): number {
   if (/^(?:extremely|terribly|incredibly|utterly|completely)$/.test(mod)) return 0.08;
   return 0.5;
 }
+
+// ---- where his steed is, from what the game says anyway: nothing is asked.
+// Ridden, he can't walk on without it ("Your swift chestnut horse refuses to go there." and he stays). Led, the game
+// says "A swift chestnut horse comes galloping in from the south." after every room he walks into: in Scar's logs
+// 1,426 times out of 1,428, and the two it wasn't said were the two times it was lost (it doesn't follow indoors into
+// some halls, or through a spell that carries him off: no line says so), unnoticed for 109 and 66 rooms. So a room
+// walked into with no such line after it is the steed left behind, in the room before. Dismounted or let go and
+// walked away from, it stands where he left it.
+export type SteedHow = 'riding' | 'leading' | 'standing' | 'left' | 'unknown';
+export interface SteedWatch {
+  how: SteedHow;
+  /** Where it stands (standing, left). */
+  roomId?: string;
+  /** Led into a room and not yet seen to follow: the room it was last with him in, and when he walked on. */
+  owed?: { from?: string; at: number };
+  /** Ridden into the room he's in: where from, and when (the game may make him dismount and lead it as he walks in). */
+  came?: { from?: string; at: number };
+  /** It was left without his doing anything to leave it (it didn't follow). */
+  behind?: boolean;
+}
+/** What a change calls for: it didn't follow ('behind'), or he walked away from it ('walked'). */
+export type SteedEvent = 'behind' | 'walked';
+const lost = (from: string | undefined): SteedWatch => ({ how: 'left', roomId: from, behind: true });
+
+/** A line of the game's. `name` is the steed's ("swift chestnut horse"). */
+export function steedWatchLine(s: SteedWatch, name: string, line: string, roomId: string | undefined, now = Date.now()): SteedWatch {
+  const lc = line.replace(/^(?:>\s*)+/, '').trim().toLowerCase();
+  if (lc === `you mount the ${name}.` || lc === `you are riding a ${name}.` || lc === `you are riding an ${name}.` || lc.includes(`${name} with you riding on `)) return { how: 'riding' };
+  // (made to dismount and lead it on the way into this room: it's owed here like any room walked into leading)
+  if (lc === `you start leading the ${name}.`) return { how: 'leading', ...(s.came && now - s.came.at < 2000 ? { owed: s.came } : {}) };
+  if (lc === `you stop leading the ${name}.`) return { how: 'standing', roomId };
+  if (lc === `you dismount the ${name}.`) return { how: 'standing', roomId, ...(s.came ? { came: s.came } : {}) };
+  // (it came after him: "A swift chestnut horse comes galloping in from the south.")
+  if (s.how === 'leading' && s.owed && new RegExp(`^(?:an?|the) ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} (?:comes |arrives|trots|walks|gallops|follows)`).test(lc)) return { how: 'leading' };
+  return s;
+}
+/** He walked from one room into another. */
+export function steedWatchEntered(s: SteedWatch, from: string | undefined, to: string, now: number): { state: SteedWatch; event?: SteedEvent } {
+  if (s.how === 'leading') return s.owed ? { state: lost(s.owed.from), event: 'behind' } : { state: { how: 'leading', owed: { from, at: now } } };
+  if (s.how === 'riding') return { state: { how: 'riding', came: { from, at: now } } };
+  if (s.how === 'standing' && s.came && now - s.came.at < 2000) return { state: s }; // (dismounting on the way in: "start leading" follows)
+  if (s.how === 'standing' && s.roomId !== to) return { state: { how: 'left', roomId: s.roomId ?? from }, event: 'walked' };
+  if (s.how === 'left' && s.roomId === to) return { state: { how: 'standing', roomId: to } };
+  return { state: s };
+}
+/** Time passing: led into a room and still not there five seconds on. */
+export function steedWatchTick(s: SteedWatch, now: number): { state: SteedWatch; event?: SteedEvent } {
+  return s.how === 'leading' && s.owed && now - s.owed.at > 5000 ? { state: lost(s.owed.from), event: 'behind' } : { state: s };
+}

@@ -12,7 +12,11 @@ export interface Timer { start: number; total: number | null }
 export interface SkillState {
   /** Can't be used now (wrong for a fight or out of one, nothing to cast it with, not connected). */
   disabled?: boolean;
-  /** A toggle that's on (a stance, a mode, a lit lamp). */
+  /** Can't be used at the moment, though it looks as it would (a memorised spell for a fight, out of one). */
+  blocked?: boolean;
+  /** Why it can't be used, for its information. */
+  why?: string;
+  /** A toggle that's on (a stance, a mode, a lit lamp), or a memorised spell. */
   active?: boolean;
   /** A toggle wearing off (focus fading). */
   fading?: boolean;
@@ -36,9 +40,13 @@ export interface Skill {
   icon: string;
   /** What kind it is, for the menu that puts skills in a slot. */
   group: string;
+  /** What its information calls it, where that isn't its group (a spell that's a special attack). */
+  kind?: string;
   tip: () => string;
   state: () => SkillState;
   use: () => void;
+  /** The last line of its information, in place of how to move it and take it off. */
+  foot?: string;
   /** More it can do, on its right-click menu. */
   menu?: () => { label: string; run: () => void }[];
 }
@@ -69,7 +77,9 @@ export class SkillBar {
   private dragFrom: number | null = null;
   /** Something dragged in from elsewhere (a herb from the Herbs panel): its drag type, and the skill it puts in the slot. */
   external: { type: string; toId: (data: string) => string | null } | null = null;
-  constructor(private box: HTMLElement, private skills: () => Skill[], private extraMenu: (slot: number) => { label: string; run: () => void }[], private defaults: () => string[]) {
+  constructor(private box: HTMLElement, private skills: () => Skill[], private extraMenu: (slot: number) => { label: string; run: () => void }[], private defaults: () => string[],
+    /** The bar as it should be, given what's in its slots (a new spell put on it): asked each time it's drawn. */
+    private arrange: (slots: (string | null)[]) => (string | null)[] = s => s) {
     let saved: unknown = null;
     try { saved = JSON.parse(localStorage.getItem('skillSlots') ?? 'null'); } catch { /* none */ }
     this.slots = Array.isArray(saved) ? fitLayout(saved as (string | null)[]) : Array(COLS * ROWS).fill(null);
@@ -101,7 +111,7 @@ export class SkillBar {
       c.dataset.i = `${i}`;
       // (its information on the mouse: ScottMud's own tooltip reads data-tip, filled when the mouse comes over it)
       c.addEventListener('mouseenter', () => this.tipFor(i));
-      c.addEventListener('click', () => { const sk = this.at(i); if (sk && !sk.state().disabled) sk.use(); window.setTimeout(() => this.render(), 30); });
+      c.addEventListener('click', () => { const sk = this.at(i); const st = sk?.state(); if (sk && !st!.disabled && !st!.blocked) sk.use(); window.setTimeout(() => this.render(), 30); });
       c.addEventListener('contextmenu', ev => { ev.preventDefault(); this.menu(i, ev.clientX, ev.clientY); });
       c.addEventListener('dragstart', ev => { if (!this.slots[i]) { ev.preventDefault(); return; } this.dragFrom = i; ev.dataTransfer?.setData('text/x-skill-slot', `${i}`); c.classList.add('dragging'); this.box.classList.add('arranging'); });
       c.addEventListener('dragend', ev => {
@@ -136,6 +146,7 @@ export class SkillBar {
 
   /** Each slot drawn from its skill's state now (cheap: called a few times a second). */
   render() {
+    if (this.dragFrom === null) { const want = this.arrange(this.slots); if (want.some((x, i) => x !== this.slots[i])) { this.slots = want; this.save(); } }
     const all = new Map(this.skills().map(s => [s.id, s]));
     this.cells.forEach((c, i) => {
       const id = this.slots[i], sk = id ? all.get(id) : undefined;
@@ -188,8 +199,8 @@ export class SkillBar {
     if (!c) return;
     if (!sk) { c.dataset.tip = this.slots[i] ? `${this.slots[i]}: not known now (right-click to take it off)` : 'An empty slot: right-click to put a skill in it.'; return; }
     const st = sk.state();
-    const now = st.disabled ? 'Can\'t be used now.' : st.casting ? 'Being cast.' : st.queued ? 'Queued: goes when the cast under way lands.' : st.cooldown ? `Cooling down${st.cooldown.total !== null ? `: ready in ${Math.max(0, Math.ceil((st.cooldown.start + st.cooldown.total - Date.now()) / 1000))} s` : ''}.` : st.active ? (st.fading ? 'On, wearing off.' : 'On.') : '';
-    c.dataset.tip = `${sk.name}  ·  ${sk.group.replace(/s$/, '')}\n\n${sk.tip()}${now ? `\n\n${now}` : ''}\n\nDrag to move it; drag it off the grid to take it off; right-click for more.`;
+    const now = (st.disabled || st.blocked) && st.why ? st.why : st.disabled || st.blocked ? 'Can\'t be used now.' : st.casting ? 'Being cast.' : st.queued ? 'Queued: goes as soon as it can.' : st.cooldown ? `Cooling down${st.cooldown.total !== null ? `: ready in ${Math.max(0, Math.ceil((st.cooldown.start + st.cooldown.total - Date.now()) / 1000))} s` : ''}.` : st.active ? (st.fading ? 'On, wearing off.' : 'On.') : '';
+    c.dataset.tip = `${sk.name}  ·  ${sk.kind ?? sk.group.replace(/s$/, '')}\n\n${sk.tip()}${now ? `\n\n${now}` : ''}\n\n${sk.foot ?? 'Drag to move it; drag it off the grid to take it off; right-click for more.'}`;
   }
 
   private menu(i: number, x: number, y: number) {
@@ -209,7 +220,7 @@ export class SkillBar {
     const groups = [...new Set(free.map(s => s.group))];
     for (const g of groups) {
       const h = document.createElement('div'); h.className = 'ctx-title skill-menu-group'; h.textContent = g; m.append(h);
-      for (const s of free.filter(x => x.group === g)) item(`${s.icon}  ${s.name}`, () => { this.slots[i] = s.id; this.save(); });
+      for (const s of free.filter(x => x.group === g)) item(s.icon.startsWith('<svg') ? s.name : `${s.icon}  ${s.name}`, () => { this.slots[i] = s.id; this.save(); });
     }
     for (const it of this.extraMenu(i)) item(it.label, it.run);
     document.body.append(m);

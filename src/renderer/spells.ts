@@ -108,3 +108,25 @@ export function gemMakes(gem: string, comp: string): boolean {
 export const shatterLine = (l: string) => /^As the light fades, you see (.+?) in their place\.$/.exec(l.trim())?.[1] ?? null;
 /** "You don't find anything on the ground that you can use petifrago upon.": nothing to shatter. */
 export const nothingToShatter = (l: string) => /^You don't find anything on the ground that you can use \w+ upon\.$/.test(l.trim());
+
+/**
+ * A line about a special being cast or ready again, and which spell it is. Two guilds' wordings:
+ *   - the Academy's (Scar's log, 2026-12-20) name the spell: "…feel ready again to invoke the powers of cheiropoto.",
+ *     "You do not feel ready yet to call upon the powers of cheiropoto."
+ *   - the School's (2026-12-29) say it by its title: "You feel ready to cast prismatic spray again."; a cast begins
+ *     "You close your eyes and begin reciting from memory powerful words of magic, 'Bakmada Ingis!'". Its refusal
+ *     while a spell recovers hasn't been seen: the wording here is a guess, and nothing depends on it.
+ */
+export function specialLine(line: string, spells: Pick<Spell, 'name' | 'desc'>[]): { name: string; is: 'ready' | 'notyet' | 'begun' } | null {
+  const l = line.replace(/^(?:>\s*)+/, '').trim();
+  const find = (said: string) => {
+    const w = said.toLowerCase().trim(), word = w.replace(/[^a-z]/g, '');
+    return spells.find(s => s.name === word || s.desc.toLowerCase().split(/\s+-\s+/)[0] === w)?.name;
+  };
+  const is = (m: RegExpExecArray | null, what: 'ready' | 'notyet' | 'begun') => { const name = m && find(m[1]); return name ? { name, is: what } : null; };
+  return is(/\bfeel ready again to invoke the powers of (\w+)/i.exec(l), 'ready')
+    ?? is(/^You feel ready to cast (.+?) again\.?$/i.exec(l), 'ready')
+    ?? is(/\bdo not feel ready yet to call upon the powers of (\w+)/i.exec(l), 'notyet')
+    ?? is(/^You (?:do not|don't|are not|aren't) (?:yet )?(?:feel )?ready (?:yet )?to cast (.+?)(?: again)?(?: yet)?[.!]?$/i.exec(l), 'notyet')
+    ?? is(/^You close your eyes and begin reciting from memory\b.*'([^']+?)!?'/i.exec(l), 'begun');
+}

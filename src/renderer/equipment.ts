@@ -860,7 +860,7 @@ export function notAPickup(what: string): boolean {
   if (/^(?:an? |the )?(?:(?:closer|close|good|quick|long|careful|brief|deep|last|second|small|little|short|few) )*(?:look|looks|glance|peek|peep|breath|breaths|step|steps|moment|seat|sip|bite|swig|gulp|rest|nap|break|walk|stroll|chance|risk|turn|bow|stand|stance|aim|note|notice|hint|liking|fancy|pause|minute|second|while|deep breath)\b/i.test(w)) return true;
   return false;
 }
-export const LOOT = /^You (?:get|take|pick up) (.+?)(?: from .+)?\.$/i; // (from a corpse, the ground, or his pack: "…from the leather backpack (open).")
+export const LOOT = /^You (?:get|take|pick up|retrieve) (.+?)(?: from .+)?\.$/i; // (from a corpse, the ground, or his pack: "…from the leather backpack (open).")
 
 /** "The grimacing male dwarf thunders: I could offer about 5 silver and 58 copper coins for your worn shortsword." */
 export const OFFER = /\b(?:I (?:could|can|would|will) (?:offer|give|pay)(?: you)?|You would (?:get|receive|be paid)) (?:about |around |roughly )?(.+?) for (?:your |the |that )(.+?)\.?$/i;

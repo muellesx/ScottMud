@@ -18,7 +18,7 @@ test('supplies: no lamp and too few flasks make errands; buying counts', () => {
   const s = new Supplies(null);
   s.onCommand('inventory');
   s.onLine('Other   : a flask of oil and a magic map.');
-  s.onLine('The fluffy brown dog barks.');
+  s.onLine('> The fluffy brown dog barks.');
   assert.equal(s.data.lamp, false);
   assert.equal(s.data.flasks, 1);
   assert.deepEqual(s.errands().map(e => e.id), ['lamp', 'oil', 'food', 'pack']);
@@ -95,7 +95,7 @@ test('lamp: a new lamp comes empty; "does not contain any oil" and "already lit"
 });
 
 test('backpack: found in the inventory (or missing: an errand); examining it keeps how it is used', async () => {
-  const { bankPlaces, sellPlaces } = await import('../src/renderer/supplies');
+  const { placeSigns, sellPlaces } = await import('../src/renderer/places');
   const s = new Supplies(null);
   s.onCommand('i');
   s.onLine('Worn    : a weather-worn leather backpack (open) and a newbie pin.');
@@ -114,7 +114,8 @@ test('backpack: found in the inventory (or missing: an errand); examining it kee
     { id: 'g', name: 'Shop of Palanthas', desc: 'A simple store.' },
     { id: 'h', name: "Shop on Merchants' Way", desc: 'A shop.' },
   ];
-  assert.deepEqual(bankPlaces(rooms.slice(0, 4)).map(r => r.roomId), ['a', 'c']);
+  assert.deepEqual(rooms.slice(0, 4).filter(r => placeSigns(r, []).bank || placeSigns(r, []).deposit).map(r => r.id), ['a', 'c']);
+  assert.ok(placeSigns({ id: 'm', name: 'The money-changer\'s shop.', desc: '' }, []).bank);
   assert.deepEqual(sellPlaces(rooms).map(r => r.roomId), ['a', 'g', 'h']); // (streets named for their shops or their merchant quarter aren't shops: 2026-12-22)
 });
 
@@ -353,4 +354,24 @@ test('steed: learnt from leading it, and from the room listing it ridden', () =>
   const s = new Supplies(null);
   assert.ok(s.steedLine('A haughty sorrel horse with you riding on her and a grouchy dirty male orc.'));
   assert.equal(s.data.steed?.name, 'haughty sorrel horse');
+});
+
+test('inventory: a line about him among the items is not the end of it', () => {
+  // (Scar's log, 2026-12-29: the soot cut the list short, and his jar and what was in it were forgotten)
+  const s = new Supplies(null);
+  const inv = (...mid: string[]) => { s.onCommand('i'); for (const l of ['Worn    : a newbie pin and a stout black haversack (open)', 'Wielded : a jet black war-sword in both hands', ...mid, 'Torches : an iron oil-lamp.', 'Other   : a big glass bottle, a blue glass herb jar and a magic paper.']) s.onLine(l); return s.onLine('> '); };
+  assert.equal(inv(), 'inventory');
+  s.data.containers = { 'herb box': { contents: [{ name: 'red weed', count: 4 }], at: '' } };
+  for (const l of ['You are covered in soot.', 'You are riding a swift chestnut horse.', 'You have a pair of Enpy seaplugs in your ears.']) {
+    assert.equal(inv(l), 'inventory');
+    assert.equal(s.herbBox(), 'blue glass herb jar', l);
+    assert.equal(s.herbStock().length, 1, l);
+    assert.equal(s.data.lamp, true, l);
+  }
+  // (the prompt glued to the next line ends it as well)
+  s.onCommand('i'); s.onLine('Worn    : a newbie pin');
+  assert.equal(s.onLine('> A male human arrives.'), 'inventory');
+  // (the jar gone: still called a jar, not a qarraba he hasn't had for days)
+  assert.equal(s.herbBox(), undefined);
+  assert.deepEqual([s.herbBoxWord(), s.herbListCmd()], ['jar', 'exa jar']);
 });

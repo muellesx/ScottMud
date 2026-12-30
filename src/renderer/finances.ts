@@ -82,6 +82,8 @@ const PAY = /\bpay (.+? coins?)(?:\s+(?:and|to)\b|[.,]|$)/i;
 const CHANGE = /\b(?:and (?:get|receive)|receive|get back) (.+? coins?)(?: in return| back)?[.,]?/i;
 const GOT = /^You (?:get|take|pick up|find)\b(.+)$/i;
 const GIVEN_ME = /^.+? gives you (.+)$/i;
+/** A herbalist's payment: "… hands you five silver and a copper coins and completes the transaction." */
+const PAID_ME = /^.+? hands you (.+? coins?)\b/i;
 const GIVE = /^You (?:give|drop|put) (.+? coins?)\b/i;
 
 export class Finances {
@@ -290,6 +292,7 @@ export class Finances {
       }
     }
     if ((m = GIVE.exec(l))) { const p = parseCoins(m[1]); if (p) { this.add(p.coins, -1); this.changed(); return true; } }
+    if ((m = PAID_ME.exec(l))) { const p = parseCoins(m[1]); if (p) { this.add(p.coins, 1, p.vague); this.changed(); return true; } }
     // coins coming his way: off a corpse, the ground, out of something; or handed to him
     const g = GOT.exec(l) ?? GIVEN_ME.exec(l);
     if (g && /\bcoins?\b/i.test(g[1]) && !/\bfrom (?:your|my) /i.test(g[1])) {

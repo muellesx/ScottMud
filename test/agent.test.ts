@@ -1,3 +1,4 @@
+import { textOf } from '../src/renderer/roomfacts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -90,7 +91,7 @@ test('MCP server: handshake, tool list, and calls forwarded to the client', asyn
     assert.match(init.result.instructions, /describe this room/);
     c.notify('notifications/initialized');
     const list = await c.call('tools/list');
-    assert.deepEqual(list.result.tools.map((t: any) => t.name), ['status', 'send_command', 'get_room', 'search_map', 'get_transcript', 'nearest_unexplored', 'test_exits', 'get_output', 'record_finding', 'save_book', 'list_books', 'get_book', 'find_connections', 'link', 'update_link', 'add_question', 'answer_question', 'list_questions', 'offer_quests', 'locate_clue', 'list_suggestions', 'find_name', 'walk_to', 'take_me_to', 'board_ship', 'wait_for_game', 'list_zones', 'name_zone', 'exit_needs', 'move_to_outer_map', 'make_submap', 'list_players', 'get_player', 'note_player', 'update_player', 'list_conversations', 'get_conversation', 'file_conversation', 'save_lore', 'game_command', 'list_lore', 'npc_is_player', 'set_player_affiliations', 'offer_chat_shortcut', 'list_areas', 'define_area', 'leave_out_of_areas', 'remove_area', 'list_art_areas', 'get_art_area', 'set_art_style', 'supply_status', 'note_supplier', 'grind_status', 'inventory_check', 'herbs', 'take_herb', 'stash_herbs', 'sell_here', 'grind_start', 'find_npc', 'get_npc', 'note_npc', 'rename_template', 'place_submap_tile', 'place_room', 'delete_room', 'flag_room', 'probe_exits', 'set_room_short', 'set_room_summary', 'list_quests', 'get_quest', 'save_quest', 'add_quest_lead', 'list_quest_completions', 'attach_quest_completion', 'block_quest', 'unblock_quest', 'remove_quest_lead', 'save_quest_source']);
+    assert.deepEqual(list.result.tools.map((t: any) => t.name), ['status', 'send_command', 'get_room', 'search_map', 'get_transcript', 'nearest_unexplored', 'test_exits', 'get_output', 'record_finding', 'save_book', 'list_books', 'get_book', 'find_connections', 'link', 'update_link', 'add_question', 'answer_question', 'list_questions', 'offer_quests', 'locate_clue', 'list_suggestions', 'find_name', 'walk_to', 'take_me_to', 'board_ship', 'wait_for_game', 'list_zones', 'name_zone', 'exit_needs', 'move_to_outer_map', 'make_submap', 'list_players', 'get_player', 'note_player', 'update_player', 'list_conversations', 'get_conversation', 'file_conversation', 'save_lore', 'game_command', 'list_lore', 'npc_is_player', 'set_player_affiliations', 'offer_chat_shortcut', 'list_areas', 'define_area', 'leave_out_of_areas', 'remove_area', 'list_art_areas', 'get_art_area', 'set_art_style', 'supply_status', 'note_supplier', 'grind_status', 'inventory_check', 'herbs', 'take_herb', 'stash_herbs', 'sell_here', 'grind_start', 'find_npc', 'get_npc', 'note_npc', 'rename_template', 'place_submap_tile', 'place_room', 'delete_room', 'flag_room', 'set_listing_command', 'probe_exits', 'set_room_short', 'set_room_summary', 'list_quests', 'get_quest', 'save_quest', 'add_quest_lead', 'list_quest_completions', 'attach_quest_completion', 'block_quest', 'unblock_quest', 'remove_quest_lead', 'save_quest_source']);
     const sent = await c.call('tools/call', { name: 'send_command', arguments: { command: 'exa altar' } });
     assert.equal(sent.result.isError, undefined);
     assert.match(sent.result.content[0].text, /^> exa altar\nA block of grey stone\./);
@@ -370,12 +371,17 @@ test('flag_room: sets, replaces and clears a room\'s interest flag; get_room sho
   });
   await assert.rejects(agent.handle('flag_room', {}), /Give a reason/);
   await agent.handle('flag_room', { reason: 'Altar inscription reads like a riddle.' });
-  assert.equal(mapper.current!.interest, 'Altar inscription reads like a riddle.');
+  assert.equal(textOf(mapper.current, 'interest'), 'Altar inscription reads like a riddle.');
   assert.equal((await agent.handle('get_room', {}) as { of_interest?: string }).of_interest, 'Altar inscription reads like a riddle.');
   await agent.handle('flag_room', { reason: 'Altar has a keyhole.' });
-  assert.equal(mapper.current!.interest, 'Altar has a keyhole.');
+  assert.equal(textOf(mapper.current, 'interest'), 'Altar has a keyhole.');
   await agent.handle('flag_room', { clear: true });
-  assert.equal(mapper.current!.interest, undefined);
+  // (what the player wrote is the player's: Claude neither replaces nor clears it)
+  assert.equal(textOf(mapper.current, 'interest'), undefined);
+  mapper.setInterest(mapper.current!.id, 'Meet Dave here.');
+  await assert.rejects(agent.handle('flag_room', { reason: 'Altar.' }), /stays as they put it/);
+  await assert.rejects(agent.handle('flag_room', { clear: true }), /stays as they put it/);
+  assert.equal(textOf(mapper.current, 'interest'), 'Meet Dave here.');
 });
 
 test('there is no per-room command limit, and no throttle: Claude paces itself', async () => {

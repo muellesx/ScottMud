@@ -133,6 +133,8 @@ export interface SupplyData {
   herbInfo?: Record<string, import('./herbs').HerbInfo>;
   /** What the herb jar's table said of each herb, by its listed name ("[frosty raspberry] frosty red berry") and by its
    *  description alone: kept once it's out of the jar. */
+  /** The kind of herb container he had last: the word for it while none is listed. */
+  herbBoxLast?: HerbBoxKind;
   herbJar?: Record<string, JarSays & { trueName?: string; at: string }>;
   /** Each use of each herb (herbeffects.ts): what it said and the vital words before and after, the last 40. */
   herbUses?: Record<string, import('./herbeffects').HerbUse[]>;
@@ -175,7 +177,11 @@ export function oneOf(text: string): { name: string; count: number; atLeast?: bo
   const sing = singular;
   if (n > 1 || /^(many|several|some)$/i.test(m?.[1] ?? '')) {
     const of = rest.indexOf(' of ');
-    if (of > 0) { const head = rest.slice(0, of).split(' '); head[head.length - 1] = sing(head[head.length - 1]); rest = `${head.join(' ')}${rest.slice(of)}`; }
+    // (lissuin: one is "a sweet-smelling golden flower", but several are "four sweet-smelling bunch of golden flowers", the
+    // game's own wording. Read as another herb, it was put back in the jar instead of sold, 2026-12-29)
+    const bunch = /^(\S.*?) bunch of (.+)$/.exec(rest);
+    if (bunch) { const w = bunch[2].split(' '); w[w.length - 1] = sing(w[w.length - 1]); rest = `${bunch[1]} ${w.join(' ')}`; }
+    else if (of > 0) { const head = rest.slice(0, of).split(' '); head[head.length - 1] = sing(head[head.length - 1]); rest = `${head.join(' ')}${rest.slice(of)}`; }
     else { const w = rest.split(' '); w[w.length - 1] = sing(w[w.length - 1]); rest = w.join(' '); }
   }
   return { name: rest.toLowerCase(), count: n, ...(/^(?:many|several|some)$/i.test(m?.[1] ?? '') ? { atLeast: true } : {}) };
@@ -286,11 +292,14 @@ export class Supplies {
       }
       if (!line) sl.done = true; // (the prompt: the shop has answered)
     }
-    // the inventory: "Category : items." lines straight after "i" (ended by the prompt or any other line)
+    // the inventory: "Category : items." lines after "i", ended by the prompt. Any other line among them is
+    // something else the game shows of him there ("You are covered in soot.", "You are riding a swift chestnut horse.":
+    // cmd/live/things.c inventory, show_sublocs), not the end: taken for it, all that came after was lost, the herb jar
+    // with it (2026-12-29)
     if (this.inv && Date.now() < this.invUntil) {
       const m = INV_LINE.exec(line);
       if (m) { this.inv.push(`${m[1]}\t${m[2]}`); return null; }
-      if (this.inv.length) { this.readInventory(this.inv); this.inv = null; return 'inventory'; }
+      if (this.inv.length && (!line || /^\s*>/.test(raw))) { this.readInventory(this.inv); this.inv = null; return 'inventory'; }
     }
     if (!line) return null;
     const d = this.data;
@@ -427,7 +436,13 @@ export class Supplies {
     // each time (the player's wish, 2026-12-27; a periodic examine trues it up: app.ts jarTrueUp). Of two look-alike
     // rows, the first: the next examine sorts them)
     const jarRow = (name: string, rows: (It & { type?: string; jar?: JarSays })[]) => rows.findIndex(r => { const d = r.name.replace(/^\[[^\]]*\]\s*/, ''); return d === name || (d.length >= 30 && name.startsWith(d)); /* (32 letters, less a trailing space) */ });
-    if ((m = /^You (?:get|take|remove|retrieve|fetch|pull|draw|withdraw|fish|take out) (.+?)(?: out)? from (?:the |your )?(.+?)\.?$/i.exec(t)) && containerOf(m[2]) === HERB_KEY && this.herbBoxKind() === 'jar' && !notAPickup(m[1])) {
+    // his steed's saddlebag, emptied onto him ("You retrieve … from the leather saddlebag (open).") or filled
+    const bag = this.data.steed ? this.data.steedBag?.contents ?? [] : null; // (not listed yet: "hpack" says, a moment later)
+    if (bag && (m = /^You (?:get|take|retrieve) (.+) from (?:the |your )?[\w' -]*\bsaddlebag\b(?: \(.*?\))?\.?$/i.exec(t))) {
+      for (const it of list(m[1])) give(take(it, bag), carried, 'other');
+    } else if (bag && (m = /^You (?:put|store) (.+) in(?:to)? (?:the |your )?[\w' -]*\bsaddlebag\b(?: \(.*?\))?\.?$/i.exec(t))) {
+      for (const it of list(m[1])) give(take(it, carried), bag);
+    } else if ((m = /^You (?:get|take|remove|retrieve|fetch|pull|draw|withdraw|fish|take out) (.+?)(?: out)? from (?:the |your )?(.+?)\.?$/i.exec(t)) && containerOf(m[2]) === HERB_KEY && this.herbBoxKind() === 'jar' && !notAPickup(m[1])) {
       const box = this.data.containers![HERB_KEY];
       for (const it of list(m[1])) {
         const i = jarRow(it.name, box.contents);
@@ -483,6 +498,7 @@ export class Supplies {
       return rest.replace(/\.$/, '').split(/,\s*|\s+and\s+/).map(x => x.trim()).filter(Boolean)
         .map(x => { const o = oneOf(x.replace(/\s+in (?:your|both) [\w ]+$/i, '').replace(/\s*\(.*\)$/, '')); return { name: o.name, count: o.count, category: cat.toLowerCase() }; });
     });
+    { const k = this.herbBoxKind(); if (k) this.data.herbBoxLast = k; }
     // containers he no longer has (left in his corpse at a death, sold, dropped, given away): gone, with what was in
     // them (a qarraba is filed as "qarraba": any carried thing of that noun keeps it)
     if (this.data.containers) {
@@ -665,11 +681,13 @@ export class Supplies {
   /**
    * The word the game takes for it: "qarraba", or plain "jar". Never "herb jar": every herb answers to "herb" (std/herb.c
    * set_name("herb")), so "put aromatic seeds in herb jar" was "Put what in the a handful of small brown aromatic
-   * seeds?" and "exa herb jar" examined a herb (2026-12-27). "qarraba" when he has none (its messages still read).
+   * seeds?" and "exa herb jar" examined a herb (2026-12-27). While none is listed, the
+   * one he had last (every herb command said "qarraba" after an inventory cut short, though he has a jar: 2026-12-29).
    */
-  herbBoxWord(): string { return this.herbBoxKind() === 'jar' ? 'jar' : 'qarraba'; }
+  private herbBoxKnown(): HerbBoxKind { return this.herbBoxKind() ?? this.data.herbBoxLast ?? (Object.keys(this.data.herbJar ?? {}).length ? 'jar' : 'qarraba'); }
+  herbBoxWord(): string { return this.herbBoxKnown() === 'jar' ? 'jar' : 'qarraba'; }
   /** The command that lists what's in it: "qlist" (even closed), or the jar's examine. */
-  herbListCmd(): string { return this.herbBoxKind() === 'jar' ? 'exa jar' : 'qlist'; }
+  herbListCmd(): string { return this.herbBoxKnown() === 'jar' ? 'exa jar' : 'qlist'; }
   /** What's in it, as last listed. */
   herbStock(): FoodCarried[] { return this.data.containers?.[HERB_KEY]?.contents ?? []; }
   /** Whether it holds a spell's body parts too (the qarraba does; the herb jar, herbs only). */
@@ -878,252 +896,3 @@ export class Supplies {
 }
 
 export interface Errand { id: string; need: string; buy: string[]; steps: string }
-
-/** A room that looks like a shop (by its name). */
-const SHOP_NAME = /\b(?:shop|shoppe|store|emporium|market|merchant|trader|trading post|outfitter|general goods|supplies|chandler|bazaar|stall|armou?ry|armou?rer|weaponsmith)\b/i; // ("Alwine's Armoury", Edoras: buys weapons and armour)
-/** Words in a stock list that show a shop sells light. */
-const SELLS_LIGHT = /\boil-?lamps?\b|\blamps?\b|\bflasks? of (?:lamp-?)?oil\b|\boil-?flasks?\b|\blamp-?oil\b|\blanterns?\b/i;
-/** The same in a write-up, where a lamp may just hang from the ceiling: only goods named as such. */
-const SELLS_LIGHT_WRITTEN = /\boil-?lamps?\b|\bflasks? of (?:lamp-?)?oil\b|\boil-?flasks?\b|\blamp-?oil\b/i;
-/** A command whose reply shows what a shop sells. */
-const STOCK_CMD = /^(?:list|browse|read (?:the )?(?:sign|list|pricelist|price list|menu|plaque)|exa (?:the )?(?:sign|pricelist|list))/i;
-
-export interface ShopKnowledge { roomId: string; title: string; checked: boolean; light: boolean; evidence?: string }
-
-/** A place that sells food or drink (by its name). */
-const FOOD_PLACE = /\b(?:inn|pub|tavern|bakery|baker|grocer|grocery|butcher|eatery|restaurant|kitchen|canteen|caf[eé]|food|deli|provisions?|bar|alehouse|taproom|mess hall)\b/i;
-/** Food in a menu or price list (not drinks only). */
-const SELLS_FOOD = /\b(?:bread|loaf|cheese|soup|stew|meat|steak|duck|chicken|fish|pie|sandwich|oats|porridge|apple|berr(?:y|ies)|nuts|ham|bacon|sausage|roast|cake|biscuits?|ration|meal|plate of|bowl of|egg|potato|jerky|pastry|bun|muffin)\b/i;
-
-export interface FoodPlace { roomId: string; title: string; evidence?: string }
-
-/** Places whose saved menu, price list or write-up shows food for sale. */
-export function foodPlaces(rooms: Iterable<{ id: string; name: string; short?: string; summary?: string; findings?: { item: string; description: string }[] }>,
-  transcript: (id: string) => { cmd: string; reply: string }[]): FoodPlace[] {
-  const out: FoodPlace[] = [];
-  for (const r of rooms) {
-    const title = r.short || r.name;
-    if ((!FOOD_PLACE.test(title) && !SHOP_NAME.test(title)) || /\b(?:of here|(?:is|lies) (?:to the )?(?:north|south|east|west))\b/i.test(title)) continue;
-    const menu = transcript(r.id).filter(e => STOCK_CMD.test(e.cmd.trim()) && e.reply.length > 40).map(e => e.reply).join('\n');
-    const written = [r.summary ?? '', ...(r.findings ?? []).filter(f => /menu|price|sign|list/i.test(f.item)).map(f => f.description)].join('\n');
-    const text = menu || written;
-    const m = SELLS_FOOD.exec(text);
-    if (m && (menu || /\b(?:menu|pricelist|price list|sells?|for sale|buy)\b/i.test(written))) out.push({ roomId: r.id, title, evidence: text.slice(Math.max(0, m.index - 60), m.index + 100).replace(/\s+/g, ' ').trim() });
-  }
-  return out;
-}
-
-
-export const WEAPON_WORD = /\b(?:swords?|shortswords?|longswords?|broadswords?|sabres?|sabers?|scimitars?|cutlass(?:es)?|rapiers?|falchions?|katanas?|blades?|daggers?|knives|knife|dirks?|stilettos?|axes?|hatchets?|cleavers?|carvers?|maces?|clubs?|hammers?|morningstars?|flails?|spears?|lances?|pikes?|halberds?|glaives?|polearms?|tridents?|staffs?|staves|bows?|crossbows?|slings?|whips?)\b/i;
-export const ARMOUR_WORD = /\b(?:armou?rs?|(?:chain|ring|scale|plate|splint)? ?mail|hauberks?|breastplates?|cuirass(?:es)?|plate (?:armou?r|mail)|helms?|helmets?|coifs?|shields?|bucklers?|greaves|leggings|boots|gauntlets|gloves|bracers|vests?|jerkins?|brigandines?)\b/i;
-/** A price on a line: digits, or a coin word. */
-const PRICED = /\d|\b(?:copper|silver|gold|platinum|cc|sc|gc|pc)\b/i;
-
-/**
- * Shops that buy and sell weapons, and armour: their stock list shows them with prices, Scar has sold them
- * there ("You sold a notched longsword…"), or the shopkeeper said they're all it takes ("only interested
- * in weapons").
- */
-export function gearPlaces(rooms: Iterable<{ id: string; name: string; short?: string }>, transcript: (id: string) => { cmd: string; reply: string }[]): { weapons: Set<string>; armour: Set<string> } {
-  const weapons = new Set<string>(), armour = new Set<string>();
-  for (const r of rooms) {
-    for (const e of transcript(r.id)) {
-      const cmd = e.cmd.trim();
-      const lines = e.reply.split('\n');
-      const stock = STOCK_CMD.test(cmd) || /^value\b/i.test(cmd);
-      for (const l of lines) {
-        const sold = /^You (?:sold|sell)\b/i.test(l.trim());
-        if (!(sold || (stock && PRICED.test(l)))) continue;
-        if (WEAPON_WORD.test(l) && !/\b(?:coast|map|book|chapter|tale|history|plate of|bowl of|cup of|glass of|mug of)\b/i.test(l)) weapons.add(r.id);
-        if (ARMOUR_WORD.test(l) && !/\b(?:plate of|bowl of|cup of|glass of|mug of)\b/i.test(l)) armour.add(r.id);
-      }
-      const only = /only interested in ([\w ]+?)[.,!]/i.exec(e.reply)?.[1];
-      if (only && /weapon/i.test(only)) weapons.add(r.id);
-      if (only && /armou?r/i.test(only)) armour.add(r.id);
-    }
-  }
-  return { weapons, armour };
-}
-
-/**
- * Light for sale: shops whose stock shows both oil-lamps and flasks of oil (lamps), and those that sell
- * torches but not that pair (torches: only worth marking where lamps can't be had). From priced stock lines
- * and the suppliers noted.
- */
-export function lightPlaces(rooms: Iterable<{ id: string }>, transcript: (id: string) => { cmd: string; reply: string }[], suppliers: { roomId: string; sells: string[] }[] = []): { lamps: Set<string>; torches: Set<string> } {
-  const LAMP = /\b(?:oil-?lamps?|lamps?|lanterns?)\b/i, FLASK = /\b(?:flasks? of (?:lamp-?)?oil|oil-?flasks?|lamp-?oil)\b/i, TORCH = /\btorch(?:es)?\b/i;
-  const lamps = new Set<string>(), torches = new Set<string>();
-  const noted = new Map(suppliers.map(s => [s.roomId, s.sells.join(' ')]));
-  for (const r of rooms) {
-    const stock = transcript(r.id).filter(e => STOCK_CMD.test(e.cmd.trim())).flatMap(e => e.reply.split('\n')).filter(l => PRICED.test(l));
-    const text = `${stock.join('\n')}\n${noted.get(r.id) ?? ''}`;
-    const lamp = stock.some(l => LAMP.test(l) && !FLASK.test(l)) || /\b(?:oil-?)?lamps?\b|lanterns?/i.test(noted.get(r.id) ?? '');
-    const flask = FLASK.test(text);
-    if (lamp && flask) lamps.add(r.id);
-    else if (TORCH.test(text)) torches.add(r.id);
-  }
-  return { lamps, torches };
-}
-
-/**
- * Where Scar can train: a guild room where a lesson went through ("learn climb", "improve trading" not
- * turned down) or that showed its skill list (skills with levels and costs).
- */
-export function trainingPlaces(rooms: Iterable<{ id: string }>, transcript: (id: string) => { cmd: string; reply: string }[]): Set<string> {
-  const LEVEL = /\b(?:student|layman|amateur|apprentice|journeyman|master|novice|superior|eminent|untrained|expert|guru|adept|beginner)\b/i;
-  const NO = /\b(?:you (?:can(?:no|')t|cannot|are not able|don't have|do not have|lack)|not enough|no one here|there is no(?:one)?|what\s*\?|you need|isn't|is not (?:taught|available))\b/i;
-  const out = new Set<string>();
-  for (const r of rooms) for (const e of transcript(r.id)) {
-    const cmd = e.cmd.trim();
-    if (!/^(?:learn|improve|train|study|practi[cs]e)\b/i.test(cmd)) continue;
-    const lines = e.reply.split('\n');
-    if (lines.filter(l => LEVEL.test(l) && /\d/.test(l)).length >= 3 || (cmd.split(/\s+/).length > 1 && e.reply.trim() && !NO.test(e.reply))) { out.add(r.id); break; }
-  }
-  return out;
-}
-
-/**
- * Smiths: rooms that are a smithy, forge or armourer's (by name or description) whose sign, write-up or
- * smith says they work on weapons (sharpen, wax, repair, mend) or repair armour (repair, mend, fix).
- */
-export function smithPlaces(rooms: Iterable<{ id: string; name: string; short?: string; desc: string; summary?: string; findings?: { item: string; description: string }[] }>, transcript: (id: string) => { cmd: string; reply: string }[]): { weapons: Set<string>; armour: Set<string> } {
-  const SMITHY = /\b(?:smiths?|smithy|smithies|blacksmiths?|weaponsmiths?|armou?rsmiths?|armou?rers?|forges?|anvils?|smithing)\b/i;
-  const WORK_WEAPONS = /\b(?:sharpen|wax|hone|repair|mend|fix(?!ture))\w*\b[^.\n]{0,60}\b(?:weapons?|swords?|blades?|axes?|daggers?)\b|\bwcost\b/i;
-  const REPAIR_ARMOUR = /\b(?:repair|mend|fix(?!ture)|patch)\w*\b[^.\n]{0,60}\b(?:armou?rs?|mail|shields?|helms?|helmets?)\b|\bacost\b/i;
-  const weapons = new Set<string>(), armour = new Set<string>();
-  for (const r of rooms) {
-    if (!SMITHY.test(`${r.short || r.name} ${r.desc}`)) continue;
-    const text = [r.summary ?? '', ...(r.findings ?? []).map(f => `${f.item}: ${f.description}`), ...transcript(r.id).filter(e => /^(?:read|exa|examine|look at|list|ask)\b/i.test(e.cmd.trim())).map(e => e.reply)].join('\n');
-    if (WORK_WEAPONS.test(text)) weapons.add(r.id);
-    if (REPAIR_ARMOUR.test(text)) armour.add(r.id);
-  }
-  return { weapons, armour };
-}
-
-/**
- * More special places, each from its name and what was seen there:
- *   gems      a gem shop or jeweller: by name, or gems with prices in its lists or displays
- *   healers   a healer, temple or church that offers healing, curing or resurrection (not one that's only scenery)
- *   herbs     a herbalist or herb shop (not an abandoned one), or herbs with prices in its list
- *   post      a post office (not a street pointing at one)
- *   magic     a magic, potion or alchemy shop: by name, or potions, scrolls and wands with prices
- */
-export function specialPlaces(rooms: Iterable<{ id: string; name: string; short?: string; desc: string; summary?: string; findings?: { item: string; description: string }[] }>, transcript: (id: string) => { cmd: string; reply: string }[]): Record<'gems' | 'healers' | 'herbs' | 'post' | 'magic', Set<string>> {
-  const out = { gems: new Set<string>(), healers: new Set<string>(), herbs: new Set<string>(), post: new Set<string>(), magic: new Set<string>() };
-  const POINTING = /\b(?:of here|(?:is|lies) (?:to the )?(?:north|south|east|west)|(?:north|south|east|west)(?:east|west)? of|outside|beside|near|across from|opposite)\b/i;
-  const GEM = /\b(?:diamonds?|rub(?:y|ies)|emeralds?|sapphires?|pearls?|opals?|garnets?|topaz(?:es)?|amethysts?|tourmalines?|spinels?|agates?|jaspers?|beryls?|quartz(?:es)?|peridots?|onyx|jade|alexandrites?|aquamarines?|moonstones?)\b/i;
-  const MAGICWARE = /\b(?:potions?|elixirs?|philt(?:er|re)s?|scrolls?|wands?|amulets?|talismans?|charms?|enchant\w*)\b/i;
-  const HEAL = /\b(?:heal(?:s|ing|er)?|cure[sd]?|curing|resurrect\w*|restore[sd]? (?:your|you|life|health)|remove(?:s)? (?:curses?|poison))\b/i;
-  for (const r of rooms) {
-    const title = r.short || r.name;
-    const lines = transcript(r.id).filter(e => STOCK_CMD.test(e.cmd.trim()) || /^(?:exa|examine|look at)\s+(?:the\s+)?(?:displays?|cases?|counters?|shelves|shelf|racks?|tables?|cabinets?|wares)\b/i.test(e.cmd.trim())).flatMap(e => e.reply.split('\n')).filter(l => PRICED.test(l));
-    const pointing = POINTING.test(title);
-    // gems
-    if ((/\b(?:gem|gems|jewel\w*|jeweller|jeweler)\b/i.test(title) && !pointing) || lines.filter(l => GEM.test(l)).length >= 2) out.gems.add(r.id);
-    // post
-    if (/\bpost ?office\b/i.test(title) && !pointing && !/^(?:on|in|at|along|by)\s/i.test(title)) out.post.add(r.id);
-    // herbs
-    if ((/\b(?:herbalist|herb ?shop|herbs?)\b/i.test(title) && !/\babandoned|ruined|old\b/i.test(title) && !pointing) || lines.filter(l => /\bherbs?\b/i.test(l)).length >= 2) out.herbs.add(r.id); // (a menu's berries and mushrooms are food, not herbs)
-    // magic
-    const shopish = /\b(?:shop|store|emporium|alchemist\w*|apothecar\w*|potion\w*)\b/i.test(title);
-    if ((/\b(?:magic|enchant\w*|alchem\w*|potion\w*|apothecar\w*|arcane|wizard'?s? (?:shop|store))\b/i.test(title) && shopish && !pointing && !/\blamps?\b/i.test(title)) || lines.filter(l => MAGICWARE.test(l)).length >= 2) out.magic.add(r.id);
-    // healers: a healer by name, or a temple/church whose text offers healing
-    const holy = /\b(?:healer|temple|church|chapel|shrine|infirmary|hospital|sanctuary|monastery)\b/i.test(title) && !pointing;
-    if (holy) {
-      const text = [r.desc, r.summary ?? '', ...(r.findings ?? []).map(f => f.description), ...transcript(r.id).map(e => e.reply)].join('\n');
-      if (/\bhealer\b/i.test(title) || (HEAL.test(text) && /\b(?:for|fee|cost|price|pay|coins?|copper|silver|gold|platinum|donation|<\w+)\b/i.test(text))) out.healers.add(r.id);
-    }
-  }
-  return out;
-}
-
-/** Drinks on a menu or price list. */
-const SELLS_DRINK = /\b(?:beers?|ales?|wines?|meads?|whiske?y|brandy|ciders?|rum|grog|spirits|lagers?|liquors?|cognac|vodka|gin|sherry|tea|coffee|juice|milk|brews?|pints? of|mugs? of|glass(?:es)? of|flagons? of|tankards? of|shots? of)\b/i;
-/** Where drinks are sold, by name: a pub, an inn, a tavern, a bar. */
-const DRINK_PLACE = /\b(?:inn|pub|tavern|bar|alehouse|taproom|saloon|brewery|winery|tea ?house|caf[eé]|coffee ?house|mead ?hall|beer ?hall|wine ?shop)\b/i;
-
-/**
- * Rooms where drinks can be bought: their saved menu or price list ("read menu", "list") shows drinks,
- * or (for a pub, inn, tavern or bar by name) their write-up says drinks are served or sold.
- */
-export function drinkPlaces(rooms: Iterable<{ id: string; name: string; short?: string; summary?: string; findings?: { item: string; description: string }[] }>,
-  transcript: (id: string) => { cmd: string; reply: string }[]): Set<string> {
-  const out = new Set<string>();
-  for (const r of rooms) {
-    const title = r.short || r.name;
-    if (/\b(?:of here|(?:is|lies) (?:to the )?(?:north|south|east|west))\b/i.test(title)) continue; // (a street pointing at a pub)
-    const menu = transcript(r.id).filter(e => STOCK_CMD.test(e.cmd.trim()) && e.reply.length > 30).map(e => e.reply).join('\n');
-    // a price on the same line as a drink: "Ale ...... 12 cc", "a pint of stout  3 silver"
-    if (menu && menu.split('\n').some(l => SELLS_DRINK.test(l) && /\d|\b(?:copper|silver|gold|platinum|cc|sc|gc|pc)\b/i.test(l))) { out.add(r.id); continue; }
-    if (!DRINK_PLACE.test(title)) continue;
-    const written = [r.summary ?? '', ...(r.findings ?? []).filter(f => /menu|price|sign|list|bar|drink/i.test(f.item)).map(f => f.description)].join('\n');
-    if (SELLS_DRINK.test(written) && /\b(?:menu|price|sells?|serves?|served|for sale|buy|order|drinks?)\b/i.test(written)) out.add(r.id);
-  }
-  return out;
-}
-
-/**
- * What the map already knows about shops: a shop whose stock list, sign or write-up is saved has been
- * checked, and either sells light (lamps, oil) or doesn't. A checked shop never needs a visit to find out.
- */
-export function shopKnowledge(rooms: Iterable<{ id: string; name: string; short?: string; summary?: string; findings?: { item: string; description: string }[] }>,
-  transcript: (id: string) => { cmd: string; reply: string }[]): ShopKnowledge[] {
-  const out: ShopKnowledge[] = [];
-  for (const r of rooms) {
-    const title = r.short || r.name;
-    // (not a street that only points at a shop: "a shop is north of here", "South is a general store")
-    if (!SHOP_NAME.test(title) || /\b(?:of here|(?:is|lies) (?:to the )?(?:north|south|east|west)|(?:north|south|east|west) is)\b/i.test(title)) continue;
-    const stock = transcript(r.id).filter(e => STOCK_CMD.test(e.cmd.trim()) && e.reply.length > 40).map(e => e.reply);
-    const written = [r.summary ?? '', ...(r.findings ?? []).map(f => `${f.item}: ${f.description}`)].join('\n');
-    const checked = stock.length > 0 || /\b(?:list|stock|sells?|for sale|prices?)\b/i.test(written);
-    const listed = stock.join('\n');
-    let text = listed, m = SELLS_LIGHT.exec(listed);
-    if (!m) { text = written; m = SELLS_LIGHT_WRITTEN.exec(written); }
-    out.push({ roomId: r.id, title, checked, light: !!m, evidence: m ? text.slice(Math.max(0, m.index - 60), m.index + 80).replace(/\s+/g, ' ').trim() : undefined });
-  }
-  return out;
-}
-
-/** Shops whose saved stock shows a backpack (or rucksack, knapsack, haversack, dufflebag). */
-export function packPlaces(rooms: Iterable<{ id: string; name: string; short?: string; summary?: string; findings?: { item: string; description: string }[] }>,
-  transcript: (id: string) => { cmd: string; reply: string }[]): FoodPlace[] {
-  const out: FoodPlace[] = [];
-  for (const r of rooms) {
-    const title = r.short || r.name;
-    if (!SHOP_NAME.test(title) || /\b(?:of here|(?:is|lies) (?:to the )?(?:north|south|east|west))\b/i.test(title)) continue;
-    const stock = transcript(r.id).filter(e => STOCK_CMD.test(e.cmd.trim()) && e.reply.length > 40).map(e => e.reply).join('\n') || (r.summary ?? '');
-    const m = PACK.exec(stock);
-    if (m) out.push({ roomId: r.id, title, evidence: stock.slice(Math.max(0, m.index - 60), m.index + 80).replace(/\s+/g, ' ').trim() });
-  }
-  return out;
-}
-
-/** Places to bank coins: a bank, or a branch of the Gnomes of Genesis deposit. */
-export function bankPlaces(rooms: Iterable<{ id: string; name: string; short?: string; desc: string; summary?: string; findings?: { item: string; description: string }[] }>): { roomId: string; title: string }[] {
-  // a room titled as a bank (not a street pointing at one), or with a Gnomes of Genesis deposit in it
-  const DEPOSIT_HERE = /\bbranch of the Gnomes of Genesis deposit here\b|\b(?:a|the) (?:gnome )?money deposit offers\b|\bGnomes of Genesis deposit\b[^.]*\bhere\b/i;
-  const out: { roomId: string; title: string }[] = [];
-  for (const r of rooms) {
-    const title = r.short || r.name;
-    const titled = /\bbank\b/i.test(title) && !/\b(?:of here|(?:is|lies) (?:to the )?(?:north|south|east|west)|(?:north|south|east|west) is)\b|\briver ?bank\b|\bbank (?:of|by) (?:a |the )?(?:river|stream|lake|[A-Z][\w-]* River|Anduin)\b|\b(?:muddy|sandy|grassy|steep|river|far|near|east|west|north|south)(?:ern)? bank\b|\bon the bank\b|\balong the bank\b/i.test(title);
-    const deposit = DEPOSIT_HERE.test([r.desc, ...(r.findings ?? []).map(f => f.description)].join(' '));
-    if (titled || deposit) out.push({ roomId: r.id, title });
-  }
-  return out;
-}
-
-/** Shops that buy things: any shop (general stores, traders), not a pub's menu. */
-export function sellPlaces(rooms: Iterable<{ id: string; name: string; short?: string; summary?: string }>): { roomId: string; title: string }[] {
-  const out: { roomId: string; title: string }[] = [];
-  for (const r of rooms) {
-    const title = r.short || r.name;
-    if (!SHOP_NAME.test(title) || /\b(?:of here|(?:is|lies) (?:to the )?(?:north|south|east|west))\b/i.test(title)) continue;
-    // (a street named for its shops or its quarter isn't one: "On Old Circle in the west of the merchant quarter", "On
-    // Green Marble road in the center of a great deal of shops", Palanthas, 2026-12-22: the sale dropped the pack there)
-    if (/^(?:on|along|at|near|outside|inside|by|before|beside|in front of)\b|\b(?:quarter|district)\b|\bshops\b/i.test(title)) continue;
-    // specialists buy little or nothing of what mobs carry (an enchanter, a herbalist, a jeweller, an office)
-    if (/\b(?:herb|book|map|tattoo|lamp|pet|bait|ticket|scroll|spell|potion|magic|jewel|gem|flower|candle|perfume|cake|bakery|candy|sweet|tea|wine|ale)s? (?:shop|store)\b|\bbank\b|\b(?:enchant|alchem|herbal|apothec|jewell?|mage|wizard|sorcer|magic|arcane|post|real estate|shipping|warehouse|office|museum|archive|library|temple|church|guild)/i.test(title)) continue;
-    out.push({ roomId: r.id, title });
-  }
-  return out;
-}

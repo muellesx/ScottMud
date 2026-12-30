@@ -80,18 +80,19 @@ export class ClaudePanel {
   constructor(private d: ClaudePanelDeps) {
     const $ = (id: string) => document.getElementById(id)!;
     // Claude writes into its own pane above the game text, so its advice isn't scrolled away by the game's lines
-    // (it opens when Claude writes; Clear empties it, ✕ hides it until Claude next writes; its height is dragged)
+    // (always there; the gap between the two is dragged to share the height)
     this.log = $('claude-log');
     const pane = $('claude-console');
-    $('cc-clear').onclick = () => { this.log.replaceChildren(); this.current = null; };
-    $('cc-hide').onclick = () => { pane.hidden = true; this.putAway = true; };
     const h = localStorage.getItem('claudeConsoleH');
     if (h) pane.style.setProperty('--cc-h', h);
     $('cc-size').addEventListener('mousedown', ev => {
       ev.preventDefault();
-      const top = pane.getBoundingClientRect().top, col = pane.parentElement!.getBoundingClientRect().height;
-      const move = (e: MouseEvent) => { const px = Math.max(90, Math.min(col * 0.75, e.clientY - top)); pane.style.setProperty('--cc-h', `${Math.round(px)}px`); };
-      const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); localStorage.setItem('claudeConsoleH', pane.style.getPropertyValue('--cc-h')); };
+      const split = $('cc-size'), y0 = ev.clientY, r = pane.getBoundingClientRect();
+      // (both keep a few lines: what the two have between them, less the game output's least)
+      const most = r.height + $('output-wrap').getBoundingClientRect().height - 120;
+      split.classList.add('dragging');
+      const move = (e: MouseEvent) => { const px = Math.max(90, Math.min(most, r.height + e.clientY - y0)); pane.style.setProperty('--cc-h', `${Math.round(px)}px`); };
+      const up = () => { split.classList.remove('dragging'); document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); localStorage.setItem('claudeConsoleH', pane.style.getPropertyValue('--cc-h')); };
       document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
     });
     this.input = $('claude-input') as HTMLInputElement;
@@ -468,7 +469,6 @@ export class ClaudePanel {
   }
 
   /** ✕ was clicked: ScottMud's routine lines don't open the pane again (Claude's words and warnings do). */
-  private putAway = false;
   private statusLines: HTMLElement[] = [];
   /** ScottMud's own word on what it's doing (app.ts tell). Only the last few hundred are kept: they come all session. */
   status(text: string) {
@@ -479,7 +479,7 @@ export class ClaudePanel {
     this.log.append(el);
     this.statusLines.push(el);
     if (this.statusLines.length > 400) this.statusLines.shift()!.remove();
-    if (warn || !this.putAway) this.scroll();
+    this.scroll();
   }
 
   note(text: string, kind: 'note' | 'error' = 'note') {
@@ -536,9 +536,7 @@ export class ClaudePanel {
   /** Kept at the bottom after something it holds grew (a fold opened or given a line), if the reader was there. */
   keepDown() { const near = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 160; if (near) this.log.scrollTop = this.log.scrollHeight; }
   private scroll() {
-    // (its pane shows whenever Claude writes; it follows the bottom unless the reader has scrolled up in it)
-    const pane = document.getElementById('claude-console');
-    if (pane?.hidden) { pane.hidden = false; this.putAway = false; this.log.scrollTop = this.log.scrollHeight; return; }
+    // (it follows the bottom unless the reader has scrolled up in it)
     const near = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 80;
     if (near || this.log.lastElementChild?.classList.contains('claude-turn')) this.log.scrollTop = this.log.scrollHeight;
   }
@@ -604,6 +602,7 @@ export function describeTool(name: string, input: Record<string, unknown> = {}):
     case 'save_book': return `📖 Filed "${s('title') || s('book_id')}"${s('domain') ? ` under ${s('domain')}${s('subject') ? ` › ${s('subject')}` : ''}` : ''}${input.append === true ? ' (more pages)' : ''}`;
     case 'list_books': return s('query') ? `· Searching the library for "${s('query')}"` : '· Checking the library';
     case 'get_book': return `· Reading ${s('book_id')} from the library`;
+    case 'set_listing_command': return `· Listing command saved: ${s('command')}`;
     case 'flag_room': return input.clear === true ? '· Removed the room\'s interest flag' : `◆ Flagged as interesting: ${s('reason')}`;
     case 'offer_quests': return `◆ Picked ${Array.isArray(input.quests) ? input.quests.length : ''} quests for you to choose from`;
     case 'wait_for_player': return '· Watching what you do…';

@@ -370,10 +370,44 @@ dialog#idle-dlg p { margin: 0 0 8px; line-height: 1.45; }
 .idle-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 
 /* Room details panel */
-#character > #room-details:not(.sized) { width: 480px; height: 420px; }
-#room-details-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#character > #room-details:not(.sized) { width: 620px; height: 580px; }
+/* its name as the game has it, then the domain and area it's in */
+#character > #room-details > #room-details-head { flex: 0 0 auto; overflow: visible; }
+#room-details-head { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding: 8px 12px 10px; font-size: 13px; }
+#room-details-head:empty { display: none; }
+.rd-name { grid-column: 1 / -1; font-size: 14px; font-weight: 600; line-height: 1.35; max-height: 4.05em; overflow-y: auto; }
+.rd-where { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); }
+.rd-where select { flex: 1; min-width: 0; padding: 3px 6px; }
+/* what the room is: groups in three columns, read down; in each, a label with its checkbox at the right */
+.rd-ticks { columns: 4; column-gap: 8px; }
+.rd-ticks .rd-group { padding: 7px 8px 5px; }
+.rd-group { break-inside: avoid; margin-bottom: 10px; padding: 7px 10px 5px; border: 1px solid var(--border); border-radius: 6px; background: color-mix(in srgb, var(--fg) 3%, transparent); }
+.rd-group .rd-table tr:last-child > td { border-bottom: none; }
+.rd-group .rd-table th, .rd-group .rd-table td { padding: 4px 8px 4px 0; vertical-align: middle; }
+.rd-table td.rd-acts { width: 1%; padding-right: 0; white-space: nowrap; text-align: right; }
+#room-details-body .rd-icon { display: inline-flex; padding: 3px; margin-left: 4px; background: none; border: 1px solid transparent; box-shadow: none; color: var(--muted); vertical-align: middle; }
+#room-details-body .rd-icon:hover, #room-details-body .rd-icon.on { color: var(--accent); border-color: var(--border); }
+#room-details-body .rd-icon.del:hover { color: #e0564c; }
+.rd-tick { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 0; cursor: pointer; }
+dialog.item-overlay#listing-dlg { min-width: min(460px, 92vw); max-width: min(520px, 92vw); }
+#listing-dlg h3 { margin: 0 30px 2px 0; }
+.listing-note { margin: 10px 0 0; padding: 7px 10px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.listing-field { display: flex; flex-direction: column; gap: 5px; margin: 14px 0 6px; font-weight: 600; }
+.listing-field input { padding: 6px 9px; font: 13px var(--font-mono); }
+.listing-out:not(:empty) { margin-top: 10px; max-height: 180px; overflow: auto; line-height: 1.45; }
+.listing-out pre { margin: 4px 0 0; white-space: pre-wrap; font: 12px var(--font-mono); }
+.listing-acts { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.listing-acts .spacer { flex: 1; }
+.rd-needs { color: var(--accent); }
+.rd-now { margin-left: 8px; padding: 0 6px; border-radius: 8px; font-size: 10.5px; border: 1px solid currentColor; }
+.rd-now.yes { color: #6cc070; }
+.rd-now.no { color: var(--muted); }
+#room-details-body .rd-icon.go:hover:not(:disabled) { color: #6cc070; }
+#room-details-body .rd-icon:disabled { opacity: 0.35; cursor: default; }
+#room-details-body input.rd-add { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 4px 8px; font: 12px var(--font-mono); }
+.rd-tick input { flex: none; margin: 0; }
 #character > #room-details > #room-details-tabs { flex: 0 0 auto; overflow: visible; }
-#room-details-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+#room-details-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 12px 8px; border-bottom: 1px solid var(--border); }
 #room-details-tabs button { padding: 4px 10px; }
 #room-details-tabs button.active { border-color: var(--accent); color: var(--accent); }
 #room-details-tabs .count { margin-left: 5px; font-size: 11px; color: var(--muted); }
@@ -381,14 +415,18 @@ dialog#idle-dlg p { margin: 0 0 8px; line-height: 1.45; }
 #room-details-body h4 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 #room-details-body h4:first-child { margin-top: 0; }
 #room-details-body button.small { padding: 2px 8px; font-size: 12px; margin-left: auto; }
-.rd-status, .rd-interest { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
-.rd-interest .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--map-interest); flex: none; }
-.rd-desc { margin: 0; line-height: 1.45; }
-.rd-summary { white-space: pre-wrap; line-height: 1.45; }
-.rd-card { border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; margin-bottom: 6px; }
-.rd-card-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-.rd-card-head code { margin-left: auto; font-size: 11px; color: var(--muted); }
-.rd-card-text { margin-top: 3px; line-height: 1.4; white-space: pre-wrap; }
+.rd-fact { display: flex; align-items: center; gap: 8px; padding: 5px 8px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: 6px; }
+.rd-fact-main { flex: 1; min-width: 0; }
+.rd-fact-name { font-weight: 600; }
+.rd-fact.off .rd-fact-name { text-decoration: line-through; opacity: 0.6; }
+.rd-why { flex: 1 1 100%; margin-top: 2px; font-size: 11.5px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.rd-row { display: flex; gap: 8px; padding: 5px 0; align-items: baseline; }
+.rd-row-label { flex: 0 0 82px; }
+.rd-row-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.rd-row-main input[type=text] { flex: 1 1 160px; min-width: 0; padding: 3px 7px; }
+.rd-row-main select { flex: 0 1 auto; max-width: 100%; padding: 3px 6px; }
+.rd-row-main input[type=checkbox] { margin: 0; }
+.rd-edit { padding: 2px 4px 4px; }
 .rd-pre { margin: 4px 0 0; white-space: pre-wrap; font: 12px var(--font-mono); max-height: 240px; overflow: auto; }
 .rd-table, .rd-kv { border-collapse: collapse; width: 100%; }
 .rd-table th, .rd-table td, .rd-kv th, .rd-kv td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
@@ -396,16 +434,6 @@ dialog#idle-dlg p { margin: 0 0 8px; line-height: 1.45; }
 .rd-kv th { width: 110px; color: var(--muted); font-weight: 500; }
 .rd-table td.mono { font-family: var(--font-mono); white-space: nowrap; }
 
-.rd-quests { border: 1px solid var(--map-interest); background: color-mix(in srgb, var(--map-interest) 10%, transparent); border-radius: 6px; padding: 6px 10px 8px; margin-bottom: 8px; }
-.rd-quests h4 { margin-top: 0 !important; }
-.rd-quest-line { margin: 4px 0; line-height: 1.4; }
-.rd-quote { margin: 2px 0 0 10px; color: var(--muted); font-style: italic; }
-.rd-writeup p { margin: 0 0 6px; line-height: 1.45; }
-.rd-writeup ul { margin: 0 0 8px; padding-left: 18px; }
-.rd-writeup li { margin: 2px 0; line-height: 1.4; }
-.rd-writeup .rd-sub { font-weight: 600; margin: 8px 0 2px; }
-.rd-questy { background: color-mix(in srgb, var(--map-interest) 14%, transparent); border-radius: 4px; padding: 1px 4px; }
-.rd-short { font-weight: 600; margin-bottom: 2px; }
 .rd-text-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
 .rd-cmd { margin: 0 0 8px; }
 .rd-cmd.minor { opacity: 0.6; }
@@ -1299,7 +1327,7 @@ dialog.item-overlay { width: fit-content; min-width: min(560px, 92vw); max-width
 @keyframes item-spin { to { transform: rotate(360deg); } }
 
 /* the room as a place to drop things, and loose things in it to pick up */
-#right.drop-ok > #room-pane { outline: 2px dashed rgba(224, 184, 76, 0.7); outline-offset: -6px; border-radius: 8px; }
+#right.drop-ok #room-pane { outline: 2px dashed rgba(224, 184, 76, 0.7); outline-offset: -6px; border-radius: 8px; }
 #room-here .here-card[draggable="true"] { cursor: default; }
 
 #room-here .here-card.dragging { opacity: 0.4; }
@@ -1692,8 +1720,6 @@ dialog#npc-dlg { max-width: min(900px, 94vw); min-width: min(680px, 94vw); }
 #claude-console .cc-head button { font-size: 11px; padding: 1px 8px; }
 #claude-log { flex: 1; overflow-y: auto; padding: 6px 12px 10px; font: var(--font-size)/1.4 -apple-system, system-ui, sans-serif; user-select: text; word-break: break-word; }
 #claude-log .claude-turn::before { display: none !important; }
-#cc-size { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; }
-#cc-size:hover { background: rgba(160,124,224,0.35); }
 /* a folded check ("Checking Qarraba"): one quiet line, a click opens the command and its reply */
 details.fold > summary { cursor: pointer; color: #7fb3d5; font-style: italic; opacity: 0.75; list-style: none; }
 details.fold > summary::-webkit-details-marker { display: none; }

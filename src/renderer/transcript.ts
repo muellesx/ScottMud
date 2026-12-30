@@ -164,5 +164,16 @@ export class Transcriber {
   }
 
   /** A room's recorded replies: the evidence, or with all: true its full game text. */
-  forRoom(roomId: string, all = false): TranscriptEntry[] { return this.entries.filter(e => e.roomId === roomId && (all || !e.minor)); }
+  forRoom(roomId: string, all = false): TranscriptEntry[] { const l = this.indexed().get(roomId) ?? []; return all ? [...l] : l.filter(e => !e.minor); }
+  /** The same, whole and as kept (not to be changed): for what asks about every room. */
+  roomEntries(roomId: string): readonly TranscriptEntry[] { return this.indexed().get(roomId) ?? []; }
+  /** Entries by room, kept up as they come in: asking about one room never reads through them all. */
+  private index = new Map<string, TranscriptEntry[]>();
+  private indexOf: TranscriptEntry[] | null = null;
+  private indexed(): Map<string, TranscriptEntry[]> {
+    if (this.indexOf !== this.entries || this.indexN > this.entries.length) { this.index.clear(); this.indexOf = this.entries; this.indexN = 0; }
+    for (; this.indexN < this.entries.length; this.indexN++) { const e = this.entries[this.indexN], l = this.index.get(e.roomId); if (l) l.push(e); else this.index.set(e.roomId, [e]); }
+    return this.index;
+  }
+  private indexN = 0;
 }

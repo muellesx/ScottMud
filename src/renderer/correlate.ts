@@ -4,6 +4,7 @@
 // features found in rooms, names used in links) or several rare words. Common words (anything in
 // more than a few percent of everything, like the "orb" in every quest hint) don't count.
 
+import { textOf } from './roomfacts';
 import type { MapData, Room } from './mapper';
 import { roomTitle } from './mapper';
 import type { QuestBook } from './quests';
@@ -64,8 +65,8 @@ export class Correlator {
     for (const r of Object.values(rooms)) {
       const f = (r.findings ?? []).map(x => `${x.item}: ${x.description}`).join('\n');
       const said = (heard.get(r.id) ?? []).join('\n');
-      if (!r.summary && !f && !r.interest && !said) continue; // nothing learnt there beyond the description
-      add(`room:${r.id}`, 'room', roomTitle(r), [r.short ?? '', r.desc, r.summary ?? '', f, r.interest ?? '', said].join('\n'));
+      if (!r.summary && !f && !textOf(r, 'interest') && !said) continue; // nothing learnt there beyond the description
+      add(`room:${r.id}`, 'room', roomTitle(r), [r.short ?? '', r.desc, r.summary ?? '', f, textOf(r, 'interest') ?? '', said].join('\n'));
       for (const x of r.findings ?? []) if (x.kind === 'npc' || x.kind === 'item' || x.kind === 'feature') addName(x.item);
     }
     const qb = this.s.quests();

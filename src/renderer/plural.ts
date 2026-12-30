@@ -10,6 +10,12 @@
 const IRREGULAR: Record<string, string> = { addenda: 'addendum', algae: 'alga', alumnae: 'alumna', alumni: 'alumnus', amoebae: 'amoeba', analyses: 'analysis', antennae: 'antenna', antitheses: 'antithesis', apices: 'apex', appendices: 'appendix', automata: 'automaton', bacilli: 'bacillus', bacteria: 'bacterium', bases: 'basis', beaux: 'beau', bureaus: 'bureau', cacti: 'cactus', calves: 'calf', censuses: 'census', cesti: 'cestus', cherubim: 'cherub', children: 'child', codices: 'codex', concerti: 'concerto', corpora: 'corpus', crises: 'crisis', criteria: 'criterion', curricula: 'curriculum', data: 'datum', diagnoses: 'diagnosis', dice: 'die', dwarves: 'dwarf', echoes: 'echo', ellipses: 'ellipsis', elves: 'elf', embargoes: 'embargo', emphases: 'emphasis', errata: 'erratum', feet: 'foot', fezes: 'fez', foci: 'focus', formulae: 'formula', fungi: 'fungus', geese: 'goose', genera: 'genus', graffiti: 'graffito', halves: 'half', heroes: 'hero', hooves: 'hoof', hypotheses: 'hypothesis', indices: 'index', knives: 'knife', larvae: 'larva', leaves: 'leaf', libretti: 'libretto', lice: 'louse', lives: 'life', loaves: 'loaf', loci: 'locus', matrices: 'matrix', media: 'medium', memoranda: 'memorandum', men: 'man', mice: 'mouse', millennia: 'millennium', minutiae: 'minutia', nebulae: 'nebula', nemeses: 'nemesis', neuroses: 'neurosis', nuclei: 'nucleus', oases: 'oasis', opera: 'opus', ova: 'ovum', oxen: 'ox', paralyses: 'paralysis', parentheses: 'parenthesis', people: 'person', phenomena: 'phenomenon', phyla: 'phylum', pikes: 'pike', polyhedra: 'polyhedron', potatoes: 'potato', prognoses: 'prognosis', quizzes: 'quiz', radii: 'radius', referenda: 'referendum', scarves: 'scarf', selves: 'self', sheaves: 'sheaf', shelves: 'shelf', spectra: 'spectrum', staves: 'staff', stimuli: 'stimulus', strata: 'stratum', syllabi: 'syllabus', symposia: 'symposium', synopses: 'synopsis', syntheses: 'synthesis', tableaus: 'tableau', teeth: 'tooth', theses: 'thesis', thieves: 'thief', tomatoes: 'tomato', vertebrae: 'vertebra', vertices: 'vertex', vetoes: 'veto', vitae: 'vita', vortices: 'vortex', wharves: 'wharf', wives: 'wife', wolves: 'wolf', women: 'woman' };
 
 /**
+ * "-ies" is either as well: "berries" is berry, "zombies" zombie + s. Nothing in the plural tells them apart, so the
+ * words in -ie are listed ("two fetid old zombies" was read as "fetid old zomby", whom the Codex had never met).
+ */
+const IES = /^(?:(?:cow|mag|pot)?p|(?:bow|neck|cable|un)?t|l|d|zomb|p[iy]x|pinx|n[iy]x|f[ae]+r|gen|brown|cook|newb|rook|valkyr|a?eyr|aer|prair|sort|mov|calor|rever|menager|coll|sel?k|kelp|bog|boog|bird|hood|bean|jun?k|goal|vegg|budg|cut|dear|lass|ladd|eer|parfumer|rotisser|organd|goon|hipp)ies$/;
+
+/**
  * "-ses" is either: "horses" is horse + s, "bracerses" bracers + es (plural_word adds -es to a word already ending in
  * s). Things named as if plural already (greaves, bracers, gauntlets, leggings, socks, boots, sleeves) are told by
  * the shape of the word before its last s (…ve, …er, …et, …ing, …ck, …ot, …nt; not …ee: "cheeses").
@@ -17,6 +23,7 @@ const IRREGULAR: Record<string, string> = { addenda: 'addendum', algae: 'alga', 
 export function singular(w: string): string {
   const low = w.toLowerCase();
   if (IRREGULAR[low]) return IRREGULAR[low];
+  if (IES.test(low)) return w.slice(0, -1);
   if (/[a-z]men$/i.test(w)) return w.slice(0, -3) + 'man'; // (guardsmen, swordsmen: the irregular "men" at the end of a compound)
   if (/ses$/i.test(w) && !/sses$/i.test(w)) {
     const stem = w.slice(0, -2); // (greaves)

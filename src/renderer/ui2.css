@@ -8,17 +8,18 @@
 #layout { display: flex; height: 100%; padding: 0; background: var(--bg); gap: 0; }
 
 /* ---------------------------------------------------------------- left: the MUD output */
-#left { flex: 0 0 auto; display: flex; flex-direction: column; min-width: 0; padding: 6px; box-sizing: content-box; gap: 6px; background: var(--bg); }
+#left { flex: 0 0 auto; display: flex; flex-direction: column; min-width: 0; padding: var(--board-pad) var(--board-gap) var(--board-pad) var(--board-pad); box-sizing: content-box; gap: var(--board-gap); background: var(--bg); }
 #left > * + *:not([hidden]) { margin-top: 0; }
-#left > #toolbar { flex: 0 0 auto; height: 34px; padding: 0 6px; gap: 5px; border: none; border-radius: 6px; background: var(--panel); -webkit-app-region: no-drag; }
-#left > #toolbar button { padding: 3px 8px; font-size: 12px; }
-#left > #toolbar #status { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* (the buttons lie on the board itself, all one size, evenly spaced across the panels' width) */
+#left > #toolbar { flex: 0 0 auto; height: 34px; padding: 0; gap: 6px; border: none; border-radius: 0; background: none; -webkit-app-region: no-drag; }
+#left > #toolbar button { flex: 1 1 0; width: 0; min-width: 0; height: 26px; margin: 0; padding: 0 2px; font-size: 12px; text-align: center; white-space: nowrap; overflow: hidden; box-sizing: border-box; }
+#left > #toolbar #status { display: none; }
 #left > #output-wrap { flex: 1 1 auto; min-height: 0; margin: 0; }
 #left > #input-row { flex: 0 0 auto; margin: 0; padding: 0; gap: 0; position: relative; }
 #left > #agent-ask { margin: 0; }
 
 /* ---------------------------------------------------------------- right: the game panel */
-#right { flex: 1 1 0; width: auto; min-width: 360px; position: relative; display: block; overflow: hidden; background: #0f0c0a; border: none; container-type: normal; }
+#right { flex: 1 1 0; width: auto; min-width: 360px; position: relative; display: flex; flex-direction: column; container-type: normal; }
 #room-picture-img { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
 #room-picture-img[hidden] { display: none; }
 #room-picture-under { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
@@ -29,10 +30,13 @@
 
 /* upper left: his portrait, his bars and effects beside it, his team under him */
 /* the room's name: on the board above the game panel, level with the toolbar beside it */
-#right-col { flex: 1 1 0; min-width: 360px; display: flex; flex-direction: column; gap: 6px; padding: 6px 6px 6px 0; box-sizing: border-box; }
+#right-col { flex: 1 1 0; min-width: 360px; display: flex; flex-direction: column; gap: var(--board-gap); padding: var(--board-pad) var(--board-pad) var(--board-pad) 0; box-sizing: border-box; }
 #right { --gbar: 0px; }
-#game-bar { flex: 0 0 34px; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 0 16px; box-sizing: border-box; }
-#game-bar #room-name { margin: 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 17px Georgia, serif; color: #f2e6c4; text-shadow: 0 1px 3px #000; letter-spacing: 0.03em; text-transform: none; }
+/* (the name stays in the middle; Middle-earth's time keeps its whole width at the right, a long name gives way) */
+#game-bar { flex: 0 0 34px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr); column-gap: 16px; align-items: center; padding: 0 16px; box-sizing: border-box; }
+#game-bar #me-time { grid-column: 3; justify-self: end; white-space: nowrap; font: 400 14px Georgia, serif; font-variant-numeric: tabular-nums lining-nums; color: #cdbf9a; text-shadow: 0 1px 3px #000; cursor: default; }
+#game-bar #me-time[hidden] { display: none; }
+#game-bar #room-name { grid-column: 2; margin: 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 17px Georgia, serif; color: #f2e6c4; text-shadow: 0 1px 3px #000; letter-spacing: 0.03em; text-transform: none; }
 #hud { position: absolute; left: 12px; top: calc(var(--gbar) + 10px); z-index: 5; display: grid; grid-template-columns: 10px 90px 250px; column-gap: 10px; row-gap: 6px; align-items: start; }
 #hud-portrait { grid-row: 1; grid-column: 2; width: 84px; height: 84px; border-radius: 50%; padding: 0; cursor: pointer; border: 3px solid #c9a227; box-shadow: 0 0 0 2px #000, 0 2px 10px rgba(0,0,0,0.8); background: #2a231b 24% 1% / 400% no-repeat; /* (his picture is the whole figure: shown here is his head and shoulders, the top quarter) */ color: #c9a227; font: 700 34px Georgia, serif; }
 #hud-portrait:hover { border-color: #ffd84a; }
@@ -60,6 +64,9 @@
 #hud-steed { grid-row: 2; grid-column: 1 / -1; display: grid; grid-template-columns: 10px 90px 180px; column-gap: 10px; align-items: center; }
 #hud-steed[hidden] { display: none; }
 #hud-steed.away { opacity: 0.5; }
+#hud-steed.behind { opacity: 1; outline: 2px solid #ff6b5e; outline-offset: 3px; border-radius: 8px; }
+#hud-steed .steed-where { font-size: 10px; color: #e4d8b4; }
+#hud-steed.behind .steed-where { color: #ff8a7e; font-weight: 700; }
 #hud-steed .steed-load { position: relative; width: 8px; height: 52px; margin-left: 1px; border-radius: 4px; overflow: hidden; background: rgba(0,0,0,0.6); border: 1px solid #000; box-shadow: 0 0 0 1px rgba(201,162,39,0.5), 0 2px 6px rgba(0,0,0,0.7); }
 #hud-steed .steed-load .hud-load-fill { position: absolute; left: 0; right: 0; bottom: 0; }
 #hud-steed .steed-portrait { justify-self: center; width: 54px; height: 54px; border-radius: 50%; border: 2px solid #8a7a4a; box-shadow: 0 0 0 2px #000, 0 2px 8px rgba(0,0,0,0.8); background: #2a231b 30% 10% / 300% no-repeat; display: flex; align-items: center; justify-content: center; font-size: 26px; }
@@ -144,8 +151,10 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #character > #mini { width: 300px; background: rgba(11, 10, 7,0.55); backdrop-filter: blur(4px); }
 #character > #mini.sized { width: auto; }
 #mini-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#mini-bar .mini-max { flex: 0 0 auto; width: 20px; height: 20px; padding: 0; display: flex; align-items: center; justify-content: center; border: none; border-radius: 4px; background: transparent; color: #e0c46a; cursor: pointer; }
-#mini-bar .mini-max:hover { background: rgba(255,255,255,0.1); color: #fff3c4; }
+/* (the same size and look as the ✕ beside it, .panel-x) */
+#mini-bar .mini-max { flex: 0 0 auto; box-sizing: border-box; width: 20px; height: 18px; padding: 0; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,0.18); border-radius: 4px; background: rgba(0,0,0,0.35); color: #e8dcc0; cursor: pointer; }
+#mini-bar .mini-max:hover { background: #4a3a22; color: #fff; }
+#mini-bar .mini-max svg { width: 11px; height: 11px; }
 #character > #mini > #map-wrap { flex: 0 0 auto; position: relative; width: 100%; height: 300px; min-height: 0; overflow: hidden; border: none; border-radius: 0; background: transparent; }
 #character > #mini.sized > #map-wrap { flex: 1 1 auto; height: auto; }
 #mini > #map-wrap > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -164,7 +173,7 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #character > #mini.expanded > :is(.panel-size, .panel-edge) { display: none; }
 
 /* the game panel above the control bar: the room panel and the picture's buttons are placed in it */
-#right > #room-pane { position: absolute; left: 0; right: 0; top: 0; bottom: 86px; height: auto; min-height: 0; z-index: 4; display: block; flex: none !important; background: none; border: none; border-radius: 0; padding: 0; overflow: visible; pointer-events: none; }
+#stage > #room-pane { position: absolute; left: 0; right: 0; top: 0; bottom: 0; height: auto; min-height: 0; z-index: 4; display: block; flex: none !important; background: none; border: none; border-radius: 0; padding: 0; overflow: visible; pointer-events: none; }
 #room-pane > * { pointer-events: auto; }
 #room-pane #room-panel { display: contents; }
 /* the room panel: who and what is here, half the game panel wide, centred, its bottom half a card's height above the
@@ -184,7 +193,7 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #room-pane #room-picture-actions { position: absolute; right: 12px; bottom: 6px; }
 
 /* the panels on the picture: windows the player moves and sizes */
-#character { position: absolute; inset: 0 0 86px 0; z-index: 20; width: auto; min-width: 0; padding: 0; background: none; display: block; pointer-events: none; overflow: hidden; }
+#character { position: absolute; inset: 0; z-index: 20; width: auto; min-width: 0; padding: 0; background: none; display: block; pointer-events: none; overflow: hidden; }
 #character > .side-card { position: absolute; display: none; flex-direction: column; min-width: 160px; min-height: 60px; max-width: min(560px, 92%); max-height: 86%; background: rgba(22, 18, 14,0.94); border: 2px solid #5c4a22; border-radius: 8px; box-shadow: 0 0 0 1px #000, 0 8px 28px rgba(0,0,0,0.75); overflow: hidden; pointer-events: auto; flex: none !important; }
 #character > .side-card.open, #character > .side-card.open[hidden] { display: flex; }
 #character > .side-card.sized { max-width: none; max-height: none; }
@@ -217,7 +226,7 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #character :is(#my-inventory, .pack-body) .here-card .here-thumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 3px; }
 
 /* ---------------------------------------------------------------- the control bar */
-#control-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 25; height: 86px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: linear-gradient(#262019, #17130e); border-top: 2px solid #6f5a2a; box-shadow: 0 -2px 10px rgba(0,0,0,0.7); }
+#control-bar { flex: 0 0 74px; position: relative; z-index: 25; min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 2px; background: none; border: none; box-shadow: none; }
 #control-bar > #skill-grid { flex: 0 1 auto; min-width: 0; grid-template-columns: repeat(10, minmax(24px, 34px)); gap: 3px; height: auto; margin: 0; padding: 0; background: none; border: none; box-shadow: none; }
 /* (every slot shows, filled or not: a row of sockets) */
 #control-bar > #skill-grid .skill-slot:not(:has(.skill-icon)) { background: #0e0c09 !important; border-color: #3a2e1e !important; box-shadow: inset 0 0 4px #000 !important; }
@@ -291,6 +300,8 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #shop-card .shop-value { font-size: 11px; color: #a59f94; }
 #shop-card .shop-price { flex: 0 0 auto; font: 600 12.5px -apple-system, sans-serif; color: #f2d77a; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #shop-card .shop-buy { flex: 0 0 auto; padding: 4px 14px; font-weight: 600; }
+#shop-card .shop-heading { margin: 8px 4px 2px; font: 600 11px -apple-system, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: #c9a860; }
+#shop-card .shop-heading:first-child { margin-top: 2px; }
 #shop-card .shop-none { padding: 10px; }
 #character > #shop-card > .shop-sort { flex: 0 0 auto; overflow: visible; display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid #3a2e1e; background: rgba(0,0,0,0.2); }
 #shop-card .shop-sort-label { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: #a59f94; margin-right: 4px; }
@@ -310,7 +321,7 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #hud #map-health .effect-icon.herb-effect.down::before { background: conic-gradient(#e0583d calc(var(--left) * 360deg), transparent 0); }
 
 /* the two output panels and the input box: black (the player's wish), in the brown window */
-#left > #claude-console, #left > #output-wrap, #left > #input-row, #left #input, #left #claude-input { background: #000; }
+#left #claude-log, #left #output, #left #tail, #left #input, #left #claude-input { background: #000; }
 /* the game's response time (latencyview.ts) */
 #btn-latency { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #btn-latency.lat-good { color: #7fd48a; }
@@ -363,21 +374,37 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #control-bar > #grind-banner:hover { background: linear-gradient(#933026, #6b1d1d); }
 #control-bar > #grind-banner[hidden] { display: none; }
 #control-bar > #grind-banner .gb-sub { font-weight: 400; font-size: 10.5px; opacity: 0.85; max-width: 166px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* Claude's panel, the game's output, the input box and the game panel: sunk into the brown window, each in the same
-   thin brown frame: one solid colour all round, so there's an edge to be sunk from, and inside it a soft shade on
-   the console just inside (drawn over what's in it: text scrolls under the lip). */
+/* The board (the window's brown) holds four panels: Claude, the game's output and the input stacked at the left, the
+   game at the right. Each is a medium brown plate raised off the board (its top edge lit, its lower edge in shade,
+   a shadow under it), its corners barely rounded. Set into each left panel is a black console; set into the game panel is the stage (the room's picture, which
+   every movable window stays inside), with the control bar on the panel's own surface under it. */
+:root { --surface: #2c241a; --panel-pad: 12px; --board-pad: 12px; /* (round the board's edge) */ --board-gap: 6px; /* (between the panels) */ }
 #left > #claude-console, #left > #output-wrap, #left > #input-row, #right {
-  border: 4px solid #4a3a25; border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  box-sizing: border-box; padding: var(--panel-pad); border: none; border-radius: 4px;
+  background: linear-gradient(180deg, rgba(255, 226, 175, 0.05), rgba(255, 226, 175, 0) 40px) var(--surface);
+  box-shadow: inset 0 1px 0 rgba(255, 226, 175, 0.24), inset 1px 0 0 rgba(255, 226, 175, 0.10), inset -1px 0 0 rgba(0, 0, 0, 0.30), inset 0 -2px 1px rgba(0, 0, 0, 0.38),
+    0 0 0 1px rgba(0, 0, 0, 0.55), 0 3px 5px rgba(0, 0, 0, 0.6);
 }
-#right { min-height: 0; min-width: 0; }
-#right::after { z-index: 30; } /* (over the picture, the panels and the control bar: they run under the frame's lip) */
 #left > #claude-console:not([hidden]) ~ #output-wrap { margin-top: 0; }
-#left > #claude-console::after, #left > #output-wrap::after, #left > #input-row::after, #right::after {
-  content: ''; position: absolute; inset: 0; border-radius: 5px; pointer-events: none; z-index: 5;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6), inset 0 3px 10px rgba(0, 0, 0, 0.45), inset 0 0 6px rgba(0, 0, 0, 0.3);
+#claude-log, #left #output, #stage { border-radius: 2px; }
+#right { min-height: 0; min-width: 0; gap: var(--panel-pad); }
+#stage { flex: 1 1 0; min-height: 0; position: relative; overflow: hidden; background: #0f0c0a; }
+/* (the inset: drawn over what's in it, so text and windows run under the lip; a lit edge below, where the surface resumes) */
+#left > #claude-console::after, #left > #output-wrap::after, #left > #input-row::after, #stage::after {
+  content: ''; position: absolute; inset: var(--panel-pad); border-radius: 2px; pointer-events: none; z-index: 5;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.75), inset 0 2px 5px rgba(0, 0, 0, 0.7), inset 0 0 8px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 226, 175, 0.16);
 }
-#left > #input-row #input, #left > #input-row #claude-input { border: none; border-radius: 4px; box-shadow: none; outline: none; padding: 9px 12px; }
-/* (which one is being typed to: Claude's in its purple, just inside the frame; waiting to be sent, amber) */
-#left > #input-row.claude-active::after { box-shadow: inset 0 0 0 1px #a07ce0, inset 0 3px 10px rgba(0, 0, 0, 0.45); }
-#left > #input-row.claude-active:has(#claude-input.armed)::after { box-shadow: inset 0 0 0 1px #e0b84c, inset 0 3px 10px rgba(0, 0, 0, 0.45); }
+#stage::after { inset: 0; z-index: 30; }
+#stage { box-shadow: 0 1px 0 rgba(255, 226, 175, 0.16); }
+/* (the gap between Claude's panel and the game's output: dragged to share the height; it reaches a little over both) */
+#left > #cc-size:not([hidden]) { flex: 0 0 14px; margin: -10px 0; position: relative; z-index: 6; cursor: ns-resize; }
+#left > #cc-size + *:not([hidden]) { margin-top: 0; }
+#left > #cc-size::after { content: ''; position: absolute; left: 50%; top: 6px; width: 44px; height: 2px; margin-left: -22px; border-radius: 1px; background: rgba(255, 226, 175, 0.28); }
+#left > #cc-size:hover::after, #left > #cc-size.dragging::after { width: 100%; left: 0; margin-left: 0; background: #c9a227; }
+/* (a height kept from a taller window gives way: the game's output always has its least) */
+#left > #claude-console { flex: 0 1 auto; max-height: none; }
+#left > #output-wrap { flex: 1 1 0; min-height: 120px; }
+#left > #input-row #input, #left > #input-row #claude-input { border: none; border-radius: 2px; box-shadow: none; outline: none; padding: 9px 12px; }
+/* (which one is being typed to: Claude's in its purple, just inside the inset; waiting to be sent, amber) */
+#left > #input-row.claude-active::after { box-shadow: inset 0 0 0 1px #a07ce0, inset 0 2px 6px rgba(0, 0, 0, 0.6); }
+#left > #input-row.claude-active:has(#claude-input.armed)::after { box-shadow: inset 0 0 0 1px #e0b84c, inset 0 2px 6px rgba(0, 0, 0, 0.6); }

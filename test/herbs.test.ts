@@ -70,3 +70,20 @@ test('herb categories from Scar\'s own herbs\' descriptions (2026-12-20)', () =>
   assert.equal(h('This is the bark of willow, a shrub or tree found in temperate open areas and riverbanks. Willow bark is rumoured to have some medicinal value when chewed.').use, 'healing');
   assert.equal(h('This is a large, broad-headed mushroom that is bright yellow in color. It is glowing with a soft glow. It is known as glowshroom, and is said to make a person\'s skin glow if eaten.').trueName, 'glowshroom');
 });
+
+test('look-alikes: the examine says which herb a find is, among those the jar has listed by that look', async () => {
+  const { namesForLook, whichHerb, herbLabel } = await import('../src/renderer/herbs');
+  const listed = ['[astaldo] brown broad-headed mushroom', '[tyelka] brown broad-headed mushroom', 'brown broad-headed mushroom', '[three-leaf clove] small trifoliate leaf', '[three-leaf clover] small trifoliate leaf', '[holly berry] little red berry', '[wild strawberry] little red berry', '[blueberry] little blue berry', '[attanar] little blue berry'];
+  const which = (look: string, text: string) => whichHerb(look, text, namesForLook(look, listed));
+  assert.deepEqual(namesForLook('brown broad-headed mushroom', listed), ['astaldo', 'tyelka']);
+  assert.deepEqual(namesForLook('small trifoliate leaf', listed), ['three-leaf clover']); // (the listing cuts long names)
+  // as in the log of 2026-12-29, where Tyelka was filed as Astaldo
+  assert.equal(which('brown broad-headed mushroom', 'This is a brown broad-headed mushroom, known as Tyelka. It is known to make you more agile and dexterous when eaten, hence the name in Gondor.'), 'tyelka');
+  assert.equal(which('brown broad-headed mushroom', 'This is a brown broad-headed mushroom, known as Astaldo. It is known to make you more brave and disciplined when eaten, but is often confused with other similar brown mushrooms.'), 'astaldo');
+  // (one that mentions the other: the one it is comes first)
+  assert.equal(which('little blue berry', 'This is a common blueberry. Although it is often mistaken by the uninitiated for the much rarer and more valuable herb Attanar, the blueberry has only a mild effect.'), 'blueberry');
+  assert.equal(which('little red berry', 'This little red strawberry is a member of the genus Fragaria.'), 'wild strawberry');
+  assert.equal(which('brown broad-headed mushroom', 'This is a brown mushroom with a broad head on a pale stalk.'), undefined);
+  assert.equal(which('brown broad-headed mushroom', 'This is big glass bottle. It can be emptied.'), undefined);
+  assert.equal(herbLabel('[tyelka] brown broad-headed mushroom'), 'tyelka (brown broad-headed mushroom)'); assert.equal(herbLabel('red berry'), 'red berry');
+});

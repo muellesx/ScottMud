@@ -90,7 +90,7 @@ export interface Settings {
 }
 
 /** The kind of Claude run: "describe" is the room panel's Describe button; "quests" lets Claude use up to 200 commands in the room (for reading a quest orb). */
-export type PromptJob = 'plain' | 'describe' | 'explore' | 'quests' | 'library' | 'pickquests' | 'guide' | 'hint' | 'connections' | 'maintain' | 'supplies' | 'grind' | 'shoprun';
+export type PromptJob = 'plain' | 'describe' | 'explore' | 'quests' | 'library' | 'pickquests' | 'guide' | 'hint' | 'connections' | 'maintain' | 'supplies' | 'grind' | 'shoprun' | 'listing';
 
 /** What the Describe button and /quests ask Claude (how to do it is in ScottMud's built-in instructions). */
 export const BUILTIN_PROMPTS = {
@@ -329,6 +329,9 @@ export interface TranscriptEntry {
   minor?: boolean;
   /** Rebuilt from the session logs rather than recorded live. */
   fromLog?: boolean;
+  /** Who was in the room as the player's command went in (and "(ship)" with a ship in): what a command that only
+   *  sometimes works is worked out from (roomcommands.ts). */
+  here?: string[];
 }
 
 export type TelnetEvent =

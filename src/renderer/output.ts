@@ -149,6 +149,8 @@ export class Output {
   clearPartial() { this.partial?.remove(); this.partial = null; }
 
   system(text: string) { this.append([{ text, style: { fg: '#7fb3d5', italic: true } }], null, 'system'); }
+  /** Something of ScottMud's own that mustn't be missed. */
+  warn(text: string) { this.append([{ text, style: { fg: '#ff6b5e', bold: true } }], null, 'system'); }
   /**
    * A folded block: one line ("Checking Qarraba") that a click opens to show what's under it (a check's command and
    * its reply, kept out of the way). Lines added go inside it.

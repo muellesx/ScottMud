@@ -27,6 +27,10 @@ export interface Spellbook {
   help?: Record<string, string>;
   /** Spells the game asked a target for ("What do you wish to target?") when cast without one. */
   asked?: Record<string, true>;
+  /** What each does, kept while it isn't memorised: its line in the "spells" list, or what its runes said (spelltips.ts). */
+  about?: Record<string, string>;
+  /** What each has been seen to do as it was cast (spelltips.ts). */
+  seen?: Record<string, import('./spelltips').Seen>;
 }
 
 /**

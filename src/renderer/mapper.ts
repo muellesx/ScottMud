@@ -5,13 +5,20 @@ import { Lead } from './lead';
 import type { MapperConfig } from '../shared/types';
 import { sectionId, sectionTitle } from '../shared/mapsection';
 import { ROOM_RESET_MIN_MS } from './mechanics';
+import { type Facts, type SaleId, type FactId, type FactBy, yes, known, setFact, mergeFacts, takeOldFlags } from './roomfacts';
+import { setListing, mergeListings, type Listings } from './listings';
+import { setCommand, mergeCommands, type RoomCmd, type Condition } from './roomcommands';
 
 export interface Room {
   /** Genesis's own grid place (room.info x, y), where the area gives one: which way one room lies from another. */
   gxy?: [number, number];
   id: string;
-  /** Dark: seen as "A dark room." without a light (true), or seen lit without one (false). */
-  dark?: boolean;
+  /** What the room is known to be and how it stands (a shop, dangerous, dark, of interest…), with who said so: roomfacts.ts. */
+  facts?: Facts;
+  /** For each thing it sells, the command that lists it: listings.ts. */
+  listings?: Listings;
+  /** What's been said of the commands that work here (added by hand, what one depends on, none of the room's): roomcommands.ts. */
+  commands?: RoomCmd[];
   name: string;
   /** The room's short description as "glance" shows it (saved by the describe routine). */
   short?: string;
@@ -54,14 +61,6 @@ export interface Room {
   areaByPlayer?: boolean;
   /** A stretch split here: the way out (one of its two exits) that no longer joins this room's stretch to the next. */
   stretchCut?: string;
-  /** Marked dangerous by the player: Claude never goes in (red outline on the map). */
-  dangerous?: boolean;
-  /** Meditating works here (an adventurers' guild's room): learnt from "meditate"'s reply. */
-  meditate?: boolean;
-  /** Someone here names herbs shown to them ("show <herb> to human"): the word to address them by. */
-  herbIdentifier?: string;
-  /** Herbs can be sold here: learnt from its herbalist listing them ("The herbalist says: I have:") or a sale. */
-  herbShop?: boolean;
   /**
    * What searching it for herbs has shown (std/room/description.c search_for_herbs): 'spot' when the room grows herbs
    * ("You search everywhere, but find no herbs." or a find), 'none' when it has no herb search at all ("Your search
@@ -71,6 +70,8 @@ export interface Room {
     spot: 'spot' | 'none'; found?: Record<string, { n: number; last: string }>;
     /** The room's own count of searches, as the game keeps it (searched: +2 a find, +1 a miss), and the last search. */
     count?: number; lastAt?: string;
+    /** The player said which it is: a search that finds nothing special doesn't change it. */
+    by?: 'player';
   };
   /** Locked together with the other rooms that have the same lock: Arrange keeps their layout, and moving one moves them all. */
   lock?: string;
@@ -99,8 +100,6 @@ export interface Room {
   blank?: boolean;
   /** Unlisted directions tried with no result ("tested, nothing there"). */
   probed?: string[];
-  /** Why this room is of peculiar interest (flagged by Claude or the player): shown as a dot on the map. */
-  interest?: string;
   /** What exploring the room turned up (recorded by Claude or by hand). */
   findings?: Finding[];
   /** A full write-up of the room. */
@@ -298,6 +297,8 @@ const COMPASS8 = new Set(['north', 'south', 'east', 'west', 'northeast', 'northw
 /** How many steps away (by the exits walked) a room in the way can be and still count as this place's own
  * crowding, which a row or column opened beside us fixes; farther, it's a loop come round onto mapped ground. */
 const LOCAL_STEPS = 6;
+/** The most rooms moved aside for a new one where the game gives a grid. */
+const GRID_SHOVE_MAX = 40;
 
 function gridDir(from: { gxy?: [number, number]; sec?: string }, to: [number, number], toSec?: string): string | undefined {
   if (!from.gxy || from.sec !== toSec) return undefined;
@@ -361,6 +362,10 @@ const RESPONSE_TIMEOUT = 4000; // no prompt at all after a command
 const QUIET_TIMEOUT = 1500;    // response lines stopped arriving
 /** How long a door walked through is taken to be open still. */
 const DOOR_OPEN = 60_000;
+/** A door's own line in the room's text (std/door.c), and whether it's open. */
+const DOOR_LINE = /^There (?:is|are) (?:an? |two |three )?(open|closed)\b.* leading ([a-z]+)\.$/i;
+/** An exit that goes over a door that's shut. */
+const OVER_DOOR = /^climb (?:over )?(?:the )?[\w -]*\b(?:gates?|doors?)$/i;
 const TYPED_AHEAD_LIMIT = 20_000; // with commands waiting behind it: how long a reply's prompt is waited for
 /** A portal: arriving somewhere else this long after a command that wasn't a move ("move me" to the statues:
  *  the spell takes a few seconds, the command's own reply is long over by then). */
@@ -458,8 +463,61 @@ export class Mapper {
    * What to send for a direction typed in this room: a special exit that goes that way on the map ("u" -> "climb up"),
    * or a sub-map's door or way out lying that way ("enter smial", "out"). Null: the command as it is.
    */
-  exitMeant(r: Room | null, cmd: string): string | null {
+  exitMeant(r: Room | null, cmd: string, offline = false): string | null {
+    const d = normalizeDir(cmd), open = r && !offline ? this.doorOpen(r, d) : undefined;
+    if (r && !offline && isStdDir(d) && r.doors?.includes(d)) {
+      // a door that way: through it when it's open (or not known: a shut one refuses, and doorInstead goes over it),
+      // over it when it's shut
+      if (open !== false) return null;
+      const over = this.overDoor(r, d);
+      if (over) return over;
+    }
+    // ("climb gate" on a route, and the gate is open: through it)
+    if (r && !offline && d in r.exits && OVER_DOOR.test(d)) { const w = this.doorUnder(r, d); if (w && this.doorOpen(r, w)) return w; }
     return this.exitTowardTile(r, cmd) ?? this.exitOutToward(r, cmd) ?? specialExitFor(r, cmd, this.data.rooms);
+  }
+  /** The doors of the room he's in, open (true) or shut, as the game last said ("There is an open … leading north."). */
+  private doorsNow: { room: string; open: Map<string, boolean> } = { room: '', open: new Map() };
+  /** Whether the door that way is open; undefined when not known (not the room he's in, or nothing said). */
+  doorOpen(r: Room, d: string): boolean | undefined { return this.doorsNow.room === r.id && r.id === this.data.currentId ? this.doorsNow.open.get(d) : undefined; }
+  private readDoors(room: string, lines: string[], fresh: boolean) {
+    if (fresh || this.doorsNow.room !== room) this.doorsNow = { room, open: new Map() };
+    for (const l of lines) { const m = DOOR_LINE.exec(l.trim()); if (m) this.doorsNow.open.set(normalizeDir(m[2]), m[1].toLowerCase() === 'open'); }
+  }
+  /** The one way over a shut door ("climb gate"), or null. */
+  private overDoor(r: Room, d: string): string | null {
+    const to = r.exits[d], ways = Object.keys(r.exits).filter(e => OVER_DOOR.test(e));
+    const same = to ? ways.filter(e => r.exits[e] === to) : [];
+    if (same.length) return same.length === 1 ? same[0] : null;
+    const { [d]: _, ...exits } = r.exits;
+    if (to) return null;
+    const e = specialExitFor({ ...r, exits }, d, this.data.rooms);
+    if (e) return OVER_DOOR.test(e) ? e : null;
+    // (the map has its far side elsewhere: with one door here and one way over a door, it's that one)
+    return ways.length === 1 && r.doors?.length === 1 && r.doors[0] === d ? ways[0] : null;
+  }
+  /** The way through the door that "climb gate" goes over, or null. */
+  private doorUnder(r: Room, over: string): string | null {
+    const to = r.exits[over], same = to ? Object.keys(r.exits).filter(e => isStdDir(e) && r.exits[e] === to) : [];
+    if (same.length === 1) return same[0];
+    const ds = (r.doors ?? []).filter(d => this.overDoor(r, d) === over);
+    return ds.length === 1 ? ds[0] : null;
+  }
+  /**
+   * A door found otherwise than thought: over it when it's shut ("The Caravan Gate is closed!" -> "climb gate"),
+   * through it when it's open ("But the gate is open!" -> "north"). Null when the refusal wasn't about that.
+   */
+  doorInstead(r: Room | null | undefined, cmd: string, message: string): string | null {
+    if (!r) return null;
+    const d = normalizeDir(cmd);
+    const open = OVER_DOOR.test(d) ? /\bis (?:already )?open\b/i.test(message) : false;
+    if (!open && !(isStdDir(d) && /\b(?:is|are) (?:closed|shut|locked|barred)\b/i.test(message))) return null;
+    const way = open ? this.doorUnder(r, d) : this.overDoor(r, d);
+    if (!way) return null;
+    if (this.doorsNow.room === r.id) this.doorsNow.open.set(open ? way : d, open);
+    // (a gate opens and shuts: neither way is one that's refused for good)
+    if (r.blocked?.[d]) { delete r.blocked[d]; if (!Object.keys(r.blocked).length) delete r.blocked; this.onChange(); }
+    return way;
   }
   /** Doors walked through, and when ("room|way"): open a moment ago, so not in the way. */
   private throughDoor = new Map<string, number>();
@@ -574,8 +632,10 @@ export class Mapper {
       if (!Object.keys(r.blocked).length) delete r.blocked;
     }
     if (misread) queueMicrotask(() => { this.onChange(); this.ev.notice(`(map: ${misread} exit${misread === 1 ? '' : 's'} no longer marked blocked: what was taken for the game turning him back there was something else, a room's text, a fight line, another command's reply)`); });
+    // what rooms are known to be: one record each (a map saved before then has them as fields of their own)
+    for (const r of Object.values(this.data.rooms)) takeOldFlags(r);
     // rooms only ever seen in the dark (mapped before darkness was remembered)
-    for (const r of Object.values(this.data.rooms)) if (r.dark === undefined && DARK_NAME.test(r.name.trim())) r.dark = true;
+    for (const r of Object.values(this.data.rooms)) if (known(r, 'dark') === undefined && DARK_NAME.test(r.name.trim())) setFact(r, 'dark', true, 'game');
     // Rooms mapped before ways out were read as directions: a room walked into by a direction that
     // lists no way back that direction but one "out" (unlinked, or linked back) gets it now.
     for (const a of Object.values(this.data.rooms)) for (const [d, to] of Object.entries(a.exits)) {
@@ -660,13 +720,13 @@ export class Mapper {
   }
 
   /** Set (or clear, with []) what must be done first to use an exit. */
-  setPrereq(roomId: string, exit: string, cmds: string[]): boolean {
+  setPrereq(roomId: string, exit: string, cmds: string[], hide = true): boolean {
     const r = this.data.rooms[roomId];
     const d = normalizeDir(exit);
     if (!r) return false;
     this.snapshot();
     const list = cmds.map(x => x.trim()).filter(Boolean);
-    if (list.length) { (r.prereq ??= {})[d] = list; if (!(d in r.exits)) r.exits[d] = null; if (!(r.hidden ?? []).includes(d)) r.hidden = [...(r.hidden ?? []), d]; }
+    if (list.length) { (r.prereq ??= {})[d] = list; if (!(d in r.exits)) r.exits[d] = null; if (hide && !(r.hidden ?? []).includes(d)) r.hidden = [...(r.hidden ?? []), d]; }
     else if (r.prereq) { delete r.prereq[d]; if (!Object.keys(r.prereq).length) delete r.prereq; }
     this.onChange();
     return true;
@@ -809,6 +869,8 @@ export class Mapper {
       line = line.slice(pm![0].length);
     }
     const t = line.trim();
+    // (a look round shows his doors as they are now; not with a step under way, when it may be the next room's text)
+    if (this.data.currentId && !this.pending.some(p => p.dir) && DOOR_LINE.test(t)) this.readDoors(this.data.currentId, [t], false);
     const h = this.head;
     if (h) { if (t) h.lines.push(t); this.armHead(QUIET_TIMEOUT); }
     else if (t && this.data.currentId) {
@@ -912,7 +974,7 @@ export class Mapper {
    * reply matched to the wrong command (a prompt lost or doubled), and the step was really another one.
    */
   private implausibleStep(cur: Room, dir: string, toId: string, toExits: string[]): boolean {
-    if (!isStdDir(dir) || !toExits.length || cur.id === toId) return false;
+    if (!isStdDir(dir) || !toExits.length || cur.id === toId || cur.doors?.includes(dir)) return false; // (a door isn't among the exits listed)
     const listed = this.arrival?.listed ?? new Set(Object.keys(cur.exits).filter(e => !(cur.hidden ?? []).includes(e)));
     if (listed.has(dir)) return false;
     if (cur.exits[dir] === toId && !(cur.hidden ?? []).includes(dir)) return false;
@@ -928,7 +990,7 @@ export class Mapper {
     const cur = this.current;
     if (!cur || !att.dir || !isStdDir(att.dir) || cur.id === toId) return att;
     const listedHere = this.arrival?.listed ?? new Set(Object.keys(cur.exits).filter(e => !(cur.hidden ?? []).includes(e)));
-    if (listedHere.has(att.dir) || (cur.exits[att.dir] === toId && !(cur.hidden ?? []).includes(att.dir))) return att;
+    if (listedHere.has(att.dir) || cur.doors?.includes(att.dir) || (cur.exits[att.dir] === toId && !(cur.hidden ?? []).includes(att.dir))) return att;
     // (a step the room lists, and the new room lists the way back: surely that one)
     const sure = (d: string) => listedHere.has(d) && toExits.includes(opposite(d) ?? '');
     const i = this.pending.findIndex(x => x !== att.p && x.dir && !x.roomDone && isStdDir(x.dir) && sure(x.dir));
@@ -1008,6 +1070,7 @@ export class Mapper {
       const ds = [...new Set((info.doors as unknown[]).map(d => normalizeDir(String(d))).filter(d => d in r.exits || isStdDir(d)))].sort();
       if (ds.join() !== (r.doors ?? []).join()) { if (ds.length) r.doors = ds; else delete r.doors; this.onChange(); }
     }
+    if (r) this.readDoors(r.id, String(info.long ?? info.desc ?? '').split('\n'), true);
     if (blank && r && !r.desc) r.blank = true;
     // (the text came first: fill the blank room from it now; text that came with a room of its own was that room's)
     const lt = this.lastText;
@@ -1209,6 +1272,39 @@ export class Mapper {
     return inSec.filter(r => r.zone === zone).sort((a, b) => d(a) - d(b))[0];
   }
 
+  /**
+   * The square the game's own grid gives a room, by the rooms of its section already on this map: each one near it
+   * says where it should be, so many steps from itself, and at least three of them, and most, must say the same.
+   * A step's size on the grid is each section's own (4 by 2 on most), taken from its links. Null: it can't be told.
+   */
+  private gridSpot(at: { gxy?: [number, number]; sec?: string }, zone: string | undefined, z: number, except?: string): [number, number, number] | null {
+    if (!at.gxy || !at.sec) return null;
+    const near = Object.values(this.data.rooms).filter(r => r.sec === at.sec && r.gxy && r.zone === zone && r.z === z && r.id !== except);
+    if (near.length < 3) return null;
+    const most = <T>(xs: T[], least: number): T | null => {
+      const n = new Map<T, number>(); for (const x of xs) n.set(x, (n.get(x) ?? 0) + 1);
+      const top = [...n].sort((a, b) => b[1] - a[1])[0];
+      return top && top[1] >= least && top[1] * 2 > xs.length ? top[0] : null;
+    };
+    const across: number[] = [], down: number[] = [];
+    for (const r of near) for (const [e, to] of Object.entries(r.exits)) {
+      const o = to && to !== except ? this.data.rooms[to] : undefined;
+      if (!o?.gxy || o.sec !== at.sec) continue;
+      const dx = Math.abs(o.gxy[0] - r.gxy![0]), dy = Math.abs(o.gxy[1] - r.gxy![1]);
+      if ((e === 'east' || e === 'west') && dx && !dy) across.push(dx);
+      if ((e === 'north' || e === 'south') && dy && !dx) down.push(dy);
+    }
+    const ux = most(across, 3), uy = most(down, 3);
+    if (!ux || !uy) return null;
+    const votes: string[] = [];
+    for (const r of near) {
+      const dx = (at.gxy[0] - r.gxy![0]) / ux, dy = (at.gxy[1] - r.gxy![1]) / uy;
+      if (Number.isInteger(dx) && Number.isInteger(dy) && Math.abs(dx) <= 2 && Math.abs(dy) <= 2) votes.push(`${r.x + dx},${r.y + dy}`);
+    }
+    const won = most(votes, 3);
+    return won ? [...won.split(',').map(Number), z] as [number, number, number] : null;
+  }
+
   /** Where a room reached by a portal goes: off the northwest corner of its map's rooms on that level, out of the way. */
   private portalSpot(from: Room): [number, number, number] {
     const level = Object.values(this.data.rooms).filter(r => r.zone === from.zone && r.z === from.z);
@@ -1280,9 +1376,7 @@ export class Mapper {
   /** Remember whether a room is dark (seen without a light). */
   setDark(id: string, dark: boolean) {
     const r = this.data.rooms[id];
-    if (!r || r.dark === dark) return;
-    r.dark = dark;
-    this.onChange();
+    if (r && setFact(r, 'dark', dark, 'game')) this.onChange();
   }
 
   zone(id: string | undefined): Zone | undefined { return id ? this.data.zones?.[id] : undefined; }
@@ -2363,14 +2457,28 @@ export class Mapper {
       else if (cur && dir) {
         const v = placeVector(dir);
         pos = v ? [cur.x + v[0], cur.y + v[1], cur.z + v[2]] : this.freeSpotNear(cur.x, cur.y, cur.z, cur.zone);
+        // Where the game's own grid puts it, by the rooms already mapped round it, if that lies the way he went
+        const g = v && !v[2] ? this.gridSpot(seen, cur.zone, cur.z) : null;
+        const grid = g && Math.sign(g[0] - cur.x) === v![0] && Math.sign(g[1] - cur.y) === v![1] ? g : null;
+        if (grid) pos = grid;
         const there = v ? this.occupied(...pos, cur.zone) : undefined;
-        if (v && there) {
+        if (grid && there) {
+          // Its square is taken: a room the grid puts elsewhere goes there, alone; one that belongs here stays, and
+          // the new room goes beside it. Never a row or column opened through land the grid has right (a room deleted
+          // and walked back into moved 197 rooms, then 167, on the plain by Port Macdunn, 2026-12-30).
+          const own = there.lock ? null : this.gridSpot(there, there.zone, there.z, there.id);
+          if (own && (own[0] !== there.x || own[1] !== there.y)) {
+            const free = !this.occupied(...own, there.zone) && !this.tileThere(...own, there.zone);
+            [there.x, there.y, there.z] = free ? own : this.freeSpotNear(...own, there.zone);
+          } else pos = this.freeSpotNear(...pos, cur.zone);
+        } else if (v && there) {
           if (this.stepsApart(cur.id, there.id, LOCAL_STEPS)) {
             // The natural spot is taken by a room a few steps from here (the area isn't a neat grid).
             // Open up a row/column of space there instead of dumping the room somewhere random.
-            this.makeRoom(cur, v);
+            // (on the game's grid, only a few rooms: where so many would move, it's the map here that is out of place)
+            this.makeRoom(cur, v, seen.gxy ? GRID_SHOVE_MAX : Infinity);
             pos = [cur.x + v[0], cur.y + v[1], cur.z + v[2]];
-            if (this.occupied(...pos, cur.zone)) pos = this.freeSpotNear(...pos, cur.zone); // only if another map fragment is in the way
+            if (this.occupied(...pos, cur.zone)) pos = this.freeSpotNear(...pos, cur.zone); // (no space could be opened: another map fragment is in the way)
           } else {
             // Taken by a room far from here by the way walked (a long road has come round to a place already
             // mapped, Genesis's roads being drawn to no scale): a column opened here would run through that
@@ -2436,7 +2544,7 @@ export class Mapper {
     if (seen.area) target.area = seen.area;
     if (seen.gxy) target.gxy = seen.gxy;
     if (seen.sec && target.sec !== seen.sec) { target.sec = seen.sec; this.sectionGained(target); }
-    if (darkSeen) target.dark = true;
+    if (darkSeen) setFact(target, 'dark', true, 'game');
     target.visits++;
 
     // a step between a ship and land is a transit however it's worded ("out", "gangplank"…)
@@ -2523,7 +2631,7 @@ export class Mapper {
 
   /** Shortest path from the current room, avoiding exits that refused us unless there's no other way. */
   pathTo(targetId: string, safe = false): string[] | null {
-    if (safe && this.data.rooms[targetId]?.dangerous) return null;
+    if (safe && yes(this.data.rooms[targetId], 'dangerous')) return null;
     const clean = this.bfs(targetId, true, safe);
     if (clean) return clean;
     // walking would need an exit that turned us away once: still walking, not a ship (not taking a
@@ -2568,7 +2676,7 @@ export class Mapper {
     if (!r) return;
     // (one find outranks a later "nothing special": the room grows herbs whatever that search was for)
     const h = (r.herbs ??= { spot: spot ? 'spot' : 'none' });
-    if (spot) h.spot = 'spot'; else if (!h.found) h.spot = 'none';
+    if (found) { h.spot = 'spot'; delete h.by; } else if (h.by !== 'player') { if (spot) h.spot = 'spot'; else if (!h.found) h.spot = 'none'; }
     if (found) { const f = ((h.found ??= {})[found] ??= { n: 0, last: '' }); f.n++; f.last = new Date(now).toISOString(); }
     if (spot) {
       const gap = h.lastAt ? now - Date.parse(h.lastAt) : Infinity;
@@ -2584,6 +2692,16 @@ export class Mapper {
       h.lastAt = new Date(now).toISOString();
     }
     this.onChange();
+  }
+  /** The herb just found here, told apart from others that look the same: one find goes from its look to its name. */
+  herbNamed(id: string, look: string, name: string, at?: string): boolean {
+    const f = this.data.rooms[id]?.herbs?.found, was = f?.[look];
+    if (!f || !was || look === name) return false;
+    const x = (f[name] ??= { n: 0, last: '' });
+    x.n++; if ((at ?? was.last) > x.last) x.last = at ?? was.last;
+    if (--was.n <= 0) delete f[look];
+    this.onChange();
+    return true;
   }
   /**
    * How long a searched-out room takes to grow herbs again. The room's count clears only when it resets or unloads;
@@ -2612,7 +2730,7 @@ export class Mapper {
     const rs = ids.map(id => this.data.rooms[id]).filter(Boolean);
     if (!rs.length) return 0;
     this.snapshot();
-    for (const r of rs) { if (on) r.dangerous = true; else delete r.dangerous; }
+    for (const r of rs) setFact(r, 'dangerous', on || null, 'player');
     this.onChange();
     return rs.length;
   }
@@ -2641,7 +2759,7 @@ export class Mapper {
       for (const [ex, to] of Object.entries(r.exits)) {
         if (!to || seen.has(to) || !this.data.rooms[to] || r.transit?.[ex]) continue; // walking only: ships come and go
         if (avoidBlocked && r.blocked?.[ex]) continue;
-        if (safe && this.data.rooms[to].dangerous) continue;
+        if (safe && yes(this.data.rooms[to], 'dangerous')) continue;
         seen.add(to);
         prev.set(to, { from: id, via: ex });
         if (to === targetId) {
@@ -2694,7 +2812,8 @@ export class Mapper {
   /**
    * Make the cell next to `from` in direction `v` free by inserting an empty row/column/level
    * just beyond it. Only rooms connected to `from` move, so other map fragments keep their shape.
-   * For diagonals either axis works; we pick the one that stretches fewer links.
+   * For diagonals either axis works; we pick the one that stretches fewer links. Nothing is moved
+   * onto a room that stays (one of another fragment), nor more than `max` rooms: an axis that would do that isn't used.
    */
   /** Whether room b is within `max` steps of room a, by the exits mapped (either way). */
   private stepsApart(a: string, b: string, max: number): boolean {
@@ -2712,7 +2831,7 @@ export class Mapper {
     return false;
   }
 
-  private makeRoom(from: Room, v: [number, number, number]) {
+  private makeRoom(from: Room, v: [number, number, number], max = Infinity) {
     const ids = this.componentOf(from.id);
     const rooms = [...ids].map(i => this.data.rooms[i]);
     const shiftRooms = (axis: 0 | 1 | 2) => {
@@ -2721,9 +2840,13 @@ export class Mapper {
     };
     let best: { axis: 0 | 1 | 2; moved: Set<string>; cost: number } | null = null;
     const adj = this.adjacency();
+    const cell = (r: Room, axis = 0, d = 0) => { const p = [r.x, r.y, r.z]; p[axis] += d; return `${r.zone}|${p.join()}`; };
+    const still = new Set(Object.values(this.data.rooms).filter(r => !ids.has(r.id)).map(r => cell(r)));
     for (const axis of [0, 1, 2] as const) {
       if (!v[axis]) continue;
       const moved = shiftRooms(axis);
+      if (moved.size > max) continue;
+      if ([...moved].some(id => still.has(cell(this.data.rooms[id], axis, Math.sign(v[axis]))))) continue;
       let cost = 0;
       for (const id of ids) for (const n of adj.get(id) ?? []) if (moved.has(id) !== moved.has(n.id)) cost++;
       if (!best || cost < best.cost) best = { axis, moved, cost };
@@ -2970,12 +3093,86 @@ export class Mapper {
     return finding;
   }
 
-  /** Flag a room as of peculiar interest (reason), or clear the flag (null). */
-  setInterest(roomId: string, reason: string | null): boolean {
+  /** Flag a room as of peculiar interest (reason), or clear the flag (null). False: the player's own words stand there. */
+  setInterest(roomId: string, reason: string | null, by: 'player' | 'claude' = 'player'): boolean {
+    const r = this.data.rooms[roomId];
+    if (!r || (by === 'claude' && r.facts?.interest?.by === 'player')) return false;
+    this.setFact(roomId, 'interest', reason, by);
+    return true;
+  }
+
+  /** The player (or Claude) says what a room is, or how it stands; null takes back what was said. One Undo restores it. */
+  setFact(roomId: string, id: FactId, v: boolean | string | null, by: 'player' | 'claude' = 'player'): boolean { return this.setFacts(roomId, { [id]: v }, by); }
+  /** Several at once, that go together: one Undo for them all. */
+  setFacts(roomId: string, facts: Partial<Record<FactId, boolean | string | null>>, by: 'player' | 'claude' = 'player'): boolean {
     const r = this.data.rooms[roomId];
     if (!r) return false;
     this.snapshot();
-    if (reason) r.interest = reason; else delete r.interest;
+    if (!(Object.entries(facts) as [FactId, boolean | string | null][]).map(([id, v]) => setFact(r, id, v, by)).some(Boolean)) return false;
+    this.onChange();
+    return true;
+  }
+  /** What's said of a command that works in a room (null: off the record). One Undo restores it. */
+  setCommand(roomId: string, cmd: string, patch: { when?: Condition | null; note?: string | null; off?: boolean } | null, by: 'player' | 'claude' = 'player'): boolean {
+    const r = this.data.rooms[roomId];
+    if (!r) return false;
+    this.snapshot();
+    if (!setCommand(r, cmd, patch, by)) return false;
+    this.onChange();
+    return true;
+  }
+  /** The command that lists what a room sells of these kinds (null: off the record). The player's or Claude's can be undone. */
+  setListing(roomId: string, ids: SaleId[], cmd: string | null, by: 'player' | 'claude' | 'seen' = 'player'): boolean {
+    const r = this.data.rooms[roomId];
+    if (!r) return false;
+    if (by === 'player' || (by === 'claude' && cmd)) this.snapshot();
+    if (!ids.map(id => setListing(r, id, cmd, by)).some(Boolean)) return false;
+    this.onChange();
+    return true;
+  }
+  /** Something the game showed about a room. Never over the player's word. Returns whether it was news. */
+  learn(r: Room | null | undefined, id: FactId, v: boolean | string, why?: string, by: FactBy = 'game'): boolean {
+    if (!r || !setFact(r, id, v, by, why)) return false;
+    this.onChange();
+    return true;
+  }
+
+  /** Whether the room grows herbs, by the player's word; null: as never searched. What was found there stays known. */
+  setHerbSpot(roomId: string, spot: 'spot' | 'none' | null): boolean {
+    const r = this.data.rooms[roomId];
+    if (!r) return false;
+    this.snapshot();
+    if (spot) r.herbs = { ...r.herbs, spot, by: 'player' };
+    else if (r.herbs?.found) { r.herbs.spot = 'spot'; delete r.herbs.by; }
+    else delete r.herbs;
+    this.onChange();
+    return true;
+  }
+  /** A skill that no longer stands in the way here. */
+  removeSkillGate(roomId: string, i: number): boolean {
+    const r = this.data.rooms[roomId];
+    if (!r?.skillGates?.[i]) return false;
+    this.snapshot();
+    r.skillGates.splice(i, 1); if (!r.skillGates.length) delete r.skillGates;
+    this.onChange();
+    return true;
+  }
+  /** Give a room's area back to Claude's care: the player's placing no longer holds it, nor out of areas. */
+  areaToClaude(roomId: string): boolean {
+    const r = this.data.rooms[roomId];
+    if (!r || !(r.areaByPlayer || r.noArea)) return false;
+    this.snapshot();
+    delete r.areaByPlayer; delete r.noArea; this.stretchCache = null;
+    this.onChange();
+    return true;
+  }
+  /** Mark an exit the game doesn't list (hidden), or a command that takes him elsewhere by magic (portal), or not. */
+  setExitMark(roomId: string, exit: string, mark: 'hidden' | 'portals', on: boolean): boolean {
+    const r = this.data.rooms[roomId];
+    if (!r || !(exit in r.exits) || !!r[mark]?.includes(exit) === on || (mark === 'portals' && isStdDir(normalizeDir(exit)))) return false;
+    this.snapshot();
+    r[mark] = on ? [...(r[mark] ?? []), exit] : r[mark]!.filter(x => x !== exit);
+    if (!r[mark]!.length) delete r[mark];
     this.onChange();
     return true;
   }
@@ -3068,7 +3265,7 @@ export class Mapper {
         out.push({ room: r, path });
       }
       for (const [ex, to] of Object.entries(r.exits)) {
-        if (!to || prev.has(to) || !rooms[to] || r.blocked?.[ex] || r.transit?.[ex] || (safe && rooms[to].dangerous)) continue;
+        if (!to || prev.has(to) || !rooms[to] || r.blocked?.[ex] || r.transit?.[ex] || (safe && yes(rooms[to], 'dangerous'))) continue;
         prev.set(to, { from: id, via: ex });
         q.push(to);
       }
@@ -3143,7 +3340,10 @@ export class Mapper {
     if (a.blocked) b.blocked = { ...a.blocked, ...(b.blocked ?? {}) };
     if (a.short && !b.short) b.short = a.short;
     if (a.areaId && !b.areaId && this.area(a.areaId)?.zone === b.zone) b.areaId = a.areaId;
-    if (a.interest) b.interest = b.interest && b.interest !== a.interest ? `${b.interest}; ${a.interest}` : a.interest;
+    mergeFacts(a, b);
+    mergeListings(a, b);
+    mergeCommands(a, b);
+    if (a.herbs && (!b.herbs || (b.herbs.spot === 'none' && a.herbs.spot === 'spot'))) b.herbs = a.herbs;
     if (a.hidden) b.hidden = [...new Set([...(b.hidden ?? []), ...a.hidden])];
     if (a.probed) b.probed = [...new Set([...(b.probed ?? []), ...a.probed])].filter(d => !(d in b.exits));
     if (a.notes) b.notes = b.notes ? `${b.notes}\n${a.notes}` : a.notes;
@@ -3249,7 +3449,7 @@ export class Mapper {
    * ship, disembark where it calls). Null when no known route joins them.
    */
   route(targetId: string, safe = false): Leg[] | null {
-    if (safe && this.data.rooms[targetId]?.dangerous) return null;
+    if (safe && yes(this.data.rooms[targetId], 'dangerous')) return null;
     // on foot if at all possible, even through an exit that turned Scar away once (gates open again,
     // guards change): a ship only when nothing on foot gets there
     return this.routeBfs(targetId, true, safe, false) ?? this.routeBfs(targetId, false, safe, false)
@@ -3303,7 +3503,7 @@ export class Mapper {
       for (const [ex, to] of Object.entries(r.exits)) if (to && !r.transit?.[ex] && !(avoidBlocked && r.blocked?.[ex])) edges.push([ex, to, false]);
       if (ships) for (const [ex, tr] of Object.entries(r.transit ?? {})) for (const to of tr.dests) edges.push([ex, to, true]);
       for (const [ex, to, transit] of edges) {
-        if (done.has(to) || !rooms[to] || (safe && rooms[to].dangerous)) continue;
+        if (done.has(to) || !rooms[to] || (safe && yes(rooms[to], 'dangerous'))) continue;
         // boarding is the crossing; getting off the ship again is part of it
         const nc = c + (transit ? (this.zone(r.zone)?.kind === 'ship' ? 1 : SEA_CROSSING) : 1);
         if (nc >= (cost.get(to) ?? Infinity)) continue;

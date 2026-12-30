@@ -17,7 +17,9 @@ import type { Supplies } from './supplies';
 import type { Npcs, Npc } from './npcs';
 import { expOnKill } from './mechanics';
 import { blowWho } from './combatlog';
-import { shopKnowledge, foodPlaces, packPlaces, sellPlaces } from './supplies';
+import { shopKnowledge, foodPlaces, packPlaces, sellPlaces } from './places';
+import { yes, textOf, said, isSale, SALES } from './roomfacts';
+import { ASKS, tidyCmd } from './listings';
 import { specialExitFor, dirVector } from './mapper';
 import { Daytime, regionOf, closesAtNight, isNight, shopBuys } from './daytime';
 import { SEA_CROSSING, exploreStatus, describePath, opposite, abbreviate, isStdDir, normalizeDir, STD_DIRS, transitKind, roomTitle, isEnterCmd, TRY_MOVE_VERBS, looksOutdoors, isTimedAction } from './mapper';
@@ -228,6 +230,10 @@ export interface AgentDeps {
   /** The rare, meaningful words of some text, for searching the map with. */
   keyTerms?(text: string, limit: number, exceptRoom?: string): string[];
   transcript(roomId: string): TranscriptEntry[];
+  /** What a room is (a shop, a bank, a pier…), in words. */
+  placesOf?(r: Room): string[];
+  /** The commands that work only in a room, and what each depends on (roomcommands.ts). */
+  commandsOf?(r: Room): Record<string, unknown>[];
   /** Rooms where Scar has sold something (whatever they're called). */
   soldAt?(): string[];
   /** The time of day per region, from the game's descriptions (daytime.ts). */
@@ -896,7 +902,7 @@ export class Agent {
         // past work next door wastes the player's time.
         const isNew = (r: Room) => ['none', 'partial'].includes(exploreStatus(r)) || untestedExits(r).length > 0;
         const isDue = (r: Room) => !!this.d.stale && this.d.stale(r).length > 0;
-        const all = m.nearest(r => !r.dangerous && (isNew(r) || isDue(r)), lim, true);
+        const all = m.nearest(r => !yes(r, 'dangerous') && (isNew(r) || isDue(r)), lim, true);
         const due = all.filter(n => !isNew(n.room));
         const cur = m.current;
         const curDue = cur && this.d.stale ? this.d.stale(cur) : [];
@@ -1415,7 +1421,7 @@ export class Agent {
             // shops by their name, and anywhere Scar has actually sold (a shop called something else)
             const named = sellPlaces(Object.values(m.data.rooms));
             const known = new Set(named.map(x => x.roomId));
-            const places = [...named, ...(this.d.soldAt?.() ?? []).filter(id => !known.has(id) && m.data.rooms[id]).map(id => ({ roomId: id, title: roomTitle(m.data.rooms[id]) }))];
+            const places = [...named, ...(this.d.soldAt?.() ?? []).filter(id => !known.has(id) && m.data.rooms[id] && said(m.data.rooms[id], 'shop') !== false).map(id => ({ roomId: id, title: roomTitle(m.data.rooms[id]) }))];
             const rated = places.map(x => {
               const t = this.d.transcript(x.roomId);
               const sells = t.filter(e => /^(?:\[claude\]\s*)?sell\b/i.test(e.cmd.trim()));
@@ -1537,12 +1543,23 @@ export class Agent {
       }
       case 'flag_room': {
         const r = this.target(p.room_id);
-        if (p.clear === true) { this.d.mapper().setInterest(r.id, null); return { ok: true, room: r.id, flag: null }; }
+        const theirs = 'The player wrote what is of interest here: it stays as they put it. Record details with record_finding instead.';
+        if (p.clear === true) { if (!this.d.mapper().setInterest(r.id, null, 'claude')) throw new Error(theirs); return { ok: true, room: r.id, flag: null }; }
         const reason = String(p.reason ?? '').replace(/\s+/g, ' ').trim();
         if (!reason) throw new Error('Give a reason: what makes this room interesting.');
         if (reason.length > 300) throw new Error('Keep the reason to one or two sentences (the details belong in findings).');
-        this.d.mapper().setInterest(r.id, reason);
+        if (!this.d.mapper().setInterest(r.id, reason, 'claude')) throw new Error(theirs);
         return { ok: true, room: r.id, flag: reason };
+      }
+      case 'set_listing_command': {
+        const r = this.target(p.room_id), cmd = tidyCmd(String(p.command ?? ''));
+        const kinds = (Array.isArray(p.kinds) ? p.kinds.map(String) : []).filter(isSale);
+        if (!kinds.length) throw new Error(`Say what it lists: ${SALES.join(', ')}.`);
+        if (!ASKS.test(cmd)) throw new Error('Only a command that looks can be a listing command (list, browse, read, examine): ScottMud sends it at every visit.');
+        const theirs = kinds.filter(k => r.listings?.[k]?.by === 'player'), mine = kinds.filter(k => !theirs.includes(k));
+        if (!mine.length) throw new Error('The player set that listing command: it stays as they put it.');
+        this.d.mapper().setListing(r.id, mine, cmd, 'claude');
+        return { ok: true, room: r.id, command: cmd, kinds: mine, ...(theirs.length ? { kept_as_the_player_set: theirs } : {}) };
       }
       case 'set_room_short': {
         const r = this.target(p.room_id);
@@ -1861,7 +1878,7 @@ export class Agent {
     let best: { room: Room; steps: number; d: number } | null = null;
     for (const [rid, path] of m.distances()) {
       const r = m.data.rooms[rid];
-      if (!r || r.zone !== dest.zone || r.dangerous) continue;
+      if (!r || r.zone !== dest.zone || yes(r, 'dangerous')) continue;
       const d = Math.hypot(r.x - dest.x, r.y - dest.y) + Math.abs(r.z - dest.z) * 3 + path.length * 0.01;
       if (!best || d < best.d) best = { room: r, steps: path.length, d };
     }
@@ -1890,7 +1907,7 @@ export class Agent {
     const id = String(p.room_id ?? '');
     const dest = m.data.rooms[id];
     if (!dest) throw new Error('No such room. search_map finds rooms by name or description.');
-    if (dest.dangerous) throw new Error(`The player marked "${dest.short || dest.name}" as dangerous: you never go in there. Tell them, and pick something else.`);
+    if (yes(dest, 'dangerous')) throw new Error(`The player marked "${dest.short || dest.name}" as dangerous: you never go in there. Tell them, and pick something else.`);
     const route = m.pathTo(id, true);
     if (!route) {
       if (m.route(id, true)) return this.voyageTo(id);
@@ -2276,12 +2293,14 @@ export class Agent {
       refused_exits: r.blocked ?? {},
       exits_that_open_after: r.prereq && Object.keys(r.prereq).length ? r.prereq : undefined,
       if_exit_refused: r.fallback && Object.keys(r.fallback).length ? r.fallback : undefined,
-      dangerous: r.dangerous ? 'The player marked this room dangerous: you never go in.' : undefined,
-      exits_into_dangerous_rooms: (xs => xs.length ? xs : undefined)(Object.entries(r.exits).filter(([, to]) => to && rooms[to]?.dangerous).map(([e]) => e)),
+      dangerous: yes(r, 'dangerous') ? 'The player marked this room dangerous: you never go in.' : undefined,
+      exits_into_dangerous_rooms: (xs => xs.length ? xs : undefined)(Object.entries(r.exits).filter(([, to]) => to && yes(rooms[to], 'dangerous')).map(([e]) => e)),
       notes: r.notes || undefined,
       findings: (r.findings ?? []).map(f => ({ item: f.item, kind: f.kind, description: f.description, revealed_by: f.revealedBy, exit: f.exit })),
       summary: r.summary || undefined,
-      of_interest: r.interest || undefined,
+      of_interest: textOf(r, 'interest'),
+      this_room_is: (xs => (xs?.length ? xs : undefined))(this.d.placesOf?.(r)),
+      room_commands: (xs => (xs?.length ? xs : undefined))(this.d.commandsOf?.(r)),
       books_found_here: this.d.library ? (bs => bs.length ? bs.map(b => ({ book_id: b.id, title: b.title, subject: b.subject })) : undefined)(this.d.library().forRoom(r.id)) : undefined,
       recorded_game_text: this.d.transcript(r.id).length,
       exploration: exploreStatus(r),
@@ -2460,7 +2479,8 @@ export class Agent {
     const from = m.current;
     const r = await this.sendCommand(cmd, fast, readingFlag) as Record<string, unknown>;
     if (!from || m.current?.id !== from.id || r.stopped || this.isPaused()) return r;
-    const fb = m.fallbackFor(from, cmd);
+    const door = m.doorInstead(from, cmd, String(r.reply ?? ''));
+    const fb = door ? [door] : m.fallbackFor(from, cmd);
     if (!fb.length) return r;
     let last: Record<string, unknown> = r;
     for (const c of fb) last = await this.sendCommand(c, fast, false, true) as Record<string, unknown>;
@@ -2474,7 +2494,7 @@ export class Agent {
     cmd = fixAsk(cmd);
     // an exit that only opens after an action the map knows ("pull leather-bound book"): do that first
     const opened: string[] = [];
-    if (!known && !this.busy && !this.d.mapper().leadsTo(this.d.mapper().current, cmd)?.dangerous) for (const pre of this.d.mapper().prereqFor(this.d.mapper().current, cmd)) {
+    if (!known && !this.busy && !yes(this.d.mapper().leadsTo(this.d.mapper().current, cmd), 'dangerous')) for (const pre of this.d.mapper().prereqFor(this.d.mapper().current, cmd)) {
       const sentAt = Date.now();
       await this.sendCommand(pre, fast, false, true);
       if (isTimedAction(pre)) await this.d.afterSearch?.(sentAt);
@@ -2492,7 +2512,7 @@ export class Agent {
     const v = classify(cmd, cfg, new Set([...this.alsoAllowed, ...this.jobAllowed]), Object.keys(this.d.mapper().current?.exits ?? {}), this.jobOverride);
     if (v.kind === 'deny') throw new Error(`Refused by ScottMud: ${v.reason}`);
     const into = this.d.mapper().leadsTo(this.d.mapper().current, cmd);
-    if (into?.dangerous) throw new Error(`Refused by ScottMud: "${cmd}" leads into "${into.short || into.name}", which the player marked as dangerous. You never go in there; find another way or tell the player.`);
+    if (into && yes(into, 'dangerous')) throw new Error(`Refused by ScottMud: "${cmd}" leads into "${into.short || into.name}", which the player marked as dangerous. You never go in there; find another way or tell the player.`);
 
     const cur = this.d.mapper().current;
     const roomId = cur?.id ?? '';
@@ -2582,7 +2602,7 @@ export class Agent {
       if (timedOut) result.note = delayed ? 'The result of this action did not arrive in time; check get_output.' : 'No prompt arrived within 20 s; the reply may be incomplete. Check get_output.';
       if (opened.length) result.opened_with = `ScottMud did ${opened.map(x => `"${x}"`).join(', ')} first: the map knows this way only opens after that.`;
       if (after?.id !== before) result.moved = 'You are now in a different room.';
-      if (after?.dangerous && after.id !== before) {
+      if (after && yes(after, 'dangerous') && after.id !== before) {
         // walked into one by a way the map didn't know led there: stop at once
         const why = `Claude walked into "${after.short || after.name}", which you marked as dangerous (by "${cmd}", a way the map didn't know led there).`;
         if (!this.isPaused()) this.pause(why); else this.d.notice(`Claude: ${why}`);

@@ -6,7 +6,7 @@
 
 import type { Equipment, Item } from './equipment';
 import { coinsShort, type ShopListing, type ShopWare } from './shop';
-import { WEAPON_WORD, ARMOUR_WORD } from './supplies';
+import { WEAPON_WORD, ARMOUR_WORD } from './places';
 
 export interface ShopViewDeps {
   equipment: () => Equipment | undefined;
@@ -17,6 +17,8 @@ export interface ShopViewDeps {
   buy: (ware: ShopWare) => Promise<void>;
   relist: () => void;
   sellAll: () => void;
+  /** Whether the room buys anything (a pub doesn't: no Sell all). */
+  buys: () => boolean;
   /** In a herb shop: how many stacks of herbs he marked sellable he has (Sell all sells those, nothing else); null in any other shop. */
   herbStacks: () => number | null;
   /** Can Scar act now (connected, not fighting)? */
@@ -44,7 +46,7 @@ export function wareNumbers(E: Equipment | undefined, ware: ShopWare): WareNumbe
     if (ARMOUR_CATEGORY.test(c)) return { kind: 'armour' };
     if (WEAPON_WORD.test(ware.name)) return { kind: 'weapon' };
     if (ARMOUR_WORD.test(ware.name)) return { kind: 'armour' };
-    return { kind: c && !/^general$/i.test(c) ? 'other' : null };
+    return { kind: ware.menu || (c && !/^general$/i.test(c)) ? 'other' : null };
   }
   if (it.slot === 'weapon') {
     const w = E.worth(it);
@@ -106,6 +108,7 @@ export class ShopView {
   private busy = new Set<string>();
   /** Where the list came from when it isn't fresh ("Last listed 2 h ago"). */
   private note = '';
+  private headings = new Map<string, string>();
   private sort: ShopSort = (localStorage.getItem('shopSort') as ShopSort | null) ?? 'shop';
   private sortBar: HTMLElement;
 
@@ -131,7 +134,7 @@ export class ShopView {
     body.append(this.list, this.pane);
     const foot = el('div', 'shop-foot');
     this.status = el('span', 'shop-status');
-    const again = el('button', 'shop-again', '↻ List again'); again.type = 'button'; again.title = 'Ask the shop for its list again ("list")'; again.onclick = () => this.d.relist();
+    const again = el('button', 'shop-again', '↻ List again'); again.type = 'button'; again.title = 'Ask the shop for its list again'; again.onclick = () => this.d.relist();
     this.sellBtn = el('button', 'shop-sell', '💰 Sell all'); this.sellBtn.type = 'button';
     this.sellBtn.onclick = () => this.d.sellAll();
     foot.append(this.status, el('span', 'spacer'), again, this.sellBtn);
@@ -141,8 +144,9 @@ export class ShopView {
   /** What the shop has, as last listed. */
   wares(): ShopWare[] { return this.listing?.wares ?? []; }
 
-  /** A shop's list, freshly read. */
-  show(shopName: string, listing: ShopListing, note?: string) {
+  /** What the room has for sale: one list, or several as one, each under its heading (by the command that listed it). */
+  show(shopName: string, listing: ShopListing, note?: string, headings?: Map<string, string>) {
+    this.headings = headings ?? new Map();
     this.title.textContent = shopName;
     this.listing = listing;
     this.note = note ?? '';
@@ -153,6 +157,7 @@ export class ShopView {
   /** The Sell button for the kind of shop this is: herbs where herbs are bought, else his loot. */
   sellState() {
     const n = this.d.herbStacks(), ok = this.d.canAct();
+    this.sellBtn.hidden = !this.d.buys();
     this.sellBtn.textContent = n === null ? '💰 Sell all' : '💰 Sell all herbs';
     this.sellBtn.disabled = !ok || n === 0;
     this.sellBtn.title = n === null ? 'Sell all: the Sell macro (everything in his pack that isn\'t kept, as /sell does)'
@@ -165,27 +170,34 @@ export class ShopView {
     const ok = this.d.canAct();
     this.sellState();
     if (!l) { this.status.textContent = ''; return; }
-    const n = l.wares.reduce((a, w) => a + w.count, 0);
-    this.status.textContent = `${l.empty || !n ? 'Nothing for sale.' : `${n} for sale${l.truncated ? ' (the shop shows only the first 30)' : ''}`}${this.note ? ` · ${this.note}${ok ? '' : ' (not connected)'}` : ''}`;
+    const n = l.wares.reduce((a, w) => a + w.count, 0), menu = !!n && l.wares.every(w => w.menu);
+    this.status.textContent = `${l.empty || !n ? 'Nothing for sale.' : `${n} ${menu ? 'on the menu' : 'for sale'}${l.truncated ? ' (the shop shows only the first 30)' : ''}`}${this.note ? ` · ${this.note}${ok ? '' : ' (not connected)'}` : ''}`;
     if (!l.wares.length) this.list.append(el('p', 'muted shop-none', l.empty ? 'The store room is empty.' : 'Nothing for sale here.'));
     const E = this.d.equipment();
-    for (const b of this.sortBar.querySelectorAll<HTMLElement>('.shop-sort-btn')) b.classList.toggle('on', b.dataset.sort === this.sort);
-    const shown = sortWares(l.wares, this.sort, w => wareNumbers(E, w));
-    if (l.wares.length && !shown.length) this.list.append(el('p', 'muted shop-none', this.sort === 'hitpen' ? 'No weapons for sale here.' : 'No armour for sale here.'));
-    else if (shown.length < l.wares.length) this.status.textContent += ` · showing ${this.sort === 'hitpen' ? 'weapons' : 'armour'} only`;
+    // (weapons only, or armour only, says nothing of a herbalist's list or a pub's menu: as listed there)
+    const gear = this.d.herbStacks() === null && l.wares.some(w => !w.menu || ['weapon', 'armour'].includes(wareNumbers(E, w).kind ?? ''));
+    for (const b of this.sortBar.querySelectorAll<HTMLElement>('[data-sort=hitpen], [data-sort=ac]')) b.hidden = !gear;
+    const sort = !gear && this.sort !== 'price' ? 'shop' : this.sort;
+    for (const b of this.sortBar.querySelectorAll<HTMLElement>('.shop-sort-btn')) b.classList.toggle('on', b.dataset.sort === sort);
+    const shown = sortWares(l.wares, sort, w => wareNumbers(E, w));
+    if (l.wares.length && !shown.length) this.list.append(el('p', 'muted shop-none', sort === 'hitpen' ? 'No weapons for sale here.' : 'No armour for sale here.'));
+    else if (shown.length < l.wares.length) this.status.textContent += ` · showing ${sort === 'hitpen' ? 'weapons' : 'armour'} only`;
+    const several = sort === 'shop' && new Set(shown.map(w => w.list)).size > 1;
+    let under: string | undefined;
     for (const w of shown) {
+      if (several && w.list !== under) { under = w.list; this.list.append(el('h4', 'shop-heading', this.headings.get(under ?? '') ?? 'For sale')); }
       const row = el('div', `shop-row${w.name === this.selected ? ' sel' : ''}`);
       const thumb = el('div', 'shop-thumb', w.name.charAt(0).toUpperCase());
       void this.d.picture(E?.find(w.name)?.name ?? w.name).then(url => { if (!url) return; const img = el('img', 'shop-thumb'); img.src = url; img.alt = ''; thumb.replaceWith(img); });
-      const st = wareStats(E, w.name);
+      const st = w.menu && !E?.find(w.name) ? { good: '', value: '', known: true } : wareStats(E, w.name);
       const mid = el('div', 'shop-mid');
       mid.append(el('div', 'shop-name', `${cap(E?.find(w.name)?.name ?? w.name)}${w.count > 1 ? ` ×${w.count}` : ''}`), el('div', `shop-stats${st.known ? '' : ' unknown'}`, st.good));
       if (st.value) mid.append(el('div', 'shop-value', st.value));
       const price = el('div', 'shop-price', coinsShort(w.cc));
-      if (w.maxCc > w.cc) { price.textContent += '+'; price.title = `From ${coinsShort(w.cc)} to ${coinsShort(w.maxCc)}: each copy is priced by its own worth.`; }
+      if (w.maxCc > w.cc) { price.textContent += '+'; price.title = `From ${coinsShort(w.cc)} to ${coinsShort(w.maxCc)}: ${w.menu ? 'by size.' : 'each copy is priced by its own worth.'}`; }
       const buy = el('button', 'shop-buy', this.busy.has(w.name) ? 'Buying…' : 'Buy'); buy.type = 'button';
       buy.disabled = !ok || this.busy.has(w.name);
-      buy.title = `Buy the ${w.name}${w.maxCc > w.cc ? ' (the shop picks which copy)' : ''}: ${coinsShort(w.cc)}`;
+      buy.title = `Buy the ${w.name}${w.maxCc > w.cc && !w.menu ? ' (the shop picks which copy)' : ''}: ${coinsShort(w.cc)}`;
       buy.onclick = e => {
         e.stopPropagation();
         this.busy.add(w.name); this.render();

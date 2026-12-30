@@ -115,3 +115,61 @@ export function herbStat(text: string): 'strength' | 'dexterity' | 'constitution
   if (/\b(?:courage|courageous|brave(?:ry)?|discipline)\b/.test(t)) return 'discipline';
   return null;
 }
+
+// ---- herbs that look alike. Two herbs can have one short name ("brown broad-headed mushroom" is both astaldo and
+// tyelka), so a find names only a look. The names he knows for a look are the listing's brackets; the examine of the one
+// in his hand says which of them it is. A herb known apart is written the listing's way, "[tyelka] brown broad-headed
+// mushroom", wherever it's kept.
+
+/** How a herb looks: its short name without the bracket. */
+const lookOf = (name: string) => name.replace(/^\[[^\]]*\]\s*/, '').trim().toLowerCase();
+
+/**
+ * The names the listing has given for one look, each once: the listing cuts long names short ("three-leaf clove",
+ * "hellebore stinkw"), and the cut one is the same herb as the whole.
+ */
+export function namesForLook(look: string, listed: Iterable<string>): string[] {
+  const out: string[] = [], k = lookOf(look);
+  for (const n of listed) { const b = bracketName(n)?.toLowerCase(); if (b && lookOf(n) === k && !out.includes(b)) out.push(b); }
+  return out.filter(a => !out.some(b => b !== a && b.startsWith(a) && a.length >= 14));
+}
+
+/**
+ * Which of those herbs a description is of: the one named whole in it ("known as Tyelka"; the first named, when it
+ * mentions another), else the one with a word of its own there that no other has ("This little red strawberry…" is the
+ * wild strawberry). Undefined when it names none of them, or can't tell.
+ */
+export function whichHerb(look: string, text: string, names: string[]): string | undefined {
+  const t = text.toLowerCase().replace(/\s+/g, ' ');
+  const at = (w: string) => { const m = new RegExp(`(?<![a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).exec(t); return m ? m.index : -1; };
+  const whole = names.map(n => ({ n, i: at(n) })).filter(x => x.i >= 0).sort((a, b) => a.i - b.i || b.n.length - a.n.length);
+  if (whole.length) return whole[0].n;
+  const seen = new Set(lookOf(look).split(/[\s-]+/));
+  const own = names.filter(n => n.split(/[\s-]+/).some(w => w.length > 3 && !seen.has(w) && !names.some(o => o !== n && o.split(/[\s-]+/).includes(w)) && at(w) >= 0));
+  if (own.length === 1) return own[0];
+  // (the only herb known to look so: its kind named is enough)
+  return names.length === 1 && at(names[0].split(/\s+/).pop()!) >= 0 ? names[0] : undefined;
+}
+
+/** A herb as shown: "[tyelka] brown broad-headed mushroom" is "tyelka (brown broad-headed mushroom)". */
+export function herbLabel(name: string): string { const b = bracketName(name); return b ? `${b} (${lookOf(name)})` : name; }
+
+/**
+ * Whether a room only may grow herbs: it answered "You search everywhere, but find no herbs." and none was ever found.
+ * A room whose list of herbs is empty says the same (std/room/description.c search_for_herbs), so it takes a find, or
+ * the player's word, to be sure.
+ */
+export function herbsOnlyPossible(r: { herbs?: { spot: 'spot' | 'none'; found?: Record<string, unknown>; by?: string } } | null | undefined): boolean {
+  const h = r?.herbs;
+  return h?.spot === 'spot' && h.by !== 'player' && !Object.keys(h.found ?? {}).length;
+}
+
+/**
+ * Whether a command searches for any herb at all: only then does "nothing special" say the room has none. Named
+ * ("search here for vallenwood blossom") it may say only that this one isn't here, and "for herb" got it in a room
+ * where "for herbs" found one 12 seconds later (2026-12-20).
+ */
+export function searchesAllHerbs(cmd: string, aliases: string[] = []): boolean {
+  const c = cmd.trim().toLowerCase().replace(/\s+/g, ' ');
+  return aliases.includes(c) || /^search (?:here )?for herbs$/.test(c);
+}

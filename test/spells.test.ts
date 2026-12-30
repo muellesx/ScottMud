@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent } from '../src/renderer/spells';
+import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, specialLine } from '../src/renderer/spells';
 
 const LIST = `hydrokine       Hurl icicles at your enemy (tooth, frosty raspberry)
 numastomo       Communicate with fellow Academics (silver coin)
@@ -66,4 +66,15 @@ test('gem shards: what makes them, and petifrago\'s lines (Scar\'s logs)', () =>
   assert.ok(!isShatterSpell({ target: 'Personal', desc: 'Transform your skin to stone' }));
   assert.equal(shatterLine('As the light fades, you see seven black onyx shards in their place.'), 'seven black onyx shards');
   assert.ok(nothingToShatter("You don't find anything on the ground that you can use petifrago upon."));
+});
+
+test('a special cast, refused and ready again, in each guild\'s words', () => {
+  const his = [{ name: 'bakmadaingis', desc: 'Prismatic spray - a damaging beam of multicoloured light' }, { name: 'cheiropoto', desc: 'Strike at your enemy with the elements' }];
+  const at = (l: string) => specialLine(l, his);
+  assert.deepEqual(at('> You feel ready to cast prismatic spray again.'), { name: 'bakmadaingis', is: 'ready' });
+  assert.deepEqual(at("You close your eyes and begin reciting from memory powerful words of magic, 'Bakmada Ingis!'"), { name: 'bakmadaingis', is: 'begun' });
+  assert.deepEqual(at('You feel ready again to invoke the powers of cheiropoto.'), { name: 'cheiropoto', is: 'ready' });
+  assert.deepEqual(at('You do not feel ready yet to call upon the powers of cheiropoto.'), { name: 'cheiropoto', is: 'notyet' });
+  assert.equal(at('You feel calm again.'), null);
+  assert.equal(at('You feel ready to cast fireball again.'), null);
 });

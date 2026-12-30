@@ -430,3 +430,18 @@ test('combat log: what\'s worked out from the fights (armour where blows land, b
   assert.deepEqual(c.foeAcAt('orcish runt'), {}, 'moved to its entry');
   assert.deepEqual(c.foeAcAt('npc7'), { body: { ac: 100, blows: 20 } });
 });
+
+test('combatlog: prismatic spray\'s blow is its beam, not the finger pointed first', () => {
+  const c = new CombatLog(null), foe = 'slow sickly female aghar highbulp';
+  let t = 1_000_000, landed = 0;
+  c.onSpellLanded = () => { landed++; };
+  const at = (l: string) => { t += 500; return c.line(l, ctx as never, t); };
+  at(`You attack the ${foe}.`);
+  c.specialCast('bakmadaingis', t);
+  at("You close your eyes and begin reciting from memory powerful words of magic, 'Bakmada Ingis!'");
+  at(`You point a crooked finger towards the ${foe}.`);
+  assert.equal(landed, 0);
+  at(`A beam of multicoloured light hits the ${foe} in the body, causing numbing pain.`);
+  assert.equal(landed, 1);
+  assert.equal(c.data.hits!['bakmadaingis: other'].example, 'A beam of multicoloured light hits the {foe} in the body, causing numbing pain.');
+});

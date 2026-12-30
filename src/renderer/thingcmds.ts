@@ -141,10 +141,29 @@ export function thingCommands(d: ThingDeps) {
   const herbTrue = d.herbTrue, herbKey = d.herbKey;
   /** Whether what the game handed over is this herb. */
   const isHerb = (rawName: string, got: string) => { const t = herbTrue(rawName), g = oneOfItem(got); return sameThing(herbKey(rawName), g) || sameThing(oneOfItem(herbKey(rawName)), g) || (!!t && sameThing(t, g)); };
+  /**
+   * What to call several of a herb by its true name. The plural; but a name that is its own plural ("athelas", "skunk
+   * berries") is taken as one of them, so those by number ("34 athelas" is that many of them, not the 34th:
+   * sys/global/cmdparse.c).
+   */
+  const several = (t: string, n: number): string[] => { const p = pluralName(t); return p === t ? [`${n} ${t}`] : [p]; };
+  const ONE_BY_ONE = 60, REFUSED = /\bdon't want\b|\bonly buys?\b|\bnot interested\b/i;
   /** A command about a herb in his hands (`count` of it). */
   async function herbCmd(step: Step, make: (word: string) => string, rawName: string, count = 1): Promise<string> {
     const t = herbTrue(rawName);
-    if (t) { const r = await step(make(count > 1 ? pluralName(t) : t)); if (!unknownThing(r)) return r; }
+    if (t) {
+      const out: string[] = [];
+      for (const w of count > 1 ? several(t, count) : [t]) {
+        const r = await step(make(w));
+        if (unknownThing(r)) continue;
+        if (count < 2 || !/^\d/.test(w) || REFUSED.test(r) || !/\b(?:You (?:sold|sell|put|drop|give)|places) an? /i.test(r)) return r;
+        out.push(r); // (it took the number for one of them)
+      }
+      if (count > 1) { // (no word for several of it: one at a time, till none is left or one is refused)
+        for (let i = out.length; i < Math.min(count, ONE_BY_ONE); i++) { const r = await step(make(t)); if (unknownThing(r)) break; out.push(r); if (REFUSED.test(r)) break; }
+        if (out.length) return out.join('\n');
+      }
+    }
     return itemCmdAll(step, make, oneOfItem(herbKey(rawName)), count);
   }
   /**
@@ -167,7 +186,17 @@ export function thingCommands(d: ThingDeps) {
       r = `That was the ${oneOfItem(got)}, not the ${key}: put back.`;
       return false;
     };
-    if (t && await take(count > 1 ? pluralName(t) : t)) return { ok: true, reply: r, n: count };
+    if (t) {
+      const all: string[] = [];
+      let n = 0;
+      // (how many came, as the game says; "many" is all of them)
+      const came = (w: string) => { const g = gotten(r) ?? ''; n += /^many\b/i.test(g) || (w !== t && !/^\d/.test(w)) ? count : /^a dozen\b/i.test(g) ? 12 : Math.max(1, d.count(g)); all.push(r); };
+      let other = false;
+      for (const w of count > 1 ? several(t, count) : [t]) { const ok = await take(w); if (ok) { came(w); break; } if (ok === false) other = true; }
+      // (the game has no such plural, "wintergreen leaves", or handed over fewer: the rest one at a time)
+      if (count > 1 && !other) while (n < count && all.length < ONE_BY_ONE && await take(t)) came(t);
+      if (n) return { ok: true, reply: all.join('\n'), n: Math.min(n, count) };
+    }
     const text = (n: string) => (d.herbText(n) ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
     const mine = text(rawName);
     const nouns = [...new Set([...(t ? [t.split(' ').pop()!] : []), ...itemNouns(key)])];
@@ -184,14 +213,16 @@ export function thingCommands(d: ThingDeps) {
         for (let i = 1; i < count; i++) { if (!(await take(w))) break; all.push(r); }
         return { ok: true, reply: all.join('\n'), n: all.length };
       };
+      // (the blue glass herb jar shows nothing in it to "exa first flower in jar": there, by taking one and looking)
+      let looks = !!mine;
       if (mine) for (let n = 1; n <= ORDINALS.length;) {
         const seen = await step(`exa ${nth(n, one)} in ${d.jarWord()}`);
-        if (unknownThing(seen)) break;
+        if (unknownThing(seen)) { if (n === 1) looks = false; break; }
         const low = seen.replace(/^(?:>\s*)+/gm, '').replace(/\s+/g, ' ').trim().toLowerCase();
         if (low.includes(mine)) { const g = await got(n); if (g) return g; }
         n += low.includes(mine) ? 1 : pile(h => !!text(h) && low.includes(text(h)));
       }
-      else for (let n = 1; n <= ORDINALS.length;) {
+      if (!looks) for (let n = 1; n <= ORDINALS.length;) {
         const g = await got(n);
         if (g) return g;
         const other = /^That was the (.+), not the /.exec(r)?.[1];

@@ -1957,3 +1957,106 @@ test('an exit is marked blocked only when the answer reads as the game turning h
     'You are on the pier south of Cadu. To the east the pier continues towards land.', 'This is a crossroads where the roads from Solace and Haven meet. A sign stands here.'])
     assert.equal(isRefusal(m, () => rooms), false, m);
 });
+
+// The Caravan Gate of Kabal, as the game sent it (2026-12-29): the map knew only "climb gate" (from nights it was shut),
+// and "north" was turned into that with the gate standing open.
+const gate = (state: string) => ({ id: 'in', short: 'The Caravan Gate', x: 20, y: 6, exits: ['east', 'south', 'west', 'in'], doors: ['n', 'north'],
+  long: `This is where Caravan Street leads through the massive steel doors.\nThere is a gatehouse here.\nThere is ${state} pair of massive steel doors leading north.\nThere are four obvious exits: east, south, west and in.\n` });
+const outside = (state: string) => ({ id: 'out', short: 'Outside the Caravan Gate', x: 20, y: 5, exits: ['northeast'], doors: ['s', 'south'],
+  long: `You now stand just outside the Caravan Gate.\nThere is ${state} pair of massive steel doors leading south.\nThere is one obvious exit: northeast.\n` });
+const atGate = () => {
+  const x = mk(); x.m.gmcpAvailable = true;
+  x.m.gmcpRoomInfo(gate('a closed')); reply(x.m);
+  x.m.noteCommand('climb gate'); x.m.gmcpRoomInfo(outside('a closed')); reply(x.m);
+  assert.equal(x.m.data.rooms.gin.exits['climb gate'], 'gout', 'the way over it is on the map');
+  const { gin, gout } = x.m.data.rooms; Object.assign(gout, { x: gin.x, y: gin.y - 1, z: gin.z }); // (as on his map)
+  return x;
+};
+
+test('a gate is walked through when it stands open, and climbed when it is shut', () => {
+  const { m } = atGate(), inn = m.data.rooms.gin;
+  m.noteCommand('climb gate'); m.gmcpRoomInfo(gate('an open')); reply(m);
+  assert.equal(m.current!.id, 'gin');
+  assert.equal(m.exitMeant(inn, 'n'), null, 'open: north goes as typed');
+  assert.equal(m.exitMeant(inn, 'climb gate'), 'north', 'and a route over it goes through it');
+  assert.equal(m.exitMeant(inn, 'n', true), 'climb gate', 'offline, the way the map knows');
+  reply(m, 'There is a closed pair of massive steel doors leading north.');
+  assert.equal(m.exitMeant(inn, 'n'), 'climb gate', 'shut since, by a look: over it');
+  reply(m, 'There is an open pair of massive steel doors leading north.');
+  m.noteCommand('north'); m.gmcpRoomInfo(outside('an open')); reply(m);
+  assert.equal(m.current!.id, 'gout'); assert.equal(inn.exits.north, 'gout', 'north is on the map now');
+  m.noteCommand('south'); m.gmcpRoomInfo(gate('a closed')); reply(m);
+  assert.equal(m.exitMeant(inn, 'north'), 'climb gate', 'and still climbed when shut, with both on the map');
+  assert.equal(m.exitMeant(inn, 'climb gate'), null);
+});
+
+test('a gate that turns out open or shut after all: the other way is tried, and neither is marked refused', () => {
+  const { m, log } = atGate(), inn = m.data.rooms.gin;
+  m.noteCommand('climb gate'); m.gmcpRoomInfo(gate('a closed')); reply(m);
+  m.noteCommand('climb gate'); reply(m, 'But the gate is open! It would look kind of stupid to climb it now.');
+  const [, cmd, outcome, msg] = log.at(-1)!;
+  assert.equal(outcome, 'refused');
+  assert.equal(m.doorInstead(inn, cmd, msg), 'north'); assert.equal(inn.blocked, undefined);
+  assert.equal(m.exitMeant(inn, 'n'), null, 'known open from then on');
+  assert.equal(m.doorInstead(inn, 'north', 'The Caravan Gate is closed!'), 'climb gate');
+  m.data.rooms.gout.x += 5; assert.equal(m.doorInstead(inn, 'north', 'The Caravan Gate is closed!'), 'climb gate', 'wherever the map has the far side'); m.data.rooms.gout.x -= 5;
+  assert.equal(m.doorInstead(inn, 'north', 'You are too tired to move in that direction.'), null, 'only for the door');
+  assert.equal(m.doorInstead(inn, 'east', 'The shop is closed!'), null, 'no way over it: nothing tried');
+});
+
+/** A 7 by 6 plain on the game's grid (4 by 2 a step), every room linked to its eight neighbours; "x,y" names each. */
+function plain() {
+  const { m } = mk();
+  const D: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0], northeast: [1, -1], northwest: [-1, -1], southeast: [1, 1], southwest: [-1, 1] };
+  const id = (x: number, y: number) => `g${x},${y}`;
+  const ways = (x: number, y: number) => Object.entries(D).filter(([, [dx, dy]]) => x + dx >= 0 && x + dx < 7 && y + dy >= 0 && y + dy < 6);
+  const zone = 'z1';
+  const rooms = Object.fromEntries(Array.from({ length: 42 }, (_, i) => [i % 7, Math.floor(i / 7)]).map(([x, y]) => [id(x, y), {
+    id: id(x, y), name: `Plain ${x},${y}`, desc: '', x, y, z: 0, zone, visits: 1, sig: '', gxy: [1 + x * 4, 1 + y * 2] as [number, number], sec: 's1',
+    exits: Object.fromEntries(ways(x, y).map(([e, [dx, dy]]) => [e, id(x + dx, y + dy)])),
+  }]));
+  m.data = { ...m.data, rooms, currentId: id(3, 2), zones: { z1: { id: zone, name: 'Plain', kind: 'land' } } } as typeof m.data;
+  (m as unknown as { curSec: string }).curSec = 's1';
+  const walk = (cmd: string, x: number, y: number) => { m.noteCommand(cmd); m.gmcpRoomInfo({ id: `${x},${y}`, short: `Plain ${x},${y}`, long: 'Grass.', exits: ways(x, y).map(([e]) => e), x: 1 + x * 4, y: 1 + y * 2 }); m.feedLine('> ', true); };
+  const at = (x: number, y: number) => { const r = m.data.rooms[id(x, y)]; return [r.x, r.y]; };
+  const wrong = () => Object.values(m.data.rooms).filter(r => r.id !== id(r.x, r.y)).map(r => r.id);
+  return { m, id, walk, at, wrong };
+}
+
+test('a room deleted and walked back into takes its own square; only the room put there moves', () => {
+  const { m, id, walk, at, wrong } = plain();
+  m.deleteRoom(id(3, 3));
+  assert.ok(m.moveRoom(id(3, 4), 3, 3), 'the room south of it, moved up into the gap');
+  walk('s', 3, 3);
+  assert.equal(m.current!.id, id(3, 3));
+  assert.deepEqual(at(3, 3), [3, 3]);
+  assert.deepEqual(at(3, 4), [3, 4], 'back to its own square');
+  assert.deepEqual(wrong(), [], 'nothing else moved');
+  assert.ok(m.undo());
+  assert.deepEqual(at(3, 4), [3, 3], 'one Undo puts it back');
+});
+
+test('a room that belongs where it is, or is locked, stays: the new one goes beside it', () => {
+  const { m, id, walk, wrong } = plain();
+  m.deleteRoom(id(3, 3));
+  m.moveRoom(id(3, 4), 3, 3);
+  m.data.rooms[id(3, 4)].lock = 'l1';
+  walk('s', 3, 3);
+  assert.deepEqual(wrong().sort(), [id(3, 3), id(3, 4)]);
+  const r = m.current!;
+  assert.ok(!Object.values(m.data.rooms).some(o => o.id !== r.id && o.x === r.x && o.y === r.y), 'on a square of its own');
+});
+
+test('space opened for a new room never pushes rooms onto ones they are not joined to', () => {
+  const { m } = mk();
+  room(m, 'Square', 'There are two obvious exits: east and south.');
+  m.noteCommand('e'); room(m, 'Road', 'There are two obvious exits: west and south.');
+  m.noteCommand('s'); room(m, 'Field', 'There are two obvious exits: north and west.');
+  const sq = Object.values(m.data.rooms).find(r => r.name.startsWith('Square'))!, field = m.current!;
+  assert.ok(m.moveRoom(field.id, sq.x, sq.y + 1)); // on the square a new room south of Square would take
+  m.data.rooms.lone = { ...field, id: 'lone', name: 'Lone', sig: 'lone', exits: {}, x: sq.x, y: sq.y + 2 }; // joined to nothing, next in the row
+  m.setCurrent(sq.id);
+  m.noteCommand('s'); room(m, 'Lane', 'There is one obvious exit: north.');
+  const seen = new Set(Object.values(m.data.rooms).map(r => `${r.x},${r.y}`));
+  assert.equal(seen.size, Object.keys(m.data.rooms).length, 'no two rooms on one square');
+});

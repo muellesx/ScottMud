@@ -2,6 +2,7 @@
 // the recorded game text. BM25 ranking with per-field weights; results grouped by room.
 // "quoted phrases" must appear exactly; -word excludes.
 
+import { textOf } from './roomfacts';
 import type { MapData } from './mapper';
 import type { TranscriptEntry } from '../shared/types';
 
@@ -31,6 +32,7 @@ function stem(w: string): string {
   if (w.length > 5 && w.endsWith('ing')) return w.slice(0, -3);
   if (w.length > 4 && w.endsWith('ied')) return w.slice(0, -3) + 'y';
   if (w.length > 4 && w.endsWith('ies')) return w.slice(0, -3) + 'y';
+  if (w.length > 4 && w.endsWith('ie')) return w.slice(0, -2) + 'y'; // ("zombie" meets "zombies")
   if (w.length > 4 && w.endsWith('ed')) return w.slice(0, -2);
   if (w.length > 4 && w.endsWith('es') && /(?:sh|ch|x|z|ss)es$/.test(w)) return w.slice(0, -2);
   if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
@@ -78,7 +80,7 @@ export class MapSearch {
     for (const r of Object.values(rooms)) {
       this.add(r.id, 'name', 'room name', r.name);
       if (r.short) this.add(r.id, 'name', 'short description', r.short);
-      if (r.interest) this.add(r.id, 'finding', 'flagged as interesting', r.interest);
+      { const why = textOf(r, 'interest'); if (why) this.add(r.id, 'finding', 'flagged as interesting', why); }
       this.add(r.id, 'description', 'description', r.desc);
       this.add(r.id, 'summary', 'write-up', r.summary ?? '');
       this.add(r.id, 'notes', 'your notes', r.notes ?? '');

@@ -13,8 +13,7 @@
     <section id="left">
       <header id="toolbar">
     <button id="btn-connect" class="primary">Connect</button>
-    <span id="status" class="muted">Not connected</span>
-    <span class="spacer"></span>
+    <span id="status" hidden>Not connected</span>
     <button id="btn-quests" title="Quests: every quest from the orbs, with hints and leads">Quests</button>
     <button id="btn-library" title="Codex · Books: the books Claude has transcribed, word for word">Books</button>
     <button id="btn-players" title="Codex · Players: everyone you've met who plays">Players</button>
@@ -27,11 +26,10 @@
         <input id="search-input" placeholder="Search scrollback… (Enter = older, Shift+Enter = newer, Esc = close)" />
         <span id="search-count" class="muted"></span>
       </div>
-      <div id="claude-console" hidden>
-        <div class="cc-head"><span class="cc-title">Claude</span><span class="spacer"></span><button id="cc-clear" type="button" title="Clear Claude's messages from this pane (the conversation itself goes on)">Clear</button><button id="cc-hide" type="button" title="Hide (it comes back when Claude next writes)">✕</button></div>
+      <div id="claude-console">
         <div id="claude-log" tabindex="-1"></div>
-        <div id="cc-size" title="Drag to make Claude's pane taller or shorter"></div>
       </div>
+      <div id="cc-size" title="Drag to share the height between Claude and the game"></div>
       <div id="output-wrap">
         <div id="output" tabindex="-1"></div>
         <div id="tail" hidden></div>
@@ -51,11 +49,13 @@
       </div>
     </section>
 
-    <!-- the game panel: the room's picture fills it; everything else sits on top of the picture -->
     <!-- the room's name on the board, over the game panel -->
     <div id="right-col">
-      <div id="game-bar"><h3 id="room-name">—</h3></div>
+      <div id="game-bar"><h3 id="room-name">—</h3><time id="me-time" hidden></time></div>
+    <!-- the game panel: the stage (the room's picture, with everything that sits on it) inset in it, the control bar
+         on the panel itself under it -->
     <aside id="right">
+      <div id="stage">
       <img id="room-picture-under" alt="" hidden />
       <img id="room-picture-img" alt="" hidden />
       <div id="game-shade"></div>
@@ -146,7 +146,8 @@
       <!-- a shop's wares: opened by itself in a shop (shopview.ts) -->
       <section class="side-card" id="shop-card"></section>
       <section class="side-card" id="room-details">
-        <div class="panel-head"><span id="room-details-title">Room</span></div>
+        <div class="panel-head"><span>Room</span></div>
+        <div id="room-details-head"></div>
         <nav id="room-details-tabs"></nav>
         <div id="room-details-body"></div>
       </section>
@@ -179,6 +180,8 @@
           </div>
         </div>
       </section>
+      </div>
+
       </div>
 
       <!-- the control bar: skill slots at the left, Claude, what applies here, the panels' buttons at the right -->
@@ -292,6 +295,10 @@
   <dialog id="npc-dlg" class="item-overlay">
     <button type="button" class="overlay-close item-close" aria-label="Close" title="Close (Esc)">✕</button>
     <div id="npc-dlg-body"></div>
+  </dialog>
+  <dialog id="listing-dlg" class="item-overlay">
+    <button type="button" class="overlay-close item-close" aria-label="Close" title="Close (Esc)">✕</button>
+    <div id="listing-dlg-body"></div>
   </dialog>
   <dialog id="item-dlg" class="item-overlay">
     <button type="button" class="overlay-close item-close" aria-label="Close" title="Close (Esc)">✕</button>

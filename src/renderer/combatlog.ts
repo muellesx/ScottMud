@@ -505,7 +505,7 @@ export class CombatLog {
       if (c && adj) { const a = (adj[1] ?? adj[2] ?? adj[3]).toLowerCase(); this.castEl = ({ mercurial: 'water', impregnable: 'earth', volatile: 'air', burning: 'fire', moisture: 'water' } as Record<string, string>)[a] ?? a; return false; }
       // (the foe doing something to him is never his spell: "The dangerous hairy orc slashes you with its claws!")
       const foeActs = [...this.foes.keys()].some(d => new RegExp(`^(?:the |an? )?${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(l)) && /\b(?:you|your)\b/i.test(l);
-      const standard = foeActs || IN_HIT.test(l) || IN_MISS.test(l) || IN_ABSORB.test(l) || /: |\b(?:shouts|says|asks|died|You killed|attacks you|flees|panics|arrives|leaves|tries to get|is fighting)\b/i.test(l);
+      const standard = foeActs || IN_HIT.test(l) || IN_MISS.test(l) || IN_ABSORB.test(l) || /: |\b(?:shouts|says|asks|died|You killed|attacks you|flees|panics|arrives|leaves|tries to get|is fighting)\b/i.test(l) || /^You point a crooked finger towards\b/i.test(l); // (the School's gesture: its beam is the next line)
       const live = () => [...this.foes.keys()].filter(d => now - this.foes.get(d)!.seen < 60_000).find(d => low.includes(d));
       const keyOf = (d: string) => l.replace(new RegExp(d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), '{foe}');
       if (this.castLanded && now - this.castLanded.at < 3000 && !standard && low.includes(this.castLanded.foe)) { this.ownLine(keyOf(this.castLanded.foe)); this.lastKind = 'mine'; return true; }

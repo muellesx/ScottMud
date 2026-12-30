@@ -15,7 +15,10 @@
 //  - a herbalist's "499 nightshades for 80 coppers each.", a food seller's "Round of Cheese  210 coppers";
 //  - tables without a coin header: "| 95  | adildra   |   0 pc |   0 gc |   2 sc |   2 cc |" (Ariel's herbs, the first
 //    number its stock), "| 1 | A heavy leather backpack (open)......| 0 P  5 G 11 S  4 C|" (the first number a "#").
-// Pubs' menus ("Dried Fruit      10 coppers") are answered to "read menu", not "list", and aren't read here.
+//  - two wares a line under " Qty   Herb Name          PC GC SC CC | Qty    Herb Name          PC GC SC CC" (the
+//    herbalist by Michel Delving, who answers only "list herbs": "list" gets "List what? <list chapters> perhaps?").
+// Pubs, bakeries, tack shops and the like put theirs on a menu, pricelist or sign instead ("read menu"): parseMenu.
+// parseListing reads either, going by the command it answers.
 
 import { coinsToCc } from './equipment';
 
@@ -30,6 +33,10 @@ export interface ShopWare {
   maxCc: number;
   /** The shop's own word for its kind, where its table has one ("Axe", "Helmet", "General"). */
   category?: string;
+  /** Off a menu, pricelist or sign: as many as he likes, one price, and no "list <it>" or "show <it>" to ask about it. */
+  menu?: boolean;
+  /** The command whose reply listed it, where a room has several lists. */
+  list?: string;
 }
 
 export interface ShopListing {
@@ -71,7 +78,7 @@ export function parseShopList(text: string): ShopListing {
   // a boxed table: its columns from its header row (the name, how many, its kind, the four coins); a table without
   // one read by what its cells look like
   let cols: { name: number; qty: number; cat: number; price: number } | null = null;
-  let hashCol = -1;
+  let hashCol = -1, paired = false;
   const coinCell = /^(\d+)\s*([pgsc])c$/i, fourCell = /^(\d+)\s*P\s+(\d+)\s*G\s+(\d+)\s*S\s+(\d+)\s*C$/i;
   const V: Record<string, number> = { p: 1728, g: 144, s: 12, c: 1 };
   for (const raw of text.split('\n')) {
@@ -98,6 +105,11 @@ export function parseShopList(text: string): ShopListing {
       add(name.replace(/\.{2,}$/, ''), cc, qi >= 0 ? Number(cells[qi]) : 1);
       continue;
     }
+    if (/^\s*Qty\s+.*\bName\s+PC\s+GC\s+SC\s+CC\b/i.test(line)) { paired = true; continue; }
+    if (paired) {
+      const half = line.split('|').map(h => /^\s*(\d+)\s+([a-z].*?)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$/i.exec(h));
+      if (half[0]) { for (const h of half) if (h) add(h[2], Number(h[3]) * V.p + Number(h[4]) * V.g + Number(h[5]) * V.s + Number(h[6]), Number(h[1])); continue; }
+    }
     let m = LINE.exec(line.trim());
     if (m) { add(m[1], /^That item/.test(m[2]) ? 0 : coinsToCc(m[2]) ?? 0); continue; }
     m = STOCK_LINE.exec(line.trim());
@@ -112,6 +124,75 @@ export function parseShopList(text: string): ShopListing {
     if (m) { add(m[1], coinsToCc(m[2]) ?? 0); continue; }
   }
   return { wares: [...by.values()], truncated, empty: !by.size && EMPTY.test(text) };
+}
+
+const COIN = '(?:platinum|plat|gold|silver|coppers?|[pgsc]c|[pgsc])\\b(?:\\s*coins?\\b)?';
+/** A line's price at its end: "12 cc", "1g  6 sc", "1 silver and 3 copper coins", "13 /  7 cc" (a price a size), "20 cc's", "5 cc each". */
+const MENU_PRICE = new RegExp(`^(.*?)((?:\\d+\\s*/\\s*)*\\d+\\s*${COIN}(?:\\s*(?:,|and)?\\s*\\d+\\s*${COIN})*)(?:'s)?(?:\\s+each)?[.!]?(?:\\s*<(?:buy|order)\\s[^>]*>)?$`, 'i');
+const COIN_CC: Record<string, number> = { p: 1728, g: 144, s: 12, c: 1 };
+
+/**
+ * The wares on a menu, pricelist or sign, a line each with the price at the end: "Ale ....... 12 cc", "| Red Wine. . . 24 cc |",
+ * "4. 'A shot of whiskey' ...  175 cc", "Beer    - 70 cc", "Oats, by the bag:   2 gold", "| Rack of Lamb |  13 sc ||". The
+ * name and the price stand apart (dots, a dash, a colon, a rule or a gap), so a price in a sentence isn't a ware.
+ */
+export function parseMenu(text: string): ShopListing {
+  const by = new Map<string, ShopWare>();
+  let last = '';
+  for (const raw of text.split('\n')) {
+    // (the box around it: rules, stars and corners at either side)
+    const line = raw.replace(/^[\s>|*+]+/, '').replace(/[\s|*+\\]+$/, ''), before = last;
+    last = line;
+    const m = MENU_PRICE.exec(line);
+    if (!m) continue;
+    const bullet = /^-\s+/.test(line);
+    let name = m[1].replace(/^(?:-+\s+|\d+[.)]\s*)/, '').replace(/^[A-Z][A-Za-z ]*:\s+(?=\S)/, '');
+    const cut = /[\s.:|-]*$/.exec(name)![0];
+    name = name.slice(0, name.length - cut.length);
+    if (!(bullet ? cut.length : /[.:|-]|\s{2}/.test(cut))) continue;
+    name = name.replace(/\s*\([^)]*\)\s*$/, '').replace(/^['"‘“]+|['"’”]+$/g, '');
+    if (/^[^a-z]*(?:bottle|glass|mug|bowl|plate|bag|basket)\b.*\bof$/i.test(before.split(/\s+/).slice(1).join(' '))) name = `${before} ${name}`; // ("Small bottle of", the rest on the next line)
+    name = name.replace(/^(?:an?|the)\s+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!/^[a-z]/.test(name) || name.length > 50 || /[<>!?:;|]|\.\s|\b(?:costs?|prices?|fees?|you|your)\b/.test(name)) continue;
+    const each = /^((?:\d+\s*\/\s*)+)(\d+)\s*([pgsc])/i.exec(m[2]);
+    const prices = each ? [...each[1].split('/').filter(x => x.trim()), each[2]].map(n => Number(n) * COIN_CC[each[3].toLowerCase()])
+      : [[...m[2].matchAll(/(\d+)\s*([pgsc])/gi)].reduce((a, c) => a + Number(c[1]) * COIN_CC[c[2].toLowerCase()], 0)];
+    const lo = Math.min(...prices), hi = Math.max(...prices), had = by.get(name);
+    if (had) { had.cc = Math.min(had.cc, lo); had.maxCc = Math.max(had.maxCc, hi); } else by.set(name, { name, count: 1, cc: lo, maxCc: hi, menu: true });
+  }
+  return { wares: [...by.values()], truncated: false, empty: false };
+}
+
+/** What a listing command's reply has for sale: a stock list for "list", a menu for anything read; the other when that finds nothing. */
+export function parseListing(cmd: string, text: string): ShopListing {
+  const stock = /^(?:list|browse)\b/i.test(cmd.trim()), first = stock ? parseShopList(text) : parseMenu(text);
+  if (first.wares.length || first.empty) return first;
+  const other = stock ? parseMenu(text) : parseShopList(text);
+  return other.wares.length || other.empty ? other : first;
+}
+
+/** Several lists of one room as one, each ware under the first list that has it. */
+export function joinListings(lists: { cmd: string; text: string }[]): ShopListing {
+  const wares = new Map<string, ShopWare>();
+  let truncated = false, empty = false;
+  for (const { cmd, text } of lists) {
+    const l = parseListing(cmd, text);
+    truncated ||= l.truncated; empty ||= l.empty;
+    for (const w of l.wares) if (!wares.has(w.name)) wares.set(w.name, { ...w, list: cmd });
+  }
+  return { wares: [...wares.values()], truncated, empty: empty && !wares.size };
+}
+
+/**
+ * What to call something off a menu, likeliest first: its whole name, its noun when nothing else there shares it ("ale" of
+ * "pint of ale", "beer" of "nice cold beer", "wine" of "wine from ithilien"), and what it comes in ("bale" of "bale of hay").
+ * A word the keeper doesn't know costs nothing, so they're tried in turn.
+ */
+export function menuWords(name: string, all: string[]): string[] {
+  const alone = (w: string) => !all.some(o => o !== name && o.split(/[\s-]+/).includes(w));
+  const main = name.replace(/\s+(?:from|with|in|on|and|by|for)\s.*$/, ''), parts = main.split(/\s+of\s+/);
+  const nouns = [...parts].reverse().map(p => p.split(/\s+/).at(-1)!).filter(w => w.length > 2 && alone(w));
+  return [...new Set([name, main, ...(parts.length > 1 ? [parts.at(-1)!] : []), ...nouns])].filter(w => w === name || all.every(o => o !== w));
 }
 
 /** A price in coins, short: "6g 9s 10c". */

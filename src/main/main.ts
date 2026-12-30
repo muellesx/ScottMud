@@ -5,7 +5,7 @@ import * as net from 'node:net';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { TelnetParser, Negotiator, TextStream, escapeIac } from './telnet';
-import { DEFAULT_SETTINGS, Settings, TelnetEvent, migrateAgent } from '../shared/types';
+import { DEFAULT_SETTINGS, Settings, ClaudeEvent, TelnetEvent, migrateAgent } from '../shared/types';
 import { controlSocketPath, serveControl } from '../shared/control';
 import { sectionId, sectionTitle } from '../shared/mapsection';
 import { ClaudeRunner } from './claude';
@@ -316,8 +316,8 @@ function startControlServer() {
       })().then(resolve, reject);
       return;
     }
-    // (a preview only: game text and GMCP fed to the window as if the game had sent them, to see a fight or a team drawn)
-    if (PREVIEW && method === '__feed') { for (const ev of ((params as { events?: TelnetEvent[] })?.events ?? [])) win.webContents.send('telnet', ev); resolve({ ok: true }); return; }
+    // (a preview only: game text, GMCP and what Claude's run reports, fed to the window as if they had come, to see a fight or a team drawn)
+    if (PREVIEW && method === '__feed') { for (const ev of ((params as { events?: TelnetEvent[] })?.events ?? [])) win.webContents.send('telnet', ev); for (const ev of ((params as { claude?: ClaudeEvent[] })?.claude ?? [])) win.webContents.send('claude', ev); resolve({ ok: true }); return; }
     if (method === '__eval') { win.webContents.executeJavaScript(String((params as { js?: string })?.js ?? '')).then(resolve, reject); return; }
     const id = nextAgentId++;
     const timer = setTimeout(() => { agentPending.delete(id); reject(new Error('ScottMud did not answer in time.')); }, 170_000);
