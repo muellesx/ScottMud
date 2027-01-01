@@ -9,10 +9,14 @@ There are two commands. Neither needs a decision made: each check passes or stop
 The whole thing, in order:
 
 1. Quit ScottMud (so the last session's log is complete).
-2. `npm run replay` and wait for `replay: done.` (about 12 minutes for 99 sessions).
+2. `npm run replay` and wait for `replay: done.` (159 sessions took about an hour).
 3. `npm run cutover -- --dry-run` to read what it will do. Optional.
 4. `npm run cutover`
 5. `npm start`
+
+**While playing.** `npm run replay -- --replay-wait` replays every finished session, prints `replay: caught up. Waiting for
+ScottMud to quit.`, and holds. Quit ScottMud then: it replays the session just played and finishes, so ScottMud is
+closed for that one session's replay and the cutover only.
 
 ## 1. Replay
 
@@ -42,6 +46,8 @@ npm run cutover
 - Moves the old measured stores, their seed files and every `*.before-*` backup to `~/ScottMud/archive/<date-time>/`.
   Nothing is deleted.
 - Copies the replay's five stores into the data folder.
+- Carries over, by name, what the logs can't give back: objects' descriptions and words, and NPCs' notes, where the
+  rebuilt entry lacks them. Links conversations to their people again (player ids are given out afresh).
 - Reconnects pictures (below) and writes `cutover-report.json` into the archive folder.
 - Running it a second time changes nothing and says so.
 - `npm run cutover -- --dry-run` prints the same lines without changing anything, and may be run with ScottMud open.

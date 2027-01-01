@@ -112,9 +112,9 @@ export function expOnKill(ka: number, va: number): number {
  * its stat to his: [lo, hi]. (Its noise is small while both are under three times his appraise enemy skill.)
  */
 export function compareRatio(step: number, itAhead: boolean): [number, number] {
-  const bands: [number, number][] = [[0.9375, 1], [0.625, 0.9375], [0.3125, 0.625], [0.05, 0.3125]];
+  const bands: [number, number][] = [[0.95, 1], [0.6375, 0.95], [0.325, 0.6375], [0.05, 0.325]];
   const [a, b] = bands[Math.max(0, Math.min(3, step))];
-  if (step === 0) return [0.9375, 1 / 0.9375];
+  if (step === 0) return [0.95, 1 / 0.95];
   return itAhead ? [1 / b, 1 / a] : [a, b];
 }
 

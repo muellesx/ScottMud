@@ -19,7 +19,8 @@
 
 import type { CombatLog, FightContext, FightRecord } from './combatlog';
 import type { Equipment, Item } from './equipment';
-import { skillLevel } from './equipment';
+import { skillLevel, comparisonSteps } from './equipment';
+import { solve, STEP_LN, type Fit, type Row } from './jointfit';
 import type { Npcs } from './npcs';
 import type { StatKey } from './stats';
 import { type Estimate, estimate, combine, sureness } from './estimate';
@@ -45,6 +46,30 @@ export interface HitRate {
   load: number; dark: number;
 }
 
+/** (real minutes: a replay's clock runs hundreds of times faster) */
+const REFIT_MS = 5 * 60_000;
+/** How far a maker's price stands from sys/formulas.h (the weapons fought with: right on it on average), how far a weapon's to-hit and penetration differ, and how much copies of a kind of foe differ in hit points (all in logs). */
+const PRICE_SLACK = 0.2, EVEN_SPLIT = 0.35, COPIES = 0.2;
+/**
+ * How far apart a piece's comparisons put it from each other one (ln), once a pair: comparing the same two again gives
+ * the same step (their numbers haven't changed), so ten of them say no more than one.
+ */
+function tiesOf(it: Item, has: (id: string) => boolean): Map<string, Partial<Record<'hit' | 'dmg' | 'ac', { y: number; sd: number; half: number }>>> {
+  const by = new Map<string, Record<'hit' | 'dmg' | 'ac', { y: number; half: number }[]>>();
+  for (const c of it.comparisons) {
+    if (c.other <= it.id || !has(c.other)) continue; // (each is on both entries: once)
+    const s = comparisonSteps(c.text ?? '');
+    if (!s) continue;
+    const t = by.get(c.other) ?? { hit: [], dmg: [], ac: [] };
+    for (const k of ['hit', 'dmg', 'ac'] as const) if (s[k] !== undefined) t[k].push({ y: Math.sign(k === 'dmg' ? c.dmg : c.hit) * STEP_LN[s[k]!].mid, half: STEP_LN[s[k]!].half });
+    by.set(c.other, t);
+  }
+  // (copies near a cut-off fall now to one side, now the other: the middle of what they said. The game's draw: 8%)
+  const mean = (xs: { y: number; half: number }[]) => xs.length ? { y: xs.reduce((a, x) => a + x.y, 0) / xs.length, half: xs.reduce((a, x) => a + x.half, 0) / xs.length, sd: 0.08 } : undefined;
+  return new Map([...by].map(([k, t]) => [k, { hit: mean(t.hit), dmg: mean(t.dmg), ac: mean(t.ac) }]));
+}
+interface Joint { weapons: Map<string, { hit: Estimate; pen: Estimate; blows: number }>; foes: Map<string, Estimate> }
+
 export class CombatModel {
   constructor(private d: CombatModelDeps) {}
   private get log() { return this.d.log(); }
@@ -53,10 +78,14 @@ export class CombatModel {
 
   /** Everything worked out from the fights is good until they change (or the app says something else did). */
   private stamp = -1;
-  private penScaleCache: { per: Map<string, { s: number; blows: number }>; all: { s: number; n: number; spread: number } | null } | null = null;
+  private jointCache: Joint | null = null;
+  /** The fights moved on since it was fitted: fitted again, but no oftener than every few minutes (one fight among thousands hardly moves it). */
+  private jointStale = false;
+  private jointAt = 0;
+  private armourCache: Map<string, Estimate> | null = null;
   private foeHpCache = new Map<string, FoeHp | null>();
   private wearCache = new Map<string, { key: string; at: number[]; cum: number[] }>();
-  private fresh() { const len = this.log?.data.fights.length ?? 0; if (len !== this.stamp) { this.stamp = len; this.penScaleCache = null; this.foeHpCache.clear(); } }
+  private fresh() { const len = this.log?.data.fights.length ?? 0; if (len !== this.stamp) { this.stamp = len; this.jointStale = true; this.foeHpCache.clear(); } }
   /** Something the fights are read through changed (a weapon's wear, a skill, a stat): worked out again. */
   dirty() { this.stamp = -1; this.wearCache.clear(); }
 
@@ -120,75 +149,155 @@ export class CombatModel {
     return { pen, sd: pen * 0.5 };
   }
   /**
-   * How far appraisals put each weapon's penetration off, by the bare-hand yardstick: on a kind of foe whose maximum
-   * hit points Scar's fists and feet have pinned (30 or more of their blows: their pen is the mudlib's own), what a
-   * weapon's blows did there in hit points against what its appraised pen predicts. Per weapon fought with on such
-   * foes (20 or more blows there), and for the rest the middle one's, with their spread as doubt (one weapon's odd
-   * price, a cutlass priced at three times its bite, mustn't move every other).
+   * Every weapon and every foe he's fought, worked out together (jointfit.ts), in logs:
+   *  - a weapon's worth: to-hit + penetration (sys/formulas.h; a maker may price it off the formula: give or take 20%);
+   *  - a comparison of two weapons: their to-hits apart, and their penetrations;
+   *  - his blows with a weapon on a kind of foe: its penetration (as his skill and strength then, its wear, and the
+   *    foe's armour let it through) against the foe's maximum hit points. A weapon used beyond his skill says nothing
+   *    more of itself (F_PENMOD): the fit sees that by how little the damage would change;
+   *  - a bare hand's blows, whose penetration is the mudlib's own: the foe's hit points alone;
+   *  - a foe's constitution as "compare stats" put it: its hit points (F_MAX_HP).
+   * Fitted on his fights to 2026-12-30: foes' hit points foretold with their own comparison held back came within
+   * about 20%, two thirds within their stated doubt, nine in ten within twice it.
    */
-  penScales() {
+  private joint(): Joint {
     this.fresh();
-    if (this.penScaleCache) return this.penScaleCache;
-    const log = this.log;
-    const per = new Map<string, { s: number; blows: number }>();
-    const scar = this.scarForFit();
-    const base = { acAt: (f: string, w: string) => this.foeAcAt(f, w), attackPen, meanBlow, scar, wear: (g: string, at: string) => this.wearPen(g, at) };
-    const foes = new Set((log?.data.fights ?? []).filter(r => r.dir === 'out' && /\b(?:fist|foot)$/.test(r.gear)).map(r => r.foe));
-    const acc = new Map<string, { logS: number; w: number; blows: number }>();
-    for (const f of foes) {
-      const hands = log!.foeHp(f, { ...base, pen: (g, st) => this.handPen(g, st) });
-      if (!hands || hands.blows < 30) continue;
-      for (const g of new Set(log!.data.fights.filter(r => r.dir === 'out' && r.foe === f).map(r => r.gear))) {
-        const ap = this.appraisedPen(g);
-        if (!ap) continue;
-        const byIt = log!.foeHp(f, { ...base, pen: x => (x === g ? ap : null) });
-        if (!byIt || byIt.blows < 20) continue;
-        // what one of its blows should do for the foe's hit points to come out as the hands say: the pen that does that
-        const sk = scar?.skill(g) ?? 30, st = scar?.str ?? 40;
-        const want = meanBlow(attackPen(ap.pen, sk, st)) * hands.hp / byIt.hp;
-        let lo = 0.2, hi = 3;
-        for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (meanBlow(attackPen(ap.pen * m, sk, st)) < want) lo = m; else hi = m; }
-        const sc = (lo + hi) / 2, w = Math.min(hands.blows, byIt.blows);
-        if (sc < 0.21 || sc > 2.9) continue; // (at the search's edge: something else is wrong with those fights)
-        const a = acc.get(g) ?? { logS: 0, w: 0, blows: 0 };
-        a.logS += w * Math.log(sc); a.w += w; a.blows += byIt.blows; acc.set(g, a);
-      }
+    if (this.jointCache && !(this.jointStale && performance.now() - this.jointAt > REFIT_MS)) return this.jointCache;
+    this.jointStale = false; this.jointAt = performance.now(); this.armourCache = null;
+    const learnt = new Map<string, number | null>(), found = new Map<string, Item | undefined>(), acs = new Map<string, number>();
+    const memo = <K, V>(m: Map<K, V>, k: K, f: () => V): V => { if (!m.has(k)) m.set(k, f()); return m.get(k)!; };
+    const log = this.log, E = this.eq, N = this.d.npcs(), scar = this.scarForFit();
+    interface Part { n: number; skill: number; str: number; ac: number; wear: number; hand?: number }
+    const pairs = new Map<string, { w: string | null; foe: string; pct: number; parts: Part[] }>();
+    for (const r of log?.data.fights ?? []) {
+      if (r.dir !== 'out' || !r.hits) continue;
+      const str = r.ctx?.str ?? scar?.str;
+      if (str === undefined) continue;
+      const hand = this.handPen(r.gear, str), it = hand ? undefined : memo(found, r.gear, () => E?.find(r.gear));
+      if (!hand && it?.slot !== 'weapon') continue;
+      const skill = hand?.skill ?? r.ctx?.skill ?? scar?.skill(r.gear);
+      if (skill === undefined) continue;
+      // (a weapon's own blows count at what each has been learnt to do, or not at all)
+      let n = r.hits - r.absorbed, pct = r.dmg;
+      for (const [k, c] of Object.entries(r.custom ?? {})) { const d = memo(learnt, k, () => log!.learntDamage(k)); if (d === null) n -= c; else pct += c * d; }
+      if (n <= 0 || pct <= 0) continue;
+      let ac = 0, at = 0;
+      for (const [where, x] of Object.entries(r.locs ?? {})) { ac += memo(acs, `${r.foe}|${where}`, () => this.foeAcAt(r.foe, where) ?? 0) * x.n; at += x.n; }
+      const key = `${hand ? '' : it!.id}|${r.foe}`;
+      const p = pairs.get(key) ?? { w: hand ? null : it!.id, foe: r.foe, pct: 0, parts: [] };
+      p.pct += pct; p.parts.push({ n, skill, str, ac: at ? ac / at : 0, wear: hand ? 0 : this.wearPen(r.gear, r.at), ...(hand ? { hand: hand.pen } : {}) });
+      pairs.set(key, p);
     }
-    for (const [g, a] of acc) per.set(g, { s: Math.exp(a.logS / a.w), blows: a.blows });
-    // (for the rest: the middle weapon's, and how far they spread, as doubt; one weapon's odd price doesn't move it)
-    const ls = [...per.values()].map(x => Math.log(x.s)).sort((a, b) => a - b);
-    const mid = ls.length ? ls[Math.floor(ls.length / 2)] : 0;
-    const spread = ls.length > 1 ? Math.sqrt(ls.reduce((t, x) => t + (x - mid) ** 2, 0) / (ls.length - 1)) : 0.3;
-    return (this.penScaleCache = { per, all: ls.length ? { s: Math.exp(mid), n: ls.length, spread } : null });
+    const all = (E?.all ?? []).filter(x => x.slot === 'weapon');
+    const used = new Set([...pairs.values()].map(p => p.w));
+    const into = all.filter(x => x.comparisons.length || used.has(x.id)), inFit = new Set(into.map(x => x.id));
+    // what doesn't change from round to round
+    const base: Row[] = [], pen = new Map<string, number>();
+    for (const it of into) {
+      const w = E!.worth(it), L = Math.log(Math.max(2, (w?.cc ?? 900) - 20));
+      base.push({ of: [[`h:${it.id}`, 1], [`p:${it.id}`, 1]], y: L, sd: w ? Math.hypot(w.margin * Math.LN2, PRICE_SLACK) : 1.5, tag: w ? 'worth' : 'prior' });
+      base.push({ of: [[`h:${it.id}`, 1], [`p:${it.id}`, -1]], y: 0, sd: EVEN_SPLIT, tag: 'prior' });
+      pen.set(it.id, L / 2);
+      for (const [other, t] of tiesOf(it, x => inFit.has(x))) for (const k of ['hit', 'dmg'] as const) if (t[k]) base.push({ of: [[`${k === 'hit' ? 'h' : 'p'}:${it.id}`, 1], [`${k === 'hit' ? 'h' : 'p'}:${other}`, -1]], ...t[k]!, tag: 'compared' });
+    }
+    for (const foe of new Set([...pairs.values()].map(p => p.foe))) {
+      base.push({ of: [[`f:${foe}`, 1]], y: Math.log(500), sd: 1.2, tag: 'prior' });
+      const n = this.kind(foe), con = n ? N!.estimates(n)?.stats.constitution : undefined;
+      if (con?.n) { const hp = maxHp(con.value); if (hp > 20) base.push({ of: [[`f:${foe}`, 1]], y: Math.log(hp), sd: Math.min(1, Math.hypot(COPIES, con.sd * 25 / hp)), tag: 'con' }); }
+    }
+    let fit: Fit = { at: new Map() };
+    const blows = new Map<string, number>(), tells = new Map<string, number>();
+    // (what a blow does isn't quite a straight line in the weapon's penetration: solved, then again from there)
+    for (let round = 0; round < 4 && base.length; round++) {
+      const rows = [...base];
+      blows.clear(); tells.clear();
+      for (const p of pairs.values()) {
+        if (p.w !== null && !inFit.has(p.w)) continue;
+        const x0 = p.w ? pen.get(p.w)! : 0;
+        const did = (x: number) => p.parts.reduce((s, q) => s + q.n * meanBlow(attackPen(Math.max(1, (q.hand ?? Math.exp(x)) - q.wear), q.skill, q.str), q.ac), 0);
+        const b = did(x0), lo = did(x0 - 0.2), hi = did(x0 + 0.2);
+        if (!(b > 0) || !(lo > 0)) continue;
+        const slope = p.w ? (Math.log(hi) - Math.log(lo)) / 0.4 : 0;
+        const n = p.parts.reduce((s, q) => s + q.n, 0);
+        rows.push({ of: p.w ? [[`f:${p.foe}`, 1], [`p:${p.w}`, -slope]] : [[`f:${p.foe}`, 1]], y: Math.log(100 * b / p.pct) - slope * x0, sd: Math.hypot(0.6 / Math.sqrt(n), 0.2), tag: 'blows' });
+        blows.set(`f:${p.foe}`, (blows.get(`f:${p.foe}`) ?? 0) + n);
+        if (p.w) { blows.set(p.w, (blows.get(p.w) ?? 0) + n); tells.set(p.w, (tells.get(p.w) ?? 0) + n * slope); }
+      }
+      fit = solve(rows, k => k.startsWith('f:'));
+      for (const k of pen.keys()) pen.set(k, Math.max(1, Math.min(6, fit.at.get(`p:${k}`)!.x)));
+    }
+    const est = (k: string, n: number, source: Estimate['source'], note?: string) => { const v = fit.at.get(k); return v ? estimate(Math.exp(v.x), Math.exp(v.x) * v.sd, n, source, note) : null; };
+    const weapons: Joint['weapons'] = new Map();
+    for (const it of into) {
+      const n = blows.get(it.id) ?? 0, telling = (tells.get(it.id) ?? 0) >= 10;
+      const pe = est(`p:${it.id}`, telling ? n : it.readings.length + it.comparisons.length, telling ? 'measured' : 'appraised', n >= 20 && !telling ? 'his skill with it in those fights was under its penetration, so his blows can\'t show all of it' : undefined);
+      const hi = est(`h:${it.id}`, it.readings.length + it.comparisons.length, 'appraised');
+      if (pe && hi) weapons.set(it.id, { hit: hi, pen: pe, blows: n });
+    }
+    const foes: Joint['foes'] = new Map();
+    for (const k of fit.at.keys()) if (k.startsWith('f:') && (blows.get(k) ?? 0) >= 5) foes.set(k.slice(2), est(k, blows.get(k)!, 'measured', this.limits(k.slice(2)))!);
+    return (this.jointCache = { weapons, foes });
   }
-  /** A weapon's penetration as his fights measured it (the bare-hand yardstick), for the Codex: null until measured. */
-  measuredPen(name: string): { pen: number; appraised: number; blows: number } | null {
-    const ap = this.appraisedPen(name), own = this.penScales().per.get(name.toLowerCase());
-    return ap && own && Number.isFinite(own.s) ? { pen: ap.pen * own.s, appraised: ap.pen, blows: own.blows } : null;
+  /** The NPC a foe's fights are filed under; for a kind of several entries, the one sized up most. */
+  private kind(foe: string) { const N = this.d.npcs(); return N?.get(foe) ?? N?.ofKind(foe).sort((a, b) => (b.appraisals?.length ?? 0) - (a.appraisals?.length ?? 0))[0]; }
+  /** A weapon's to-hit and penetration, each with its doubt: from everything (joint), or its worth alone, split evenly. */
+  weapon(it: Item): { hit: Estimate; pen: Estimate; blows: number } | null {
+    if (it.slot !== 'weapon') return null;
+    const j = this.joint().weapons.get(it.id);
+    if (j) return j;
+    const w = this.eq?.worth(it);
+    if (!w || w.cc <= 21) return null;
+    const v = Math.sqrt(w.cc - 20), e = estimate(v, v * Math.hypot((w.margin ?? 0.15) * Math.LN2, PRICE_SLACK, EVEN_SPLIT) / 2, it.readings?.length ?? 0, 'appraised', 'never compared with another weapon: split evenly between to-hit and penetration');
+    return { hit: e, pen: e, blows: 0 };
   }
-  /**
-   * A weapon's penetration for the fight arithmetic, and its doubt: a bare hand's from the mudlib; a weapon's as
-   * appraised, corrected by the bare-hand yardstick (its own where measured, else all weapons' together).
-   */
+  /** Each piece of armour's class: its worth (sys/formulas.h), its comparisons, and how often it stopped a blow (cb_hit_me), together. */
+  armour(it: Item): Estimate | null {
+    if (it.slot !== 'armour') return null;
+    this.joint(); // (as old as the rest)
+    this.armourCache ??= this.armourFit();
+    return this.armourCache.get(it.id) ?? null;
+  }
+  private armourFit(): Map<string, Estimate> {
+    const E = this.eq, out = new Map<string, Estimate>();
+    if (!E?.all) return out;
+    // (landed blows by piece: Scar's own, as his fights filed them, and those foes wore)
+    const took = new Map<string, { n: number; stops: number }>();
+    const add = (name: string, n: number, stops: number) => { const it = E.find(name); if (!it) return; const t = took.get(it.id) ?? { n: 0, stops: 0 }; t.n += n; t.stops += stops; took.set(it.id, t); };
+    const foes = new Set<string>();
+    for (const r of this.log?.data.fights ?? []) { if (r.dir === 'in' && r.hits) add(r.gear, r.hits, r.absorbed); else if (r.dir === 'out') foes.add(r.foe); }
+    for (const f of foes) { const ac = this.log!.foeAcAt(f), worn = this.log!.armourOf(f); for (const [where, piece] of Object.entries(worn)) { const a = ac[where]; if (a) add(piece, a.blows, a.ac * a.blows / 200); } }
+    const rows: Row[] = [], pieces = E.all.filter(x => x.slot === 'armour');
+    const known = new Map(pieces.map(it => [it.id, E.combat(it)] as const).filter(([, c]) => c && c.value >= 1));
+    const measured = new Set<string>();
+    for (const [id, c] of known) {
+      rows.push({ of: [[id, 1]], y: Math.log(c!.value), sd: Math.max(0.12, Math.log(Math.max(c!.hi, 1) / Math.max(c!.lo, 0.5)) / 2), tag: 'worth' });
+      const t = took.get(id);
+      if (t && t.stops >= 5) { const p = t.stops / t.n; measured.add(id); rows.push({ of: [[id, 1]], y: Math.log(200 * p), sd: Math.hypot(Math.sqrt((1 - p) / t.stops), 0.12), tag: 'stops' }); }
+      for (const [other, t] of tiesOf(E.get(id)!, x => known.has(x))) if (t.ac) rows.push({ of: [[id, 1], [other, -1]], ...t.ac, tag: 'compared' });
+    }
+    const tied = new Set(rows.filter(r => r.of.length > 1).flatMap(r => r.of.map(([k]) => k)));
+    const fit = solve(rows, k => !tied.has(k));
+    for (const [id, v] of fit.at) { const t = took.get(id); out.set(id, estimate(Math.exp(v.x), Math.exp(v.x) * Math.max(0.08, v.sd), measured.has(id) ? t!.n : E.get(id)!.readings.length, measured.has(id) ? 'measured' : 'appraised')); }
+    return out;
+  }
+  /** A weapon's penetration as his fights measured it, for the Codex: null until enough blows told something of it. */
+  measuredPen(name: string): { pen: number; sd: number; appraised: number; blows: number } | null {
+    const it = this.eq?.find(name), w = it ? this.weapon(it) : null, ap = this.appraisedPen(name);
+    return w && ap && w.pen.source === 'measured' ? { pen: w.pen.value, sd: w.pen.sd, appraised: ap.pen, blows: w.blows } : null;
+  }
+  /** A weapon's penetration for the fight arithmetic, and its doubt: a bare hand's from the mudlib, a weapon's from everything known of it. */
   penOf(gear: string, str?: number): { pen: number; sd: number; skill?: number } | null {
     const h = this.handPen(gear, str);
     if (h) return h;
-    const ap = this.appraisedPen(gear);
-    if (!ap) return null;
-    const sc = this.penScales(), own = sc.per.get(gear.toLowerCase());
-    if (own && Number.isFinite(own.s)) return { pen: ap.pen * own.s, sd: ap.pen * own.s * 0.1 };
-    if (sc.all) { const pen = ap.pen * sc.all.s; return { pen, sd: pen * Math.hypot(ap.sd / ap.pen, sc.all.spread) }; }
-    return ap;
+    const it = this.eq?.find(gear), w = it ? this.weapon(it) : null;
+    return w ? { pen: w.pen.value, sd: w.pen.sd } : null;
   }
   /** The same, as an estimate that says where it came from. */
   pen(gear: string): Estimate | null {
     const h = this.handPen(gear);
     if (h) return estimate(h.pen, h.sd, 0, 'mudlib');
-    const ap = this.appraisedPen(gear);
-    if (!ap) return null;
-    const own = this.penScales().per.get(gear.toLowerCase());
-    const p = this.penOf(gear)!;
-    return own && Number.isFinite(own.s) ? estimate(p.pen, p.sd, own.blows, 'measured') : estimate(p.pen, p.sd, 0, 'appraised', this.penScales().all ? undefined : 'no weapon measured against bare hands yet');
+    const it = this.eq?.find(gear);
+    return it ? this.weapon(it)?.pen ?? null : null;
   }
 
   /** The armour class a foe has where a blow landed: as its armour stopped Scar's blows there (20 or more), else its piece's Codex entry. */
@@ -210,13 +319,15 @@ export class CombatModel {
     const key = `${foe}|${except ?? ''}`;
     if (this.foeHpCache.has(key)) return this.foeHpCache.get(key)!;
     const N = this.d.npcs();
-    const n = N?.get(foe);
+    const n = this.kind(foe);
     const con = n ? N!.statOf(n, 'constitution') : null;
+    const joint = except ? undefined : this.joint().foes.get(foe);
     const fights = this.log?.foeHp(foe, { pen: (g, s) => this.penOf(g, s), acAt: (f, w) => this.foeAcAt(f, w), attackPen, meanBlow, except, wear: (g, at) => this.wearPen(g, at), scar: this.scarForFit() }) ?? null;
     const parts: Estimate[] = [];
-    if (con) { const lo = maxHp(con.lo), hi = maxHp(con.hi), mid = (lo + hi) / 2; parts.push(estimate(mid, Math.max(mid * 0.1, (hi - lo) / Math.sqrt(12)), 0, 'mudlib')); }
+    if (con) { const lo = maxHp(con.lo), hi = maxHp(con.hi), mid = (lo + hi) / 2; parts.push(estimate(mid, Math.max(mid * COPIES, (hi - lo) / Math.sqrt(12)), n!.appraisals?.length ?? 0, 'appraised')); }
     if (fights && fights.blows >= 5) parts.push(estimate(fights.hp, Math.max(fights.margin, fights.hp * 0.05), fights.blows, 'measured', this.limits(foe)));
-    const est = combine(parts);
+    // (all together, where there are fights; a weapon being judged by them left out: the two put side by side)
+    const est = joint ?? combine(parts);
     const out = est ? { hp: est.value, margin: est.sd, con: conForHp(est.value), est, ...(fights && fights.blows >= 5 ? { fights } : {}), ...(con ? { compared: con } : {}) } : null;
     this.foeHpCache.set(key, out);
     return out;

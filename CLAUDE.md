@@ -52,7 +52,7 @@ migration.
 A change to how game text is read or measured only affects what is recorded from then on. What is already in the
 measured stores stays as the old code recorded it until the Codex is rebuilt. A rebuild has a real cost to the user:
 ScottMud must be quit, it takes over ten minutes and grows with every session played, entry ids are given out afresh,
-and anything not in the session logs (notes typed by hand) is not brought back. So do not offer one for small gains.
+and what is not in the session logs comes back only as far as the cutover carries it (notes, words, player faces). So do not offer one for small gains.
 
 After making a change, ask whether replaying the old sessions through the new code would give different stored data.
 If not (screen layout, wording, new features that record nothing about the past), say nothing about rebuilding.

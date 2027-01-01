@@ -7,6 +7,8 @@ import { TITLES, TITLE_LEVELS, titleFor } from './character';
 import type { Npcs, Npc } from './npcs';
 import { withoutState, RANK_LABELS, spreadText, type StatBands } from './npcs';
 import type { Person } from './players';
+import type { Figure } from './numbers';
+import { figureTable } from './numbersview';
 
 export interface NpcsViewDeps {
   npcs: () => Npcs;
@@ -34,6 +36,8 @@ export interface NpcsViewDeps {
   repaint?: (desc: string) => Promise<string | null>;
   /** What the game's arithmetic and Scar's fights make of it (for its head): see app.ts mobFacts. */
   facts?: (n: Npc) => MobFacts;
+  /** Every number known of it, each with its doubt (numbers.ts). */
+  numbers?: (n: Npc) => Figure[];
   /** The few facts ranking every mob needs (size, experience, hit points): quicker than facts. */
   rankFacts?: (n: Npc) => MobFacts;
   /** One copy's own stats, as sized up where it was met (by the description it was opened from), if it was. */
@@ -55,7 +59,7 @@ export interface MobFacts {
   /** Scar's blows at it: how many land on average to kill one (from the share of its health a blow takes), and how sure. */
   toKill?: { weapon: string; blows: number; landed: number; sure: number; how: 'fights' | 'predicted'; others: { weapon: string; blows: number; how: 'fights' | 'predicted' }[] };
   /** Its maximum hit points (and the CON that makes them), from "compare stats" and from Scar's blows at it. */
-  hp?: { hp: number; margin: number; con: number; fights?: { hp: number; margin: number; blows: number; weapons: number }; compared?: { lo: number; hi: number } };
+  hp?: { hp: number; margin: number; con: number; est?: import('./estimate').Estimate; fights?: { hp: number; margin: number; blows: number; weapons: number }; compared?: { lo: number; hi: number } };
   /** Its armour class where Scar's blows land, from how often its armour stopped them. */
   acAt?: Record<string, { ac: number; blows: number }>;
   /** Its blows at Scar: the share of his health one takes, and how many have landed. */
@@ -381,6 +385,7 @@ export class NpcsView {
     }
     if (n.title) this.detail.append(el('div', 'pl-introduced', n.title));
     this.head(N, n);
+    { const figs = this.d.numbers?.(n); if (figs?.some(f => f.est)) this.detail.append(el('h4', 'pl-h', 'Numbers'), figureTable(figs)); }
     if (n.sells?.length) this.detail.append(el('div', 'pl-facts', `Sells: ${n.sells.join(', ')}`));
 
     // sized up ("compare stats with …"), and how good Scar's appraise enemy was then

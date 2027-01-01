@@ -53,6 +53,24 @@ export function sizingKind(classes: (number | null)[]): Kind {
   return cs.length >= 3 && Math.max(...cs) - Math.min(...cs) <= 1 ? 'stable' : 'volatile';
 }
 
+/** A reading as it bears on whether the one here is still the one read. */
+export interface Reading { at: string; roomId?: string; boot?: string; /** The only one of its description in the room then. */ alone?: boolean; cls: number | null }
+/**
+ * Whether the one alone of its description in this room is the very one read there before: then its stats are known and
+ * nothing is asked, whatever its kind's readings elsewhere, or before the game last started, were (Funohed, read at 7,
+ * 7, 5 and then 4 five times over two weeks, was asked about on every walk in, 2026-12-30). A living thing's stats
+ * don't change while the game runs. A resident (it has a name of its own, and has been met in this room only) is known
+ * by one reading; anyone else, whom another of the same words may have replaced, by two that agree. One killed here since
+ * was another. Returns the place of the latest such reading in the list, or -1.
+ */
+export function sameOne(readings: Reading[], o: { roomId: string; boot: string | null; resident: boolean; killedAt: number }): number {
+  if (!o.boot) return -1;
+  const here = readings.map((r, i) => ({ r, i })).filter(({ r }) => r.alone && r.cls !== null && r.roomId === o.roomId && r.boot === o.boot && Date.parse(r.at) > o.killedAt);
+  if (here.length < (o.resident ? 1 : 2)) return -1;
+  const cs = here.map(x => x.r.cls!);
+  return Math.max(...cs) - Math.min(...cs) <= 1 ? here[here.length - 1].i : -1;
+}
+
 /**
  * One visit to a room: everything ScottMud asks by itself there goes through it, so the same command isn't sent
  * twice for two purposes and the whole of it stays under a budget (what's left over waits for the next visit).
@@ -78,4 +96,6 @@ export const TIMED = {
   steedVitals: { every: 5 * 60_000, fighting: 90_000 },
   /** "exa me": what he wears and how he looks; only while he's at the keys. */
   selfExam: { every: 20 * 60_000, idleAfter: 3 * 60_000 },
+  /** "who f": which of the players he knows are in the game; only while he's at the keys, and never in a fight. */
+  who: { every: 3 * 60_000, idleAfter: 10 * 60_000 },
 } as const;

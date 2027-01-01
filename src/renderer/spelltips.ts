@@ -78,11 +78,11 @@ export function spellRow(slots: (string | null)[], cols: number, spells: string[
   if (!spells.length) return slots;
   const his = new Set(spells);
   const order = [...new Set([...slots.filter((x): x is string => !!x && his.has(x)), ...spells])];
-  const out: (string | null)[] = slots.map((x, i) => (i < cols || !x || his.has(x) || (/^(?:spell|stance):/.test(x) && !known(x)) ? null : x));
+  const out: (string | null)[] = slots.map((x, i) => (i < cols || !x || his.has(x) || (/^(?:spell|stance|song):/.test(x) && !known(x)) ? null : x));
   order.slice(0, cols).forEach((id, i) => { out[i] = id; });
   const free = (c: number) => out.map((x, i) => i).filter(i => i >= cols && out[i] === null).sort((a, b) => Math.abs((a % cols) - c) - Math.abs((b % cols) - c))[0] ?? out.indexOf(null);
   slots.slice(0, cols).forEach((x, i) => {
-    if (!x || his.has(x) || (/^(?:spell|stance):/.test(x) && !known(x))) return;
+    if (!x || his.has(x) || (/^(?:spell|stance|song):/.test(x) && !known(x))) return;
     const j = free(i);
     if (j >= 0) out[j] = x; // (no room anywhere: off the bar, put back from a slot's menu)
   });
@@ -100,7 +100,7 @@ export function spellSlots(slots: (string | null)[], cols: number, spells: strin
   if (!spells.length) return { slots, placed };
   if (!placed) { const row = spellRow(slots, cols, spells, known); return { slots: row, placed: spells.filter(s => row.includes(s)) }; }
   const his = new Set(spells);
-  const out = slots.map(x => (x && /^(?:spell|stance):/.test(x) && !his.has(x) && !known(x) ? null : x));
+  const out = slots.map(x => (x && /^(?:spell|stance|song):/.test(x) && !his.has(x) && !known(x) ? null : x));
   const now = placed.filter(s => his.has(s));
   for (const s of spells) {
     if (now.includes(s)) continue;

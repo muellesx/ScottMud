@@ -1,5 +1,5 @@
 // A room's Commands: what can be typed there that works only there ("list", "read pricelist", "start here", "buy
-// ticket", "board ship", "knock gate"). The room panel's Commands tab shows them, and Claude's get_room has them.
+// ticket", "board ship", "knock gate"). The room panel's General tab lists them, and Claude's get_room has them.
 //
 // Most are worked out, never stored (as places.ts does): a command proves itself by having worked in the room, in the
 // replies recorded there. With them go the room's listing commands (listings.ts) and what its exits need (a ship's
@@ -7,19 +7,22 @@
 // a command added by hand, what one depends on, a word on it, or that it's no command of the room's.
 //
 // A command is static (it always works) or dependent on a condition, and every condition is one ScottMud can check
-// from what the game says anyway, without asking it anything: someone or something being in the room (a captain sells
+// from what the game says anyway, without asking it anything: Scar holding an object of the Codex (the key a room at an
+// inn is slept in with; by its name, as a Codex id can change), someone or something being in the room (a captain sells
 // tickets only while he stands on the pier), a ship being in, the hour, or an exit having refused him (a gate shut).
 // One that has both worked and been met with "What?" in the same room, with nothing yet to say why, is unsettled: it
 // has no condition until one is found or given, and nothing counts on it. Pure: no DOM, no mapper.
 
+import { resultOf, type Has, type Result } from './commandresult';
+import { closesAtNight } from './daytime';
 import { GENESIS_COMMANDS, GENESIS_DIRECTIONS } from '../shared/genesisCommands';
 import type { SaleId } from './roomfacts';
 
 /** What a command depends on: each can be told true or false at any moment. */
-export type Condition = { on: 'present'; what: string } | { on: 'ship' } | { on: 'night' } | { on: 'day' } | { on: 'refused'; exit: string };
-export const CONDITIONS: [Condition['on'] | '', string][] = [['', 'Always works'], ['present', 'While someone or something is here'], ['ship', 'While a ship is in'], ['night', 'By night'], ['day', 'By day'], ['refused', 'While an exit is shut']];
+export type Condition = { on: 'present'; what: string } | { on: 'ship' } | { on: 'night' } | { on: 'day' } | { on: 'refused'; exit: string } | { on: 'holding'; what: string };
+export const CONDITIONS: [Condition['on'] | '', string][] = [['', 'Always works'], ['holding', 'Must Hold'], ['present', 'While someone or something is here'], ['ship', 'While a ship is in'], ['night', 'By night'], ['day', 'By day'], ['refused', 'While an exit is shut']];
 /** How things stand in a room now, as far as the game has said: undefined where it can't be told (he isn't there). */
-export interface RoomState { present(what: string): boolean | undefined; shipIn(): boolean | undefined; night(): boolean | undefined; refused(exit: string): boolean | undefined }
+export interface RoomState { present(what: string): boolean | undefined; shipIn(): boolean | undefined; night(): boolean | undefined; refused(exit: string): boolean | undefined; holding(what: string): boolean | undefined }
 /** Whether a condition holds now. */
 export function holds(c: Condition | undefined, s: RoomState): boolean | undefined {
   if (!c) return true;
@@ -29,10 +32,11 @@ export function holds(c: Condition | undefined, s: RoomState): boolean | undefin
     case 'night': return s.night();
     case 'day': { const n = s.night(); return n === undefined ? undefined : !n; }
     case 'refused': return s.refused(c.exit);
+    case 'holding': return s.holding(c.what);
   }
 }
-/** What's kept of a command: who said so, what it depends on (null: nothing, said so), a word on it, or that it's none of the room's (off). */
-export interface RoomCmd { cmd: string; by: 'player' | 'claude'; at: string; when?: Condition | null; note?: string; off?: boolean }
+/** What's kept of a command: who said so, what it depends on (null: nothing, said so), what it does (commandresult.ts), or that it's none of the room's (off). */
+export interface RoomCmd { cmd: string; by: 'player' | 'claude'; at: string; when?: Condition | null; result?: Result; off?: boolean }
 export interface CommandInfo {
   cmd: string;
   /** Where it's from: on record, seen to work here, a listing command, or what an exit needs. */
@@ -44,7 +48,8 @@ export interface CommandInfo {
   learnt?: { worked: number; failed: number };
   /** It has worked here and been unknown here, and what decides isn't known yet. */
   unsettled?: boolean;
-  note?: string;
+  /** What it's expected to do; none: only the game's last answer says. */
+  result?: Result;
   /** Other forms it has worked in ("buy beer", "buy 10 ale"), where it's shown as one ("buy …"). */
   forms?: string[];
   worked: number; failed: number;
@@ -98,24 +103,35 @@ export function roomVerb(verb: string, spread: Map<string, number>): boolean {
 export interface CommandContext {
   /** The room's listing commands, each with what it lists (listings.ts askList). */
   listings?: { cmd: string; ids: SaleId[] }[];
+  /** What rents a room for the night here, where the room says (places.ts lodging). */
+  lodging?: string;
+  /** The Codex's name for an object the game names ("small wooden key": "wooden key"), where it has one. */
+  object?: (name: string) => string | undefined;
   /** Whether it was night at a time kept with a reply (undefined: can't be told). */
   night?: (at: string) => boolean | undefined;
+  /** What the room is known to be. */
+  has?: Has;
   /** verbSpread over everything recorded. */
   spread?: Map<string, number>;
   /** The player's own aliases: never a room's command. */
   aliases?: string[];
 }
 
+/** A command that takes an object Scar holds, by the game's own answers: the one it used, named ("You notice that the small wooden key crumbles to dust in your hand."), or missing ("You don't have the key you need!"). */
+export const KEY_USED = /\bYou notice that the ([a-z][\w' -]*? key) (?:crumbles|fits)\b/i;
+const KEY_MISSING = /\bYou don't have the key you need\b/i;
+
 /** Everything that can be typed in a room that works there, the ones on record first as they're said to be. */
 export function roomCommands(r: CommandRoom, replies: readonly Entry[], ctx: CommandContext = {}): CommandInfo[] {
-  const spread = ctx.spread ?? new Map<string, number>(), out = new Map<string, CommandInfo>();
+  const spread = ctx.spread ?? new Map<string, number>(), out = new Map<string, CommandInfo>(), has = ctx.has ?? (() => false);
   const at = (cmd: string, source: CommandInfo['source']): CommandInfo => { let c = out.get(cmd); if (!c) out.set(cmd, (c = { cmd, source, worked: 0, failed: 0 })); return c; };
   const exits = new Set(Object.keys(r.exits).map(tidy)), aliases = new Set((ctx.aliases ?? []).map(tidy));
   // what an exit needs: a ship's gangway, what's done first, what's done when refused
-  for (const ex of Object.keys(r.transit ?? {})) { const c = at(tidy(ex), 'exit'); c.when = { on: 'ship' }; c.note = 'Boards or leaves a ship'; }
-  for (const [ex, cmds] of Object.entries(r.prereq ?? {})) for (const cmd of cmds) { const c = at(tidy(cmd), 'exit'); c.note = `Done before going ${ex}`; }
-  for (const [ex, cmds] of Object.entries(r.fallback ?? {})) for (const cmd of cmds) { const c = at(tidy(cmd), 'exit'); c.when ??= { on: 'refused', exit: ex }; }
-  for (const l of ctx.listings ?? []) { const c = at(tidy(l.cmd), 'listing'); c.lists = l.ids; }
+  for (const ex of Object.keys(r.transit ?? {})) { const c = at(tidy(ex), 'exit'); c.when = { on: 'ship' }; c.result = { is: /^(?:disembark|leave|out|land)\b/.test(c.cmd) ? 'lands' : 'boards' }; }
+  for (const [ex, cmds] of Object.entries(r.prereq ?? {})) for (const cmd of cmds) { const c = at(tidy(cmd), 'exit'); c.result = { is: 'opens', exit: ex }; }
+  for (const [ex, cmds] of Object.entries(r.fallback ?? {})) for (const cmd of cmds) { const c = at(tidy(cmd), 'exit'); c.when ??= { on: 'refused', exit: ex }; c.result ??= { is: 'opens', exit: ex }; }
+  for (const l of ctx.listings ?? []) { const c = at(tidy(l.cmd), 'listing'); c.lists = l.ids; c.result = { is: 'lists' }; }
+  if (ctx.lodging) at(tidy(ctx.lodging), 'seen').result = { is: 'lodges' };
   // what has worked here
   const seen = new Map<string, { worked: number; failed: number; last?: { at: string; reply: string } }>(), tried = new Map<string, Tried[]>();
   for (const e of replies) {
@@ -130,6 +146,10 @@ export function roomCommands(r: CommandRoom, replies: readonly Entry[], ctx: Com
     else continue;
     seen.set(cmd, s);
   }
+  // what one needs Scar to hold (one only ever refused for that is a command of the room's too)
+  const needs = new Map<string, string | null>();
+  for (const e of replies) { const used = KEY_USED.exec(e.reply)?.[1].toLowerCase(), cmd = tidy(e.cmd); if (used) needs.set(cmd, used); else if (KEY_MISSING.test(e.reply) && !needs.has(cmd)) needs.set(cmd, null); }
+  for (const cmd of needs.keys()) at(cmd, 'seen');
   // a verb typed many ways ("buy beer", "buy 10 ale", "buy mead") is one command: "buy …"
   const byVerb = new Map<string, string[]>();
   for (const [cmd, s] of seen) if (s.worked && !out.has(cmd)) byVerb.set(verbOf(cmd), [...(byVerb.get(verbOf(cmd)) ?? []), cmd]);
@@ -142,7 +162,7 @@ export function roomCommands(r: CommandRoom, replies: readonly Entry[], ctx: Com
       if (many) (c.forms ??= []).push(cmd);
     }
   }
-  for (const [cmd, c] of out) { const s = seen.get(cmd); if (s && c.source !== 'seen') { c.worked = s.worked; c.failed = s.failed; c.last = s.last; } }
+  for (const [cmd, c] of out) { const s = seen.get(cmd); if (s && (c.source !== 'seen' || !c.worked)) { c.worked = s.worked; c.failed = s.failed; c.last = s.last; } }
   // (it has worked here, and has been met with "What?" here: it depends on something. A ticket bought on a pier, on the ship)
   // (a ticket is sold by the ship's captain, who stands on the pier only while his ship is in: the one who calls its
   // passengers aboard, in the lines kept from its arrivals; "buy ticket" was "What?" 21 times in Scar's logs, each
@@ -150,6 +170,7 @@ export function roomCommands(r: CommandRoom, replies: readonly Entry[], ctx: Com
   const pier = Object.keys(r.transit ?? {}).length > 0, captain = captainOf(r);
   for (const c of out.values()) {
     if (c.when) continue;
+    if (needs.has(c.cmd)) { const what = needs.get(c.cmd); if (what) c.when = { on: 'holding', what: ctx.object?.(what) ?? what }; else c.unsettled = true; continue; }
     if (pier && /^buy ticket\b/.test(c.cmd)) c.when = captain ? { on: 'present', what: captain } : { on: 'ship' };
     else if (pier && /^(?:board|disembark)\b/.test(c.cmd)) c.when = { on: 'ship' };
     else if (c.worked && c.failed) {
@@ -159,13 +180,21 @@ export function roomCommands(r: CommandRoom, replies: readonly Entry[], ctx: Com
       if (got) { c.when = got.when; c.learnt = got.from; } else c.unsettled = true;
     }
   }
+  // (a shop that has said it's shut at night: what's bought, sold and listed there waits for the day)
+  const nightly = replies.some(e => closesAtNight(e.reply));
+  for (const c of out.values()) {
+    c.result ??= resultOf(c.cmd, r, has, c.last?.reply) ?? undefined;
+    if (nightly && !c.when && c.result && ['lists', 'buys', 'sells', 'prices', 'mends'].includes(c.result.is)) { c.when = { on: 'day' }; delete c.unsettled; }
+  }
   // what's on record comes first, as it's said to be
   for (const k of r.commands ?? []) {
     if (k.off) { out.delete(k.cmd); continue; }
     const c = at(k.cmd, k.by);
     if (c.source === 'seen') c.source = k.by;
     if (k.when !== undefined) { if (k.when) c.when = k.when; else delete c.when; delete c.unsettled; }
-    if (k.note) c.note = k.note;
+    // (what he got, read from the game's answer, says more than "an item")
+    const own = c.result ?? resultOf(c.cmd, r, has) ?? undefined;
+    c.result = k.result && !(k.result.is === 'gives' && own?.is === 'gives') ? k.result : own;
   }
   const rank = { listing: 0, player: 1, claude: 1, seen: 1, exit: 2 };
   return [...out.values()].sort((a, b) => rank[a.source] - rank[b.source] || a.cmd.localeCompare(b.cmd));
@@ -209,6 +238,7 @@ export function whenText(c: { when?: Condition; unsettled?: boolean; learnt?: { 
     case 'night': return 'By night';
     case 'day': return 'By day';
     case 'refused': return `While the way ${c.when.exit} is shut`;
+    case 'holding': return `Must Hold: ${c.when.what}`;
   }
 }
 
@@ -216,7 +246,7 @@ export function whenText(c: { when?: Condition; unsettled?: boolean; learnt?: { 
  * Put a command on record, or change what's kept of it (patch null: take it off the record; off: none of the room's).
  * The player's word gives way only to the player. Returns whether anything changed.
  */
-export function setCommand(r: HasCommands, cmd: string, patch: { when?: Condition | null; note?: string | null; off?: boolean } | null, by: RoomCmd['by'], at = new Date().toISOString()): boolean {
+export function setCommand(r: HasCommands, cmd: string, patch: { when?: Condition | null; result?: Result | null; off?: boolean } | null, by: RoomCmd['by'], at = new Date().toISOString()): boolean {
   const key = tidy(cmd), i = (r.commands ?? []).findIndex(c => c.cmd === key), had = i >= 0 ? r.commands![i] : undefined;
   if (!key || (had?.by === 'player' && by !== 'player')) return false;
   if (patch === null) {
@@ -226,9 +256,10 @@ export function setCommand(r: HasCommands, cmd: string, patch: { when?: Conditio
     return true;
   }
   const next: RoomCmd = { ...(had ?? {}), cmd: key, by, at };
-  if (patch.when !== undefined) next.when = patch.when && patch.when.on === 'present' ? { on: 'present', what: patch.when.what.trim().toLowerCase().replace(/^(?:the|an?) /, '') } : patch.when;
+  if (patch.when !== undefined) next.when = patch.when && (patch.when.on === 'present' || patch.when.on === 'holding') ? { on: patch.when.on, what: patch.when.what.trim().toLowerCase().replace(/^(?:the|an?) /, '') } : patch.when;
   delete (next as { needs?: unknown }).needs; // (how a dependency was first kept, for a day: free text and "sometimes", which nothing could check)
-  if (patch.note !== undefined) { if (!patch.note) delete next.note; else next.note = patch.note.trim().slice(0, 200); }
+  if (patch.result !== undefined) { if (patch.result) next.result = patch.result; else delete next.result; }
+  delete (next as { note?: unknown }).note; // (what it does was typed in, for an hour)
   if (patch.off !== undefined) { if (patch.off) next.off = true; else delete next.off; }
   if (had && JSON.stringify({ ...had, at: '' }) === JSON.stringify({ ...next, at: '' })) return false;
   if (had) r.commands![i] = next; else (r.commands ??= []).push(next);

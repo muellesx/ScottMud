@@ -19,6 +19,8 @@ import { descKey, examSigns, LIKELY_AT, possessionsIn, playerLike, stripPosture 
 import type { LootDrop } from './loot';
 
 import { compareRatio } from './mechanics';
+import { inferStats, type CompareReading, type StatEstimates } from './foestats';
+import type { Estimate } from './estimate';
 import { headNoun } from './pickword';
 import { TITLES, TITLE_LEVELS } from './character';
 import { LADDERS } from './stats';
@@ -31,7 +33,7 @@ export interface NpcFight { at: string; roomId?: string; outcome: 'started' | 'w
   stats?: StatBands }
 export interface NpcNote { at: string; text: string; by: 'claude' | 'player' | 'auto'; roomId?: string; source?: string }
 /** "compare stats with <it>": what Scar made of it, and how good his appraise enemy skill was then. */
-export interface NpcAppraisal { at: string; roomId?: string; /** The game's words, as said (evidence; nothing is worked out from them after the reading). */ text: string; skill: string; rev: number; /** Its own stats, as that reading puts them: each line's band against Scar's own stats then (nothing kept relative to him). */ stats?: StatBands }
+export interface NpcAppraisal { /** Scar's own stats as it was made: what the words were measured against. */ against?: StatBands; at: string; roomId?: string; /** The game's words, as said (evidence: the steps are read from them). */ text: string; skill: string; rev: number; /** Its own stats, as that reading puts them: each line's band against Scar's own stats then (nothing kept relative to him). */ stats?: StatBands; /** The start of the game it was read in. */ boot?: string; /** The only one of its description in the room then. */ alone?: boolean }
 
 /**
  * One "compare stats with" reply read stat by stat (cmd/live/state.c words each line): the step (0 about the same,
@@ -41,6 +43,8 @@ function compareSteps(text: string): { stat: (typeof STAT_KEYS)[number]; deg: nu
   const out: { stat: (typeof STAT_KEYS)[number]; deg: number; line: string }[] = [];
   for (const raw of text.split('\n')) {
     const l = raw.trim();
+    // (what someone says while the reply comes in isn't part of it)
+    if (/\b(?:says?|shouts?|asks?|yells?|whispers?|exclaims?|growls?)\b[^:]*:/i.test(l)) continue;
     const stat = statOfLine(l);
     if (!stat) continue;
     let deg = /\b(?:about (?:as|the same)|equal(?:ly)?|similar)\b/i.test(l) ? 0 : /\b(?:a (?:little )?bit|slightly|a little|somewhat)\b/i.test(l) ? 1 : /\b(?:much|far|a lot|way|considerably|vastly|incredibly)\b/i.test(l) ? 3 : 2;
@@ -52,6 +56,17 @@ function compareSteps(text: string): { stat: (typeof STAT_KEYS)[number]; deg: nu
   }
   return out;
 }
+/** Whom a compare's reply is about, by its own lines alone: those standing by may speak or fidget while it comes in ("The dangerous squat orc says: …"). */
+export function comparedName(text: string): string | null {
+  for (const { line } of compareSteps(text)) {
+    const m = /^You are .+? (?:than|as) (?:the )?(.+?)\.$/i.exec(line) ?? /^(?:The )?(.+?) is .+ (?:than|as) you\.$/i.exec(line);
+    if (m) return m[1].toLowerCase();
+  }
+  return null;
+}
+const noGender = (d: string) => d.toLowerCase().replace(/\b(?:male|female)\s+/g, '');
+/** Whether a compare's reply is about the one of this description (its gender aside). */
+export function isCompared(text: string, desc: string): boolean { const n = comparedName(text); return !!n && noGender(n) === noGender(desc); }
 /** Strength, agility and health decide a fight: they count double. */
 const fightWeight = (stat: string) => (stat === 'strength' || stat === 'dexterity' || stat === 'constitution' ? 2 : 1);
 /** Stat ranges, in the game's own units (a stat of 40 is 40). */
@@ -70,6 +85,23 @@ export function foeStats(text: string, scar: StatBands): StatBands | null {
     out[stat] = { lo: mine.lo * a, hi: mine.hi * b };
   }
   return Object.keys(out).length ? out : null;
+}
+/** An estimate as the flat range of the same spread. */
+const bandOf = (e: Estimate) => ({ lo: Math.max(1, e.value - e.sd * Math.sqrt(3)), hi: e.value + e.sd * Math.sqrt(3) });
+/** How many readings of a kind are kept. */
+const KEEP_READINGS = 30;
+/** The ratio bands readings were filed with before `against` was kept (the game's cut-offs without its rounding down): only to find Scar's stats then. */
+const FILED_BANDS: [number, number][] = [[0.9375, 1 / 0.9375], [0.625, 0.9375], [0.3125, 0.625], [0.05, 0.3125]];
+/** One reading as evidence, stat by stat: the step, who was ahead, and Scar's own stat then (foestats.ts). */
+export function readingOf(a: Pick<NpcAppraisal, 'text' | 'stats' | 'against'>): Partial<Record<(typeof STAT_KEYS)[number], CompareReading>> {
+  const out: Partial<Record<(typeof STAT_KEYS)[number], CompareReading>> = {};
+  for (const { stat, deg } of compareSteps(a.text)) {
+    const step = Math.min(3, Math.abs(deg)), ahead: 1 | -1 = deg > 0 ? 1 : -1, b = a.stats?.[stat];
+    let mine = a.against?.[stat];
+    if (!mine && b) { const [x, y] = FILED_BANDS[step], [p, q] = step && ahead > 0 ? [1 / y, 1 / x] : [x, y]; mine = { lo: b.lo / p, hi: b.hi / q }; }
+    if (mine) out[stat] = { step, ahead, lo: mine.lo, hi: Math.max(mine.lo, mine.hi) };
+  }
+  return out;
 }
 /**
  * A foe's class: the mortal title a player of its size would hold (sys/state_desc.h SD_AV_TITLES by SD_AV_LEVELS),
@@ -124,13 +156,14 @@ export function spreadText(s: RankSpread): string {
 
 /** The six stats, as the game's compare lines word them ("stronger", "more agile"…), and Char.Status keys. */
 export const STAT_KEYS = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'discipline'] as const;
+/** (Equal ones too: "about the same strength as", "about as healthy as", sys/state_desc.h SD_COMPARE_*.) */
 export function statOfLine(l: string): (typeof STAT_KEYS)[number] | null {
-  if (/\b(?:stronger|weaker)\b/i.test(l)) return 'strength';
+  if (/\b(?:stronger|weaker|strength)\b/i.test(l)) return 'strength';
   if (/\b(?:agile|coordinated|clumsier|clumsy|nimble|quicker|slower|dexterous)\b/i.test(l)) return 'dexterity';
-  if (/\b(?:healthier|tougher|sturdier|frailer|sicklier)\b/i.test(l)) return 'constitution';
-  if (/\b(?:smarter|dumber|more intelligent|less intelligent|stupider)\b/i.test(l)) return 'intelligence';
-  if (/\b(?:wiser|more foolish|less wise)\b/i.test(l)) return 'wisdom';
-  if (/\b(?:braver|more cowardly|less brave|more fearful|bolder)\b/i.test(l)) return 'discipline';
+  if (/\b(?:health(?:y|ier)|tougher|sturdier|frailer|sicklier)\b/i.test(l)) return 'constitution';
+  if (/\b(?:smart(?:er)?|dumber|more intelligent|less intelligent|stupider)\b/i.test(l)) return 'intelligence';
+  if (/\b(?:wiser?|more foolish|less wise)\b/i.test(l)) return 'wisdom';
+  if (/\b(?:braver?|more cowardly|less brave|more fearful|bolder)\b/i.test(l)) return 'discipline';
   return null;
 }
 
@@ -185,6 +218,8 @@ export interface Npc {
 /** A description the game makes up for a mob: one or two random adjectives, a gender, its race ("grumpy male orc",
  *  "jaw-gnashing slovenly male goblin"). The same words turn up on unrelated mobs in other domains. */
 export const GENERATED = /^(?:[a-z'-]+ ){1,2}(?:male|female) [a-z-]+$/;
+/** How many descriptions a kind is seen under before they count as made up at random, and how long one met is known by its own. */
+const ROLLED_WORDS = 8, MET_MS = 6 * 3600_000;
 const nounOf = (d: string) => d.split(' ').pop() ?? '';
 /** An examine with the made-up words taken out ("the wretched black-haired male orc is covered…" -> "the male orc is
  *  covered…"): what every mob of a class shares, the words the game picked for this one aside. */
@@ -228,6 +263,8 @@ export interface NpcData {
   scar?: { words: Record<string, string>; steps: Record<string, number> };
   /** Corpses looted since the last bank deposit (the deposit says what they were worth together). */
   lootBatch?: LootDrop[];
+  /** Mobs in made-up words several kinds share (rolled): which kind each one met lately was, by its own examine. */
+  met?: Record<string, { id: string; at: string }>;
   /** NPCs that introduced themselves before Scar examined them: their names, waiting for the examine. */
   pendingIntros?: { desc: string; name: string; title: string; roomId?: string; at: string }[];
   /** Claude's write-ups of NPCs not examined yet: they join the entry once one is examined. */
@@ -275,6 +312,25 @@ export function bodyOf(reply: string): string {
   const lines = reply.split('\n').map(l => l.trim()).filter(Boolean);
   // (the first line is its short description, which varies, unless the description is written out)
   return norm(lines.slice(examinedDesc(reply) ? 1 : 0).filter(l => !VARIES.test(l)).join(' '));
+}
+
+/**
+ * What an examine calls the one examined: "This is an orc guard. The dog-like face…" -> "orc guard", with the text from
+ * there on. The orcs of the Faerie camp are told apart by nothing else: thrall, scout, soldier, guard and officer share
+ * the rest nearly word for word, and their descriptions ("wild massive orc") are made up at random for all of them.
+ */
+export function callsItself(text: string): { noun: string; title: string; body: string } | null {
+  const m = /^\s*This is (?:an? |the )([a-z][a-z' -]*?)(?=[.,]| (?:of|with|who|that|which|in|from|hired|used|and)\b)/im.exec(text);
+  if (!m || m[1].split(' ').length > 5) return null;
+  const title = m[1].toLowerCase();
+  return { title, noun: title.split(' ').pop()!, body: bodyOf(text.slice(m.index)) };
+}
+/** What an entry's examines call it: what most of them say, the latest on a tie. */
+function calledIn(n: Npc): { noun: string; title: string; body: string } | null {
+  const all = n.looks.map(l => callsItself(l.text)).filter(x => !!x), count = new Map<string, number>();
+  for (const c of all) count.set(c.noun, (count.get(c.noun) ?? 0) + 1);
+  const most = Math.max(0, ...count.values());
+  return all.filter(c => count.get(c.noun) === most).at(-1) ?? null;
 }
 
 function similar(a: string, b: string): number {
@@ -449,13 +505,75 @@ export class Npcs {
   constructor(raw: unknown, private notify: () => void = () => {}) {
     // (only a store of this version is read: there is no carrying older ones over)
     const d = (raw as Partial<NpcData> | null)?.version === 4 ? raw as Partial<NpcData> : null;
-    this.data = { version: 4, npcs: Array.isArray(d?.npcs) ? d!.npcs : [], next: Number(d?.next) || 1, appraise: d?.appraise, ...(d?.scar ? { scar: d.scar } : {}), ...(d?.templates ? { templates: d.templates, nextTemplate: d.nextTemplate } : {}), ...(d?.lootBatch ? { lootBatch: d.lootBatch } : {}), ...(d?.pendingIntros ? { pendingIntros: d.pendingIntros } : {}), ...(d?.pendingFindings ? { pendingFindings: d.pendingFindings } : {}) };
+    this.data = { version: 4, npcs: Array.isArray(d?.npcs) ? d!.npcs : [], next: Number(d?.next) || 1, appraise: d?.appraise, ...(d?.scar ? { scar: d.scar } : {}), ...(d?.templates ? { templates: d.templates, nextTemplate: d.nextTemplate } : {}), ...(d?.lootBatch ? { lootBatch: d.lootBatch } : {}), ...(d?.met ? { met: d.met } : {}), ...(d?.pendingIntros ? { pendingIntros: d.pendingIntros } : {}), ...(d?.pendingFindings ? { pendingFindings: d.pendingFindings } : {}) };
+    this.refile();
+    this.reread();
     this.tidy();
     // only examined NPCs are in the Codex: an entry no examine ever filled (from a write-up or an introduction alone) goes
     const before = this.data.npcs.length;
     this.data.npcs = this.data.npcs.filter(n => n.looks.length > 0);
     for (const n of this.data.npcs) for (const l of n.looks) noteSells(n, l.text); // (what they sell, from examines kept before this was read)
     if (this.data.npcs.length !== before) this.dropped = before - this.data.npcs.length;
+  }
+
+  /** Readings from before Scar's stats were kept with them: his stats found from the reading's bands, and the bands put right by the game's exact cut-offs. */
+  private refile() {
+    for (const n of this.all) for (const a of n.appraisals ?? []) {
+      if (!a.stats || a.against) continue;
+      const mine: StatBands = {};
+      for (const [k, r] of Object.entries(readingOf(a)) as [(typeof STAT_KEYS)[number], CompareReading][]) mine[k] = { lo: Math.round(r.lo * 10) / 10, hi: Math.round(r.hi * 10) / 10 };
+      const st = foeStats(a.text, mine);
+      if (st) { a.against = mine; a.stats = st; }
+    }
+  }
+
+  /**
+   * Every reading worked out again from the game's words kept with it, so one filed by an earlier reading of them is put
+   * right (until 2026-12-31 "about the same strength as" and its like were passed over); and one that is about someone else
+   * (his horse, compared while an orc was talking) goes. The fights that kept such a reading of their foe go with it.
+   */
+  private reread() {
+    for (const n of this.all) {
+      if (!n.appraisals?.length) continue;
+      const known = [...n.descs, ...(n.called ? [n.called] : []), ...(n.name ? [n.name] : []), n.kind].filter(Boolean).map(noGender);
+      const redo = new Map<string, StatBands | null>();
+      n.appraisals = n.appraisals.filter(a => {
+        const was = a.stats && JSON.stringify(a.stats), who = comparedName(a.text);
+        // (one word may be its name, told since: "george"; or what it's called: "militiaman")
+        const its = !who || !who.includes(' ') || known.some(d => d === noGender(who) || d.split(' ').pop() === who.split(' ').pop() || noGender(who).includes(d));
+        const st = its && a.against ? foeStats(a.text, a.against) : null;
+        if (was && (!its || (st && JSON.stringify(st) !== was))) redo.set(was, st);
+        if (its && st) a.stats = st;
+        return its;
+      });
+      if (redo.size) for (const f of n.fights) { const k = f.stats && JSON.stringify(f.stats); if (k && redo.has(k)) { const st = redo.get(k); if (st) f.stats = st; else delete f.stats; } }
+    }
+  }
+
+  /**
+   * One kind's words found on another by leaving out the gender ("cranky broad orc" of the Faerie camp, filed on Bree's
+   * "cranky broad male orc"): those words, their readings, places and fights taken off it again. It's filed as its own
+   * the next time it's examined. Its own territory is where it was examined or compared under words with a gender.
+   */
+  unmix() {
+    if (!this.territoryOf) return;
+    let any = false;
+    for (const n of this.all) {
+      if (n.name || !n.looks.length || !n.descs.some(d => GENERATED.test(d))) continue;
+      const bare = new Set(n.descs.filter(d => GENERATED.test(d)).map(noGender));
+      const its = n.descs.filter(d => GENERATED.test(d)), named = (t: string) => { const x = t.toLowerCase(); return its.some(d => x.includes(d)); };
+      const own = { ...n, places: [...n.looks, ...(n.appraisals ?? [])].filter(l => l.roomId && named(l.text)).map(l => ({ roomId: l.roomId! })) } as Npc;
+      if (!own.places.length) continue;
+      const off = (roomId: string | undefined) => !!roomId && !!this.territoryOf!(roomId) && !this.inTerritory(own, roomId);
+      const gone = n.descs.filter(d => !GENERATED.test(d) && bare.has(d) && (n.appraisals ?? []).some(a => comparedName(a.text) === d && off(a.roomId)));
+      if (!gone.length) continue;
+      any = true;
+      n.descs = n.descs.filter(d => !gone.includes(d));
+      n.appraisals = (n.appraisals ?? []).filter(a => !off(a.roomId));
+      n.places = n.places.filter(p => !off(p.roomId));
+      n.fights = n.fights.filter(f => !off(f.roomId));
+    }
+    if (any) this.notify();
   }
 
   /**
@@ -498,6 +616,8 @@ export class Npcs {
    */
   find(q: string, roomId: string | undefined = this.hereNow?.()): Npc | undefined {
     const k = descKey(q);
+    // (words made up at random for several kinds here say nothing: the kind this very one was examined as, else not known)
+    if (this.rolled(k, roomId)) { const m = this.data.met?.[k]; return m && Date.now() - Date.parse(m.at) < MET_MS ? this.get(m.id) : undefined; }
     // (the room says "serene swarthy male dwarf", the examine "serene swarthy dwarf": the same one, gender aside)
     const g = (d: string) => d.replace(/\b(?:male|female)\s+/g, '');
     const byIdOrName = this.get(q) ?? this.all.find(n => n.name?.toLowerCase() === k);
@@ -506,9 +626,12 @@ export class Npcs {
     for (const fits of [(n: Npc) => n.descs.includes(k), (n: Npc) => n.descs.some(d => g(d) === g(k))]) {
       const c = this.all.filter(fits);
       if (!c.length) continue;
-      if (!local) return c[0];
+      // (full words without a gender, on one only seen with it: the same one only in its own territory. "Cranky broad orc"
+      // in the Faerie camp isn't Bree's "cranky broad male orc", 2026-12-31)
+      if (!local && !(roomId && this.zoneOf && k.split(' ').length >= 3 && !c.some(n => n.descs.includes(k)))) return c[0];
       const here = c.find(n => this.inTerritory(n, roomId));
       if (here) return here;
+      if (!local) return undefined;
     }
     // words not met before: the place's class of that race, if it has only one and that one is known to wear new words
     // each time it's made (seen under three or more). A camp whose kinds each have fixed words of their own ("nasty",
@@ -519,6 +642,33 @@ export class Npcs {
     }
     return undefined;
   }
+  /**
+   * Whether a description is of the kind the game makes up at random for several kinds in this territory alike: "wild
+   * massive orc" a thrall one day and a guard the next (2026-12-31). Two kinds or more there, each seen under many.
+   */
+  rolled(words: string, roomId: string | undefined): boolean {
+    const w = descKey(words).split(' ');
+    if (w.length < 3 || !roomId || !this.territoryOf?.(roomId)) return false;
+    const g = (d: string) => /\b(?:male|female)\b/.exec(d)?.[0], mine = g(words.toLowerCase());
+    let kinds = 0;
+    for (const n of this.all) {
+      if (n.name || n.body.split(' ').length < 6) continue;
+      if (n.descs.filter(d => nounOf(d) === w.at(-1) && d.split(' ').length >= 3 && g(d) === mine).length < ROLLED_WORDS) continue;
+      if (this.inTerritory(n, roomId) && ++kinds >= 2) return true;
+    }
+    return false;
+  }
+  /** One examined, by its description there: which kind it is, until it dies. */
+  wears(n: Npc, words: string, roomId: string | undefined) {
+    const k = descKey(words);
+    if (!this.rolled(k, roomId)) return;
+    const met = this.data.met ??= {};
+    for (const [w, m] of Object.entries(met)) if (Date.now() - Date.parse(m.at) >= MET_MS) delete met[w];
+    met[k] = { id: n.id, at: now() };
+    this.notify();
+  }
+  /** It died: the next one of those words may be any kind. (Known a few minutes more, for what its corpse holds.) */
+  died(words: string) { const m = this.data.met?.[descKey(words)]; if (m) { m.at = new Date(Date.now() - MET_MS + 5 * 60_000).toISOString(); this.notify(); } }
   search(q: string): Npc[] {
     const k = norm(q);
     if (!k) return [...this.all];
@@ -532,11 +682,24 @@ export class Npcs {
     // its examine does. The same examine (its made-up words aside) in its territory is the same class; anything else
     // isn't, whatever words it wears
     const made = !!desc && GENERATED.test(desc) && !name;
+    // an examine that says what it is ("This is an orc scout."): the entry here that is that, and never one that's
+    // something else, however alike the rest reads
+    const self = name ? null : callsItself(lastText);
+    const another = (n: Npc) => { const c = self && !n.name ? calledIn(n) : null; return !!c && c.noun !== self!.noun; };
+    if (self && self.title.includes(' ') && room) {
+      let best: { n: Npc; s: number } | null = null;
+      for (const n of this.all) {
+        if (n.name || n.owner || !this.inTerritory(n, room)) continue;
+        const c = calledIn(n), s = c?.title === self.title ? similar(c.body, self.body) : 0;
+        if (s >= 0.6 && (!best || s > best.s)) best = { n, s };
+      }
+      if (best) return best.n;
+    }
     if (made && room && body.split(' ').length >= 6) {
       const sig = mobSig(body);
       let best: { n: Npc; s: number } | null = null;
       for (const n of this.all) {
-        if (n.name || !n.descs.length || !n.descs.every(d => GENERATED.test(d)) || !n.descs.some(d => nounOf(d) === nounOf(desc!)) || !this.inTerritory(n, room)) continue;
+        if (n.name || !n.descs.length || !n.descs.every(d => GENERATED.test(d)) || !n.descs.some(d => nounOf(d) === nounOf(desc!)) || !this.inTerritory(n, room) || another(n)) continue;
         const s = Math.max(0, ...this.bodies(n).map(b => similar(mobSig(b), sig)));
         if (s >= 0.9 && (!best || s > best.s)) best = { n, s };
       }
@@ -547,7 +710,7 @@ export class Npcs {
         return twin ? this.merge(twin.firstSeen < best.n.firstSeen ? best.n.id : twin.id, twin.firstSeen < best.n.firstSeen ? twin.id : best.n.id) : best.n;
       }
     }
-    if (desc && (!made || !room)) { const same = this.all.find(n => n.descs.includes(desc)); if (same && (!body || !same.body || this.bodies(same).some(b => similar(b, body) >= 0.6))) return same; }
+    if (desc && (!made || !room)) { const same = this.all.find(n => n.descs.includes(desc) && !another(n)); if (same && (!body || !same.body || this.bodies(same).some(b => similar(b, body) >= 0.6))) return same; }
     // another examine on the same made-up words and the same outfit, in the same place: the same code, its examine one
     // of the few it picks from at random (kept as a variant, so it's known again by either: the West Emnet's orcs).
     // Both are needed. The Sarn Ford camp's kinds all carry the same orc sword, and each kind its own fixed words
@@ -567,7 +730,7 @@ export class Npcs {
       // text doesn't make it the same one when those differ: the Fort Sybarus guards, each a dwarf of his own)
       const mine = features(lastText);
       for (const n of this.all) {
-        if (kind && n.kind && n.kind !== kind) continue;
+        if ((kind && n.kind && n.kind !== kind) || another(n)) continue;
         if (mine && n.looks.length && n.looks.every(l => { const f = features(l.text); return f && f !== mine; })) continue;
         const s = Math.max(0, ...this.bodies(n).map(b => similar(b, body)));
         if (s >= 0.8 && (!best || s > best.s)) best = { n, s };
@@ -637,6 +800,7 @@ export class Npcs {
     if (own) { n.owner = own.owner; if (own.name && !n.name) n.name = own.name; if (own.title && !n.title) n.title = own.title; }
     noteSells(n, text);
     if (desc && !guessed && !n.descs.includes(desc)) { n.descs.push(desc); if (n.descs.length > 20) n.descs.shift(); }
+    if (desc && !guessed) this.wears(n, desc, roomId);
     // what was waiting for this examine: its introduction, Claude's write-ups of it
     const entry = n;
     const intro = this.data.pendingIntros?.find(x => (desc && x.desc === desc) || (entry.name && x.name === entry.name));
@@ -819,32 +983,43 @@ export class Npcs {
   }
 
   /** "compare stats with impressive human": the game's reply, kept with the skill level it was made at. */
-  appraised(id: string, text: string, roomId?: string) {
+  appraised(id: string, text: string, roomId?: string, when?: { boot?: string; alone?: boolean }) {
     const n = this.get(id);
     if (!n) return;
     const a = this.appraise;
-    const stats = foeStats(text, this.scarStats?.() ?? {});
-    (n.appraisals ??= []).push({ at: now(), roomId, text: text.trim(), skill: a.level, rev: a.rev, ...(stats ? { stats } : {}) });
-    if (n.appraisals.length > 10) n.appraisals.shift();
+    const scar = this.scarStats?.() ?? {}, stats = foeStats(text, scar);
+    (n.appraisals ??= []).push({ at: now(), roomId, text: text.trim(), skill: a.level, rev: a.rev, ...(stats ? { stats, against: scar } : {}), ...when });
+    // (more are kept than one sitting gives: a reading made when Scar's stats were lower cuts the range from another side)
+    if (n.appraisals.length > KEEP_READINGS) n.appraisals.shift();
     this.notify();
   }
 
   /**
-   * Its own stats, as its readings put them (each kept as stats when it was read: NpcAppraisal.stats): per stat, the
-   * middle of its last ten readings' bands. Copies of a kind can roll stats of their own (Westfold's orcs): this is
-   * the kind's usual. Null: never sized up while Scar's own stats were known.
+   * Its own stats, each with its doubt, from every reading of it at once (foestats.ts): the steps the game said, Scar's
+   * stats at the time, and how a creature's stats run together. Copies of a kind can roll stats of their own
+   * (Westfold's orcs): this is the kind's usual. Null: never sized up while Scar's own stats were known.
    */
-  stats(n: Npc, cls?: number | null): StatBands | null {
+  estimates(n: Npc, cls?: number | null): { stats: StatEstimates<(typeof STAT_KEYS)[number]>; average: Estimate; readings: number } | null {
     // (one class's readings when it's named; else the kind's commonest class: never copies of different levels mixed)
     const c = cls ?? this.mainClass(n);
-    const rs = (n.appraisals ?? []).filter(a => a.stats && (c === null || classOf(a.stats) === c)).slice(-10);
-    if (!rs.length) return null;
+    const key = `${n.id}|${c}`, stamp = `${n.appraisals?.length ?? 0}|${n.appraisals?.at(-1)?.at ?? ''}`;
+    const hit = this.statCache.get(key);
+    if (hit?.stamp === stamp) return hit.v;
+    const rs = (n.appraisals ?? []).filter(a => a.stats && (c === null || classOf(a.stats) === c));
+    const by: Partial<Record<(typeof STAT_KEYS)[number], CompareReading[]>> = {};
+    for (const a of rs) for (const [k, r] of Object.entries(readingOf(a)) as [(typeof STAT_KEYS)[number], CompareReading][]) (by[k] ??= []).push(r);
+    const inf = Object.keys(by).length ? inferStats(by, STAT_KEYS) : null;
+    const v = inf?.average ? { stats: inf.stats, average: inf.average, readings: rs.length } : null;
+    this.statCache.set(key, { stamp, v });
+    return v;
+  }
+  private statCache = new Map<string, { stamp: string; v: ReturnType<Npcs['estimates']> }>();
+  /** The same as ranges (each as wide as its doubt: a flat range of the same spread), only the stats it was compared by. */
+  stats(n: Npc, cls?: number | null): StatBands | null {
+    const e = this.estimates(n, cls);
+    if (!e) return null;
     const out: StatBands = {};
-    const mid = (xs: number[]) => { const v = [...xs].sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
-    for (const k of STAT_KEYS) {
-      const bs = rs.map(a => a.stats![k]).filter((b): b is { lo: number; hi: number } => !!b);
-      if (bs.length) out[k] = { lo: mid(bs.map(b => b.lo)), hi: mid(bs.map(b => b.hi)) };
-    }
+    for (const k of STAT_KEYS) { const x = e.stats[k]; if (x?.n) out[k] = bandOf(x); }
     return Object.keys(out).length ? out : null;
   }
   /** The class its readings fall in most often (the latest breaking a tie). Null: no readings with stats. */
@@ -905,9 +1080,8 @@ export class Npcs {
 
   /** Its size: the average of its own stats (what a kill's experience goes by). Null: never sized up with his stats known. */
   size(n: Npc, cls?: number | null): { lo: number; hi: number } | null {
-    const st = this.stats(n, cls);
-    const bs = st ? Object.values(st) : [];
-    return bs.length ? { lo: bs.reduce((a, b) => a + b!.lo, 0) / bs.length, hi: bs.reduce((a, b) => a + b!.hi, 0) / bs.length } : null;
+    const e = this.estimates(n, cls);
+    return e ? bandOf(e.average) : null;
   }
 
   /**
@@ -1012,7 +1186,8 @@ export class Npcs {
       const mine = n.looks.at(-1) ? features(n.looks.at(-1)!.text) : '';
       // (mobs in made-up words: the words are no evidence, the examine and the place are: see match)
       const mob = (x: Npc) => x.descs.length > 0 && x.descs.every(d => GENERATED.test(d));
-      const twin = this.all.find(o => o !== n && !o.name && o.kind === n.kind
+      const self = calledIn(n), apart = (o: Npc) => { const c = self && calledIn(o); return !!c && c.noun !== self!.noun; };
+      const twin = this.all.find(o => o !== n && !o.name && o.kind === n.kind && !apart(o)
         && (mob(n) && mob(o)
           ? (clean(o), similar(mobSig(o.body), mobSig(n.body)) >= 0.9) && n.places.some(p => this.inTerritory(o, p.roomId))
           : (o.descs.some(d => n.descs.includes(d)) || similar(o.body, n.body) >= 0.95) && (clean(o), similar(o.body, n.body) >= 0.9))

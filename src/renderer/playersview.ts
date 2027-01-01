@@ -2,8 +2,10 @@
 // only when asked), and the chosen person's file on the right: names and descriptions, how they look
 // and what they carry (with earlier looks), notes, and where they've been seen.
 
-import type { Players, Person, PersonNote, Affiliations } from './players';
-import { identity } from './players';
+import type { Players, Person, PersonNote } from './players';
+import { KIND_LABEL, SLOTS, type Guilds } from './guilds';
+import { isImmortal } from './wholist';
+import { identity, SELF } from './players';
 
 export interface PlayersViewDeps {
   players: () => Players;
@@ -11,6 +13,12 @@ export interface PlayersViewDeps {
   showRoom: (id: string) => void;
   /** Their portrait, if one has been painted (never paints one). */
   picture?: (p: Person) => Promise<string | null>;
+  /** Paint their portrait now, over any they have: the picture, or null when it couldn't be. */
+  paint?: (p: Person) => Promise<string | null>;
+  /** Their portrait is being painted now (this page is drawn again when it's done). */
+  painting?: (p: Person) => boolean;
+  guilds?: Guilds;
+  openGuild?: (id: string) => void;
 }
 
 const cap = (s: string) => s.replace(/(^|[\s-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
@@ -29,6 +37,8 @@ const RANK = { player: 0, likely: 1, suspected: 2, npc: 3 };
 const attn = (p: Person) => p.status !== 'player' && p.status !== 'npc' && !p.looks.length;
 
 export class PlayersView {
+  /** One player's entry alone, in a card over the main window. */
+  card = false;
   private selected: string | null = null;
   private filter: HTMLInputElement;
   private showNpcs: HTMLInputElement;
@@ -57,6 +67,7 @@ export class PlayersView {
 
   render() {
     const P = this.d.players();
+    if (this.card) { this.renderDetail(this.selected ? P.find(this.selected) : undefined); return; }
     const q = this.filter.value.trim().toLowerCase();
     const people = P.all.filter(p => (this.showNpcs.checked || p.status !== 'npc') && (!q || JSON.stringify([p.name, p.title, p.descs, p.notes.map(n => n.text), p.looks.at(-1)?.text]).toLowerCase().includes(q)))
       .sort((a, b) => Number(attn(a)) - Number(attn(b)) || RANK[a.status] - RANK[b.status] || b.lastSeen.localeCompare(a.lastSeen));
@@ -90,9 +101,14 @@ export class PlayersView {
     const head = el('div', 'pl-head');
     const pic = el('div', 'pl-portrait');
     pic.append(el('div', 'pl-portrait-none', (p.name ?? p.descs[0] ?? '?').slice(0, 1).toUpperCase()));
-    pic.title = 'No portrait yet: examining them in codex mode paints one';
-    head.append(pic);
-    if (this.d.picture) { const want = p.id; void this.d.picture(p).then(url => { if (!url || this.selected !== want) return; const img = el('img'); img.src = url; img.alt = ''; pic.replaceChildren(img); pic.title = ''; }); }
+    const col = el('div', 'pl-portrait-col'), want = p.id, b = this.d.paint ? el('button', 'eq-repaint', 'Paint portrait') : null;
+    col.append(pic); if (b) col.append(b);
+    head.append(col);
+    const busy = !!this.d.painting?.(p);
+    if (b && busy) { b.disabled = true; b.textContent = 'Painting…'; }
+    const show = (url: string | null) => { if (!url) return; const img = el('img'); img.src = url; img.alt = ''; pic.replaceChildren(img); if (b) b.textContent = busy ? 'Painting…' : '↻ Repaint'; };
+    if (this.d.picture) void this.d.picture(p).then(url => { if (this.selected === want) show(url); });
+    if (b) b.onclick = () => { b.disabled = true; b.textContent = 'Painting…'; void this.d.paint!(p); };
     const side = el('div', 'pl-head-side');
     const nm = el('div', 'pl-head-name');
     nm.append(el('span', 'pl-big-name', p.name ?? P.label(p)));
@@ -100,29 +116,32 @@ export class PlayersView {
     const who = [[id.gender, id.race].filter(Boolean).map(x => cap(x!)).join(' '), id.level ? cap(id.level) : ''].filter(Boolean).join(', ');
     if (who) nm.append(el('span', 'pl-who', `, ${who}`));
     side.append(nm);
-    const a = p.affiliations;
-    const line = (label: string, key: keyof Omit<Affiliations, 'by' | 'at'>) => {
-      const row = el('div', 'pl-aff');
-      const val = key === 'other' ? (a?.other ?? []).join('; ') : (a?.[key] as string | undefined) ?? '';
+    // their guilds: as their title line has them (guilds.ts), unless set by hand
+    const a = p.affiliations, mine = a?.by === 'player' ? a : undefined, read = this.d.guilds?.of(p) ?? null;
+    const line = (label: string, key: 'occupational' | 'layman' | 'racial' | 'craft' | 'other') => {
+      const row = el('div', 'pl-aff'), got = key === 'other' ? undefined : read?.by[key];
       row.append(el('span', 'pl-aff-label', label));
-      const v = el('span', `pl-aff-val${val ? '' : ' muted'}`, val || (a ? 'none seen' : 'not read yet'));
-      v.title = 'Click to change';
-      v.onclick = () => {
-        const box = el('input'); box.value = val; box.placeholder = key === 'other' ? 'Several: separate with ;' : 'Guild name (empty: none)';
+      const val = key === 'other' ? (a?.other ?? []).join('; ') : mine?.[key] ?? got?.guild?.name ?? (read ? '' : a?.[key]) ?? '';
+      const g = val && key !== 'other' ? this.d.guilds?.find(val) : undefined;
+      const v = g && this.d.openGuild ? el('button', 'gd-link', g.name) : el('span', `pl-aff-val${val ? '' : ' muted'}`, val || (got ? '' : read ? 'none' : 'not known'));
+      if (g) v.onclick = () => this.d.openGuild!(g.id);
+      if (v.textContent) row.append(v);
+      if (got && !mine?.[key as Exclude<typeof key, 'other'>]) row.append(el('span', 'pl-aff-title', got.guild ? got.title : `${got.title} (guild not known)`));
+      const pen = el('button', 'pl-aff-pen', '✎'); pen.type = 'button'; pen.title = 'Change';
+      pen.onclick = () => {
+        const box = el('input'); box.value = val; box.placeholder = key === 'other' ? 'Several: separate with ;' : 'Guild';
         const save = () => { P.setAffiliations(p.id, key === 'other' ? { other: box.value.split(/\s*;\s*/) } : { [key]: box.value }, 'player'); this.render(); };
         box.onkeydown = e => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') this.render(); };
         box.onblur = () => this.render();
-        v.replaceWith(box); box.focus();
+        row.replaceChildren(el('span', 'pl-aff-label', label), box); box.focus();
       };
-      row.append(v);
+      row.append(pen);
       side.append(row);
     };
-    line('Occupational', 'occupational');
-    line('Layman', 'layman');
-    line('Racial', 'racial');
-    if (a?.craft) line('Craft', 'craft');
-    line('Other', 'other');
-    if (a) side.append(el('div', 'pl-aff-by muted', `${a.by === 'player' ? 'Set by you' : 'Read from their look by Claude'} · ${when(a.at)}`));
+    // (a wizard's title is their own words, no guild's)
+    if (!isImmortal(p) || mine) for (const k of SLOTS) line(KIND_LABEL[k], k);
+    if (a?.other?.length) line('Other', 'other');
+    for (const x of read?.loose ?? []) { const row = el('div', 'pl-aff'); row.append(el('span', 'pl-aff-label', 'Guild?'), el('span', 'pl-aff-title', `${x.title} (${x.slots.join(' or ')})`)); side.append(row); }
     head.append(side);
     return head;
   }
@@ -156,6 +175,8 @@ export class PlayersView {
     // corrections
     const btns = el('div', 'pl-buttons');
     const mark = (label: string, status: Person['status']) => { const b = el('button', 'small', label); b.onclick = () => { P.update(p.id, { status }, 'player'); this.render(); }; return b; };
+    // (your own character: nothing to correct)
+    if (p.id === SELF) btns.hidden = true;
     if (p.status !== 'player') btns.append(mark('Is a player', 'player'));
     if (p.status !== 'npc') btns.append(mark('Not a player (NPC)', 'npc'));
     const nameBox = el('input'); nameBox.placeholder = p.name ? 'Rename…' : 'Their name, if you know it…';

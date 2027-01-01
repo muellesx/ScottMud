@@ -205,14 +205,15 @@ function saleSpread(t: number): { m: number; v: number } {
   return { m, v: Math.max(1e-4, sq / 15 - m * m) };
 }
 
-/** "a bit easier than" -> +0.5; "much harder than" -> -2; "largely comparable to" -> 0. */
+/** (sys/state_desc.h SD_COMPARE_PEN: "somewhat more than" is the third of its four steps, above "a bit more than".)
+ *  "a bit easier than" -> +0.5; "much harder than" -> -2; "largely comparable to" -> 0. */
 export function degree(phrase: string): number {
   const p = phrase.toLowerCase();
   if (/\b(?:comparable|similar|same|equal|alike|no different)\b/.test(p)) return 0;
   const up = /\b(?:easier|more|greater|higher|better|heavier|larger|stronger)\b/.test(p);
   const down = /\b(?:harder|less|lower|smaller|worse|weaker|lighter|fewer)\b/.test(p);
   if (!up && !down) return 0;
-  const mag = /\b(?:much|a lot|a whole lot|far|considerably|significantly|vastly|greatly)\b/.test(p) ? 2 : /\b(?:a bit|slightly|somewhat|a little|marginally|a tad)\b/.test(p) ? 0.5 : 1;
+  const mag = /\b(?:much|a lot|a whole lot|far|considerably|significantly|vastly|greatly)\b/.test(p) ? 2 : /\b(?:a bit|slightly|a little|marginally|a tad)\b/.test(p) ? 0.5 : 1;
   return up ? mag : -mag;
 }
 
@@ -221,6 +222,15 @@ export const COMPARE_REPLY = /^Hitting someone with the (.+?) is (.+?) (?:than|t
 
 /** "The A gives a bit more protection than the B." (genesis-mudlib cmd/live/state.c compare_armour, SD_COMPARE_AC): the better one is always named first. */
 export const ARMOUR_COMPARE = /^The (.+?) gives ((?:about the same|a bit more|more|a whole lot more) protection) (?:than|as) the (.+?)\.?$/i;
+
+/** A comparison's steps in the game's own four (0 the same, 1 "a bit", 2 plain or "somewhat", 3 "a lot"): to-hit and damage, or protection. Null: not a comparison. */
+export function comparisonSteps(text: string): { hit?: number; dmg?: number; ac?: number } | null {
+  const step = (p: string) => { const d = Math.abs(degree(p)); return d === 0 ? 0 : d < 1 ? 1 : d < 2 ? 2 : 3; };
+  const w = COMPARE_REPLY.exec(text.trim());
+  if (w) return { hit: step(w[2]), dmg: step(w[4]) };
+  const a = ARMOUR_COMPARE.exec(text.trim());
+  return a ? { ac: step(a[2]) } : null;
+}
 
 /** Parse an appraise (or examine) reply. */
 export function parseAppraisal(reply: string): { name?: string; kind?: string; slot?: Item['slot']; hands?: string; damage?: string[]; desc?: string; classWord?: string; reading: Omit<ItemReading, 'at' | 'skill'> } {
@@ -288,6 +298,12 @@ export class Equipment {
         it.variants = it.variants?.filter(v => v !== named);
       }
       for (const r of imbuedReadings) for (const x of imbuementsIn(r.text)) if (!own.imbuements?.some(y => y.stone === x.stone)) (own.imbuements ??= []).push(x);
+    }
+    // how far apart each comparison put them, read again from its words ("somewhat more damage" was once taken for the
+    // smallest step): the way it goes is as it was filed (the other's entry has it turned round)
+    for (const it of this.data.items) for (const c of it.comparisons ?? []) {
+      const m = COMPARE_REPLY.exec((c.text ?? '').trim());
+      if (m) { c.hit = Math.sign(c.hit) * Math.abs(degree(m[2])); c.dmg = Math.sign(c.dmg) * Math.abs(degree(m[4])); }
     }
     // one entry per kind of object (the same long description), from what's on file
     for (const it of [...this.data.items]) if (this.data.items.includes(it)) this.kindOf(it);
@@ -361,6 +377,12 @@ export class Equipment {
     const rare = (i: Item) => /\b(?:unusual|peculiar|exotic)\b/.test(i.name) && !/\b(?:unusual|peculiar|exotic)\b/.test(n);
     return this.all.find(i => i.name === n) ?? this.all.find(i => i.variants?.includes(n))
       ?? this.all.find(i => !rare(i) && (i.name.endsWith(` ${n}`) || i.name.split(' ').includes(n))) ?? this.all.find(i => !rare(i) && i.words?.includes(n));
+  }
+
+  /** The entry a name the game uses means: by its name, a variant's, or its last words where the game says more ("small wooden key": the "wooden key" the inventory lists). Never a guess from one word. */
+  named(name: string): Item | undefined {
+    const n = norm(name);
+    return this.all.find(i => i.name === n || i.variants?.includes(n)) ?? this.all.filter(i => i.name.includes(' ') && n.endsWith(` ${i.name}`)).sort((a, b) => b.name.length - a.name.length)[0];
   }
 
   /** The game took (ok) or didn't take a phrase for this object in a command: kept, to name it well later. */

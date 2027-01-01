@@ -7,7 +7,7 @@
 // places.ts works that out afresh, so a better rule corrects every room at once. Pure: no DOM, no mapper.
 
 export type PlaceId = 'shop' | 'weapons' | 'armour' | 'gems' | 'magic' | 'herbs' | 'equipment' | 'food' | 'drink'
-  | 'bank' | 'deposit' | 'post' | 'healer' | 'weaponSmith' | 'armourSmith' | 'trainer' | 'library' | 'ship' | 'portal';
+  | 'bank' | 'deposit' | 'post' | 'healer' | 'lodging' | 'stage' | 'weaponSmith' | 'armourSmith' | 'trainer' | 'library' | 'ship' | 'portal';
 export type FlagId = 'dangerous' | 'dark' | 'meditate';
 export type TextId = 'interest' | 'herbNamer';
 export type FactId = PlaceId | FlagId | TextId;
@@ -30,6 +30,8 @@ export const PLACES: PlaceDef[] = [
   { id: 'food', label: 'Sells Food', use: 'Apple on the map. Claude buys food here. The Shop panel opens here.' },
   { id: 'drink', label: 'Sells Drink', use: 'Bottle on the map. The Shop panel opens here.' },
   { id: 'healer', label: 'Healing', name: 'healing services', use: 'Healer\'s sign on the map.' },
+  { id: 'lodging', label: 'Lodging', use: 'Rents a room for the night ("buy key", "rent room"). Bed on the map.' },
+  { id: 'stage', label: 'Performances', use: 'Its patrons can be performed for ("offer to perform"). Note on the map.' },
   { id: 'bank', label: 'Bank Services', use: 'Changes and minimizes coins. Coins on the map.' },
   { id: 'deposit', label: 'Bank Deposit', use: 'Keeps his money: deposit, withdraw, account. Coins on the map; a long sale banks its coins here.' },
   { id: 'weaponSmith', label: 'Weapons', name: 'weapon smith', use: 'Anvil and blade on the map.' },

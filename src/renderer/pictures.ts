@@ -53,6 +53,12 @@ export const AREA_DWELL_MS = 10_000;
 /** A room indoors, by its title or the start of its description. */
 const INDOORS = /\b(?:inside|indoors|interior|bedroom|living room|kitchen|room|office|shop|store|bank|post office|tavern|inn|jail(?:house)?|guild|chamber|cellar|attic|smithy|warehouse)\b/i;
 
+/**
+ * Said near the start and at the end of a place's prompt: a place described direction by direction (a crossing of two halls) came back
+ * as a view of each, tiled into one picture (the Entrance Hall, 2026-12-31).
+ */
+const ONE_SCENE = 'Paint ONE single continuous scene, seen from one spot at one moment, filling the whole square edge to edge. Never a collage, grid, tiles, split screen, comic panels, diptych, triptych, inset or several views in one image: no dividing lines, borders or frames.';
+
 /** The prompt for an area's one picture: a typical scene of it, from what its rooms say (its anchor's first). */
 export function areaPrompt(name: string, rooms: Room[], style: string, guide?: string, anchor?: Room): string {
   const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
@@ -75,13 +81,15 @@ export function areaPrompt(name: string, rooms: Room[], style: string, guide?: s
   const lines = all2.length <= fit ? all2 : Array.from({ length: fit }, (_, i) => all2[Math.floor(i * all2.length / fit)]);
   return [
     flat(style || DEFAULT_PICTURES.style).replace(/,?\s*\bwide view\b\.?/i, '.').replace(/\.\./g, '.'),
+    ONE_SCENE,
     guide ? `The look of this whole area: ${flat(guide)}` : '',
     `This one picture stands for the whole of ${name}, not any one spot in it. Show its main parts together in a single scene, laid out as the places below say they lie, so that someone who knows ${name} would recognise all of it at a glance.`,
     'Viewpoint: from a rise, hillside, tower or other high ground at its edge, looking out over the whole place in a wide view; near things at the bottom, the far side of it toward the horizon. A painting, not a map: no labels, no plan or diagram, no straight-down view.',
     `Area: ${name}.`,
     list ? `What it is made of (kinds of place, with how many there are): ${list}.` : '',
     inside.length ? `Buildings in it (seen from outside): ${inside.slice(0, 30).join('; ')}.` : '',
-    lines.length ? `What its parts look like:\n${lines.join('\n')}` : '',
+    lines.length ? `What its parts look like (all in the one view, never a picture of each):\n${lines.join('\n')}` : '',
+    ONE_SCENE,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -94,15 +102,17 @@ export function picturePrompt(r: Room, style: string, ctx: PaintContext = {}): s
     .map(f => `${f.item}: ${flat(f.description)}`).join(' ');
   return [
     flat(style || DEFAULT_PICTURES.style).replace(/,?\s*\bwide view\b\.?/i, '.').replace(/\.\./g, '.'),
+    ONE_SCENE,
     ctx.guide ? `The look of this whole area (every place in it is painted to match): ${flat(ctx.guide)}` : '',
-    'Viewpoint: a first-person view at eye level from the middle of this place, turned to take in the most of it.',
+    'Viewpoint: a first-person view at eye level from this place, facing one way: the one that shows its most striking feature. What lies behind the viewer or out of sight to the sides is left out, even where the description tells of it.',
     // (said outright: left to itself, the model paints a high, wide establishing shot)
     'Camera: exactly what a person of ordinary height sees standing on the ground here, eyes about 1.6 metres up, looking straight ahead, not down. The horizon sits near the middle of the picture; the ground starts at the bottom edge, close to the viewer. A natural field of view, like a first-person game. Never a high, overhead, bird\'s-eye, isometric, three-quarter or cutaway view, and never a view from above or from outside the place.',
     ctx.areaRef ? 'The attached picture is of the whole area this place is in, already painted. Match its style, colours, light, time of day and materials exactly, so they look like one world, but not its camera: this is one place in it, close up and at eye level. Paint this place as described below, not a copy of it.' : '',
     `Place: ${roomTitle(r)}.`,
     `Description: ${text}`,
     seen ? `Details here: ${seen.slice(0, 900)}` : '',
-    ctx.around ? `Around it (for continuity at its edges, not to be shown in full): ${ctx.around}` : '',
+    ctx.around ? `Around it (only what would be seen from here, through an opening or in the distance; the rest left out): ${ctx.around}` : '',
+    ONE_SCENE,
   ].filter(Boolean).join('\n\n');
 }
 

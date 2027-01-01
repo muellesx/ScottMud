@@ -272,7 +272,7 @@ export class CombatLog {
     { const outer = this.changed; this.changed = () => { this.rev++; outer(); }; }
     // (only a store of this version is read: there is no carrying older ones over)
     const d = (raw as Partial<CombatLogData> | null)?.version === 2 ? raw as Partial<CombatLogData> : null;
-    this.data = { version: 2, ...(d?.specialHurt ? { specialHurt: d.specialHurt } : {}), ...(d?.mySamples ? { mySamples: d.mySamples } : {}), ...(d?.spellLines ? { spellLines: d.spellLines } : {}), fights: Array.isArray(d?.fights) ? d!.fights : [], hits: d?.hits ?? {}, ...(d?.hitSamples ? { hitSamples: d.hitSamples } : {}), specials: d?.specials ?? {}, foeArmour: d?.foeArmour ?? {}, traits: d?.traits ?? {} };
+    this.data = { version: 2, ...(d?.specialHurt ? { specialHurt: d.specialHurt } : {}), ...(d?.mySamples ? { mySamples: d.mySamples } : {}), ...(d?.spellLines ? { spellLines: d.spellLines } : {}), fights: Array.isArray(d?.fights) ? d!.fights : [], hits: d?.hits ?? {}, ...(d?.hitSamples ? { hitSamples: d.hitSamples } : {}), specials: d?.specials ?? {}, foeArmour: d?.foeArmour ?? {}, traits: d?.traits ?? {}, ...(d?.myAc ? { myAc: d.myAc } : {}) };
     this.rolled = this.rollUp(Date.parse(this.clock()) || Date.now());
     // (lines that were filed as special moves but aren't: out, a failed dare kept as a trait)
     for (const [f, sp] of Object.entries(this.data.specials ?? {})) for (const [k, n] of Object.entries(sp)) if (NOT_SPECIAL.test(k)) { if (DARE.test(k)) { const t = ((this.data.traits ??= {})[f] ??= {}); t['lacks the discipline to attack'] = (t['lacks the discipline to attack'] ?? 0) + n; } delete sp[k]; }
@@ -323,11 +323,12 @@ export class CombatLog {
    * the kroug"), and the line after it, what it did, is part of it. One blow a cast, learnt like his weapon's own
    * blows (the gear is the spell), by its element. Guild code, not mudlib: as Scar's log of 2026-12-20 has it.
    */
-  private castPending: { spell: string; at: number } | null = null;
+  private castPending: { spell: string; at: number; lands?: RegExp; gesture?: 'awaited' | 'made' } | null = null;
   private castLanded: { foe: string; at: number } | null = null;
   /** His spell's blow just landed (the cast is over: the next can go). */
   onSpellLanded?: (spell: string) => void;
-  specialCast(spell: string | null, now = Date.now()) { this.castPending = spell ? { spell: spell.toLowerCase(), at: now } : null; this.castEl = null; }
+  /** @param lands the words its blow must hold (a song's), where any line that does something to a foe won't do */
+  specialCast(spell: string | null, now = Date.now(), lands?: RegExp) { this.castPending = spell ? { spell: spell.toLowerCase(), at: now, lands } : null; this.castEl = null; }
   private castEl: string | null = null;
   private dropSpellLines() {
     const own = new Set(this.data.spellLines ?? []);
@@ -500,6 +501,16 @@ export class CombatLog {
     {
       const low = l.toLowerCase();
       const c = this.castPending;
+      // (the School's spells: recited, then the gesture, and the beam is the next line. Till the gesture nothing has landed,
+      // whatever another orc does meanwhile: "The cold-blooded tall orc scratches itself." was taken for the beam in Scar's
+      // fight of 2026-12-31, and the song after it sent too early)
+      if (c && /^You close your eyes and begin reciting from memory\b/i.test(l)) c.gesture = 'awaited';
+      // (who it points at is a foe, though no blow has been struck yet: one that attacked him first wasn't known, its beam went
+      // unseen, and the next song waited 15 s; both his fights with a salt marauder, 2026-12-31)
+      const at = /^You point a crooked finger towards (.+?)\.$/i.exec(l);
+      if (c && at) { c.gesture = 'made'; this.foe(this.clean(at[1]), now); this.lastAt = now; }
+      // (its blow is sure by its words, not only by naming a foe)
+      const sure = !!c && now - c.at < 20_000 && (c.gesture === 'made' || (!!c.lands && c.lands.test(l)));
       // (hydrokine's: "…focus your mind on utilizing the element of water.", "…gathering the power of the moisture in the air.")
       const adj = /building up the (\w+) energy|element of (\w+)|power of the (moisture)\b/i.exec(l);
       if (c && adj) { const a = (adj[1] ?? adj[2] ?? adj[3]).toLowerCase(); this.castEl = ({ mercurial: 'water', impregnable: 'earth', volatile: 'air', burning: 'fire', moisture: 'water' } as Record<string, string>)[a] ?? a; return false; }
@@ -508,8 +519,9 @@ export class CombatLog {
       const standard = foeActs || IN_HIT.test(l) || IN_MISS.test(l) || IN_ABSORB.test(l) || /: |\b(?:shouts|says|asks|died|You killed|attacks you|flees|panics|arrives|leaves|tries to get|is fighting)\b/i.test(l) || /^You point a crooked finger towards\b/i.test(l); // (the School's gesture: its beam is the next line)
       const live = () => [...this.foes.keys()].filter(d => now - this.foes.get(d)!.seen < 60_000).find(d => low.includes(d));
       const keyOf = (d: string) => l.replace(new RegExp(d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), '{foe}');
-      if (this.castLanded && now - this.castLanded.at < 3000 && !standard && low.includes(this.castLanded.foe)) { this.ownLine(keyOf(this.castLanded.foe)); this.lastKind = 'mine'; return true; }
-      if (c && now - c.at < 20_000 && !standard) {
+      // (what follows the last blow is that one's, but not where the next one's own blow has come within the 3 s)
+      if (!sure && this.castLanded && now - this.castLanded.at < 3000 && !standard && low.includes(this.castLanded.foe)) { this.ownLine(keyOf(this.castLanded.foe)); this.lastKind = 'mine'; return true; }
+      if (c && now - c.at < 20_000 && !standard && (sure || (!c.lands && !c.gesture))) {
         const foeDesc = live();
         if (foeDesc) {
           this.castPending = null;

@@ -132,8 +132,7 @@ test('encounter: two foes of the same description are two foes', () => {
   assert.equal(e.list.length, 3);
   assert.equal(e.count('thin male orc'), 2);
   e.onLine("You jab the thin male orc's body with your short broad cutlass.");
-  e.health('thin male orc', 'The thin male orc is at death\'s door.', 0);
-  e.health('thin male orc', 'The thin male orc is feeling very well.', 1);
+  e.healthAll('thin male orc', ['The thin male orc is at death\'s door.', 'The thin male orc is feeling very well.']);
   assert.equal(e.list[0].word, "at death's door");
   e.onLine('The thin male orc died.');
   e.onLine('You killed the thin male orc.'); // (the same death said twice: only one is gone)
@@ -269,4 +268,47 @@ test('encounter: a group listed without its gender ("Two nasty orcs.") is the "n
 test('counted: someone "of" somewhere keeps it as said; only a corpse\'s "of" is whose it was', () => {
   assert.deepEqual(counted('six elite guardsmen of Kabal'), { n: 6, desc: 'elite guardsman of kabal' });
   assert.deepEqual(counted('two corpses of orcish runts'), { n: 2, desc: 'corpse of an orcish runt' });
+});
+
+test('encounter: a second of its kind comes in mid-fight (2026-12-31, two sand marauders): the newcomer is first in "health all"', () => {
+  const e = new Encounter(), d = 'sand marauder';
+  const is = (...w: string[]) => w.map(x => `The sand marauder is ${x}.`);
+  e.onLine('The sand marauder attacks you!');
+  const old = e.focus!;
+  e.healthAll(d, is('aching'));
+  e.onLine('A sand marauder arrives from the southeast.');
+  e.onLine('The sand marauder attacks you!');
+  assert.equal(e.list.length, 2);
+  const come = e.list[1];
+  const say = () => [old.word, come.word];
+  e.health(d, is('suffering')[0]); // ("health enemy")
+  e.healthAll(d, is('feeling very well', 'suffering'));
+  assert.deepEqual(say(), ['suffering', 'feeling very well']);
+  assert.deepEqual([old.copy, come.copy], [2, 1]);
+  e.health(d, is('in a bad shape')[0]);
+  for (const w of ['in a bad shape', 'in agony', 'barely alive']) { e.healthAll(d, is('feeling very well', w)); assert.deepEqual(say(), [w, 'feeling very well']); assert.equal(e.focus, old); }
+  e.onLine('The sand marauder died.');
+  e.onLine('You killed the sand marauder.');
+  assert.deepEqual(e.list, [come]);
+  assert.equal(come.word, 'feeling very well', 'the one left is the fresh one');
+  assert.equal(come.copy, 1);
+});
+
+test('encounter: "health all" with one of the kind here that is not fighting him, and two that read the same', () => {
+  const e = new Encounter(), d = 'sand marauder';
+  e.onLine('You attack the sand marauder.');
+  e.health(d, 'The sand marauder is hurt.');
+  e.healthAll(d, ['The sand marauder is hurt.', 'The sand marauder is feeling very well.']);
+  assert.equal(e.focus?.word, 'hurt');
+  assert.equal(e.focus?.copy, 1);
+  const f = new Encounter();
+  f.onLine('The sand marauder attacks you!'); f.onLine('The sand marauder attacks you!');
+  f.healthAll(d, ['The sand marauder is sore.', 'The sand marauder is sore.']);
+  assert.deepEqual(f.list.map(x => [x.word, x.copy]), [['sore', undefined], ['sore', undefined]]);
+});
+
+test('encounter: he attacked one, and another of its kind joins in (2026-12-17, two ugly warriors)', () => {
+  const run = (here: number) => { const e = new Encounter(); e.here = () => here; e.onLine('You attack the ugly warrior.'); e.onLine('The ugly warrior attacks you!'); return e.list.length; };
+  assert.equal(run(2), 2);
+  assert.equal(run(1), 1);
 });

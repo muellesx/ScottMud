@@ -4,9 +4,9 @@
 // listeners; when the window closes, the content comes back to its (hidden) place in the main window.
 // The main process remembers each window's size and place.
 
-export type PopName = 'quests' | 'library' | 'players' | 'connections' | 'npcs' | 'equipment';
+export type PopName = 'quests' | 'library' | 'players' | 'connections' | 'npcs' | 'equipment' | 'numbers' | 'guilds';
 
-const TITLES: Record<PopName, string> = { quests: 'Quests', library: 'Codex · Books', players: 'Codex · Players', connections: 'Connections', npcs: 'Codex · NPCs', equipment: 'Codex · Objects' };
+const TITLES: Record<PopName, string> = { quests: 'Quests', library: 'Codex · Books', players: 'Codex · Players', connections: 'Connections', npcs: 'Codex · NPCs', equipment: 'Codex · Objects', numbers: 'Codex · Numbers', guilds: 'Codex · Guilds' };
 
 interface Pop { win: Window; kids: Element[]; home: HTMLElement }
 

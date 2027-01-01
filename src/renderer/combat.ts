@@ -30,6 +30,8 @@ export interface Foe {
   focusSince?: number;
   /** It announced itself ("The X attacks you!"): a second announcement under the same description is a second foe. */
   announced?: boolean;
+  /** Scar attacked it ("You attack the X."). */
+  attacked?: boolean;
   /** Which of the room's look-alikes it is (1 = the first of its description in the room's order), when known: from the
    *  ordinal Scar attacked it by ("kill second watching orc"). Shifts down when one before it dies. */
   copy?: number;
@@ -69,6 +71,8 @@ export const ATTACKS_YOU = /^(?:The |An? )?([a-z][\w' -]{2,60}?) attacks you!?$/
 // (a foe's name never holds " you": "The testy broad male orc charges you headlong and hurts you slightly." is the orc's,
 // not a foe called "testy broad male orc charges you headlong and", 2026-12-21)
 export const HITS_YOU = /^The ((?:(?! you\b)[a-z\w' -]){3,61}?) (?:hits?|hurts?|kicks?|bites?|claws?|stabs?|slashes|smashes|strikes?|wounds?|tackles?|punches?|misses|swings? at) you\b/;
+/** A newcomer in the room: "A sand marauder arrives from the southeast." */
+export const ARRIVES = /^([A-Z][\w' -]+?) arrives\b/;
 export const YOU_KILLED = /^You killed (.+?)\.?$/;
 export const IT_DIED = /^The (.+?) died\.?$/;
 export const SCAR_GONE = /^(?:You (?:flee|panic and flee|die|are dead)\b|Your legs run away with you!)/i; // (the last: his panic took him out of the room, std/combat/cbase.c)
@@ -106,6 +110,12 @@ export const ungender = (d: string) => d.replace(/\b(?:male|female) /g, '');
 /** A description from the room's list and one from the fight's words: the same mob. */
 export const sameMob = (a: string, b: string) => a === b || ungender(a) === ungender(b);
 
+/** The health word in a "health" reply: the longest of Scar's own that it holds ("very hurt" before "hurt"). */
+export const healthWord = (reply: string) => {
+  const text = HEALTH_REPLY.exec(reply.replace(/^(?:>\s*)+/, '').trim())?.[2].toLowerCase();
+  return text ? [...HEALTH_LADDER].sort((a, b) => b.length - a.length).find(w => text.includes(w)) : undefined;
+};
+
 export class Encounter {
   list: Foe[] = [];
   private lastDeath: { desc: string; kind: 'killed' | 'died'; at: number } | null = null;
@@ -116,6 +126,9 @@ export class Encounter {
 
   /** The look-alike his last kill command named ("kill second watching orc": its description and copy). */
   private aimed: { desc: string; copy: number; at: number } | null = null;
+
+  /** How many of a description are in the room, when that's known. */
+  here: (desc: string) => number | undefined = () => undefined;
 
   constructor(private changed: () => void = () => {}) {}
 
@@ -175,6 +188,13 @@ export class Encounter {
     const l = raw.replace(/^(?:>\s*)+/, '').trim();
     if (!l) return false;
     let m: RegExpExecArray | null;
+    // another of a foe's kind comes in: the game puts a newcomer first in the room's order (2026-12-31, two sand
+    // marauders: "health all" named the one just come before the one he was on), so those here are each one further down
+    if ((m = ARRIVES.exec(l))) {
+      const { n, desc } = counted(m[1]);
+      for (const f of this.list) if (f.copy && sameMob(f.desc, desc)) f.copy += n;
+      return false;
+    }
     if (NOT_FIGHTING.test(l)) return this.end(); // (the game's own word: nobody is fighting him)
     if (DRAGGED.test(l)) { this.draggedAt = Date.now(); this.lastAt = Date.now(); return false; }
     if ((m = HUNTED_BY.exec(l))) {
@@ -189,7 +209,7 @@ export class Encounter {
       this.changed();
       return true;
     }
-    if ((m = YOU_ATTACK.exec(l))) return this.attackAnew(m[1]);
+    if ((m = YOU_ATTACK.exec(l))) { const r = this.attackAnew(m[1]); if (this.list[0]) this.list[0].attacked = true; return r; }
     if ((m = YOU_ASSIST.exec(l))) return this.attack(m[1]);
     if ((m = YOU_ARE_FIGHTING.exec(l))) { const f = this.find(m[1]); if (f && this.list[0] === f) { f.active = Date.now(); this.lastAt = Date.now(); return false; } return this.attack(m[1]); }
     // a blow either way, hit or miss, in the game's combat words: a fight, whether or not one was known
@@ -249,7 +269,10 @@ export class Encounter {
       this.lastAt = Date.now();
       const d = attacker(the(m[1]));
       const quiet = this.list.find(f => f.desc === d && !f.announced);
-      if (quiet) { quiet.announced = true; quiet.active = Date.now(); return false; }
+      // (one he attacked himself has no need to say so: with more of them here than are fighting him, it's another
+      // joining in. "The ugly warrior says: Hey! Stop attacking my friends!", 2026-12-17)
+      const another = !!quiet?.attacked && (this.here(d) ?? 0) > this.count(d);
+      if (quiet && !another) { quiet.announced = true; quiet.active = Date.now(); return false; }
       this.add(d, true);
       this.refocus();
       this.changed();
@@ -354,23 +377,54 @@ export class Encounter {
   }
 
   /** "health <it>": its condition in the game's words, from the reply (which must name it: the game answers about whichever matches first). */
-  health(desc: string, reply: string, nth = 0): boolean {
-    const d = the(desc);
-    const same = [...(this.list[0]?.desc === d ? [this.list[0]] : []), ...this.list.filter((f, i) => f.desc === d && !(i === 0))];
-    const f = same[Math.min(nth, same.length - 1)];
+  health(desc: string, reply: string): boolean {
+    const f = this.find(desc);
     if (!f) return false;
     const m = HEALTH_REPLY.exec(reply.replace(/^(?:>\s*)+/, '').trim());
     if (!m || the(m[1]) !== f.desc) return false;
-    const text = m[2].toLowerCase();
-    // the longest of Scar's own health words found in the reply ("very hurt" before "hurt")
-    const word = [...HEALTH_LADDER].sort((a, b) => b.length - a.length).find(w => text.includes(w));
+    const word = healthWord(reply);
     if (!word) return false;
+    this.confirm(f, word);
+    this.changed();
+    return true;
+  }
+
+  /**
+   * The answer to "health all" about one description: a line for each of them here, in the room's order, fighting him or
+   * not. Each line goes to the foe it fits best: at the place in the order it was last known at, and nearest the health it
+   * last had (a wound doesn't close, nor a fresh one drop to death's door, between two checks). "health enemy" is the
+   * game's own word for the one he's on, so what that said tells which line is his.
+   */
+  healthAll(desc: string, replies: string[]): boolean {
+    const d = the(desc), foes = this.list.filter(f => f.desc === d);
+    const words = replies.map(healthWord);
+    if (!foes.length || !words.length || words.some(w => !w)) return false;
+    const top = HEALTH_LADDER.length - 1;
+    const at = (f: Foe) => (f.gauge ? f.gauge.estIndex : (f.health ?? 1) * top);
+    const cost = (f: Foe, i: number) => Math.abs(HEALTH_LADDER.indexOf(words[i]!) - at(f)) + (f.copy && f.copy !== i + 1 ? 1.5 : 0);
+    let best: { c: number; pick: number[] } | null = null, next = Infinity;
+    const said = (pick: number[]) => pick.map(i => words[i]).join('|');
+    const n = Math.min(foes.length, words.length);
+    const tries: { c: number; pick: number[] }[] = [];
+    const walk = (pick: number[], c: number) => {
+      if (tries.length > 5000) return;
+      if (pick.length === n) { tries.push({ c, pick }); return; }
+      for (let i = 0; i < words.length; i++) if (!pick.includes(i)) walk([...pick, i], c + cost(foes[pick.length], i));
+    };
+    walk([], 0);
+    for (const t of tries) if (!best || t.c < best.c) best = t;
+    for (const t of tries) if (said(t.pick) !== said(best!.pick)) next = Math.min(next, t.c);
+    // their places in the order, learnt when the fit is a clear one and no two lines read the same
+    const sure = next - best!.c >= 2 && new Set(words).size === words.length;
+    best!.pick.forEach((i, k) => { this.confirm(foes[k], words[i]!); if (sure) foes[k].copy = i + 1; });
+    this.changed();
+    return true;
+  }
+  private confirm(f: Foe, word: string) {
     f.word = word;
     f.active = Date.now();
     f.health = HEALTH_LADDER.indexOf(word) / (HEALTH_LADDER.length - 1);
     (f.gauge ??= new HealthGauge()).confirm(word);
-    this.changed();
-    return true;
   }
 
   /** The fight is over (Scar fled, died, left, or nothing has happened for a while). */

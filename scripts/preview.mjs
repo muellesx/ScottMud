@@ -1,7 +1,7 @@
 // `npm run preview`: a second ScottMud for looking at the window's layout while the real one is being played.
 // It builds into dist-preview, copies the data folder's JSON stores into ~/ScottMud/preview/data (pictures are
 // linked, not copied; no credentials, no Gemini key, no logs), and starts Electron with --preview: that copy never
-// connects to the game, sends it nothing, paints nothing and runs no Claude (src/main/main.ts PREVIEW).
+// connects to the game, sends it nothing, paints nothing (--preview-fake-paint: pretends to, with Scar's portrait, saving nothing) and runs no Claude (src/main/main.ts PREVIEW).
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';

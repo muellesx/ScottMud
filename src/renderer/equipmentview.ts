@@ -5,6 +5,9 @@
 
 import { skillLevel, Equipment, type Item } from './equipment';
 import { effectivePen, penMod, strFactor } from './mechanics';
+import type { Estimate } from './estimate';
+import type { Figure } from './numbers';
+import { figureTable } from './numbersview';
 
 export interface EquipmentViewDeps {
   equipment: () => Equipment;
@@ -24,8 +27,11 @@ export interface EquipmentViewDeps {
   carriedBy?: (item: string, from: string) => string | undefined;
   /** One of Scar's stats as the Stats panel has it (bounds), for what he gets out of a weapon. */
   scarStat?: (k: 'strength' | 'dexterity') => { lo: number; hi: number } | null;
-  /** A weapon's penetration as Scar's fights measured it (by the bare-hand yardstick), against its appraised one. */
-  measuredPen?: (name: string) => { pen: number; appraised: number; blows: number } | null;
+  /** A weapon's to-hit and penetration, and a piece of armour's class, from everything known of each (combatmodel.ts). */
+  weapon?: (it: Item) => { hit: Estimate; pen: Estimate; blows: number } | null;
+  armour?: (it: Item) => Estimate | null;
+  /** Every number known of it, each with its doubt (numbers.ts). */
+  numbers?: (it: Item) => Figure[];
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -172,28 +178,23 @@ export class EquipmentView {
     const big = el('div', 'eq-big');
     const stat = (label: string, value: string, tip: string, cls = '', note?: string) => { const b = el('div', `eq-stat ${cls}`); b.append(el('div', 'eq-stat-v', value), el('div', 'eq-stat-l', label)); if (note) b.append(el('div', 'eq-stat-note', note)); b.title = tip; big.append(b); };
     {
-      const w = E.worth(it), split = E.weaponSplit(it), cb = E.combat(it);
-      if (it.slot === 'weapon' && w) {
-        const even = Math.sqrt(Math.max(0, w.cc - 20));
-        const meas = this.d.measuredPen?.(it.name) ?? null;
-        const hit = split?.hit ?? even, pen = meas?.pen ?? split?.pen ?? even;
-        const how = meas ? `measured in his fights: ${meas.blows} blows on foes whose hit points his bare hands pinned (their penetration is the mudlib's own), each doing about half the attack's penetration. Its worth put it at ${Math.round(meas.appraised)}${Math.abs(meas.pen / meas.appraised - 1) > 0.15 ? `: its maker priced it ${meas.pen < meas.appraised ? 'above' : 'below'} what it does` : ''}` : split ? `its worth (to-hit × penetration ≤ worth - 20), split by ${split.compares} comparison${split.compares === 1 ? '' : 's'} with other weapons` : 'its worth (to-hit × penetration ≤ worth - 20), split evenly until a comparison with another weapon says how';
-        const hitHow = split ? `its worth (to-hit × penetration ≤ worth - 20), split by ${split.compares} comparison${split.compares === 1 ? '' : 's'} with other weapons` : 'its worth (to-hit × penetration ≤ worth - 20), split evenly until a comparison with another weapon says how';
-        const offPrice = !!meas && Math.abs(meas.pen / meas.appraised - 1) > 0.15;
-        stat('To-hit', `≈${Math.round(hit)}`, `To-hit about ${Math.round(hit)}: ${hitHow}. An estimate: it holds only if the maker priced it at the formula's floor${offPrice ? `, and the fights say this one wasn't (its penetration is ${Math.round(meas!.pen)}, not the ${Math.round(meas!.appraised)} its worth implied), so its to-hit may be off as much` : ''}. Fights will measure it once enough misses are seen (the game's gagmisses off).\n\nFor Scar it's the same number: his skill doesn't change to-hit (std/combat/cbase.c cb_tohit). His DEX against the foe's, and how loaded each is, do, fight by fight.`);
+      const x = it.slot === 'weapon' ? this.d.weapon?.(it) ?? null : null, ac = it.slot === 'armour' ? this.d.armour?.(it) ?? null : null;
+      const give = (e: Estimate) => `${Math.round(e.value)} ±${e.sd < 1 ? e.sd.toFixed(1) : Math.round(e.sd)}`;
+      if (x) {
+        const on = `its worth (to-hit × penetration = worth - 20, sys/formulas.h)${it.comparisons.length ? `, ${it.comparisons.length} comparison${it.comparisons.length === 1 ? '' : 's'} with other weapons` : ''}`;
+        const pen = x.pen.value, measured = x.pen.source === 'measured' ? 'measured' : undefined;
+        const how = measured ? `${on}, and ${x.blows} of his blows with it, fitted together with every other weapon and foe` : `${on}${x.pen.note ? ` (${x.pen.note})` : ''}`;
+        stat('To-hit', String(Math.round(x.hit.value)), `To-hit about ${give(x.hit)}, from ${on}.\n\nFor Scar it's the same number: his skill doesn't change to-hit (std/combat/cbase.c cb_tohit). His DEX against the foe's, and how loaded each is, do, fight by fight.`);
         // penetration as Scar delivers it: his skill with this kind of weapon, and his strength (F_PENMOD, F_STR_FACTOR)
         const skillWord = E.weaponSkill(it);
         const sk = skillLevel(skillWord), str = this.d.scarStat?.('strength');
-        const penV = (x: string) => `${meas || split ? '' : '≈'}${x}`;
-        const penNote = meas ? 'measured' : undefined;
-        const ceiling = meas ? '' : ' A ceiling, likewise.';
         if (sk !== null && skillWord && str) {
           const mid = (str.lo + str.hi) / 2, eff = effectivePen(pen, sk, mid);
           const skillPart = penMod(pen, pen) > 0 ? penMod(pen, sk) / penMod(pen, pen) : 0;
-          stat('To-pen', penV(`${Math.round(pen)}${Math.round(eff) !== Math.round(pen) ? ` (${Math.round(eff)})` : ''}`), `Penetration about ${Math.round(pen)}: ${how}.${ceiling}\n\nIn brackets, Scar's: about ${Math.round(eff)}: his ${(it.classWord ?? it.kind)} skill (${skillWord}, level ${sk}) lets him use ${Math.round(skillPart * 100)}% of it (F_PENMOD), and his strength (STR ${str.lo === str.hi ? str.lo : `${str.lo}–${str.hi}`}) puts ${Math.round(strFactor(mid))}% behind it, against STR 100 (F_STR_FACTOR). Training ${(it.classWord ?? it.kind)} raises it up to the weapon's own ${Math.round(pen)}.`, '', penNote);
-        } else stat('To-pen', penV(`${Math.round(pen)}`), `Penetration about ${Math.round(pen)}: ${how}.${ceiling}\n\nWhat Scar gets out of it depends on his skill with ${it.classWord ?? it.kind ?? 'this weapon'} and his strength: type "skills" once and it shows here.`, '', penNote);
-      } else if (cb && it.slot === 'armour') {
-        stat('Armour class', `${Math.round(cb.value)}`, `Armour class about ${Math.round(cb.value)} (${Math.round(cb.lo)}–${Math.round(cb.hi)}), from its worth: 20 + ac × (ac + 21) / 3 (sys/formulas.h). A ceiling: a maker may price it higher.`);
+          stat('To-pen', `${Math.round(pen)}${Math.round(eff) !== Math.round(pen) ? ` (${Math.round(eff)})` : ''}`, `Penetration about ${give(x.pen)}, from ${how}.\n\nIn brackets, Scar's: about ${Math.round(eff)}: his ${(it.classWord ?? it.kind)} skill (${skillWord}, level ${sk}) lets him use ${Math.round(skillPart * 100)}% of it (F_PENMOD), and his strength (STR ${str.lo === str.hi ? str.lo : `${str.lo}–${str.hi}`}) puts ${Math.round(strFactor(mid))}% behind it, against STR 100 (F_STR_FACTOR).${sk < pen ? ` Training ${(it.classWord ?? it.kind)} raises it up to the weapon's own ${Math.round(pen)}.` : ''}`, '', measured);
+        } else stat('To-pen', String(Math.round(pen)), `Penetration about ${give(x.pen)}, from ${how}.\n\nWhat Scar gets out of it depends on his skill with ${it.classWord ?? it.kind ?? 'this weapon'} and his strength: type "skills" once and it shows here.`, '', measured);
+      } else if (it.slot === 'armour' && ac) {
+        stat('Armour class', `${Math.round(ac.value)}`, `Armour class about ${give(ac)}, from its worth (20 + ac × (ac + 21) / 3, sys/formulas.h), its comparisons${ac.source === 'measured' ? `, and how often it stopped a blow outright (${ac.n} landed)` : ''}.`, '', ac.source === 'measured' ? 'measured' : undefined);
         // its weight: armour's other price, what it costs him to carry (std/living/inventory.c: he can carry STR + 10 kg)
         const wt = E.weight(it), str = this.d.scarStat?.('strength');
         if (wt) stat('Weight', wt.kg >= 10 ? `${Math.round(wt.kg)} kg` : `${wt.kg.toFixed(1)} kg`, `About ${wt.kg.toFixed(1)} kg (${wt.lo.toFixed(1)}–${wt.hi.toFixed(1)}), from its appraisals, each corrected for the game's known bias at the skill it was read at.${str ? ` About ${Math.round(wt.kg / ((str.lo + str.hi) / 2 + 10) * 100)}% of the ${Math.round((str.lo + str.hi) / 2 + 10)} kg Scar can carry (STR + 10 kg).` : ''}`);
@@ -255,6 +256,7 @@ export class EquipmentView {
     right.append(numbers);
     head.append(right);
     this.detail.append(head);
+    { const figs = this.d.numbers?.(it); if (figs?.some(f => f.est)) this.detail.append(el('h4', 'pl-h', 'Numbers'), figureTable(figs)); }
     const r = this.latest(it);
     this.detail.append(el('div', 'pl-facts muted', [
       it.slot === 'weapon' ? `${it.kind || 'weapon'}${it.hands ? `, wielded in ${it.hands}` : ''}${it.damage?.length ? `, ${it.damage.join(' and ')}` : ''}` : it.slot === 'armour' ? `armour: ${it.kind}` : 'not known to be gear yet',

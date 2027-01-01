@@ -3,6 +3,7 @@
 // (roomfacts.ts), and they come before anything worked out here. One room at a time, so only a room that changed is
 // looked at again (Places), and always with the reason, so the room panel can say why.
 
+import { coinsToCc } from './equipment';
 import { PLACES, known, said, type FactBy, type Facts, type PlaceId, type SaleId } from './roomfacts';
 import { PACK } from './supplies';
 
@@ -216,11 +217,42 @@ function bankSign(r: PlaceRoom, es: Reply[]): Sign | undefined {
   return /\bbank\b/i.test(title) && !/\b(?:of here|(?:is|lies) (?:to the )?(?:north|south|east|west)|(?:north|south|east|west) is)\b|\briver ?bank\b|\bbank (?:of|by) (?:a |the )?(?:river|stream|lake|[A-Z][\w-]* River|Anduin)\b|\b(?:muddy|sandy|grassy|steep|river|far|near|east|west|north|south)(?:ern)? bank\b|\bon the bank\b|\balong the bank\b/i.test(title) ? named(r) : undefined;
 }
 
+/** A room for the night taken: "You order a single room to spend the night in Edoras and pay 1 gold coin." / "You pay 12 silver coins and order yourself wooden key." */
+export const LODGED = /^\s*(?:>\s*)*You (?:pay|order|rent|buy|hire)\b[^\n]*\b(?:room|key|bed)\b/m;
+const LODGE_CMD = /^(?:buy|rent|order|hire) (?:an? |the )?(?:room|key|bed)$/i;
+/** The words that offer one: a sign's <buy key> or 'rent room', the innkeeper's "you will have to buy a key", a menu's "Rent a room for the night". */
+const LODGE_ASKS = /[<'"`]((?:buy|rent|order|hire) (?:key|room|bed))[>'"`]/i;
+const LODGE_TOLD = /\b(?:have to|must|need to|can|may) (buy|rent) (?:an? |the )(key|room)\b/i;
+const LODGE_ITEM = /\brent (?:a )?room (?:for the night|to stay)\b|^\W*lodgings?\b[ .]*\d+ ?[cgsp]c\b|^\W*(?:room key|key (?:for|to) (?:a|the|your) room)\b[^\n]*\d+ ?[cgsp]c\b/im;
+/** Said of another room: "a key bought from the barkeep ("buy key" in the bar)", "if you have purchased a key downstairs". */
+const LODGE_ELSEWHERE = /\b(?:downstairs|in the (?:bar|pub|tavern|common room)\)|from the (?:barkeep|innkeep|bartender))/i;
+
+const LODGE_PRICE = /(?:\bfor |\. ?)(\d+ ?[pgsc]c)\b/i;
+const priceIn = (t: string | undefined) => { const cc = t ? coinsToCc(t) : undefined; return cc ? { cc } : {}; };
+/** Where a room for the night is rented (not the bedroom it's for), and the command that does it, where that's been said or done. */
+export function lodging(r: PlaceRoom, es: readonly Reply[]): { sign: Sign; cmd?: string; /** What it costs, in copper, where that's said. */ cc?: number } | undefined {
+  const did = es.find(e => LODGE_CMD.test(bare(e.cmd)) && LODGED.test(e.reply));
+  if (did) return { sign: seen(LODGED.exec(did.reply)![0]), cmd: bare(did.cmd), ...priceIn(/\bpay ([^.\n]+?coins?)\b/i.exec(did.reply)?.[1]) };
+  // (what's written or said here; not a book's story of a night at an inn, which has none of a sign's marks)
+  const said = es.filter(e => /^(?:list|browse|read|exa|examine|look|l|ask)\b/i.test(bare(e.cmd))).map(e => ({ t: e.reply, game: true }));
+  const texts = [...said, ...[r.desc ?? '', ...(r.findings ?? []).map(f => f.description), r.summary ?? ''].map(t => ({ t, game: false }))];
+  let item: Sign | undefined;
+  for (const { t, game } of texts) {
+    const flat = t.replace(/[|*]/g, ' ').replace(/\s+/g, ' '), by = game ? seen : read;
+    const m = LODGE_ASKS.exec(flat) ?? LODGE_TOLD.exec(flat);
+    if (m && !LODGE_ELSEWHERE.test(around(flat, m.index, 60))) return { sign: by(around(flat, m.index)), ...priceIn(LODGE_PRICE.exec(around(flat, m.index))?.[1]), cmd: (m[2] ? `${m[1]} ${m[2]}` : m[1]).toLowerCase() };
+    const i = LODGE_ITEM.exec(t);
+    if (i && !LODGE_ELSEWHERE.test(around(t, i.index, 60))) item ??= by(around(t, i.index));
+  }
+  return item && { sign: item };
+}
+const bare = (cmd: string) => cmd.trim().replace(/^\[claude\]\s*/i, '').toLowerCase();
+
 /** Everything one room shows itself to be. sells: what it's noted as selling (supplies); books: recorded from it. */
 export function placeSigns(r: PlaceRoom, es: Reply[], more: { sells?: string[]; books?: number } = {}): Signs {
   const out: Signs = { ...gearSigns(es), ...smithSigns(r, es), ...specialSigns(r, es) };
   const put = (id: PlaceId, s?: Sign) => { if (s) out[id] = s; };
-  put('shop', shopSign(r, es)); put('food', foodText(r, es)); put('drink', drinkSign(r, es)); put('trainer', trainerSign(es)); put('bank', bankSign(r, es)); put('deposit', depositSign(r, es)); put('equipment', equipmentSign(es, more.sells));
+  put('shop', shopSign(r, es)); put('food', foodText(r, es)); put('drink', drinkSign(r, es)); put('lodging', lodging(r, es)?.sign); put('trainer', trainerSign(es)); put('bank', bankSign(r, es)); put('deposit', depositSign(r, es)); put('equipment', equipmentSign(es, more.sells));
   // libraries: several books recorded into the Codex, or one in a room named as a library or its stacks
   const n = more.books ?? 0;
   if (n >= 3 || (n && /\b(?:librar|stacks|archive|reading room|scriptorium)/i.test(titleOf(r)))) out.library = seen(`${n} book${n === 1 ? '' : 's'} recorded here`);

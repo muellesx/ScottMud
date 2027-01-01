@@ -20,12 +20,16 @@ import { blowWho } from './combatlog';
 import { shopKnowledge, foodPlaces, packPlaces, sellPlaces } from './places';
 import { yes, textOf, said, isSale, SALES } from './roomfacts';
 import { ASKS, tidyCmd } from './listings';
+import { tidy, type Condition } from './roomcommands';
+import { resultChoices, type Result } from './commandresult';
 import { specialExitFor, dirVector } from './mapper';
 import { Daytime, regionOf, closesAtNight, isNight, shopBuys } from './daytime';
 import { SEA_CROSSING, exploreStatus, describePath, opposite, abbreviate, isStdDir, normalizeDir, STD_DIRS, transitKind, roomTitle, isEnterCmd, TRY_MOVE_VERBS, looksOutdoors, isTimedAction } from './mapper';
 import { travel, boardNow, SHIP_IN, CAPTAIN_HERE, VoyageIO, VoyageResult } from './voyage';
 import { QuestBook, Quest, LEAD_KINDS, LeadKind, BlockKind, shownStatus } from './quests';
 import type { Library } from './library';
+import type { Guide, Guides } from './guides';
+import { guildBook, type Guilds } from './guilds';
 import type { Players, Person } from './players';
 import { identity as identityOf } from './players';
 import type { Conversations, Lore } from './conversations';
@@ -234,6 +238,11 @@ export interface AgentDeps {
   placesOf?(r: Room): string[];
   /** The commands that work only in a room, and what each depends on (roomcommands.ts). */
   commandsOf?(r: Room): Record<string, unknown>[];
+  /** Who and what has been seen in a room; the results its commands can have (commandresult.ts). */
+  metIn?(r: Room): string[];
+  /** The Codex's name for an object, where it's in it. */
+  objectNamed?(name: string): string | undefined;
+  resultChoices?(r: Room): Result[];
   /** Rooms where Scar has sold something (whatever they're called). */
   soldAt?(): string[];
   /** The time of day per region, from the game's descriptions (daytime.ts). */
@@ -243,8 +252,12 @@ export interface AgentDeps {
   blockerBaseline?(kind: string, what?: string): string | undefined;
   /** The book library (optional so older test rigs needn't provide it). */
   library?(): Library;
+  /** Quest walkthroughs copied from a guide site, and putting one in the chat word for word. */
+  guides?(): Guides;
+  postGuide?(guide: Guide): void;
   /** The Codex's Players: other players. */
   players?(): Players;
+  guilds?(): Guilds | undefined;
   /** Conversations with other players, recorded out of the room's noise (for /maintain to file). */
   conversations?(): Conversations;
   /** Lore: what people told Scar about the world. */
@@ -292,6 +305,8 @@ export interface AgentDeps {
   killXp?(n: Npc): string | undefined;
   /** His load in kilograms against what he can carry, and his coins' weight (the game's arithmetic), as text. */
   carry?(): string | undefined;
+  /** Whether his steed is with him, and where it was left when it isn't. */
+  steedAt?(): Record<string, unknown>;
   /** A foe's special moves seen in Scar's fights, most often first: [its message, times]. */
   specials?(npcId: string): [string, number][];
   /** Scar's supplies (the lamp, flasks of oil) and where to buy them. */
@@ -515,6 +530,8 @@ export class Agent {
 
   /** Keyboard or mouse activity in the ScottMud window: the player is there. */
   playerPresent() { this.lastPresenceAt = Date.now(); }
+  /** How long since any. */
+  get idleMs() { return Date.now() - this.lastPresenceAt; }
 
   /** The player typed something: hand control back to them (unless Claude is guiding them through a quest). */
   /**
@@ -1127,6 +1144,7 @@ export class Agent {
           // what the game said when it was solved, word for word (phrases later quests may ask for)
           solved_with: (c => c.length ? c.map(x => ({ completion_id: x.id, at: x.at, room: x.roomName, text: x.text })) : undefined)(qb.completionsFor(x.id)),
           connections: this.connectionsOf(`quest:${x.id}`),
+          guides: (g => g?.length ? g.map(({ guide, likely }) => ({ guide_id: guide.id, title: guide.title, match: likely ? 'likely' : 'certain' })) : undefined)(this.d.guides?.().forQuest(x.id)),
           blocked: x.blocked?.length ? x.blocked.map(b => ({ blocker_id: b.id, kind: b.kind, what: b.what, reason: b.reason, evidence: b.evidence, scar_then: b.baseline, scar_now: this.d.blockerBaseline?.(b.kind, b.what), look_again: b.recheck?.why })) : undefined,
         };
         // the walking paths change as the player moves, the record itself only when something is learnt
@@ -1134,6 +1152,29 @@ export class Agent {
         if (this.sentBefore(`quest:${x.id}`, rec, p.fresh))
           return { quest_id: x.id, unchanged: 'Nothing new since the get_quest result you already have in this conversation: use that one (pass fresh: true only if you can no longer see it). The walks from where the player is now:', walks };
         return { ...rec, leads: rec.leads.map(l => ({ ...l, walk: walks[l.lead_id] })) };
+      }
+      case 'find_guides': {
+        const G = this.guideBook(), qb = this.d.quests();
+        const quest = String(p.quest_id ?? '').trim(), q = String(p.query ?? '').trim();
+        if (quest && !qb.get(quest)) throw new Error(`No quest with id "${quest}". list_quests shows the ids.`);
+        const list = quest ? G.forQuest(quest).map(x => x.guide) : G.search(q, String(p.zone ?? ''), Math.max(1, Math.min(300, Number(p.limit) || 20)));
+        return {
+          site: G.data!.site, entries: G.all.length,
+          guides: list.map(g => ({ guide_id: g.id, title: g.title, zones: g.zones, section: g.section, lines: g.text.split('\n').length,
+            quests: g.quests.map(x => ({ quest_id: x.id, quest: qb.get(x.id) ? qb.label(qb.get(x.id)!) : undefined, match: x.likely ? 'likely' : 'certain' })) })),
+          other_pages: quest || q ? undefined : G.data!.pages,
+          note: list.length ? undefined : quest ? 'No guide entry is matched to this quest. Try query with words from its hint: names, places, things.' : 'Nothing in the guides has those words.',
+        };
+      }
+      case 'get_guide': {
+        const g = this.guide(p.guide_id);
+        return { guide_id: g.id, title: g.title, zones: g.zones, section: g.section, quests: g.quests, url: g.url, text: g.text };
+      }
+      case 'post_guide': {
+        const g = this.guide(p.guide_id);
+        if (!this.d.postGuide) throw new Error('This ScottMud can\'t post guides.');
+        this.d.postGuide(g);
+        return { posted: g.id, title: g.title, quests: g.quests, text: g.text, note: 'The player now has this text in the chat, word for word: don\'t repeat it.' };
       }
       case 'save_quest': {
         const cur = this.d.mapper().current;
@@ -1295,6 +1336,29 @@ export class Agent {
       }
       case 'list_players': return this.listPlayers(p);
       case 'get_player': return this.getPlayer(p);
+      case 'list_guilds': {
+        const G = this.guildStore(), q = String(p.query ?? '').trim().toLowerCase();
+        const list = G.all.map(g => ({ guild_id: g.id, name: g.name, kinds: g.kinds, book: guildBook(g, this.d.library?.())?.id, about: q ? guildBook(g, this.d.library?.())?.about ?? g.about : undefined,
+          members: this.dossier().all.filter(x => { const r = x.status === 'player' ? G.of(x) : null; return !!r && [...Object.values(r.by), ...r.loose].some(t => t?.guild?.id === g.id); }).map(x => x.name),
+          titles_seen: G.titlesOf(g).map(t => `${t.title} (${t.who})`), notes: G.notesOf(g).map(n => n.text) }))
+          .filter(g => !q || JSON.stringify(g).toLowerCase().includes(q));
+        return { count: list.length, guilds: list, titles_with_no_guild: G.unplaced().map(t => `${t.title} (${t.who})`) };
+      }
+      case 'set_guild': {
+        const G = this.guildStore(), name = String(p.guild ?? '').trim(), str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+        if (!name) throw new Error('Which guild?');
+        const kind = (['occupational', 'layman', 'racial', 'craft', 'club'] as const).find(k => k === p.kind);
+        let g = G.find(name) ?? G.add(name, kind, str(p.about));
+        const title = str(p.title);
+        if (title) {
+          const was = G.data.placed.find(x => x.by === 'player' && x.title.toLowerCase() === title.toLowerCase());
+          if (was && was.guild !== g.id) return { skipped: 'The player placed that title by hand: left as it is.', guild: G.get(was.guild)?.name };
+          g = G.place(title, g.id, 'claude');
+        }
+        const note = str(p.note);
+        if (note) G.note(g.id, note, 'claude');
+        return { ok: true, guild_id: g.id, guild: g.name, titles_seen: G.titlesOf(g).map(t => t.title) };
+      }
       case 'set_player_affiliations': {
         const P = this.dossier();
         const x = P.find(String(p.player ?? ''));
@@ -1414,7 +1478,7 @@ export class Agent {
         return {
           grinding: g.active, farming_room: g.home ? { room_id: g.home, room: m.data.rooms[g.home] ? roomTitle(m.data.rooms[g.home]) : g.home } : null,
           return_to: g.returnTo ? { room_id: g.returnTo, room: m.data.rooms[g.returnTo] ? roomTitle(m.data.rooms[g.returnTo]) : g.returnTo, ...(g.awaitingReturn ? { waiting: 'A shop run left Scar in the shop. When the player says to go back (back, return, carry on grinding…), walk_to this room.' } : {}) } : null,
-          scar: { load: g.load, carrying: this.d.carry?.(), fatigue: g.fatigue, backpack: sp?.data.pack ? { ...sp.data.pack, fill_command: sp.packCommands()?.fill, empty_command: sp.packCommands()?.empty } : sp?.data.pack === null ? 'none' : 'not known yet', steed: sp?.data.steed ? { name: sp.data.steed.name, saddlebag_fill_command: sp.steedCommands()?.fill, saddlebag_empty_command: sp.steedCommands()?.empty, note: 'loot goes in the saddlebag; before selling, empty it onto Scar' } : undefined },
+          scar: { load: g.load, carrying: this.d.carry?.(), fatigue: g.fatigue, backpack: sp?.data.pack ? { ...sp.data.pack, fill_command: sp.packCommands()?.fill, empty_command: sp.packCommands()?.empty } : sp?.data.pack === null ? 'none' : 'not known yet', steed: sp?.data.steed ? { name: sp.data.steed.name, ...this.d.steedAt?.(), saddlebag_fill_command: sp.steedCommands()?.fill, saddlebag_empty_command: sp.steedCommands()?.empty, note: 'loot goes in the saddlebag; before selling, empty it onto Scar' } : undefined },
           // shops to sell at: the ones that have bought from Scar first (by what happened there), never one
           // that wouldn't buy anything; what each buys ("I'm only interested in weapons"), from its recorded replies
           shops_to_sell_at: (() => {
@@ -1560,6 +1624,34 @@ export class Agent {
         if (!mine.length) throw new Error('The player set that listing command: it stays as they put it.');
         this.d.mapper().setListing(r.id, mine, cmd, 'claude');
         return { ok: true, room: r.id, command: cmd, kinds: mine, ...(theirs.length ? { kept_as_the_player_set: theirs } : {}) };
+      }
+      case 'set_room_commands': {
+        const r = this.target(p.room_id), exits = new Set(Object.keys(r.exits)), can = this.d.resultChoices?.(r) ?? resultChoices(r, () => false), met = this.d.metIn?.(r);
+        const list = (Array.isArray(p.commands) ? p.commands as Record<string, unknown>[] : []).map(c => {
+          const cmd = tidy(String(c?.command ?? '').replace(/[<>]/g, '')), d = c?.depends_on as Record<string, unknown> | undefined, what = String(d?.what ?? '').trim(), exit = normalizeDir(String(d?.exit ?? ''));
+          if (!cmd || cmd.length > 60 || /[;\n]/.test(cmd)) throw new Error(`"${cmd.slice(0, 60)}" is not one command as typed in the game.`);
+          if (exits.has(normalizeDir(cmd))) throw new Error(`"${cmd}" is an exit of this room, not a command.`);
+          let when: Condition | undefined;
+          if (d) {
+            if (d.on === 'ship' || d.on === 'night' || d.on === 'day') when = { on: d.on };
+            else if (d.on === 'present' && what) when = { on: 'present', what };
+            else if (d.on === 'holding' && what) {
+              const known = this.d.objectNamed?.(what.replace(/^(?:the|an?) /i, ''));
+              if (!known) throw new Error(`"${cmd}": "${what}" isn't in the Codex's objects. Scar must hold it and examine it first.`);
+              when = { on: 'holding', what: known };
+            }
+            else if (d.on === 'refused' && exits.has(exit)) when = { on: 'refused', exit };
+            else throw new Error(`"${cmd}": depends_on needs on (holding or present with what, ship, night, day, or refused with one of the room's exits).`);
+          }
+          if (when?.on === 'present' && met && !met.some(x => x.includes(what.toLowerCase().replace(/^(?:the|an?) /, '')))) throw new Error(`"${cmd}": nobody called "${what}" has been seen in this room. ${met.length ? `Seen here: ${met.slice(0, 20).join(', ')}.` : 'Nobody has.'}`);
+          const does = String(c?.result ?? ''), way = normalizeDir(String(c?.opens_exit ?? ''));
+          const result = does ? can.find(x => x.is === does && (does !== 'opens' || x.exit === way)) : undefined;
+          if (does && !result) throw new Error(`"${cmd}": the room isn't on record as somewhere that has the result "${does}"${does === 'opens' ? ` for the exit "${way}"` : ''}. It can have: ${[...new Set(can.map(x => x.is))].join(', ')}. Leave result out if none fits.`);
+          return { cmd, ...(when ? { when } : {}), ...(result ? { result } : {}) };
+        });
+        if (!list.length) throw new Error('commands is empty.');
+        const got = this.d.mapper().setCommands(r.id, list, 'claude');
+        return { ok: true, room: r.id, saved: got.set, ...(got.kept.length ? { kept_as_the_player_set: got.kept } : {}) };
       }
       case 'set_room_short': {
         const r = this.target(p.room_id);
@@ -2079,6 +2171,19 @@ export class Agent {
     return this.d.players();
   }
 
+  private guildStore(): Guilds {
+    const G = this.d.guilds?.();
+    if (!G) throw new Error('The Codex\'s Guilds aren\'t available.');
+    return G;
+  }
+  /** A player's guilds as their title line has them. */
+  private guildsIn(x: Person) {
+    const r = this.d.guilds?.()?.of(x);
+    if (!r) return undefined;
+    return { ...Object.fromEntries(Object.entries(r.by).map(([k, t]) => [k, t!.guild ? `${t!.guild.name} ("${t!.title}")` : `not known ("${t!.title}")`])),
+      ...(r.loose.length ? { not_placed: r.loose.map(t => `"${t.title}": ${t.slots.join(' or ')}`) } : {}) };
+  }
+
   private personSummary(x: Person) {
     const P = this.dossier();
     const rooms = this.d.mapper().data.rooms;
@@ -2087,8 +2192,8 @@ export class Agent {
       player_id: x.id, name: x.name, known_as: x.name ? undefined : x.descs[0], descriptions: x.descs, status: x.status, why: x.statusWhy,
       confidence: x.status === 'npc' ? undefined : P.confidence(x),
       title: x.title, ...identityOf(x), title_seen: x.titleAt ? `${x.titleAt} (${x.titleFrom})` : undefined,
-      affiliations: x.affiliations ? { ...x.affiliations, ...(x.affiliations.by === 'claude' && x.titleAt && x.titleAt > x.affiliations.at && x.notes.some(n => n.text.startsWith('Title changed') && n.at > x.affiliations!.at) ? { due: 'their title has changed since: read it again (set_player_affiliations)' } : {}) }
-        : (x.status === 'player' && (x.title || x.looks.length) ? 'not read yet: set_player_affiliations from their title line first, then their look' : undefined), last_seen: x.lastSeen, last_seen_in: last?.roomId ? (rooms[last.roomId] ? (rooms[last.roomId].short || rooms[last.roomId].name) : last.roomId) : undefined,
+      guilds: this.guildsIn(x), affiliations: x.affiliations,
+      last_seen: x.lastSeen, last_seen_in: last?.roomId ? (rooms[last.roomId] ? (rooms[last.roomId].short || rooms[last.roomId].name) : last.roomId) : undefined,
       examined: x.looks.length ? x.looks.at(-1)!.at : 'not yet', notes: x.notes.length, label: P.label(x),
     };
   }
@@ -2203,6 +2308,17 @@ export class Agent {
     }
     const z = m.zone(id)!;
     return { zone_id: id, name: z.name, continent: z.continent, shown_as: m.zoneTitle(z) };
+  }
+
+  private guideBook(): Guides {
+    const G = this.d.guides?.();
+    if (!G?.data) throw new Error('No quest guides are stored in this ScottMud.');
+    return G;
+  }
+  private guide(id: unknown): Guide {
+    const g = this.guideBook().get(String(id ?? ''));
+    if (!g) throw new Error(`No guide with id "${id}". find_guides shows the ids.`);
+    return g;
   }
 
   private lib(): Library {

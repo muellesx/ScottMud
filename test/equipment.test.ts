@@ -174,3 +174,8 @@ test('equipment: once recorded, a better appraise skill does not make it due aga
   E.setSkill('journeyman');
   assert.ok(E.recorded('short broad cutlass') && E.recorded('blue glass jar'), 'the first record stands');
 });
+
+test('codex: the object a longer name in the game means, never by one shared word', () => {
+  const e = new Equipment(null); e.described('wooden key', "It's a small wooden key.", []); e.described('stone key', "It's a heavy key.", []);
+  assert.deepEqual([e.named('small wooden key')?.name, e.named('wooden key')?.name, e.named('key'), e.named('brass key')], ['wooden key', 'wooden key', undefined, undefined]);
+});

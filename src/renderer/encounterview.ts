@@ -47,6 +47,8 @@ export interface RosterMob {
   desc: string;
   /** Which copy of its description, counted in the room's order (1 = the first). */
   copy: number;
+  /** Its ordinal among several of its description here ("second"), when it's known which is which: what a command calls it. */
+  nth?: string;
   /** The foe it is, when it's fighting him. */
   foe: Foe | null;
   /** Its picture, when it has one. */
@@ -172,7 +174,7 @@ export class EncounterView {
   /** One mob's card: its name and health bar, its round portrait at the right. */
   private mobCard(m: RosterMob, focused: boolean): HTMLElement {
     const f = m.foe;
-    const label = f ? this.d.label(f) : m.desc;
+    const label = `${m.nth ? `${m.nth} ` : ''}${f ? this.d.label(f) : m.desc}`;
     const card = el('div', `enc-mob${focused ? ' focus' : f ? ' foe' : ''}`);
     const side = el('div', 'enc-mob-side');
     side.append(el('div', 'enc-mob-name', label));

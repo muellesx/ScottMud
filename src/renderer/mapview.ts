@@ -459,6 +459,8 @@ export class MapView {
   staleWhy: (r: Room) => string[] = () => [];
   /** The rooms that are a kind of place (a shop, a bank, a pier…): each has its icon beside the room, and on a sub-map holding one. */
   placeRooms: (id: PlaceId) => Set<string> = () => new Set();
+  /** The room his steed was left in, while it isn't with him. */
+  steedRoom: () => string | null = () => null;
   /** Walk mode's heading up: the map turned by this much (radians) around its centre, so the way Scar faces points up. */
   rotation = 0;
   /** A point on the screen as it is on the unturned map (for finding what was clicked). */
@@ -990,7 +992,7 @@ export class MapView {
         m.fillRect(a.x - s / 2 - pad, a.y - s / 2 - pad, s + pad * 2, s + pad * 2);
         for (const [ex, to] of Object.entries(r.exits)) {
           const t = to ? rooms[to] : undefined;
-          const v = dirVector(ex);
+          const v = dirVector(r.implied?.[ex] ?? ex);
           m.beginPath();
           const tz = t && !this.shown(t) ? this.mapper.zone(t.zone) : undefined;
           const at = tz?.kind === 'interior' && tz.parent === r.zone ? this.mapper.subTile(tz.id) : null;
@@ -1106,7 +1108,7 @@ export class MapView {
       const a = pos(r);
       const hid = hiddenExits(r);
       for (const [ex, to] of Object.entries(r.exits)) {
-        const v = dirVector(r.implied?.[ex] ?? ex); // ("out" that goes north is drawn as north)
+        const given = to ? null : this.mapper.autoWay(r, ex), v = dirVector(r.implied?.[ex] ?? given ?? ex); // ("out" that goes north is drawn as north; "cabin", never entered, the way given to it)
         if (v && v[2] !== 0) continue; // up/down drawn as markers
         if (r.transit?.[ex]) continue; // to another zone: drawn as the ⚓ marker
         if (r.portals?.includes(ex)) continue; // a portal: its icon at both ends, no line
@@ -1201,7 +1203,7 @@ export class MapView {
     // the link whose menu is open
     const hl = this.hotLink;
     if (hl && rooms[hl.room.id] && hl.dir in rooms[hl.room.id].exits && this.shown(hl.room)) {
-      const a = pos(hl.room), v = dirVector(hl.dir), to = hl.room.exits[hl.dir], t = to ? rooms[to] : undefined;
+      const a = pos(hl.room), v = dirVector(hl.room.implied?.[hl.dir] ?? hl.dir), to = hl.room.exits[hl.dir], t = to ? rooms[to] : undefined;
       ctx.strokeStyle = col('--map-blocked') || '#e55'; ctx.lineWidth = Math.max(3, 3.5 * this.scale);
       ctx.beginPath(); ctx.moveTo(a.x, a.y);
       if (t && this.shown(t)) { const b = pos(t); const bn = this.bend(hl.room, hl.dir, t, a, b); if (bn) ctx.bezierCurveTo(bn.c1.x, bn.c1.y, bn.c2.x, bn.c2.y, b.x, b.y); else ctx.lineTo(b.x, b.y); } else if (v) ctx.lineTo(a.x + v[0] * cell * 0.42, a.y + v[1] * cell * 0.42);
@@ -1269,7 +1271,7 @@ export class MapView {
       if (r.lock) { ctx.save(); ctx.fillStyle = col('--accent-2'); ctx.globalAlpha *= 0.9; const k = Math.max(2.5, s * 0.15); ctx.fillRect(p.x - s / 2 + 2, p.y + s / 2 - k - 2, k, k); ctx.restore(); }
       if (yes(r, 'dangerous')) { ctx.strokeStyle = '#e0362c'; ctx.lineWidth = Math.max(2.5, s * 0.16); ctx.strokeRect(p.x - s / 2 - 1, p.y - s / 2 - 1, s + 2, s + 2); }
       // up/down/other markers
-      const has = (e: string) => e in r.exits;
+      const has = (e: string) => Object.keys(r.exits).some(x => (r.implied?.[x] ?? x) === e);
       ctx.fillStyle = shaded && r.id !== this.hover ? col('--map-mark-dark') : col('--map-mark');
       // a sub-map tucked straight below this room (no room for it beside): its way in is down; inside
       // it, the way back out is up
@@ -1383,6 +1385,8 @@ export class MapView {
         [this.placeRooms('equipment'), (cx, cy, sz) => drawLamp(ctx, cx, cy, sz, halo)],
         [this.placeRooms('gems'), (cx, cy, sz) => drawGem(ctx, cx, cy, sz, halo)],
         [this.placeRooms('healer'), (cx, cy, sz) => drawHealer(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('lodging'), (cx, cy, sz) => drawBed(ctx, cx, cy, sz, halo)],
+        [this.placeRooms('stage'), (cx, cy, sz) => drawNote(ctx, cx, cy, sz, halo)],
         [this.placeRooms('herbs'), (cx, cy, sz) => drawHerb(ctx, cx, cy, sz, halo)],
         [this.placeRooms('post'), (cx, cy, sz) => drawPost(ctx, cx, cy, sz, halo)],
         [this.placeRooms('magic'), (cx, cy, sz) => drawPotion(ctx, cx, cy, sz, halo)],
@@ -1391,6 +1395,7 @@ export class MapView {
         [this.placeRooms('ship'), (cx, cy, sz) => drawAnchor(ctx, cx, cy, sz, halo)],
         [this.placeRooms('portal'), (cx, cy, sz) => drawPortal(ctx, cx, cy, sz, halo)],
       ];
+      { const h = this.steedRoom(); if (h) icons.unshift([new Set([h]), (cx, cy, sz) => drawHorseshoe(ctx, cx, cy, sz, halo)]); }
       const market = (cx: number, cy: number, sz: number) => drawMarket(ctx, cx, cy - sz * 0.5, sz, halo);
       const shown = (mine: typeof icons) => (mine.length > 3 ? [market] : mine.map(([, d]) => d));
       // where rooms and tiles stand on this level, to keep icons off them
@@ -1831,6 +1836,43 @@ function drawHealer(ctx: CanvasRenderingContext2D, cx: number, cy: number, size:
   ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = '#c62f36'; ctx.fill();
   ctx.fillStyle = '#ffffff'; ctx.fillRect(cx - b, cy - a, 2 * b, 2 * a); ctx.fillRect(cx - a, cy - b, 2 * a, 2 * b);
   ctx.restore();
+}
+
+/** A bed, its head to the left (lodging: a room for the night). */
+function drawBed(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, halo: string) {
+  const w = size * 0.86, l = cx - w / 2, post = size * 0.1, top = cy - size * 0.32, mid = cy + size * 0.02, foot = cy + size * 0.34;
+  const parts: [string, number, number, number, number][] = [
+    ['#8a5a2b', l, top, post, foot - top], ['#8a5a2b', l + w - post, mid - size * 0.06, post, foot - mid + size * 0.06], // the posts
+    ['#8a5a2b', l, mid + size * 0.16, w, size * 0.07], // the frame
+    ['#4f7fc4', l + post, mid - size * 0.04, w - 2 * post, size * 0.2], // the blanket
+    ['#f6f1e4', l + post, mid - size * 0.13, size * 0.24, size * 0.14], // the pillow
+  ];
+  ctx.save();
+  ctx.fillStyle = halo; for (const [, x, y, pw, ph] of parts) ctx.fillRect(x - size * 0.06, y - size * 0.06, pw + size * 0.12, ph + size * 0.12);
+  for (const [c, x, y, pw, ph] of parts) { ctx.fillStyle = c; ctx.fillRect(x, y, pw, ph); }
+  ctx.restore();
+}
+
+/** A horseshoe, open end down (where his steed was left). */
+function drawHorseshoe(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, halo: string) {
+  const r = size * 0.27, y = cy - size * 0.06;
+  const draw = (c: string, w: number) => {
+    ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx - r * 0.75, cy + size * 0.36); ctx.quadraticCurveTo(cx - r * 1.25, y + r * 0.4, cx - r, y);
+    ctx.arc(cx, y, r, Math.PI, 0); ctx.quadraticCurveTo(cx + r * 1.25, y + r * 0.4, cx + r * 0.75, cy + size * 0.36); ctx.stroke();
+  };
+  ctx.save(); draw(halo, size * 0.32); draw('#d9a441', size * 0.18); ctx.restore();
+}
+
+/** Two notes under a beam (a place that takes performances). */
+function drawNote(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, halo: string) {
+  const l = cx - size * 0.2, r = cx + size * 0.24, top = cy - size * 0.36, foot = cy + size * 0.24;
+  const draw = (c: string, grow: number) => {
+    ctx.strokeStyle = ctx.fillStyle = c; ctx.lineWidth = size * 0.09 + grow; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(l, foot); ctx.lineTo(l, top + size * 0.08); ctx.lineTo(r, top); ctx.lineTo(r, foot - size * 0.08); ctx.stroke();
+    for (const [x, y] of [[l - size * 0.1, foot], [r - size * 0.1, foot - size * 0.08]]) { ctx.beginPath(); ctx.ellipse(x, y, size * 0.14 + grow / 2, size * 0.1 + grow / 2, -0.35, 0, Math.PI * 2); ctx.fill(); }
+  };
+  ctx.save(); draw(halo, size * 0.12); draw('#e8c86a', 0); ctx.restore();
 }
 
 /** A green sprig of three leaves on a stem (a herbalist). */

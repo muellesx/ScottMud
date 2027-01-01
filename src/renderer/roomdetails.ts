@@ -1,12 +1,14 @@
 // The room panel (panels.ts), opened by its button or from a room's right-click menu on the map. Left open, it goes with
 // Scar: whenever he enters another room it shows that one, on the same tab. At its top the room's name in the game and
-// the domain and area it's in, to change there; beneath, the tabs: Flags (its exits, to change or delete, and what the
-// room is, a checkbox each), How it stands (roomfacts.ts too), Game text (every command and reply here, in order), Info.
+// the domain and area it's in, its light and whether it's dangerous, to change there; beneath, the tabs: General (why it's
+// of interest, its exits and commands, and what the room is, a checkbox each), Herbs (what has been found here, where
+// herbs grow), Game text (every command and reply here, in order), Info.
 
 import type { TranscriptEntry } from '../shared/types';
-import { Mapper, Room, roomTitle, normalizeDir, isStdDir } from './mapper';
+import { Mapper, Room, roomTitle, normalizeDir, isStdDir, abbreviate, STD_DIRS } from './mapper';
 import type { Places, PlaceInfo } from './places';
-import { herbLabel, herbsOnlyPossible } from './herbs';
+import { herbsOnlyPossible } from './herbs';
+import { resultChoices, resultText, type Has } from './commandresult';
 import { CONDITIONS, whenText, tidy, type CommandInfo, type Condition } from './roomcommands';
 import { TRADES, isSale, placeDef, textOf, known, said, type FactId, type FlagId, type PlaceId, type SaleId, type TextId } from './roomfacts';
 
@@ -26,27 +28,32 @@ export interface RoomDetailsDeps {
   setDomain(r: Room, domain: string): void;
   /** One of the selling flags was ticked by hand: how it's listed is found out. */
   ticked(r: Room, id: SaleId): void;
+  /** What a room is known to be, for what its commands do (commandresult.ts). */
+  has(r: Room): Has;
+  /** Who and what has been seen in a room, as it lists them: what a command can depend on. */
+  met(r: Room): string[];
+  /** The Codex's objects by name, those Scar holds now first: what a command can need him to hold. */
+  objects(): string[];
   /** The overlay with a selling flag's listing command. */
   listing(r: Room, id: SaleId): void;
   /** The commands that work in a room (roomcommands.ts). */
   commands(r: Room): CommandInfo[];
-  /** Why a command can't be sent now ('' when it can: Scar is there, connected, not fighting); sending it, as typed. */
-  cantSend(r: Room): string;
   /** Whether a command's condition holds now: undefined where it can't be told (Scar isn't there). */
   holds(r: Room, c: CommandInfo): boolean | undefined;
-  send(cmd: string): void;
+  /** The herbs found in a room, each as the Herbs panel's card with how many times on it: to look at, not to use. */
+  herbs(r: Room): HTMLElement[];
   /** Delete an exit (and the way straight back), saying so. */
   deleteExit(r: Room, exit: string): void;
   /** Whether "meditate" works there, as far as ScottMud knows. */
   meditates(r: Room): boolean;
 }
 
-type TabId = 'flags' | 'commands' | 'stands' | 'text' | 'info';
+type TabId = 'general' | 'herbs' | 'text' | 'info';
 
-/** The Flags tab: its groups, in order down the four columns ('meditate' and the herbs that grow here aren't places: roomfacts.ts). */
+/** The General tab's flags: their groups, in order down the four columns ('meditate' and the herbs that grow here aren't places: roomfacts.ts). */
 const FLAGS: [string, (PlaceId | 'meditate' | 'herbSpot')[]][] = [
   ['Trading', TRADES],
-  ['Hospitality', ['food', 'drink', 'healer']],
+  ['Hospitality', ['food', 'drink', 'lodging', 'stage', 'healer']],
   ['Finance', ['bank', 'deposit']],
   ['Smith', ['weaponSmith', 'armourSmith']],
   ['Adventuring', ['trainer', 'meditate', 'library']],
@@ -105,14 +112,14 @@ export class RoomDetails {
   private timer: number | undefined;
   private drawn = '';
   private roomId: string | null = null;
-  private tab: TabId = 'flags';
+  private tab: TabId = 'general';
   private hideMinor = false;
 
   constructor(private d: RoomDetailsDeps) {}
 
   get isOpen() { return this.d.isOpen(); }
 
-  open(roomId: string, tab: TabId = 'flags') {
+  open(roomId: string, tab: TabId = 'general') {
     this.roomId = roomId;
     this.tab = tab;
     this.at = this.d.mapper().current?.id ?? null; // (the room asked for stays until he next moves)
@@ -138,7 +145,8 @@ export class RoomDetails {
 
   private render() {
     const r = this.roomId ? this.d.mapper().data.rooms[this.roomId] : undefined;
-    const head = document.getElementById('room-details-head')!;
+    const head = document.getElementById('room-details-head')!, name = document.getElementById('room-details-name')!;
+    name.textContent = r ? roomTitle(r).replace(/\.$/, '') : 'Room'; name.title = r ? name.textContent : ''; // (the panel's own bar: the name in one line, all of it on hover)
     if (!r) {
       this.roomId = null; this.drawn = ''; // (deleted, or not known yet: his own room next)
       head.replaceChildren();
@@ -148,7 +156,7 @@ export class RoomDetails {
     }
     head.replaceChildren(...this.head(r));
     const tabs = this.tabs(r);
-    if (!tabs.some(t => t.id === this.tab)) this.tab = 'flags';
+    if (!tabs.some(t => t.id === this.tab)) this.tab = 'general';
     const nav = document.getElementById('room-details-tabs')!;
     nav.replaceChildren(...tabs.map(t => {
       const b = el('button', t.id === this.tab ? 'active' : undefined, t.label);
@@ -169,9 +177,8 @@ export class RoomDetails {
   private tabs(r: Room): { id: TabId; label: string; count?: number; draw: () => HTMLElement }[] {
     const text = this.d.transcript(r.id);
     return [
-      { id: 'flags', label: 'Flags', draw: () => this.flags(r) },
-      { id: 'commands', label: 'Commands', count: this.d.commands(r).length, draw: () => this.commands(r) },
-      { id: 'stands', label: 'How it stands', draw: () => this.stands(r) },
+      { id: 'general', label: 'General', draw: () => this.general(r) },
+      ...(r.herbs?.spot === 'spot' ? [{ id: 'herbs' as TabId, label: 'Herbs', draw: () => this.herbs(r) }] : []),
       { id: 'text', label: 'Game text', count: text.length, draw: () => this.gameText(text) },
       { id: 'info', label: 'Info', draw: () => this.info(r) },
     ];
@@ -181,7 +188,7 @@ export class RoomDetails {
 
   private head(r: Room): HTMLElement[] {
     const m = this.d.mapper(), at = this.d.domain(r);
-    const where = (label: string, s: HTMLSelectElement, tip: string) => { const l = el('label', 'rd-where', label); l.title = tip; l.append(s); return l; };
+    const where = (label: string, s: HTMLElement, tip: string) => { const l = el('label', 'rd-where'); l.title = tip; l.append(el('span', undefined, label), s); return l; };
     const dom = this.pick((at.options.length ? at.options : [at.value]).map(x => [x, x]), at.value, v => { this.d.setDomain(r, v); this.done(); });
     dom.disabled = !at.options.length;
     // (a building's room is in the area its door is in, unless it's put in one of its own)
@@ -192,8 +199,13 @@ export class RoomDetails {
         else { m.assignArea([r.id], v || null); if (!v) m.areaToClaude(r.id); }
         this.done();
       });
-    return [el('div', 'rd-name', roomTitle(r)),
+    const dark = known(r, 'dark'), light = this.pick([['', 'Not known'], ['1', 'Dark'], ['0', 'Lit']], dark === undefined ? '' : dark ? '1' : '0', v => this.put(r, 'dark', v === '' ? null : v === '1'));
+    const danger = el('input'); danger.type = 'checkbox'; danger.checked = !!known(r, 'dangerous');
+    danger.onchange = () => { m.setDangerous([r.id], danger.checked); this.done(); };
+    return [
       where('Domain', dom, at.options.length ? 'The whole map this room is on goes with it: rooms on one map are all in one domain.' : 'A ship is in no domain.'),
+      where('Lighting', light, ['His lamp is lit in dark rooms and put out in lit ones.', this.from(r, 'dark')].filter(Boolean).join('\n')),
+      where('Dangerous', danger, ['Claude never goes in, and its routes go around.', this.from(r, 'dangerous')].filter(Boolean).join('\n')),
       where('Area', area, r.areaByPlayer ? 'You placed it: Claude leaves it where it is.' : 'Claude may move it.')];
   }
 
@@ -207,8 +219,8 @@ export class RoomDetails {
   }
   /** The ways out, a row each: where it goes, and to change or delete it. What's special about one is in its editor and tooltip. */
   private exitList(r: Room): HTMLElement {
-    const g = el('section', 'rd-group'), t = el('table', 'rd-table'), head = el('tr'), names = exitNames(r);
-    for (const h of ['Exit', 'Leads to', '']) head.append(el('th', undefined, h));
+    const g = el('section', 'rd-group'), t = el('table', 'rd-table rd-exits'), head = el('tr'), names = exitNames(r), m = this.d.mapper();
+    for (const h of ['Command', 'Direction', 'Leads to', '']) head.append(el('th', undefined, h));
     t.append(head);
     const icon = (path: string, tip: string, act: () => void, cls = '') => {
       const b = el('button', `rd-icon ${cls}`.trim()); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip); b.onclick = act;
@@ -216,16 +228,18 @@ export class RoomDetails {
       return b;
     };
     for (const name of names) {
-      const tr = el('tr'), dest = el('td'), acts = el('td', 'rd-acts'), key = `${r.id}|${name}`, open = this.exitOpen === key, way = el('td', 'mono', name);
-      way.title = exitNotes(r, name).join('\n');
+      const tr = el('tr'), dest = el('td', 'rd-dest'), acts = el('td', 'rd-acts'), key = `${r.id}|${name}`, open = this.exitOpen === key, cmd = el('td', 'mono', abbreviate(name));
+      const on = m.exitWay(r, name), way = el('td', on ? 'mono' : 'mono muted', on ? abbreviate(on) : '—');
+      cmd.title = exitNotes(r, name).join('\n');
+      way.title = on ? `Goes ${on} on the map${r.wayByPlayer?.includes(name) ? ' (you set it)' : m.autoWay(r, name) ? ' (a free direction given to it: its real one isn\'t known)' : ''}` : 'No direction on the map: set one with the pencil';
       dest.append(this.leadsTo(r, name));
       acts.append(
         icon('M2.5 13.5l.8-3.1 7.6-7.6a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2l-7.6 7.6zM9.7 4l2.3 2.3', open ? 'Done' : `Edit "${name}"`, () => { this.exitOpen = open ? null : key; this.render(); }, open ? 'on' : ''),
         icon('M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4', `Delete "${name}"${r.exits[name] ? ' and the way straight back' : ''} (Undo on the map brings it back)`, () => { if (open) this.exitOpen = null; this.d.deleteExit(r, name); this.render(); }, 'del'));
-      tr.append(way, dest, acts); t.append(tr);
-      if (open) { const row = el('tr'), cell = el('td'); cell.colSpan = 3; cell.append(this.exitEditor(r, name)); row.append(cell); t.append(row); }
+      tr.append(cmd, way, dest, acts); t.append(tr);
+      if (open) { const row = el('tr'), cell = el('td'); cell.colSpan = 4; cell.append(this.exitEditor(r, name)); row.append(cell); t.append(row); }
     }
-    g.append(el('h4', undefined, 'Exits'), names.length ? t : el('div', 'muted', 'None known.'));
+    g.append(names.length ? t : el('div', 'muted', 'No exits known.'));
     return g;
   }
 
@@ -235,7 +249,10 @@ export class RoomDetails {
   private exitEditor(r: Room, name: string): HTMLElement {
     const m = this.d.mapper(), box = el('div', 'rd-edit');
     const list = (s: string) => s.split(';').map(x => x.trim()).filter(Boolean);
+    const mine = !!r.wayByPlayer?.includes(name), now = m.exitWay(r, name);
+    const ways: [string, string][] = [['', mine || !now ? 'Automatic' : `Automatic (${abbreviate(now)})`], ...STD_DIRS.map((d): [string, string] => [d, abbreviate(d)])];
     box.append(
+      this.row('Direction', this.pick(ways, mine ? r.implied?.[name] ?? '' : '', v => { m.setExitWay(r.id, name, v || null); this.done(); }), `Which way "${abbreviate(name)}" goes on the map. Typing that direction here sends "${abbreviate(name)}", unless another exit has it as its command.`),
       this.row('Do first', this.field((r.prereq?.[name] ?? []).join('; '), 'e.g. pull lever; open gate', v => m.setPrereq(r.id, name, list(v), false)), 'Sent before every move this way. Separate commands with ;'),
       this.row('If refused', this.field((r.fallback?.[name] ?? []).join('; '), 'e.g. knock', v => m.setFallback(r.id, name, list(v))), 'Sent when the game turns him back.'));
     const check = (label: string, mark: 'hidden' | 'portals', help: string) => {
@@ -281,19 +298,11 @@ export class RoomDetails {
     s.onblur = () => window.setTimeout(() => this.refresh(), 0);
     return s;
   }
-  /** Takes back what the player said, so ScottMud goes by what it learnt itself again. */
-  private reset(r: Room, id: FactId): HTMLElement | null {
-    if (r.facts?.[id]?.by !== 'player') return null;
-    const b = el('button', 'small', 'Reset'); b.type = 'button'; b.title = 'Take back what you set here: ScottMud goes by what it finds itself again';
-    b.onclick = () => this.put(r, id, null);
-    return b;
-  }
-
-  /** Its exits, then a checkbox for each thing a room can be. Ticked as ScottMud finds it, until the player says otherwise. */
-  private flags(r: Room): HTMLElement {
+  /** Its exits, the commands that work in it, then a checkbox for each thing a room can be. Ticked as ScottMud finds it, until the player says otherwise. */
+  private general(r: Room): HTMLElement {
     const P = this.d.places(), box = el('div', 'rd-ticks');
     for (const [name, ids] of FLAGS) { const g = el('section', 'rd-group'); g.append(el('h4', undefined, name), ...ids.map(id => this.tick(P, r, id))); box.append(g); }
-    const all = el('div'); all.append(this.exitList(r), box);
+    const all = el('div'); all.append(this.interest(r), this.exitList(r), this.commands(r), box);
     return all;
   }
   private tick(P: Places, r: Room, id: PlaceId | 'meditate' | 'herbSpot'): HTMLElement {
@@ -301,7 +310,8 @@ export class RoomDetails {
     let label: string, tip: string, name: HTMLElement | undefined;
     if (id === 'herbSpot') {
       label = 'Has Herbs'; c.checked = r.herbs?.spot === 'spot'; c.indeterminate = c.checked && herbsOnlyPossible(r);
-      tip = `Herbs grow here: the herb run comes by.\n${c.indeterminate ? 'Possibly: none found here yet.' : r.herbs?.by === 'player' ? 'Set by you.' : r.herbs ? 'From searching here.' : 'Not searched yet.'}`;
+      if (!r.herbs) c.className = 'rd-unknown'; // (a question mark in the box: nobody has looked)
+      tip = `Herbs grow here: the herb run comes by.\n${c.indeterminate ? 'Possibly: none found here yet.' : r.herbs?.by === 'player' ? 'Set by you.' : r.herbs ? 'From searching here.' : 'Not checked for herbs yet.'}`;
       c.onchange = () => { this.d.mapper().setHerbSpot(r.id, c.checked ? 'spot' : 'none'); this.done(); };
     } else if (id === 'meditate') {
       label = 'Meditation'; c.checked = this.d.meditates(r);
@@ -331,73 +341,89 @@ export class RoomDetails {
     b.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     return b;
   }
-  /** A row a command: what it's for or depends on, and to send, change or remove it; at the foot, one more by hand. */
+  /** The room whose + was clicked: a line to type the new command in. */
+  private cmdAdding: string | null = null;
+  /** A row a command: its words, what it does, what it depends on; to change or remove it; and one more by hand. None known: just the +. */
   private commands(r: Room): HTMLElement {
-    const m = this.d.mapper(), box = el('div'), g = el('section', 'rd-group'), t = el('table', 'rd-table'), head = el('tr'), list = this.d.commands(r), no = this.d.cantSend(r);
-    for (const h of ['Command', 'What it does, and when', '']) head.append(el('th', undefined, h));
+    const m = this.d.mapper(), g = el('section', 'rd-group'), t = el('table', 'rd-table rd-cmds'), list = this.d.commands(r), has = this.d.has(r), head = el('tr');
+    for (const h of ['Command', 'Expected Result', 'Dependencies', '']) head.append(el('th', undefined, h));
     t.append(head);
     for (const c of list) {
-      const tr = el('tr'), name = el('td', 'mono', c.cmd), what = el('td'), acts = el('td', 'rd-acts'), key = `${r.id}|${c.cmd}`, open = this.cmdOpen === key;
-      const said = [c.lists?.length ? `Lists ${c.lists.map(k => (placeDef(k).name ?? placeDef(k).label).replace(/^(?:trades in|Sells) /i, '').toLowerCase()).join(' and ')}` : '', whenText(c), c.note ?? ''].filter(Boolean);
-      what.append(el('div', undefined, said.join('. ') || (c.worked ? 'Works here' : 'Not tried yet')));
-      if (c.when || c.unsettled) {
-        const now = c.when ? this.d.holds(r, c) : undefined, first = what.firstElementChild!;
-        first.classList.add('rd-needs');
-        if (now !== undefined) first.append(el('span', `rd-now ${now ? 'yes' : 'no'}`, now ? 'works now' : 'not now'));
-      }
-      const proof = [c.worked ? `worked ${c.worked}×` : '', c.failed ? `not known ${c.failed}×` : '', c.forms ? `as ${c.forms.slice(0, 4).join(', ')}${c.forms.length > 4 ? '…' : ''}` : ''].filter(Boolean).join(', ');
-      if (proof) what.append(el('div', 'rd-why', `${proof[0].toUpperCase()}${proof.slice(1)}.`));
-      name.title = c.last ? `Last reply${c.last.at ? `, ${fmt(c.last.at)}` : ''}:\n${c.last.reply.trim().split('\n').slice(0, 12).join('\n')}` : '';
-      const whole = !c.cmd.endsWith('…'), listing = c.lists?.[0];
-      if (whole) { const b = this.icon('M4.5 3l8 5-8 5z', no || `Send "${c.cmd}"`, () => this.d.send(c.cmd), 'go'); b.disabled = !!no; acts.append(b); }
+      const tr = el('tr'), name = el('td', 'mono', c.cmd), what = el('td', 'rd-what'), dep = el('td', 'rd-dep'), acts = el('td', 'rd-acts'), key = `${r.id}|${c.cmd}`, open = this.cmdOpen === key;
+      const reply = c.last?.reply.trim() ?? '', listing = c.lists?.[0];
+      // (what it does, by what's on record about the room; where nothing says, what the game last answered)
+      const does = c.result ? resultText(c.result, has, c.lists) : '';
+      what.textContent = does || (reply.split('\n').find(l => l.trim())?.trim() ?? '');
+      if (!does) what.classList.add('muted');
+      const now = c.when && (c.when.on !== 'present' || c.when.what) ? this.d.holds(r, c) : undefined;
+      dep.textContent = c.when?.on === 'present' && !c.when.what ? 'Not known yet' : c.when ? whenText({ when: c.when }) : c.unsettled ? 'Not known yet' : '';
+      if (now !== undefined) dep.classList.add(now ? 'yes' : 'no');
+      dep.title = [now === undefined ? '' : now ? 'It works now.' : 'It doesn\'t work now.', c.learnt || c.unsettled ? `It has worked ${c.worked}× here and not ${c.failed}×.` : ''].filter(Boolean).join(' ');
+      name.title = c.forms ? `Typed as ${c.forms.join(', ')}` : c.worked ? `Worked ${c.worked}× here` : '';
+      what.title = [does, reply ? `Last reply${c.last!.at ? `, ${fmt(c.last!.at)}` : ''}:\n${reply.split('\n').slice(0, 12).join('\n')}` : ''].filter(Boolean).join('\n\n');
       acts.append(
-        this.icon('M2.5 13.5l.8-3.1 7.6-7.6a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2l-7.6 7.6zM9.7 4l2.3 2.3', listing ? 'The listing command: see or change it' : open ? 'Done' : `What "${c.cmd}" depends on`, () => { if (listing) { this.d.listing(r, listing); return; } this.cmdOpen = open ? null : key; this.render(); }, open ? 'on' : ''));
-      if (c.source !== 'listing' && c.source !== 'exit') acts.append(this.icon('M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4', `Not a command of this room: take "${c.cmd}" off (Undo on the map brings it back)`, () => {
-        const kept = r.commands?.find(k => k.cmd === c.cmd);
-        m.setCommand(r.id, c.cmd, c.worked || c.failed || !kept ? { off: true } : null); this.cmdOpen = null; this.done();
-      }, 'del'));
-      tr.append(name, what, acts); t.append(tr);
-      if (open) {
-        const row = el('tr'), cell = el('td'), edit = el('div', 'rd-edit'); cell.colSpan = 3;
-        edit.append(
-          this.row('Works', this.pick(CONDITIONS as [string, string][], c.when?.on ?? '', v => {
-            const exits = exitNames(r), who = this.d.mapper().current?.id === r.id ? '' : '';
-            const next: Condition | null = v === 'present' ? { on: 'present', what: c.when?.on === 'present' ? c.when.what : who } : v === 'refused' ? { on: 'refused', exit: c.when?.on === 'refused' ? c.when.exit : exits[0] ?? '' } : v ? { on: v as 'ship' | 'night' | 'day' } : null;
-            m.setCommand(r.id, c.cmd, { when: next }); this.done();
-          }), c.unsettled ? 'It has worked here and been unknown here. Say what decides, and ScottMud checks it without asking the game.' : 'Each of these ScottMud can check from what the game says anyway: nothing is sent to find out.'),
-          ...(c.when?.on === 'present' ? [this.row('Who or what', this.field(c.when.what, 'e.g. weather-beaten rugged male human', v => m.setCommand(r.id, c.cmd, { when: { on: 'present', what: v } })), 'As the room lists it: part of the name is enough.')] : []),
-          ...(c.when?.on === 'refused' ? [this.row('Exit', this.pick(exitNames(r).map(x => [x, x]), c.when.exit, v => { m.setCommand(r.id, c.cmd, { when: { on: 'refused', exit: v } }); this.done(); }))] : []),
-          this.row('Note', this.field(c.note ?? '', 'e.g. opens the gate', v => m.setCommand(r.id, c.cmd, { note: v || null })), 'What it does.'));
-        cell.append(edit); row.append(cell); t.append(row);
-      }
+        this.icon('M2.5 13.5l.8-3.1 7.6-7.6a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2l-7.6 7.6zM9.7 4l2.3 2.3', open ? 'Done' : `Edit "${c.cmd}"`, () => { if (listing) { this.d.listing(r, listing); return; } this.cmdOpen = open ? null : key; this.render(); }, open ? 'on' : ''),
+        this.icon('M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4', `Delete "${c.cmd}": ScottMud stops sending it here too (Undo on the map brings it back)`, () => {
+          m.removeCommand(r.id, c.cmd, !!(c.worked || c.failed || listing || c.source === 'exit')); this.cmdOpen = null; this.done();
+        }, 'del'));
+      tr.append(name, what, dep, acts); t.append(tr);
+      if (open) { const row = el('tr'), cell = el('td'); cell.colSpan = 4; cell.append(this.commandEditor(r, c)); row.append(cell); t.append(row); }
     }
-    g.append(el('h4', undefined, 'Commands that work here'), list.length ? t : el('div', 'muted', 'None known yet: they\'re noted as they work here.'));
-    const add = this.field('', 'Add a command, e.g. start here', v => { if (tidy(v)) m.setCommand(r.id, v, { off: false }); });
-    add.classList.add('rd-add');
-    g.append(add);
-    box.append(g, el('p', 'rd-why', 'Commands every player has everywhere (look, get, say) and ways to walk aren\'t listed. What a room sells is listed by its listing command: change it from the pencil, or from the flag\'s name on Flags.'));
+    if (list.length) g.append(t);
+    if (this.cmdAdding === r.id) {
+      const add = this.field('', 'e.g. start here', v => { if (tidy(v)) { this.cmdAdding = null; this.cmdOpen = `${r.id}|${tidy(v)}`; m.setCommand(r.id, v, { off: false }); } });
+      add.classList.add('rd-add'); g.append(add);
+      window.setTimeout(() => { if (add.isConnected && !this.typing()) add.focus(); }, 0);
+    }
+    const plus = this.icon('M8 3v10M3 8h10', 'Add a command', () => { this.cmdAdding = this.cmdAdding === r.id ? null : r.id; this.render(); }, this.cmdAdding === r.id ? 'on' : ''), foot = el('div', 'rd-plus');
+    foot.append(plus); g.append(foot);
+    return g;
+  }
+  private commandEditor(r: Room, c: CommandInfo): HTMLElement {
+    const m = this.d.mapper(), edit = el('div', 'rd-edit'), exits = exitNames(r), has = this.d.has(r), ways = resultChoices(r, has);
+    const mine = r.commands?.find(k => k.cmd === c.cmd)?.result, at = mine ? ways.findIndex(x => x.is === mine.is && x.exit === mine.exit) : -1;
+    const held = c.when?.on === 'holding' ? c.when.what : '', objects = [...new Set([...(held ? [held] : []), ...this.d.objects()])];
+    const what = c.when?.on === 'present' ? c.when.what : '', met = [...new Set([...(what ? [what] : []), ...this.d.met(r)])];
+    // (one he added himself can be put in other words; one the game knows is what it is)
+    if (c.source === 'player' && !c.worked && !c.failed) edit.append(this.row('Command', this.field(c.cmd, 'e.g. start here', v => { if (m.renameCommand(r.id, c.cmd, v)) this.cmdOpen = `${r.id}|${tidy(v)}`; })));
+    edit.append(
+      this.row('Expected Result', this.pick([['', 'Automatic'], ...ways.map((x, i): [string, string] => [String(i), resultText(x, has)])], at < 0 ? '' : String(at), v => { m.setCommand(r.id, c.cmd, { result: v ? ways[Number(v)] : null }); this.done(); })),
+      this.row('Dependencies', this.pick((CONDITIONS as [string, string][]).filter(([v]) => (v !== 'present' || met.length) && (v !== 'holding' || objects.length) && (v !== 'refused' || exits.length) && (v !== 'ship' || r.transit || c.when?.on === 'ship')), c.when?.on ?? '', v => {
+        const next: Condition | null = v === 'present' ? { on: 'present', what: what || met[0] } : v === 'holding' ? { on: 'holding', what: held || objects[0] } : v === 'refused' ? { on: 'refused', exit: c.when?.on === 'refused' ? c.when.exit : exits[0] ?? '' } : v ? { on: v as 'ship' | 'night' | 'day' } : null;
+        m.setCommand(r.id, c.cmd, { when: next }); this.done();
+      })));
+    if (c.when?.on === 'present') edit.append(this.row('Who or what', this.pick(met.map(x => [x, x]), what, v => { m.setCommand(r.id, c.cmd, { when: { on: 'present', what: v } }); this.done(); })));
+    if (c.when?.on === 'holding') edit.append(this.row('Object', this.pick(objects.map(x => [x, x]), held, v => { m.setCommand(r.id, c.cmd, { when: { on: 'holding', what: v } }); this.done(); })));
+    if (c.when?.on === 'refused') edit.append(this.row('Exit', this.pick(exits.map(x => [x, abbreviate(x)]), c.when.exit, v => { m.setCommand(r.id, c.cmd, { when: { on: 'refused', exit: v } }); this.done(); })));
+    return edit;
+  }
+
+  /** Who said a thing about the room, and when: '' when nobody has. */
+  private from(r: Room, id: FlagId | TextId): string { const f = r.facts?.[id]; return f ? whyText({ on: f.v !== false, by: f.by, why: f.why, at: f.at }) : ''; }
+  /** Something about the room in words, to type. */
+  private words(r: Room, label: string, id: TextId, hint: string, help: string): HTMLElement {
+    const row = this.row(label, this.field(textOf(r, id) ?? '', hint, v => { this.d.mapper().setFact(r.id, id, v || null); }));
+    row.title = [help, this.from(r, id)].filter(Boolean).join('\n');
+    return row;
+  }
+  /** Why the room is worth remembering: at the top of the General tab. */
+  private interest(r: Room): HTMLElement {
+    const g = el('section', 'rd-group rd-interest'); g.append(this.words(r, 'Of Interest', 'interest', 'Why this room is worth remembering', 'Shown as a dot on the map.'));
+    return g;
+  }
+
+  // ---- Herbs: what has been found here
+
+  private herbs(r: Room): HTMLElement {
+    const box = el('div', 'rd-herbs'), cards = this.d.herbs(r);
+    box.append(...(cards.length ? cards : [el('div', 'muted', 'No herb has been found here yet.')]));
     return box;
   }
 
-  private stands(r: Room): HTMLElement {
+  /** What's seldom needed of how a room stands: who names herbs there, its layout's lock, what Scar lacks the skill for. */
+  private rest(r: Room): HTMLElement {
     const m = this.d.mapper(), box = el('div', 'rd-flags');
-    const from = (id: FlagId | TextId) => { const f = r.facts?.[id]; return f ? whyText({ on: f.v !== false, by: f.by, why: f.why, at: f.at }) : ''; };
-    const danger = el('input'); danger.type = 'checkbox'; danger.checked = !!known(r, 'dangerous');
-    danger.onchange = () => { m.setDangerous([r.id], danger.checked); this.done(); };
-    box.append(this.row('Dangerous', danger, 'Claude never goes in, and its routes go around.'));
-    const three = (label: string, id: FlagId, words: [string, string, string], help: string) => {
-      const k = known(r, id);
-      box.append(this.row(label, this.pick([['', words[0]], ['1', words[1]], ['0', words[2]]], k === undefined ? '' : k ? '1' : '0', v => this.put(r, id, v === '' ? null : v === '1')), [help, from(id)].filter(Boolean).join(' '), this.reset(r, id)));
-    };
-    three('Light', 'dark', ['Not known', 'Dark', 'Lit'], 'His lamp is lit in dark rooms and put out in lit ones.');
-    three('Meditating', 'meditate', ['Not known', 'Works here', 'Doesn\'t work'], 'Herbs that raise a stat can be tested where it works.');
-    const words = (label: string, id: TextId, hint: string, help: string) => box.append(this.row(label, this.field(textOf(r, id) ?? '', hint, v => { m.setFact(r.id, id, v || null); }), [help, from(id)].filter(Boolean).join(' ')));
-    words('Of interest', 'interest', 'Why this room is worth remembering', 'Shown as a dot on the map.');
-    words('Names herbs', 'herbNamer', 'e.g. human, herbalist', 'Who here names a herb shown to them.');
-    const h = r.herbs, found = Object.entries(h?.found ?? {}).sort((a, b) => b[1].n - a[1].n).map(([n, f]) => `${herbLabel(n)} ×${f.n}`);
-    box.append(this.row('Herbs grow', this.pick([['', 'Not searched'], ['spot', herbsOnlyPossible(r) ? 'Possibly: none found yet' : 'Yes, a herb spot'], ['none', 'No']], h?.spot ?? '', v => { m.setHerbSpot(r.id, (v || null) as 'spot' | 'none' | null); this.done(); }),
-      [h?.by === 'player' ? 'Set by you.' : h ? 'From searching here.' : '', found.length ? `Found: ${found.join(', ')}.` : ''].filter(Boolean).join(' ')));
-
+    box.append(this.words(r, 'Names herbs', 'herbNamer', 'e.g. human, herbalist', 'Who here names a herb shown to them.'));
     if (r.lock) {
       const n = m.lockMates(r.id).length - 1, b = el('button', 'small', 'Unlock'); b.type = 'button'; b.onclick = () => { m.unlockRooms([r.id]); this.done(); };
       box.append(this.row('Layout', b, `Locked with ${n} other room${n === 1 ? '' : 's'}: Arrange keeps how they're laid out. Unlocking frees them all.`));
@@ -452,7 +478,8 @@ export class RoomDetails {
     ];
     if (r.explored) rows.push(['Described', `${fmt(r.explored.at)} by ${r.explored.by === 'claude' ? 'Claude' : 'you'}`]);
     if (r.name !== r.desc && r.name.length <= 120) rows.push(['Game name', r.name]);
-    return this.kv(rows);
+    const box = el('div'); box.append(this.kv(rows), this.rest(r));
+    return box;
   }
 
   private kv(rows: [string, string][]): HTMLElement {

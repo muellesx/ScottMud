@@ -53,6 +53,8 @@ export interface SteedWatch {
   roomId?: string;
   /** Led into a room and not yet seen to follow: the room it was last with him in, and when he walked on. */
   owed?: { from?: string; at: number };
+  /** When he was made to lead it, on the way into a room: that room's own entry may be told of only just after. */
+  led?: number;
   /** Ridden into the room he's in: where from, and when (the game may make him dismount and lead it as he walks in). */
   came?: { from?: string; at: number };
   /** It was left without his doing anything to leave it (it didn't follow). */
@@ -67,7 +69,7 @@ export function steedWatchLine(s: SteedWatch, name: string, line: string, roomId
   const lc = line.replace(/^(?:>\s*)+/, '').trim().toLowerCase();
   if (lc === `you mount the ${name}.` || lc === `you are riding a ${name}.` || lc === `you are riding an ${name}.` || lc.includes(`${name} with you riding on `)) return { how: 'riding' };
   // (made to dismount and lead it on the way into this room: it's owed here like any room walked into leading)
-  if (lc === `you start leading the ${name}.`) return { how: 'leading', ...(s.came && now - s.came.at < 2000 ? { owed: s.came } : {}) };
+  if (lc === `you start leading the ${name}.`) return { how: 'leading', ...(s.came && now - s.came.at < 2000 ? { owed: s.came, led: now } : {}) };
   if (lc === `you stop leading the ${name}.`) return { how: 'standing', roomId };
   if (lc === `you dismount the ${name}.`) return { how: 'standing', roomId, ...(s.came ? { came: s.came } : {}) };
   // (it came after him: "A swift chestnut horse comes galloping in from the south.")
@@ -76,6 +78,10 @@ export function steedWatchLine(s: SteedWatch, name: string, line: string, roomId
 }
 /** He walked from one room into another. */
 export function steedWatchEntered(s: SteedWatch, from: string | undefined, to: string, now: number): { state: SteedWatch; event?: SteedEvent } {
+  // (a gate ridden up to at speed: "You start leading…" comes before the room is known to have changed, so this is the
+  // room it's owed in, not one it failed to follow into. Three false alarms at Pelargir's, Harlond's and Anorien's gates,
+  // each naming the room two back, 2026-12-31)
+  if (s.how === 'leading' && s.led !== undefined && now - s.led < 300) return { state: { how: 'leading', owed: { from, at: now } } };
   if (s.how === 'leading') return s.owed ? { state: lost(s.owed.from), event: 'behind' } : { state: { how: 'leading', owed: { from, at: now } } };
   if (s.how === 'riding') return { state: { how: 'riding', came: { from, at: now } } };
   if (s.how === 'standing' && s.came && now - s.came.at < 2000) return { state: s }; // (dismounting on the way in: "start leading" follows)
@@ -83,6 +89,15 @@ export function steedWatchEntered(s: SteedWatch, from: string | undefined, to: s
   if (s.how === 'left' && s.roomId === to) return { state: { how: 'standing', roomId: to } };
   return { state: s };
 }
+/** The link closed (he quit, or lost it): ridden or led, it stays where he was. Seen 2026-12-25: quit in the saddle, and the
+ *  horse stood in that very room the next session. `roomId` is the room he was in. */
+export function steedWatchClosed(s: SteedWatch, roomId: string | undefined): SteedWatch {
+  if (s.how === 'unknown' || s.how === 'left') return s;
+  const at = s.how === 'leading' && s.owed ? s.owed.from : s.how === 'standing' ? s.roomId ?? roomId : roomId;
+  return at ? { how: 'left', roomId: at } : { how: 'unknown' };
+}
+/** The stable master takes it back ("Let me relieve you of your steed."): it's no longer his. */
+export const steedStabled = (line: string) => /\bLet me relieve you of your steed\b/i.test(line);
 /** Time passing: led into a room and still not there five seconds on. */
 export function steedWatchTick(s: SteedWatch, now: number): { state: SteedWatch; event?: SteedEvent } {
   return s.how === 'leading' && s.owed && now - s.owed.at > 5000 ? { state: lost(s.owed.from), event: 'behind' } : { state: s };

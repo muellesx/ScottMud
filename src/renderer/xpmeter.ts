@@ -47,7 +47,12 @@ export interface XpSession {
   taxFrom?: number;
 }
 /** His guild (the one whose tax is taken), from when he joined, and its rate if the player gave it. */
-export interface XpGuild { name: string; joined: string; taxPct?: number }
+/** changed: when his guilds changed after that (another joined, one left for another): the rate is a new one from each. */
+export interface XpGuild { name: string; joined: string; taxPct?: number; changed?: string[] }
+/** His guilds after joining one more: a layman guild goes beside what he had, an occupation takes the last one's place. */
+export function guildJoined(was: XpGuild | null, name: string, layman: boolean, at: string): XpGuild {
+  return was ? { name: layman ? `${was.name} and the ${name}` : name, joined: was.joined, changed: [...(was.changed ?? []), at] } : { name, joined: at };
+}
 export interface XpData { version: 1; sessions: XpSession[]; /** his brutality as "stats" last put it ("slightly touchy"), and the brute factor's middle */ brute?: { word: string; b: number; at: string }; /** rebuilt from the logs then (xp-seed.json): a store from an older rebuild takes the newer one */ rebuiltAt?: string }
 
 /** raw: a kill's experience before brutality (exp_on_kill); xp: what Scar gets of it at his brutality and guild tax now; margin: on xp. */
@@ -59,7 +64,7 @@ export class XpMeter {
   data: XpData;
   /** The guild tax the last fit used (null: not in a guild). */
   tax: XpTax | null = null;
-  constructor(raw: unknown, private changed: () => void = () => {}, private clock: () => string = () => new Date().toISOString(), private guild: () => XpGuild | null = () => null, private joinedNow: (name: string) => void = () => {}) {
+  constructor(raw: unknown, private changed: () => void = () => {}, private clock: () => string = () => new Date().toISOString(), private guild: () => XpGuild | null = () => null, private joinedNow: (name: string, layman: boolean) => void = () => {}) {
     const d = raw as Partial<XpData> | null;
     this.data = { version: 1, sessions: Array.isArray(d?.sessions) ? d!.sessions : [], ...(d?.rebuiltAt ? { rebuiltAt: d.rebuiltAt } : {}), ...(d?.brute ? { brute: d.brute } : {}) };
   }
@@ -120,7 +125,8 @@ export class XpMeter {
     else if (/^Resetting your progress counter\.$/.test(l)) this.start();
     else if ((m = /^You killed (.+?)\.$/.exec(l))) this.kill(m[1]);
     // joined a guild: the readings from here on are taxed
-    else if ((m = /^You are now a member of (?:the )?(.+?)!$/.exec(l))) { if (!this.cur) this.start(); this.cur!.taxFrom = this.cur!.obs.length; this.changed(); this.joinedNow(m[1]); }
+    // (the Academy's words, the School's, and the Minstrels', a layman guild: Scar's logs of 2026-12-16, -27 and -30)
+    else if ((m = /^You are now a (?:member|student) of (?:the )?(.+?)!$/.exec(l) ?? /^You have joined [Tt]he (.+?)!$/.exec(l))) { if (!this.cur) this.start(); this.cur!.taxFrom = this.cur!.obs.length; this.changed(); this.joinedNow(m[1], /^You have joined/.test(l)); }
     // his brutality ("stats": "You are slightly touchy."): its share of each kill's experience is taken
     else if ((m = /^You are ((?:(?:slightly|somewhat|very|extremely) )?(?:pacifistic|meek|touchy|brutal|violent))\.$/.exec(l))) {
       const band = bruteBand(m[1]);
@@ -147,49 +153,57 @@ export class XpMeter {
    * The fit, a slice at a time: it yields every few hundred proposals, so the window can run it in small pieces
    * between other work instead of freezing for the seconds it takes. Run to the end, it gives the same answer as fit.
    */
-  *fitSteps(kind: (desc: string) => string, prior: (key: string) => { mid: number; sd: number } | null = () => null, halfLifeDays = 10, now = Date.now()): Generator<void, Map<string, XpFit>, void> {
+  *fitSteps(kind: (desc: string) => string, prior: (key: string) => { mid: number; sd: number } | null = () => null, halfLifeDays = 10, today = Date.now()): Generator<void, Map<string, XpFit>, void> {
     // the readings: kills by kind (each times what brutality left then), and the range the experience was in
     const obs: Reading[] = [];
     const killsOf = new Map<string, number>();
-    const g = this.guild(), joined = g ? Date.parse(g.joined) : Infinity;
+    const g = this.guild();
+    // (when his guilds changed: each begins a new rate; none before the first)
+    const changes = g ? [g.joined, ...(g.changed ?? [])].map(x => Date.parse(x)).sort((a, b) => a - b) : [];
     for (const s of this.data.sessions) {
       if (s.recovering || !s.clean) continue;
-      const w = 0.5 ** ((now - Date.parse(s.at)) / 86_400_000 / halfLifeDays);
+      const w = 0.5 ** ((today - Date.parse(s.at)) / 86_400_000 / halfLifeDays);
       const keys = s.kills.map(kind);
       let use = s.obs.slice(0, s.diedAt ?? s.obs.length);
       // (the count went down: a death or a reset not caught; nothing from there on)
       const down = use.findIndex((o, i) => i > 0 && o.step < use[i - 1].step);
       if (down > 0) use = use.slice(0, down);
-      // taxed from: where he joined in it, or all of it after he joined (a session he joined in without it being
-      // seen: no telling which readings, so none of it)
-      const from = s.taxFrom ?? (Date.parse(s.at) >= joined ? 0 : g && this.data.sessions.some(x => x !== s && Date.parse(x.at) > Date.parse(s.at) && Date.parse(x.at) <= joined) ? Infinity : g ? -1 : Infinity);
-      if (from < 0) continue;
+      // which rate its readings were at: how many changes came before it, and one more from where he joined in it (a
+      // session he joined in without it being seen: no telling which readings, so none of it)
+      const began = Date.parse(s.at), next = Math.min(Infinity, ...this.data.sessions.filter(x => x !== s && Date.parse(x.at) > began).map(x => Date.parse(x.at)));
+      const upTo = (t: number) => changes.filter(c => c < t).length, before = s.taxFrom === undefined ? changes.filter(c => c <= began).length : Math.max(0, upTo(next) - 1);
+      if (s.taxFrom === undefined && changes.some(c => c > began && c < next)) continue;
       let lastK = 0;
       use.forEach((o, oi) => {
         if (o.k <= 0) return;
         const keep = 1 - (o.b ?? this.data.brute?.b ?? 0.4);
         const c = new Map<string, number>();
         for (let i = 0; i < o.k && i < keys.length; i++) c.set(keys[i], (c.get(keys[i]) ?? 0) + keep);
-        obs.push({ c, lo: o.step < 0 ? -Infinity : o.step * PROGRESS_STEP, hi: o.step < 0 ? 0 : (o.step + 1) * PROGRESS_STEP, w, taxed: oi >= from });
+        obs.push({ c, lo: o.step < 0 ? -Infinity : o.step * PROGRESS_STEP, hi: o.step < 0 ? 0 : (o.step + 1) * PROGRESS_STEP, w, rate: Math.min(changes.length, before + (s.taxFrom !== undefined && oi >= s.taxFrom ? 1 : 0)) });
         lastK = Math.max(lastK, o.k);
       });
       for (let i = 0; i < lastK && i < keys.length; i++) killsOf.set(keys[i], (killsOf.get(keys[i]) ?? 0) + 1);
     }
-    // the tax: as given; else measured from the taxed readings, against what the untaxed ones make each foe worth
-    const taxed = obs.filter(o => o.taxed);
-    let t: number | null = null;
+    // the tax: as given; else measured, each rate from the readings at it, against what the untaxed ones make each foe worth
+    const now = changes.length, taxed = obs.filter(o => o.rate === now), rates = new Map<number, number>([[0, 0]]);
     this.tax = g ? { guild: g.name, pct: null, readings: taxed.length, given: false } : null;
-    if (g && g.taxPct !== undefined) { t = g.taxPct / 100; this.tax = { guild: g.name, pct: g.taxPct, readings: taxed.length, given: true }; }
-    else if (g && taxed.length) {
-      const before = yield* this.fitReadings(obs.filter(o => !o.taxed), prior, killsOf);
-      const est = estimateTax(taxed, before);
-      if (est) { t = est.t; this.tax = { guild: g.name, pct: est.t * 100, sd: est.sd * 100, readings: est.n, given: false }; }
+    if (g && g.taxPct !== undefined) { rates.set(now, g.taxPct / 100); this.tax = { guild: g.name, pct: g.taxPct, readings: taxed.length, given: true }; }
+    if (g && obs.some(o => o.rate && !rates.has(o.rate))) {
+      const before = yield* this.fitReadings(obs.filter(o => !o.rate), prior, killsOf);
+      for (let k = 1; k <= now; k++) {
+        const est = rates.has(k) ? null : estimateTax(obs.filter(o => o.rate === k), before);
+        if (!est) continue;
+        rates.set(k, est.t);
+        if (k === now) this.tax = { guild: g.name, pct: est.t * 100, sd: est.sd * 100, readings: est.n, given: false };
+      }
     }
-    // with the rate known, the taxed readings count too (each kill times what the tax left); without it, they wait
-    const use = t === null ? obs.filter(o => !o.taxed) : obs.map(o => (o.taxed ? { ...o, c: new Map([...o.c].map(([k, v]) => [k, v * (1 - t!)])) } : o));
+    // (what he pays now: until the newest rate has readings, the last one known)
+    const t = g ? [...rates].sort((x, y) => y[0] - x[0])[0][1] : 0;
+    // with its rate known, a reading counts (each kill times what the tax left); without it, it waits
+    const use = obs.filter(o => rates.has(o.rate!)).map(o => (o.rate ? { ...o, c: new Map([...o.c].map(([k, v]) => [k, v * (1 - rates.get(o.rate!)!)])) } : o));
     const raw = yield* this.fitReadings(use, prior, killsOf);
     // (fitted as the kill's own worth; what he gets now is that less his brutality now, and his guild's tax)
-    const keepNow = (1 - (this.data.brute?.b ?? 0.4)) * (1 - (g ? (t ?? 0) : 0));
+    const keepNow = (1 - (this.data.brute?.b ?? 0.4)) * (1 - t);
     return new Map([...raw].map(([k, f]) => [k, { raw: f.raw, xp: f.raw * keepNow, margin: f.sd * keepNow, kills: f.kills }]));
   }
 
@@ -245,7 +259,8 @@ export class XpMeter {
   }
 }
 
-interface Reading { c: Map<string, number>; lo: number; hi: number; w: number; taxed?: boolean }
+/** rate: which guild tax it was at (0: none yet; then one more each time his guilds changed). */
+interface Reading { c: Map<string, number>; lo: number; hi: number; w: number; rate?: number }
 
 /** A reading's likelihood: its word's range, softened (general experience from other things, and its own rounding). */
 function readingLl(o: Reading, mu: number): number {

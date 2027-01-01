@@ -1,6 +1,6 @@
 /**
  * A sale's loads: everything in his pack (on the floor) and his steed's saddlebag, sold a load at a time. Each gives only
- * what Scar can lift now ("The deadly steel broadsword is too heavy."; "empty pack on horse" says nothing of what stayed
+ * what Scar can lift now ("The deadly steel broadsword is too heavy."; "empty saddlebag on horse" says nothing of what stayed
  * behind), so each is asked again after a sale, until it has nothing more to give.
  */
 export interface LoadDeps {

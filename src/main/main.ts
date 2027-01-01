@@ -24,6 +24,8 @@ const REPLAY = process.argv.includes('--replay');
 // has a data folder of its own (a copy), a control socket of its own, and nothing that reaches outside: it never
 // connects to the game, sends it nothing, paints no pictures, runs no Claude.
 const PREVIEW = process.argv.includes('--preview');
+/** A preview whose every painting is Scar's portrait, never saved and nothing asked of Gemini: for a check of what paints and when. */
+const FAKE_PAINT = PREVIEW && process.argv.includes('--preview-fake-paint');
 const argOf = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 let replay: Replay | null = null;
 /** The data folder (in a replay: fixed before Electron's own files are pointed elsewhere, so a running ScottMud isn't disturbed). */
@@ -339,7 +341,7 @@ app.setName(APP_NAME);
 if (REPLAY) {
   realDataDir = app.getPath('userData');
   const out = path.resolve(argOf('replay-out') ?? path.join(realDataDir, '..', '..', '..', 'ScottMud', 'replay', new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)));
-  replay = new Replay(realDataDir, out, argOf('replay-only'));
+  replay = new Replay(realDataDir, out, argOf('replay-only'), process.argv.includes('--replay-wait'));
   app.setPath('userData', path.join(out, 'electron')); // (Electron's own files: away from a ScottMud that may be running)
   process.stdout.write(`replay: ${replay.total} sessions from ${path.join(realDataDir, 'logs')}\nreplay: writing to ${out}\n`);
 }
@@ -349,6 +351,8 @@ if (PREVIEW) {
   app.setPath('userData', dir);
   process.env.SCOTTMUD_SOCKET = path.join(dir, 'control.sock'); // (never the played ScottMud's socket)
 }
+// (no Dock icon for one that shows no window: it was taken for a stray app and quit, 2026-12-31)
+if (REPLAY || (PREVIEW && process.argv.includes('--preview-hidden'))) app.dock?.hide();
 app.whenReady().then(() => {
   if (replay) { replayIpc(replay); createWindow(); return; }
   if (PREVIEW) {
@@ -369,13 +373,14 @@ app.whenReady().then(() => {
   const gemini = new Gemini(dataDir);
   ipcMain.handle('autologin-status', () => autoLogin.status());
   ipcMain.handle('autologin-set', (_e, on: boolean) => PREVIEW ? autoLogin.status() : autoLogin.set(!!on));
-  ipcMain.handle('gemini-has-key', () => PREVIEW ? false : gemini.hasKey());
+  ipcMain.handle('gemini-has-key', () => PREVIEW ? FAKE_PAINT : gemini.hasKey());
   ipcMain.handle('gemini-set-key', (_e, key: string | null) => { if (!PREVIEW) gemini.setKey(key ? String(key) : null); });
   ipcMain.handle('image-load', (_e, roomId: string) => gemini.load(String(roomId)));
   ipcMain.handle('image-delete', (_e, roomId: string) => PREVIEW ? undefined : gemini.remove(String(roomId)));
   ipcMain.handle('image-list', () => gemini.list());
   ipcMain.handle('image-share', (_e, roomId: string, fromRoomId: string) => PREVIEW ? undefined : gemini.share(String(roomId), String(fromRoomId)));
-  if (PREVIEW) { const no = { ok: false, error: 'No pictures are made in a preview.' }; for (const ch of ['image-generate', 'image-batch-create', 'image-batch-get']) ipcMain.handle(ch, () => no); }
+  if (PREVIEW) { const no = { ok: false, error: 'No pictures are made in a preview.' }; for (const ch of ['image-batch-create', 'image-batch-get']) ipcMain.handle(ch, () => no);
+    ipcMain.handle('image-generate', async () => { const dataUrl = FAKE_PAINT ? gemini.load('char:scar') : null; if (!dataUrl) return no; await new Promise(r => setTimeout(r, 700)); return { ok: true, dataUrl, model: 'none (preview)' }; }); }
   else {
   ipcMain.handle('image-generate', async (_e, roomId: string, prompt: string, model: string, aspect?: string, refs?: string[], imageSize?: string) => {
     try { return { ok: true, ...(await gemini.generate(String(roomId), String(prompt), model ? String(model) : undefined, aspect ? String(aspect) : undefined, Array.isArray(refs) ? refs.map(String) : undefined, imageSize ? String(imageSize) : undefined)) }; }
@@ -433,7 +438,7 @@ function replayIpc(r: Replay) {
   const profiling = process.argv.includes('--replay-profile');
   let profileStarted = false;
   const startProfile = async () => { if (!profiling || profileStarted || !win) return; profileStarted = true; win.webContents.debugger.attach('1.3'); await win.webContents.debugger.sendCommand('Profiler.enable'); await win.webContents.debugger.sendCommand('Profiler.start'); };
-  ipcMain.handle('replay-next', async () => { await startProfile(); return r.nextSession(); });
+  ipcMain.handle('replay-next', async () => { await startProfile(); await r.ready(); return r.nextSession(); });
   ipcMain.handle('replay-finish', async (_e, summary: unknown) => {
     if (profileStarted && win) { const p = await win.webContents.debugger.sendCommand('Profiler.stop') as { profile: unknown }; fs.writeFileSync(path.join(r.outDir, 'replay.cpuprofile'), JSON.stringify(p.profile)); }
     const file = r.finish(summary);

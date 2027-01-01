@@ -2,8 +2,8 @@
 // skill: a spell, a stance (afocus), his lamp, a mode (Grind, Loot), one of Claude's jobs, a macro. Skills are dragged
 // between slots to rearrange them, dragged off the grid to take them off, and put in from a slot's right-click menu.
 //
-// A slot shows its skill's state the way LOTRO did: a cooldown as a dark sweep running clockwise off the icon,
-// smoothly; a cast under way as the icon shaded over, the shade drawing back as it goes; a toggle that's on with a
+// A slot shows its skill's state: a cast under way (the warm-up) as red uncovered behind the icon by a clockwise sweep;
+// once it fires, a cooldown as the icon greyed, its colour coming back in a clockwise sweep; a toggle that's on with a
 // lit inner rim; a queued skill with a pulsing rim; one that can't be used now dark and grey.
 
 /** Something under way: when it began (ms since the epoch) and how long it lasts (ms), null when that isn't known. */
@@ -26,8 +26,6 @@ export interface SkillState {
   queued?: boolean;
   /** Cooling down: since when, and how long it takes (ms; null: not known yet). */
   cooldown?: Timer;
-  /** The cooldown drawn as the icon greyed, its colour coming back in a clockwise sweep (a herb's), not a dark one. */
-  greyCool?: boolean;
   /** A small count in the corner (casts his components allow). */
   badge?: string;
   /** Cast by itself whenever it's ready (the special): a gold mark. */
@@ -47,6 +45,12 @@ export interface Skill {
   use: () => void;
   /** The last line of its information, in place of how to move it and take it off. */
   foot?: string;
+  /** For a fight: it's among the round buttons beside the attack button while he's in one, by whether it does damage. */
+  combat?: 'harm' | 'help';
+  /** It does good, not harm (a healing song, a spell on himself): it warms up green, not red. */
+  good?: boolean;
+  /** Only there, never on the bar (the bar has another button for it). */
+  panelOnly?: boolean;
   /** More it can do, on its right-click menu. */
   menu?: () => { label: string; run: () => void }[];
 }
@@ -71,12 +75,56 @@ export function fitLayout(saved: (string | null)[]): (string | null)[] {
   return out;
 }
 
+/** How a button stands: out, in for the moment (till it fires), or held in till it's clicked again. */
+export type Press = false | 'in' | 'held';
+/** A button put out, in or held in, as its skill is. */
+export function press(c: HTMLElement, p: Press) { c.classList.toggle('pressed', !!p); c.classList.toggle('held', p === 'held'); }
+/** What a skill's button shows, as a string: drawn again only when this changes. */
+export const skillSig = (sk: Skill, st: SkillState) => `${sk.id}|${sk.icon}|${st.disabled ? 1 : 0}|${st.active ? 1 : 0}|${st.fading ? 1 : 0}|${st.casting ? `${st.casting.start}:${st.casting.total}` : ''}|${st.queued ? 1 : 0}|${st.cooldown ? `${st.cooldown.start}:${st.cooldown.total}` : ''}|${st.badge ?? ''}|${st.auto ? 1 : 0}`;
+/** A skill drawn on its button (a slot of the grid, or a round one beside the attack button), as its state is now. */
+export function drawSkill(c: HTMLElement, sk: Skill, st: SkillState) {
+  c.classList.toggle('disabled', !!st.disabled);
+  c.classList.toggle('active', !!st.active);
+  c.classList.toggle('fading', !!st.fading);
+  c.classList.toggle('queued', !!st.queued);
+  c.classList.toggle('auto', !!st.auto);
+  const icon = document.createElement('span'); icon.className = 'skill-icon';
+  // (a drawn icon, a picture (a herb's, painted), or an emoji)
+  if (sk.icon.startsWith('<svg')) icon.innerHTML = sk.icon;
+  else if (/^(?:data:|blob:|https?:|[a-z][\w+.-]*:\/\/)/i.test(sk.icon)) { const img = document.createElement('img'); img.src = sk.icon; img.alt = ''; img.draggable = false; img.className = 'skill-pic'; icon.append(img); }
+  else icon.textContent = sk.icon;
+  c.append(icon);
+  // (each runs by itself, smoothly, as a CSS animation started where it stands now: nothing to redraw as it goes)
+  const run = (el: HTMLElement, t: Timer) => {
+    if (t.total === null) { el.classList.add('unknown'); return; }
+    el.style.animationDuration = `${t.total}ms`;
+    el.style.animationDelay = `${-Math.min(t.total, Math.max(0, Date.now() - t.start))}ms`;
+  };
+  if (st.casting) {
+    // (warming up: a copy of the icon on red, uncovered by a clockwise sweep as the cast goes)
+    const w = icon.cloneNode(true) as HTMLElement; w.classList.add('skill-warm'); run(w, st.casting); c.append(w); c.classList.add('casting'); c.classList.toggle('good', !!sk.good);
+  } else if (st.cooldown) {
+    // (cooling down: greyed as one that can't be used, and a full-colour copy over it uncovered by a clockwise sweep)
+    icon.classList.add('greyed'); c.classList.add('cooling');
+    const col = icon.cloneNode(true) as HTMLElement; col.classList.remove('greyed'); col.classList.add('skill-recolor'); run(col, st.cooldown); c.append(col);
+  }
+  if (st.badge) { const b = document.createElement('span'); b.className = 'skill-badge'; b.textContent = st.badge; c.append(b); }
+}
+/** A skill's information, as LOTRO's tooltip had it: its name and kind, what it does, and its state now. */
+export function skillTip(sk: Skill, st: SkillState): string {
+  const now = (st.disabled || st.blocked) && st.why ? st.why : st.disabled || st.blocked ? 'Can\'t be used now.' : st.casting ? 'Being cast.' : st.queued ? 'Queued: goes as soon as it can.' : st.cooldown ? `Cooling down${st.cooldown.total !== null ? `: ready in ${Math.max(0, Math.ceil((st.cooldown.start + st.cooldown.total - Date.now()) / 1000))} s` : ''}.` : st.active ? (st.fading ? 'On, wearing off.' : 'On.') : '';
+  return `${sk.name}  ·  ${sk.kind ?? sk.group.replace(/s$/, '')}\n\n${sk.tip()}${now ? `\n\n${now}` : ''}\n\n${sk.foot ?? 'Drag to move it; drag it off the grid to take it off; right-click for more.'}`;
+}
+
 export class SkillBar {
   private slots: (string | null)[];
   private cells: HTMLElement[] = [];
   private dragFrom: number | null = null;
   /** Something dragged in from elsewhere (a herb from the Herbs panel): its drag type, and the skill it puts in the slot. */
   external: { type: string; toId: (data: string) => string | null } | null = null;
+  /** Told of a click that uses a skill, and asked whether a skill's tile stands pressed in (app.ts isPressed). */
+  clicked: ((sk: Skill) => void) | null = null;
+  pressed: ((sk: Skill, st: SkillState) => Press) | null = null;
   constructor(private box: HTMLElement, private skills: () => Skill[], private extraMenu: (slot: number) => { label: string; run: () => void }[], private defaults: () => string[],
     /** The bar as it should be, given what's in its slots (a new spell put on it): asked each time it's drawn. */
     private arrange: (slots: (string | null)[]) => (string | null)[] = s => s) {
@@ -111,7 +159,7 @@ export class SkillBar {
       c.dataset.i = `${i}`;
       // (its information on the mouse: ScottMud's own tooltip reads data-tip, filled when the mouse comes over it)
       c.addEventListener('mouseenter', () => this.tipFor(i));
-      c.addEventListener('click', () => { const sk = this.at(i); const st = sk?.state(); if (sk && !st!.disabled && !st!.blocked) sk.use(); window.setTimeout(() => this.render(), 30); });
+      c.addEventListener('click', () => { const sk = this.at(i); const st = sk?.state(); if (sk && !st!.disabled && !st!.blocked) { this.clicked?.(sk); sk.use(); } window.setTimeout(() => this.render(), 30); });
       c.addEventListener('contextmenu', ev => { ev.preventDefault(); this.menu(i, ev.clientX, ev.clientY); });
       c.addEventListener('dragstart', ev => { if (!this.slots[i]) { ev.preventDefault(); return; } this.dragFrom = i; ev.dataTransfer?.setData('text/x-skill-slot', `${i}`); c.classList.add('dragging'); this.box.classList.add('arranging'); });
       c.addEventListener('dragend', ev => {
@@ -151,44 +199,16 @@ export class SkillBar {
     this.cells.forEach((c, i) => {
       const id = this.slots[i], sk = id ? all.get(id) : undefined;
       const st = sk?.state() ?? {};
-      const sig = sk ? `${sk.id}|${sk.icon}|${st.disabled ? 1 : 0}|${st.active ? 1 : 0}|${st.fading ? 1 : 0}|${st.casting ? `${st.casting.start}:${st.casting.total}` : ''}|${st.queued ? 1 : 0}|${st.cooldown ? `${st.cooldown.start}:${st.cooldown.total}` : ''}|${st.badge ?? ''}|${st.auto ? 1 : 0}|${st.greyCool ? 1 : 0}` : id ? `missing:${id}` : '';
-      if (c.dataset.sig === sig) { if (c.matches(':hover')) this.tipFor(i); return; }
+      const sig = sk ? skillSig(sk, st) : id ? `missing:${id}` : '', pressed: Press = !!sk && (this.pressed?.(sk, st) ?? false);
+      if (c.dataset.sig === sig) { press(c, pressed); if (c.matches(':hover')) this.tipFor(i); return; }
       c.dataset.sig = sig;
       c.draggable = !!id;
       c.className = 'skill-slot';
       c.replaceChildren();
       if (!sk && id) c.classList.add('missing');
       if (!sk) { c.dataset.tip = id ? `${id}: not known now (right-click to take it off)` : 'An empty slot: right-click to put a skill in it.'; return; }
-      c.classList.toggle('disabled', !!st.disabled);
-      c.classList.toggle('active', !!st.active);
-      c.classList.toggle('fading', !!st.fading);
-      c.classList.toggle('queued', !!st.queued);
-      c.classList.toggle('auto', !!st.auto);
-      const icon = document.createElement('span'); icon.className = 'skill-icon';
-      // (a drawn icon, a picture (a herb's, painted), or an emoji)
-      if (sk.icon.startsWith('<svg')) icon.innerHTML = sk.icon;
-      else if (/^(?:data:|blob:|https?:|[a-z][\w+.-]*:\/\/)/i.test(sk.icon)) { const img = document.createElement('img'); img.src = sk.icon; img.alt = ''; img.draggable = false; img.className = 'skill-pic'; icon.append(img); }
-      else icon.textContent = sk.icon;
-      c.append(icon);
-      // (each runs by itself, smoothly, as a CSS animation started where it stands now: nothing to redraw as it goes)
-      const run = (el: HTMLElement, t: Timer) => {
-        if (t.total === null) { el.classList.add('unknown'); return; }
-        el.style.animationDuration = `${t.total}ms`;
-        el.style.animationDelay = `${-Math.min(t.total, Math.max(0, Date.now() - t.start))}ms`;
-      };
-      if (st.casting) {
-        // (shaded over, the shade drawing back from the bottom as the cast goes)
-        const sh = document.createElement('span'); sh.className = 'skill-cast'; run(sh, st.casting); c.append(sh); c.classList.add('casting');
-      }
-      if (st.cooldown) {
-        // (a dark sweep running clockwise off the icon)
-        if (st.greyCool) {
-          // (a herb's: its icon greyed, and a full-colour copy over it uncovered by a clockwise sweep as the cooldown runs)
-          icon.classList.add('greyed');
-          const col = icon.cloneNode(true) as HTMLElement; col.classList.remove('greyed'); col.classList.add('skill-recolor'); run(col, st.cooldown); c.append(col);
-        } else { const cd = document.createElement('span'); cd.className = 'skill-cd'; run(cd, st.cooldown); c.append(cd); }
-      }
-      if (st.badge) { const b = document.createElement('span'); b.className = 'skill-badge'; b.textContent = st.badge; c.append(b); }
+      drawSkill(c, sk, st);
+      press(c, pressed);
       if (c.matches(':hover')) this.tipFor(i);
     });
   }
@@ -199,8 +219,7 @@ export class SkillBar {
     if (!c) return;
     if (!sk) { c.dataset.tip = this.slots[i] ? `${this.slots[i]}: not known now (right-click to take it off)` : 'An empty slot: right-click to put a skill in it.'; return; }
     const st = sk.state();
-    const now = (st.disabled || st.blocked) && st.why ? st.why : st.disabled || st.blocked ? 'Can\'t be used now.' : st.casting ? 'Being cast.' : st.queued ? 'Queued: goes as soon as it can.' : st.cooldown ? `Cooling down${st.cooldown.total !== null ? `: ready in ${Math.max(0, Math.ceil((st.cooldown.start + st.cooldown.total - Date.now()) / 1000))} s` : ''}.` : st.active ? (st.fading ? 'On, wearing off.' : 'On.') : '';
-    c.dataset.tip = `${sk.name}  ·  ${sk.kind ?? sk.group.replace(/s$/, '')}\n\n${sk.tip()}${now ? `\n\n${now}` : ''}\n\n${sk.foot ?? 'Drag to move it; drag it off the grid to take it off; right-click for more.'}`;
+    c.dataset.tip = skillTip(sk, st);
   }
 
   private menu(i: number, x: number, y: number) {
@@ -216,7 +235,7 @@ export class SkillBar {
       item('Take it off the bar', () => { this.slots[i] = null; this.save(); }, 'danger');
     } else if (this.slots[i]) item('Clear this slot', () => { this.slots[i] = null; this.save(); }, 'danger');
     // (what isn't on the bar yet, by kind)
-    const free = this.skills().filter(s => !this.slots.includes(s.id));
+    const free = this.skills().filter(s => !s.panelOnly && !this.slots.includes(s.id));
     const groups = [...new Set(free.map(s => s.group))];
     for (const g of groups) {
       const h = document.createElement('div'); h.className = 'ctx-title skill-menu-group'; h.textContent = g; m.append(h);

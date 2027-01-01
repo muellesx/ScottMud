@@ -7,7 +7,8 @@ import { sectionId, sectionTitle } from '../shared/mapsection';
 import { ROOM_RESET_MIN_MS } from './mechanics';
 import { type Facts, type SaleId, type FactId, type FactBy, yes, known, setFact, mergeFacts, takeOldFlags } from './roomfacts';
 import { setListing, mergeListings, type Listings } from './listings';
-import { setCommand, mergeCommands, type RoomCmd, type Condition } from './roomcommands';
+import { setCommand, mergeCommands, type RoomCmd, type Condition, tidy } from './roomcommands';
+import type { Result } from './commandresult';
 
 export interface Room {
   /** Genesis's own grid place (room.info x, y), where the area gives one: which way one room lies from another. */
@@ -17,6 +18,8 @@ export interface Room {
   facts?: Facts;
   /** For each thing it sells, the command that lists it: listings.ts. */
   listings?: Listings;
+  /** How many a bulk buy asks for in this shop, set by the player (none: ten, or what the shop says it sells at most: shop.ts). */
+  bulkBuy?: number;
   /** What's been said of the commands that work here (added by hand, what one depends on, none of the room's): roomcommands.ts. */
   commands?: RoomCmd[];
   name: string;
@@ -30,8 +33,10 @@ export interface Room {
   /**
    * A way out that stands for a direction: walked in "south" to a room that lists only "out", so
    * "out" goes north ({ out: 'north' }). Drawn that way, and typing "north" there sends "out".
+   * The player can set any exit's (setExitWay): those are in `wayByPlayer`, and walking doesn't change them.
    */
   implied?: Record<string, string>;
+  wayByPlayer?: string[];
   /**
    * Exits that only open after doing something first ({ east: ['pull leather-bound book'] }): learnt
    * when a move works right after that action, and done first whenever anyone goes that way.
@@ -262,13 +267,15 @@ const DIRS: Record<string, { abbr: string; v: [number, number, number]; opp: str
   down: { abbr: 'd', v: [0, 0, -1], opp: 'up' },
 };
 const ABBR: Record<string, string> = Object.fromEntries(Object.entries(DIRS).map(([k, d]) => [d.abbr, k]));
-const EXTRA_OPP: Record<string, string> = { in: 'out', out: 'in', enter: 'out', leave: 'enter' };
+const EXTRA_OPP: Record<string, string> = { in: 'out', out: 'in', enter: 'out', leave: 'enter', clockwise: 'widdershins', widdershins: 'clockwise' };
 
 export function normalizeDir(cmd: string): string {
   const c = cmd.trim().toLowerCase().replace(/\s+/g, ' ');
   return ABBR[c] ?? c;
 }
 export const dirVector = (d: string) => DIRS[d]?.v ?? null;
+/** The ways given to exits nothing tells the direction of, in this order (Mapper.autoWay). */
+const AUTO_WAYS = ['east', 'west', 'south', 'north', 'southeast', 'southwest', 'northeast', 'northwest'];
 /** Where to put a room reached by `d` on the map: a compass exit's own direction, or the direction word in an action like "climb up" or "swim north". */
 export function placeVector(d: string): [number, number, number] | null {
   const v = dirVector(d);
@@ -474,7 +481,8 @@ export class Mapper {
     }
     // ("climb gate" on a route, and the gate is open: through it)
     if (r && !offline && d in r.exits && OVER_DOOR.test(d)) { const w = this.doorUnder(r, d); if (w && this.doorOpen(r, w)) return w; }
-    return this.exitTowardTile(r, cmd) ?? this.exitOutToward(r, cmd) ?? specialExitFor(r, cmd, this.data.rooms);
+    const known = this.exitTowardTile(r, cmd) ?? this.exitOutToward(r, cmd) ?? specialExitFor(r, cmd, this.data.rooms);
+    return known || !r || !isStdDir(d) || d in r.exits ? known : Object.keys(r.exits).find(e => this.autoWay(r, e) === d) ?? null;
   }
   /** The doors of the room he's in, open (true) or shut, as the game last said ("There is an open … leading north."). */
   private doorsNow: { room: string; open: Map<string, boolean> } = { room: '', open: new Map() };
@@ -636,6 +644,16 @@ export class Mapper {
     for (const r of Object.values(this.data.rooms)) takeOldFlags(r);
     // rooms only ever seen in the dark (mapped before darkness was remembered)
     for (const r of Object.values(this.data.rooms)) if (known(r, 'dark') === undefined && DARK_NAME.test(r.name.trim())) setFact(r, 'dark', true, 'game');
+    // A way walked back but never linked the way in (the trawler's deck and "cabin": the map drew the cabin northwest of
+    // the deck, and northwest did nothing, 2026-12-30): linked where the name tells, and only one room could be meant.
+    const backs = new Map<string, { r: Room; e: string; from: Set<string> }>();
+    for (const a of Object.values(this.data.rooms)) for (const [d, to] of Object.entries(a.exits)) {
+      const t = to ? this.data.rooms[to] : undefined, e = t ? this.namedBack(a, d, t) : null;
+      if (!t || !e) continue;
+      const k = `${t.id}|${e}`, had = backs.get(k) ?? { r: t, e, from: new Set<string>() };
+      had.from.add(a.id); backs.set(k, had);
+    }
+    for (const { r, e, from } of backs.values()) if (from.size === 1) r.exits[e] = [...from][0];
     // Rooms mapped before ways out were read as directions: a room walked into by a direction that
     // lists no way back that direction but one "out" (unlinked, or linked back) gets it now.
     for (const a of Object.values(this.data.rooms)) for (const [d, to] of Object.entries(a.exits)) {
@@ -1885,7 +1903,7 @@ export class Mapper {
     const hits = Object.entries(r.exits).filter(([e, to]) => {
       const t = to ? this.data.rooms[to] : undefined;
       const z = this.zone(t?.zone);
-      if (!t || dirVector(e) || r.transit?.[e] || z?.kind !== 'interior' || z.parent !== r.zone) return false;
+      if (!t || dirVector(r.implied?.[e] ?? e) || r.transit?.[e] || z?.kind !== 'interior' || z.parent !== r.zone) return false;
       const at = this.subTile(z.id);
       if (!at) return false;
       if (v[2]) return at.x === r.x && at.y === r.y && Math.sign(at.z - r.z) === v[2]; // the tile straight below (or above)
@@ -2455,7 +2473,9 @@ export class Mapper {
       if (seen.coords) pos = seen.coords;
       else if (cur && portalFar) pos = this.portalSpot(cur);
       else if (cur && dir) {
-        const v = placeVector(dir);
+        // (one nothing tells the direction of: the way it was given, if that square is free)
+        const auto = this.autoWay(cur, dir), av = auto ? dirVector(auto) : null;
+        const v = placeVector(cur.implied?.[dir] ?? dir) ?? (av && !this.occupied(cur.x + av[0], cur.y + av[1], cur.z, cur.zone) ? av : null);
         pos = v ? [cur.x + v[0], cur.y + v[1], cur.z + v[2]] : this.freeSpotNear(cur.x, cur.y, cur.z, cur.zone);
         // Where the game's own grid puts it, by the rooms already mapped round it, if that lies the way he went
         const g = v && !v[2] ? this.gridSpot(seen, cur.zone, cur.z) : null;
@@ -2613,8 +2633,11 @@ export class Mapper {
       if (opp && dirVector(dir) && !(opp in target.exits)) {
         const outs = Object.keys(target.exits).filter(e => isExitCmd(e));
         const e = outs.length === 1 ? outs[0] : undefined;
-        if (e && (!target.exits[e] || target.exits[e] === cur.id)) { target.exits[e] = cur.id; (target.implied ??= {})[e] = opp; }
+        if (e && (!target.exits[e] || target.exits[e] === cur.id)) { target.exits[e] = cur.id; if (!target.wayByPlayer?.includes(e)) (target.implied ??= {})[e] = opp; }
       }
+      // Walked in by an exit of another name ("cabin"): the way back, where its name tells which that is.
+      // (which way it goes is worked out from where the two lie)
+      if (!portal) { const e = this.namedBack(cur, dir, target); if (e) target.exits[e] = cur.id; }
     }
     if (cur && dir && cur.id !== target.id && !portal) this.followUpDown(cur, dir, target, created);
     if (this.data.currentId !== target.id) {
@@ -2792,7 +2815,7 @@ export class Mapper {
     for (const r of Object.values(this.data.rooms)) {
       for (const [ex, to] of Object.entries(r.exits)) {
         if (!to || !this.data.rooms[to] || to === r.id || r.transit?.[ex] || this.data.rooms[to].zone !== r.zone) continue;
-        const v = dirVector(ex);
+        const v = dirVector(r.implied?.[ex] ?? ex);
         add(r.id, to, v);
         add(to, r.id, v ? [-v[0], -v[1], -v[2]] : null);
       }
@@ -3113,11 +3136,50 @@ export class Mapper {
     return true;
   }
   /** What's said of a command that works in a room (null: off the record). One Undo restores it. */
-  setCommand(roomId: string, cmd: string, patch: { when?: Condition | null; note?: string | null; off?: boolean } | null, by: 'player' | 'claude' = 'player'): boolean {
+  setCommand(roomId: string, cmd: string, patch: { when?: Condition | null; result?: Result | null; off?: boolean } | null, by: 'player' | 'claude' = 'player'): boolean {
     const r = this.data.rooms[roomId];
     if (!r) return false;
     this.snapshot();
     if (!setCommand(r, cmd, patch, by)) return false;
+    this.onChange();
+    return true;
+  }
+  /** Several commands put on a room's list at once (one Undo): the ones changed, and the ones the player's word keeps as they are. */
+  setCommands(roomId: string, list: { cmd: string; when?: Condition; result?: Result }[], by: 'player' | 'claude'): { set: string[]; kept: string[] } {
+    const r = this.data.rooms[roomId], out = { set: [] as string[], kept: [] as string[] };
+    if (!r) return out;
+    const theirs = (c: string) => by !== 'player' && !!r.commands?.some(k => k.cmd === tidy(c) && k.by === 'player');
+    this.snapshot();
+    for (const { cmd, ...patch } of list) { if (theirs(cmd)) out.kept.push(tidy(cmd)); else { setCommand(r, cmd, { ...patch, off: false }, by); out.set.push(tidy(cmd)); } }
+    this.onChange();
+    return out;
+  }
+  /**
+   * A command taken off a room by the player: off the list, and no longer sent there. One done before an exit, or when
+   * it refuses, is taken off that too; one that lists its wares isn't asked (app.ts sellsBy). seen: it has been tried
+   * there, so it would list itself again. One Undo brings it all back.
+   */
+  removeCommand(roomId: string, cmd: string, seen: boolean): boolean {
+    const r = this.data.rooms[roomId], key = tidy(cmd);
+    if (!r) return false;
+    this.snapshot();
+    for (const k of ['prereq', 'fallback'] as const) {
+      const all = r[k];
+      if (!all) continue;
+      for (const [ex, cmds] of Object.entries(all)) { const left = cmds.filter(c => tidy(c) !== key); if (left.length) all[ex] = left; else delete all[ex]; }
+      if (!Object.keys(all).length) delete r[k];
+    }
+    setCommand(r, key, null, 'player');
+    if (seen) setCommand(r, key, { off: true }, 'player');
+    this.onChange();
+    return true;
+  }
+  /** A command the player added, put in other words. */
+  renameCommand(roomId: string, from: string, to: string): boolean {
+    const r = this.data.rooms[roomId], key = tidy(to), k = r?.commands?.find(c => c.cmd === tidy(from));
+    if (!r || !k || !key || key === k.cmd || r.commands!.some(c => c.cmd === key && !c.off)) return false;
+    this.snapshot();
+    r.commands = r.commands!.filter(c => c.cmd !== key).map(c => (c.cmd === tidy(from) ? { ...c, cmd: key } : c));
     this.onChange();
     return true;
   }
@@ -3127,6 +3189,15 @@ export class Mapper {
     if (!r) return false;
     if (by === 'player' || (by === 'claude' && cmd)) this.snapshot();
     if (!ids.map(id => setListing(r, id, cmd, by)).some(Boolean)) return false;
+    this.onChange();
+    return true;
+  }
+  /** How many a bulk buy asks for in a shop, by the player's word (null: worked out again). */
+  setBulkBuy(roomId: string, n: number | null): boolean {
+    const r = this.data.rooms[roomId], v = n === null ? undefined : Math.round(n);
+    if (!r || r.bulkBuy === v || (v !== undefined && !(v >= 1 && v <= 99))) return false;
+    this.snapshot();
+    if (v === undefined) delete r.bulkBuy; else r.bulkBuy = v;
     this.onChange();
     return true;
   }
@@ -3175,6 +3246,84 @@ export class Mapper {
     if (!r[mark]!.length) delete r[mark];
     this.onChange();
     return true;
+  }
+
+  /** Which way an exit goes on the map, as the player says (null: as ScottMud works it out again). */
+  setExitWay(roomId: string, exit: string, way: string | null): boolean {
+    const r = this.data.rooms[roomId], mine = !!r?.wayByPlayer?.includes(exit);
+    if (!r || !(exit in r.exits) || (way !== null && !isStdDir(way)) || (way === null ? !mine : mine && r.implied?.[exit] === way)) return false;
+    this.snapshot();
+    const { [exit]: _, ...rest } = r.implied ?? {}, others = (r.wayByPlayer ?? []).filter(x => x !== exit);
+    r.implied = way ? { ...rest, [exit]: way } : rest;
+    r.wayByPlayer = way ? [...others, exit] : others;
+    if (!Object.keys(r.implied).length) delete r.implied;
+    if (!r.wayByPlayer.length) delete r.wayByPlayer;
+    this.onChange();
+    return true;
+  }
+
+  /**
+   * Which way an exit goes on the map ("north"… "up", "down"): as set or learnt, its own when it's a compass way, the
+   * direction in its words ("climb up"), where the room it leads to lies, else a free way given to it (autoWay).
+   * Null: a ship, a portal, or no way left.
+   */
+  exitWay(r: Room, exit: string): string | null { return this.knownWay(r, exit) ?? this.autoWay(r, exit); }
+
+  /**
+   * The way given to an exit nothing tells the direction of ("cabin", never entered): the first compass way, east first,
+   * that no exit of the room goes and nothing on the map lies, each such exit its own, in the room's order. The room
+   * found through it is put that way (roomSeen), so it keeps the direction. Worked out afresh, never stored.
+   */
+  autoWay(r: Room, exit: string): string | null {
+    const special = (e: string) => !r.transit?.[e] && !r.portals?.includes(e) && !this.knownWay(r, e);
+    if (!(exit in r.exits) || !special(exit)) return null;
+    // (asked at every drawing: kept until the map changes)
+    if (this.autoKept.rev !== this.rev) this.autoKept = { rev: this.rev, ways: new Map() };
+    const key = `${r.id}|${exit}|${Object.values(r.exits).filter(Boolean).length}`, kept = this.autoKept.ways.get(key);
+    if (kept !== undefined) return kept;
+    const names = Object.keys(r.exits), taken = new Set(names.map(e => this.knownWay(r, e)).filter(Boolean));
+    // (what lies round it, in one look through the map)
+    const near = new Set<string>(), note = (x: number, y: number) => { if (Math.abs(x - r.x) <= 1 && Math.abs(y - r.y) <= 1) near.add(`${x - r.x},${y - r.y}`); };
+    for (const id in this.data.rooms) { const o = this.data.rooms[id]; if (o.zone === r.zone && o.z === r.z) note(o.x, o.y); }
+    for (const o of Object.values(this.data.zones ?? {})) if (o.kind === 'interior' && o.parent === r.zone && o.at?.z === r.z) note(o.at.x, o.at.y);
+    const free = AUTO_WAYS.filter(d => !taken.has(d)), open = free.filter(d => { const v = dirVector(d)!; return !near.has(`${v[0]},${v[1]}`); });
+    const ways = [...open, ...free.filter(d => !open.includes(d))];
+    const way = ways[names.filter(special).indexOf(exit)] ?? null;
+    this.autoKept.ways.set(key, way);
+    return way;
+  }
+  /**
+   * The exit of `to` that leads back to `from`, reached by `by`, where the map hasn't got it and its name tells: the
+   * opposite of the way in (clockwise, widdershins), the one named for that room ("cabin" for The captain's cabin,
+   * left by "deck"), or the only "out". Null: none, or more than one it could be.
+   */
+  private namedBack(from: Room, by: string, to: Room): string | null {
+    if (from.zone !== to.zone || from.id === to.id || from.transit?.[by] || from.portals?.includes(by) || Object.values(to.exits).includes(from.id)) return null;
+    const open = Object.keys(to.exits).filter(e => !to.exits[e] && !isStdDir(normalizeDir(e)) && !to.transit?.[e] && !to.portals?.includes(e));
+    const opp = opposite(by);
+    if (opp && open.includes(opp)) return opp;
+    const name = new Set(`${from.name} ${from.short ?? ''}`.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+    const named = open.filter(e => (e.match(/[a-z]{4,}/g) ?? []).some(w => name.has(w) && !/^(?:enter|climb|open|push|pull|into|through|inside|crawl)$/.test(w)));
+    if (named.length) return named.length === 1 ? named[0] : null;
+    const outs = Object.keys(to.exits).filter(e => isExitCmd(e));
+    return !isStdDir(normalizeDir(by)) && outs.length === 1 && open.includes(outs[0]) ? outs[0] : null;
+  }
+
+  private autoKept: { rev: number; ways: Map<string, string | null> } = { rev: -1, ways: new Map() };
+
+  /** Which way an exit goes on the map where something tells: null when nothing does. */
+  private knownWay(r: Room, exit: string): string | null {
+    const own = r.implied?.[exit] ?? normalizeDir(exit);
+    if (isStdDir(own)) return own;
+    if (r.transit?.[exit] || r.portals?.includes(exit)) return null;
+    const name = (v: readonly number[] | null) => (v && Object.keys(DIRS).find(d => DIRS[d].v.every((n, i) => n === (v[i] ?? 0)))) || null;
+    if (this.outIsUp(r, exit)) return 'up';
+    if (this.outIsDown(r, exit)) return 'down';
+    const said = name(this.outDirection(r, exit) ?? placeVector(exit));
+    if (said) return said;
+    const t = r.exits[exit] ? this.data.rooms[r.exits[exit]!] : undefined, z = this.zone(t?.zone);
+    const at = !t ? null : t.zone === r.zone ? t : z?.kind === 'interior' && z.parent === r.zone ? this.subTile(z.id) : null;
+    return at ? name([Math.sign(at.x - r.x), Math.sign(at.y - r.y), Math.sign(at.z - r.z)]) : null;
   }
 
   /** Save the short description "glance" showed for a room. */
@@ -3342,9 +3491,11 @@ export class Mapper {
     if (a.areaId && !b.areaId && this.area(a.areaId)?.zone === b.zone) b.areaId = a.areaId;
     mergeFacts(a, b);
     mergeListings(a, b);
+    if (a.bulkBuy && !b.bulkBuy) b.bulkBuy = a.bulkBuy;
     mergeCommands(a, b);
     if (a.herbs && (!b.herbs || (b.herbs.spot === 'none' && a.herbs.spot === 'spot'))) b.herbs = a.herbs;
     if (a.hidden) b.hidden = [...new Set([...(b.hidden ?? []), ...a.hidden])];
+    for (const [e, w] of Object.entries(a.implied ?? {})) if (!b.implied?.[e]) { (b.implied ??= {})[e] = w; if (a.wayByPlayer?.includes(e)) b.wayByPlayer = [...(b.wayByPlayer ?? []), e]; }
     if (a.probed) b.probed = [...new Set([...(b.probed ?? []), ...a.probed])].filter(d => !(d in b.exits));
     if (a.notes) b.notes = b.notes ? `${b.notes}\n${a.notes}` : a.notes;
     if (a.findings?.length) { const have = new Set((b.findings ?? []).map(f => f.item.toLowerCase())); b.findings = [...(b.findings ?? []), ...a.findings.filter(f => !have.has(f.item.toLowerCase()))]; }
@@ -3396,6 +3547,8 @@ export class Mapper {
     if (r.hidden?.includes(d)) { r.hidden = r.hidden.filter(x => x !== d); if (!r.hidden.length) delete r.hidden; }
     if (r.blocked?.[d]) { delete r.blocked[d]; if (!Object.keys(r.blocked).length) delete r.blocked; }
     if (r.transit?.[d]) delete r.transit[d];
+    if (r.implied?.[d]) { delete r.implied[d]; if (!Object.keys(r.implied).length) delete r.implied; }
+    if (r.wayByPlayer?.includes(d)) { r.wayByPlayer = r.wayByPlayer.filter(x => x !== d); if (!r.wayByPlayer.length) delete r.wayByPlayer; }
     let back: { roomId: string; dir: string } | undefined;
     const t = to && to !== fromId ? this.data.rooms[to] : undefined;
     if (t) {
@@ -3864,7 +4017,7 @@ export function specialExitFor(r: Room | null, dir: string, rooms: Record<string
   // a way out known to go this way ("out", walked in from the south of here)
   for (const [e, w] of Object.entries(r.implied ?? {})) if (w === d && e in r.exits) return e;
   const same = (w: [number, number, number] | null) => !!w && w[0] === v[0] && w[1] === v[1] && w[2] === v[2];
-  const specials = Object.keys(r.exits).filter(e => !isStdDir(normalizeDir(e)));
+  const specials = Object.keys(r.exits).filter(e => !isStdDir(normalizeDir(e)) && !r.implied?.[e]); // (one with a direction of its own goes that way only)
   const byWord = specials.filter(e => same(placeVector(e)));
   if (byWord.length === 1) return byWord[0];
   if (byWord.length > 1) return null;

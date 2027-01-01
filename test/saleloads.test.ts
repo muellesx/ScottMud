@@ -8,11 +8,11 @@ function shop(o: { hand?: string[]; pack?: string[]; bag?: string[]; lift: numbe
   const hand = [...(o.hand ?? [])], pack = [...(o.pack ?? [])], bag = [...(o.bag ?? [])], sold: string[] = [], cmds: string[] = [], checked: string[] = [];
   const out = (from: string[]) => { const n = from.splice(0, Math.max(0, o.lift - hand.length)); hand.push(...n); return n; };
   const d: LoadDeps = {
-    pack: o.pack ? 'haversack' : null, steed: o.bag ? 'empty pack on horse' : null, connected: () => true, only: () => undefined,
+    pack: o.pack ? 'haversack' : null, steed: o.bag ? 'empty saddlebag on horse' : null, connected: () => true, only: () => undefined,
     act: async c => {
       cmds.push(c);
       if (c === 'get all from haversack') { const n = out(pack); return n.length ? `You get ${n.join(', ')} from the stout black haversack (open).` : 'The heavy steel chainmail is too heavy.'; }
-      if (c === 'empty pack on horse') { if (o.noHorse) return 'What?'; const n = out(bag); return n.length ? `You retrieve ${n.join(', ')} from the leather saddlebag (open).` : "You didn't retrieve anything from the leather saddlebag (open)."; }
+      if (c === 'empty saddlebag on horse') { if (o.noHorse) return 'What?'; const n = out(bag); return n.length ? `You retrieve ${n.join(', ')} from the leather saddlebag (open).` : "You didn't retrieve anything from the leather saddlebag (open)."; }
       if (c !== 'sell all') throw new Error(c);
       if (o.shop === false) return 'What?';
       const n = hand.filter(x => checked.includes(x) && !(o.kept ?? []).includes(x) && (o.buys?.(x) ?? true)).slice(0, 20);
@@ -76,10 +76,10 @@ test('coins fill him up: the pack goes back on first, he banks and carries on un
   const bag = things('chainmail', 40), pack = things('helmet', 4), hand: string[] = []; let coins = 0, trips = 0; const log: string[] = [];
   const room = () => Math.max(0, Math.floor(8 - coins / 3) - hand.length);
   const d: LoadDeps = {
-    pack: 'haversack', steed: 'empty pack on horse', connected: () => true, only: () => undefined, ready: async () => true,
+    pack: 'haversack', steed: 'empty saddlebag on horse', connected: () => true, only: () => undefined, ready: async () => true,
     act: async c => {
       if (c === 'sell all') { const n = hand.splice(0); coins += n.length; return n.length ? `You got 1 gold coin.\nYou sold ${n.join(', ')}.` : 'Nothing sold.'; }
-      const from = c === 'empty pack on horse' ? bag : pack, n = from.splice(0, room()); hand.push(...n);
+      const from = c === 'empty saddlebag on horse' ? bag : pack, n = from.splice(0, room()); hand.push(...n);
       if (from === bag && n.length) log.push('horse');
       return n.length ? `You ${from === bag ? 'retrieve' : 'get'} ${n.join(', ')} from it.` : "You didn't retrieve anything.";
     },

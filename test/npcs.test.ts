@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Npcs, foeStats, classOf, type StatBands, bodyOf, kindOf, rankOfCompare, rankLevel, spreadText } from '../src/renderer/npcs';
+import { Npcs, foeStats, comparedName, isCompared, classOf, type StatBands, bodyOf, kindOf, rankOfCompare, rankLevel, spreadText } from '../src/renderer/npcs';
 
 const goblinA = 'He is a jaw-gnashing slovenly male goblin.\nHe is tall and lean for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling very well.\nHe is wielding a rusty scimitar.';
 const goblinB = 'He is a long-toothed lean male goblin.\nHe is short and fat for a goblin.\nHe wears a tattered leather jerkin with the crest of the Red Fang clan, and a necklace of rat skulls clatters on his chest.\nHe seems to be feeling well.\nHe is wielding a notched club.';
@@ -234,8 +234,10 @@ test('npcs: an appraisal is kept as the foe\'s own stats, worked out with Scar\'
   const o = N.examined('orc', 'He is a grim male orc.\nA big and strong orc.\nHe seems to be feeling very well.', 'r1')!;
   N.appraised(o.id, 'You are a bit stronger than the grim male orc.\nThe grim male orc is about as agile as you.\nYou are healthier than the grim male orc.', 'r1');
   const st = N.stats(o)!;
-  assert.ok(st.strength!.lo >= 25 && st.strength!.hi <= 37.6, `a bit weaker than 40: ${JSON.stringify(st.strength)}`);
-  assert.ok(st.dexterity!.lo >= 37 && st.dexterity!.hi <= 43, 'about as agile');
+  const mid = (b: { lo: number; hi: number }) => (b.lo + b.hi) / 2;
+  assert.ok(mid(st.strength!) >= 25.5 && mid(st.strength!) <= 38, `a bit weaker than 40: ${JSON.stringify(st.strength)}`);
+  assert.ok(Math.abs(mid(st.dexterity!) - 40) < 4, 'about as agile');
+  assert.equal(o.appraisals![0].against!.strength!.lo, 40, 'what the words were measured against is kept');
   assert.ok(!('steps' in o.appraisals![0]), 'nothing of Scar kept on it');
   const before = N.difficulty(o)!.score;
   scar = { strength: { lo: 20, hi: 20 }, dexterity: { lo: 20, hi: 20 }, constitution: { lo: 20, hi: 20 } };
@@ -249,19 +251,19 @@ test('npcs: copies made at different levels are classes apart, each compared aga
   N.scarStats = () => scar;
   const o = N.examined('orc', 'He is a grim male orc.\nA big and strong orc.\nHe seems to be feeling very well.', 'r1')!;
   const small = ['stronger', 'more agile', 'healthier', 'smarter', 'wiser', 'braver'].map(w => `You are ${w} than the grim male orc.`).join('\n'); // (about 20: a greenhorne/beginner)
-  const big = ['stronger', 'better coordinated', 'healthier', 'smarter', 'wiser', 'braver'].map(w => `The grim male orc is a bit ${w} than you.`).join('\n'); // (about 50: an adventurer)
+  const big = ['stronger', 'better coordinated', 'healthier', 'smarter', 'wiser', 'braver'].map(w => `The grim male orc is a bit ${w} than you.`).join('\n'); // (42 to 63, about 52: a wanderer)
   for (let i = 0; i < 3; i++) N.appraised(o.id, small, 'r1');
   N.appraised(o.id, big, 'r1');
   const cs = N.classes(o);
   assert.equal(cs.length, 2, 'two classes');
   const lo = cs[0], hi = cs[1];
   assert.ok(lo.cls < hi.cls);
-  assert.equal(hi.title, 'adventurer');
+  assert.equal(hi.title, 'wanderer');
   assert.equal(lo.readings, 3);
   // the kind's own figure is its commonest class, never the two mixed
   assert.equal(N.mainClass(o), lo.cls);
   assert.ok(N.difficulty(o)!.level <= 1, 'the usual copy is easy');
-  assert.ok(N.difficulty(o, hi.cls)!.level >= 2, 'the adventurer copy is not');
+  assert.ok(N.difficulty(o, hi.cls)!.level >= 2, 'the bigger copy is not');
   assert.equal(classOf(foeStats(big, scar)), hi.cls, 'a fresh reading picks its class');
 });
 
@@ -361,4 +363,93 @@ test('npcs: words only guessed (exa enemy among several foes) are no evidence: t
   assert.equal(N.all.length, 2);
   assert.ok(!hurt.descs.includes('nasty male orc'));
   assert.notEqual(nasty.id, hurt.id);
+});
+
+test('npcs: readings filed before Scar\'s stats were kept with them are put right on load', () => {
+  const old = new Npcs(null);
+  old.scarStats = () => ({ strength: { lo: 40, hi: 40 } });
+  const o = old.examined('orc', 'He is a grim male orc.\nA big and strong orc.\nHe seems to be feeling very well.', 'r1')!;
+  old.appraised(o.id, 'The grim male orc is a bit stronger than you.', 'r1');
+  const a = o.appraisals![0];
+  delete a.against; a.stats = { strength: { lo: 40 / 0.9375, hi: 40 / 0.625 } }; // (as it was filed, by the rough cut-offs)
+  const N = new Npcs(JSON.parse(JSON.stringify(old.data))), b = N.get(o.id)!.appraisals![0];
+  assert.equal(b.against!.strength!.lo, 40);
+  assert.ok(Math.abs(b.stats!.strength!.hi - 40 / 0.6375) < 0.1);
+});
+
+const EQUAL = `You are about the same strength as the rabid sturdy orc.
+You are about as agile as the rabid sturdy orc.
+The rabid sturdy orc is about as healthy as you.
+You are about as smart as the rabid sturdy orc.
+You are about as wise as the rabid sturdy orc.
+You are about as brave as the rabid sturdy orc.`; // (std: sys/state_desc.h SD_COMPARE_*, Scar's logs 2026-12-31)
+const all50: StatBands = Object.fromEntries(['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'discipline'].map(k => [k, { lo: 50, hi: 50 }]));
+
+test('compare: every stat is read when it\'s equal, as when it isn\'t', () => {
+  const st = foeStats(EQUAL, all50)!;
+  assert.equal(Object.keys(st).length, 6);
+  assert.equal(classOf(st), classOf(all50));
+});
+
+test('compare: who it\'s about is read from its own lines, not from someone talking meanwhile', () => {
+  const horse = `The dangerous squat orc says: Elveses and dwarves be bad!
+The dangerous squat orc looks you up and down as a meal.
+The swift chestnut horse is much stronger than you.
+You are wiser than the swift chestnut horse.`;
+  assert.equal(comparedName(horse), 'swift chestnut horse');
+  assert.ok(!isCompared(horse, 'dangerous squat orc'));
+  assert.ok(isCompared(EQUAL, 'rabid sturdy orc') && isCompared(EQUAL, 'rabid sturdy male orc'));
+  assert.equal(comparedName('Marzil is stronger than you.'), 'marzil');
+});
+
+test('npcs: readings kept are worked out again on load; one of somebody else goes, and off its fight', () => {
+  const N = new Npcs(null); N.scarStats = () => all50;
+  const o = N.examined('orc', 'He is a rabid sturdy orc.\nA big and strong orc.\nHe seems to be feeling very well.', 'r1')!;
+  if (!o.descs.includes('rabid sturdy orc')) o.descs.push('rabid sturdy orc');
+  N.appraised(o.id, EQUAL, 'r1'); N.appraised(o.id, 'The swift chestnut horse is much stronger than you.', 'r1');
+  const [a, horse] = o.appraisals!;
+  a.stats = { dexterity: a.stats!.dexterity }; // (as it was read before)
+  o.fights.push({ at: '2026-12-31T18:05:14Z', outcome: 'won', stats: { ...a.stats } }, { at: '2026-12-31T18:06:14Z', outcome: 'won', stats: JSON.parse(JSON.stringify(horse.stats)) });
+  const n = new Npcs(JSON.parse(JSON.stringify(N.data))).get(o.id)!;
+  assert.equal(n.appraisals!.length, 1);
+  assert.equal(Object.keys(n.appraisals![0].stats!).length, 6);
+  assert.equal(Object.keys(n.fights[0].stats!).length, 6);
+  assert.equal(n.fights[1].stats, undefined);
+});
+
+test('npcs: one camp\'s words without a gender aren\'t another territory\'s with one', () => {
+  const N = new Npcs(null); N.scarStats = () => all50;
+  N.zoneOf = r => r[0]; N.territoryOf = r => ({ key: r[0], name: r[0] });
+  const o = N.examined('orc', 'He is a cranky broad male orc.\nHe is covered with patches of dirty brown fur that poke through.\nHe seems to be feeling very well.', 'a1')!;
+  assert.equal(N.find('cranky broad orc', 'a1')?.id, o.id, 'at home it\'s the same one');
+  assert.equal(N.find('cranky broad orc', 'b1'), undefined);
+  // (filed so before: taken off again)
+  o.descs.push('cranky broad orc'); o.places.push({ ...o.places[0], roomId: 'b1' });
+  N.appraised(o.id, EQUAL.replace(/rabid sturdy/g, 'cranky broad'), 'b1'); o.fights.push({ at: '2026-12-31T18:05:14Z', outcome: 'won', roomId: 'b1' });
+  N.unmix();
+  assert.deepEqual([o.descs.includes('cranky broad orc'), o.places.length, o.appraisals!.length, o.fights.length], [false, 1, 0, 0]);
+});
+
+test('npcs: kinds told apart only by what their examine calls them, their made-up words shared', () => {
+  const N = new Npcs(null); N.territoryOf = () => ({ key: 'camp', name: 'camp' }); N.zoneOf = () => 'z1';
+  const text = (k: string) => `This is an orc ${k}. The dog-like face is black and blue and has sharp fangs. Its hair is disheveled and bristly looking. The long arms almost reach the ground. The orc looks around, ready attack anything that enters the camp.\nHe seems to be feeling very well.`;
+  const meet = (k: string, w: string) => { const n = N.examined('orc', text(k), 'r', 'z1')!; if (!n.descs.includes(w)) n.descs.push(w); N.wears(n, w, 'r'); return n; };
+  const letters = 'abcdefgh'.split('');
+  const guard = letters.map(x => meet('guard', `${x}a big orc`))[7], scout = letters.map(x => meet('scout', `${x}b big orc`))[7];
+  assert.notEqual(guard.id, scout.id);
+  assert.equal(N.all.length, 2);
+  // (a guard met under a scout's words: the examine says, not the words)
+  meet('scout', 'ab big orc'); meet('guard', 'aa big orc');
+  assert.equal(N.find('ab big orc', 'r')?.id, scout.id);
+  meet('guard', 'ab big orc');
+  assert.equal(N.find('ab big orc', 'r')?.id, guard.id);
+  // words not met lately say nothing: it's examined
+  N.data.met!['ab big orc'].at = '2026-01-01T00:00:00Z';
+  assert.equal(N.find('ab big orc', 'r'), undefined);
+  // dead: known for its corpse's sake, for a few minutes
+  N.died('aa big orc');
+  assert.equal(N.find('aa big orc', 'r')?.id, guard.id);
+  assert.ok(Date.now() - Date.parse(N.data.met!['aa big orc'].at) > 5 * 3600_000);
+  N.reconcile();
+  assert.equal(N.all.length, 2, 'not merged for reading alike');
 });

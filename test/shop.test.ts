@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseShopList, coinsShort } from '../src/renderer/shop';
+import { parseShopList, coinsShort, saidLimit, shopLimit, bulkOf } from '../src/renderer/shop';
 
 // (lines as Scar's logs have them, from a smithy's "list": lib/shop.c shop_hook_list_object)
 const LIVE = [
@@ -87,7 +87,7 @@ test('shop: a herbalist, a food seller, and tables without a coin header', () =>
   assert.deepEqual(hash.wares.map(w => [w.name, w.count, w.cc]), [['heavy leather backpack', 1, 5 * 144 + 11 * 12 + 4]]);
 });
 
-test('shop panel: sort by hit/pen shows weapons only, best first; AC armour only; price cheapest first; unmeasured last', async () => {
+test('shop panel: by price, cheapest first; weapons by hit/pen, armour by AC, best first, the unmeasured last', async () => {
   const { sortWares } = await import('../src/renderer/shopview');
   const w = (name: string, cc: number, category?: string) => ({ name, count: 1, cc, maxCc: cc, category });
   const wares = [w('sharp longsword', 900), w('rusty dagger', 120), w('chainmail', 1500), w('leather helm', 300), w('torch', 10), w('odd blade', 500), w('iron axe', 700, 'Axe')];
@@ -96,11 +96,10 @@ test('shop panel: sort by hit/pen shows weapons only, best first; AC armour only
     chainmail: { kind: 'armour', ac: 25 }, 'leather helm': { kind: 'armour', ac: 8 }, torch: { kind: 'other' },
     'odd blade': { kind: null }, 'iron axe': { kind: 'weapon' },
   };
-  const names = (s: 'shop' | 'hitpen' | 'ac' | 'price') => sortWares(wares, s, x => nums[x.name]).map(x => x.name);
-  assert.deepEqual(names('hitpen'), ['sharp longsword', 'rusty dagger', 'odd blade', 'iron axe']);
-  assert.deepEqual(names('ac'), ['chainmail', 'leather helm', 'odd blade']);
+  const names = (s: 'hitpen' | 'ac' | 'price') => sortWares(wares, s, x => nums[x.name]).map(x => x.name);
+  assert.deepEqual(names('hitpen'), ['sharp longsword', 'rusty dagger', 'torch', 'leather helm', 'odd blade', 'iron axe', 'chainmail']);
+  assert.deepEqual(names('ac'), ['chainmail', 'leather helm', 'torch', 'rusty dagger', 'odd blade', 'iron axe', 'sharp longsword']);
   assert.deepEqual(names('price'), ['torch', 'rusty dagger', 'leather helm', 'odd blade', 'iron axe', 'sharp longsword', 'chainmail']);
-  assert.deepEqual(names('shop'), wares.map(x => x.name));
 });
 
 test('shop panel: a ware not in the Codex is told weapon or armour by its name or the shop\'s category', async () => {
@@ -112,4 +111,16 @@ test('shop panel: a ware not in the Codex is told weapon or armour by its name o
   assert.equal(wareNumbers(undefined, w('thing', 'Helmet')).kind, 'armour');
   assert.equal(wareNumbers(undefined, w('oil flask', 'Light')).kind, 'other');
   assert.equal(wareNumbers(undefined, w('odd trinket')).kind, null);
+});
+
+test('shop: how many it sells at a time, by its own words (Scar\'s logs), and what a bulk buy asks for', () => {
+  assert.equal(saidLimit('You cannot buy more than 6 items at a time!'), 6);
+  assert.equal(saidLimit('The staff is good but can only fix a maximum of 10 items at a time.'), 10);
+  assert.equal(saidLimit("You can only order a maximum\nof 10 items at a time since Tika isn't strong enough\nto carry more."), 10);
+  assert.equal(saidLimit("You can't buy more than 20 at a time."), 20);
+  assert.equal(saidLimit("You haven't got enough money to pay the price."), null);
+  assert.equal(saidLimit('You order six onion soups and pay 1 gold coin.'), null);
+  const said = [{ cmd: 'buy 10 oats', reply: 'You cannot buy more than 6 items at a time!' }, { cmd: 'buy 6 oats', reply: 'You order six creamed oatses and pay 1 gold coin.' }];
+  assert.equal(shopLimit(said), 6);
+  assert.deepEqual([bulkOf(undefined, null), bulkOf(undefined, 6), bulkOf(undefined, 20), bulkOf(15, 20), bulkOf(15, 6), bulkOf(4, null)], [10, 6, 10, 15, 6, 4]);
 });

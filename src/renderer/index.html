@@ -17,8 +17,10 @@
     <button id="btn-quests" title="Quests: every quest from the orbs, with hints and leads">Quests</button>
     <button id="btn-library" title="Codex · Books: the books Claude has transcribed, word for word">Books</button>
     <button id="btn-players" title="Codex · Players: everyone you've met who plays">Players</button>
+    <button id="btn-guilds" title="Codex · Guilds: every guild, who is in it and the titles it gives">Guilds</button>
     <button id="btn-npcs" title="Codex · NPCs: every NPC you've met, one entry each">NPCs</button>
     <button id="btn-equipment" title="Codex · Objects: everything Scar has picked up and looked at closely (weapons, armour, clothes, gems, keys…), what each is worth and how good it looks">Objects</button>
+    <button id="btn-numbers" title="Codex · Numbers: every number the game hides (stats, hit points, to-hit, penetration, armour class, experience), as worked out so far, and how accurate each is">Numbers</button>
     <button id="btn-settings">Settings</button>
     <button id="btn-latency" type="button" class="lat-none">● —</button>
       </header>
@@ -51,7 +53,7 @@
 
     <!-- the room's name on the board, over the game panel -->
     <div id="right-col">
-      <div id="game-bar"><h3 id="room-name">—</h3><time id="me-time" hidden></time></div>
+      <div id="game-bar"><h3 id="room-name">—</h3><time id="land-time" hidden></time></div>
     <!-- the game panel: the stage (the room's picture, with everything that sits on it) inset in it, the control bar
          on the panel itself under it -->
     <aside id="right">
@@ -143,10 +145,15 @@
         <div id="spellbook-head" class="panel-head"><span>Spellbook</span></div>
         <div id="spellbook-body"></div>
       </section>
+      <!-- the Minstrels' songbook: his standing, his songs (songbookview.ts) -->
+      <section class="side-card" id="songbook-card">
+        <div id="songbook-head" class="panel-head"><span>Songbook</span></div>
+        <div id="songbook-body"></div>
+      </section>
       <!-- a shop's wares: opened by itself in a shop (shopview.ts) -->
       <section class="side-card" id="shop-card"></section>
       <section class="side-card" id="room-details">
-        <div class="panel-head"><span>Room</span></div>
+        <div class="panel-head"><span id="room-details-name">Room</span></div>
         <div id="room-details-head"></div>
         <nav id="room-details-tabs"></nav>
         <div id="room-details-body"></div>
@@ -184,12 +191,29 @@
 
       </div>
 
-      <!-- the control bar: skill slots at the left, Claude, what applies here, the panels' buttons at the right -->
+      <!-- the control bar -->
       <div id="control-bar">
+        <!-- three equal parts: his skills, the attack, the panels -->
+        <div id="bar-left">
         <div id="skill-grid" aria-label="Skills"></div>
-        <!-- grind mode, while it's on: in the command bar between the skills and the panel buttons, not over the picture -->
-        <button id="grind-banner" hidden title="Grind mode is on: click to end it (Stop only stops what Claude is doing)"></button>
         <div id="spell-bar" aria-label="Spells" hidden></div>
+        </div>
+        <div id="bar-mid">
+        <div id="attack-panel">
+        <div id="combat-help" class="combat-side" aria-label="Combat skills that help him"></div>
+        <div id="combat-harm" class="combat-side" aria-label="Combat skills that do damage"></div>
+        <button id="attack-btn" type="button" aria-label="Attack" aria-disabled="true">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <defs><g id="attack-sword">
+              <path d="M24 3 27 8.5V31H21V8.5Z" fill="#d9dde2"/><path d="M24 3 27 8.5V31H24Z" fill="#8f98a3"/>
+              <path d="M15.5 31h17v3.4h-17Z" fill="#c9a227"/><path d="M22.2 34.4h3.6v7h-3.6Z" fill="#6b4524"/><circle cx="24" cy="43" r="2.4" fill="#c9a227"/>
+            </g></defs>
+            <use href="#attack-sword" transform="rotate(45 24 24)"/><use href="#attack-sword" transform="rotate(-45 24 24)"/>
+          </svg>
+        </button>
+        </div>
+        </div>
+        <div id="bar-right">
         <div id="claude-control">
           <div id="cc-row">
             <div id="cc-modes"></div>
@@ -203,11 +227,30 @@
           <div id="cc-status">Claude is idle</div>
           <div id="cc-question" hidden></div>
         </div>
+        <!-- grind mode, while it's on -->
+        <button id="grind-banner" hidden title="Grind mode is on: click to end it (Stop only stops what Claude is doing)"></button>
         <div id="panel-buttons"></div>
-        <div id="money" title="Coins"><div id="finances-body"></div></div>
+        </div>
       </div>
     </aside>
     </div>
+
+    <!-- the third column: a stack of panels, as wide as the player drags it -->
+    <div id="stack-size" title="Drag to size this column"></div>
+    <aside id="stack">
+      <div id="who-filters">
+        <button type="button" data-f="offline" title="Include players who are offline">Offline</button>
+        <button type="button" data-f="immortals" title="Include immortals">Immortals</button>
+        <button type="button" data-f="unknown" title="Include players you don't know">Unknown</button>
+      </div>
+      <section class="stack-panel" id="who-panel">
+        <div id="who-body"></div>
+      </section>
+      <!-- level with the control bar beside it, and as high: his money -->
+      <section class="stack-panel" id="side-bar">
+        <div id="money" title="Coins"><div id="finances-body"></div></div>
+      </section>
+    </aside>
   </main>
 
   <dialog id="quests-dlg" class="app-overlay">
@@ -291,6 +334,28 @@
       <button type="button" class="overlay-close" aria-label="Close" title="Close (Esc)">✕</button>
     </div>
     <div class="overlay-body" id="equipment-dlg-body"></div>
+  </dialog>
+  <dialog id="numbers-dlg" class="app-overlay">
+    <div class="overlay-head">
+      <h3>Codex · Numbers</h3>
+      <button type="button" class="overlay-close" aria-label="Close" title="Close (Esc)">✕</button>
+    </div>
+    <div class="overlay-body" id="numbers-dlg-body"></div>
+  </dialog>
+  <dialog id="guilds-dlg" class="app-overlay">
+    <div class="overlay-head">
+      <h3>Codex · Guilds</h3>
+      <button type="button" class="overlay-close" aria-label="Close" title="Close (Esc)">✕</button>
+    </div>
+    <div class="overlay-body" id="guilds-dlg-body"></div>
+  </dialog>
+  <dialog id="player-dlg" class="item-overlay">
+    <button type="button" class="overlay-close item-close" aria-label="Close" title="Close (Esc)">✕</button>
+    <div id="player-dlg-body"></div>
+  </dialog>
+  <dialog id="guild-dlg" class="item-overlay">
+    <button type="button" class="overlay-close item-close" aria-label="Close" title="Close (Esc)">✕</button>
+    <div id="guild-dlg-body"></div>
   </dialog>
   <dialog id="npc-dlg" class="item-overlay">
     <button type="button" class="overlay-close item-close" aria-label="Close" title="Close (Esc)">✕</button>

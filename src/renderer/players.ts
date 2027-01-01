@@ -21,6 +21,8 @@
 //     using your name); an NPC's canned lines, said again and again, count against
 //   - npc: marked, or always in the same room or two on separate visits (and not likely a player)
 
+import { isImmortal, whoLine } from './wholist';
+
 export type PersonStatus = 'player' | 'likely' | 'suspected' | 'npc';
 
 /** One thing that makes someone look like a player (or not): what it was and how much it counts. */
@@ -79,6 +81,8 @@ export interface Person {
   signs?: Sign[];
   /** Their guilds and other affiliations, read from their looks (Claude) or set by you. */
   affiliations?: Affiliations;
+  /** Features invented for their portrait where the game says nothing (playerpicture.ts): theirs alone, and kept, so a repaint is the same person. */
+  face?: import('./playerpicture').Face;
 }
 
 /** A player's guilds: one occupational, one layman, one racial (Genesis allows one of each), a craft, and anything else they belong to. */
@@ -214,6 +218,16 @@ export function examSigns(text: string): Omit<Sign, 'at'>[] {
   return out;
 }
 
+/** The id of your own character's entry. */
+export const SELF = 'self';
+/** Lines of "exa me" that say how you are just now, not who you are. */
+const SELF_PASSING = /^You are (?!wearing|wielding|holding|carrying)(?:so |in combat|\w+ing\b)/;
+const SELF_GEAR = /^You (?:are (?:wearing|wielding|holding|carrying)|have an? .*\b(?:attached|tied) to|proudly (?:carry|wear))\b/;
+/** "exa me" as it's kept: its own lines, without anything that came in among them. */
+export function selfLookText(lines: string[]): string {
+  return lines.map(l => l.trim()).filter((l, i) => i === 0 || (i === 1 && /, (?:male|female|neuter) [a-z-]+\.$/.test(l)) || /^(?:You (?:are|have|look|proudly)|Your )\b.*\.$/.test(l) && !/^You (?:are|have) (?:now|no longer|hit|been)\b/.test(l)).join('\n');
+}
+
 export class Players {
   data: PlayersData;
   /** An NPC already recorded on the map with this description (from describing rooms): don't track it. */
@@ -224,9 +238,37 @@ export class Players {
   self: () => string | undefined = () => undefined;
   /** Someone got a name (introduced, or named by hand): earlier reading may mention them. */
   onNamed: (p: Person) => void = () => {};
+  /** Someone's title line seen (their guilds: guilds.ts). */
+  onTitle: (p: Person) => void = () => {};
   /** Someone tracked was just seen (the app may examine them). */
   onSeen: (p: Person, how: Sighting['how']) => void = () => {};
-  private isSelf(name: string | undefined) { const s = this.self(); return !!name && !!s && name.toLowerCase() === s.toLowerCase(); }
+  /** Your own character's entry: a player like the others, filled from what the game says to you of yourself (`own`), never from lines about others. */
+  get me(): Person | undefined { return this.all.find(p => p.id === SELF); }
+  /**
+   * Your own entry, made or brought up to date: your name, whole title line and description, and, when you've looked at
+   * yourself, that look (kept as the others' are: a new one only when something has changed).
+   */
+  own(c: { name?: string; title?: string; adjectives?: string; gender?: string; race?: string }, look?: { lines: string[]; roomId?: string }): Person | undefined {
+    if (!c.name) return undefined;
+    const kind = [c.gender, c.race].filter(Boolean).join(' '), was = JSON.stringify(this.me);
+    let p = this.me;
+    if (!p) { p = this.make({ id: SELF, name: c.name, status: 'player', statusWhy: 'your own character' }); }
+    p.name = c.name;
+    const title = c.title && kind && !c.title.endsWith(`, ${kind}`) ? `${c.title}, ${kind}` : c.title;
+    if (title && title !== p.title) this.setTitle(p, title, look ? 'examined' : 'who');
+    const d = c.adjectives && kind ? descKey(`${c.adjectives} ${kind}`) : null;
+    if (d && p.descs[0] !== d) p.descs = [d, ...p.descs.filter(x => x !== d)];
+    const text = look ? selfLookText(look.lines) : '';
+    if (text) {
+      const last = p.looks.at(-1), body = (t: string) => t.split('\n').filter(l => !SELF_PASSING.test(l)).join('\n');
+      this.sight(p, 'examined', look!.roomId);
+      if (last && body(last.text) === body(text)) { last.at = this.clock(); last.text = text; last.roomId = look!.roomId ?? last.roomId; }
+      else { p.looks.push({ at: this.clock(), roomId: look!.roomId, text, possessions: text.split('\n').filter(l => SELF_GEAR.test(l)) }); if (p.looks.length > 30) p.looks.splice(0, p.looks.length - 30); }
+    }
+    if (JSON.stringify(p) !== was) this.notify();
+    return p;
+  }
+  private isSelf(name: string | undefined) { const s = this.self() ?? this.me?.name; return !!name && !!s && name.toLowerCase() === s.toLowerCase(); }
 
   constructor(raw: unknown, private notify: () => void = () => {}) {
     const d = raw as Partial<PlayersData> | null;
@@ -382,25 +424,29 @@ export class Players {
     if (!lines.length) return undefined;
     // first line: "He is a weather-beaten rugged male elf." (not introduced), "He is a … male elf,
     // presenting himself as:" + "Volin the …, beginner, male elf." (introduced), or just the title line
-    const pres = /^(?:He|She|It) is (?:an? )?(.+?), presenting (?:him|her|it)self as:$/.exec(lines[0]);
+    // (someone he knows, by name: "Lunatari is a pale shadowy moonchild wizard, presenting himself as:")
+    const pres = /^(?:He|She|It|They|[A-Z][\w']+) (?:is|are) (?:an? )?(.+?), presenting (?:him|her|it|them)sel(?:f|ves) as:$/.exec(lines[0]);
     const d0 = pres ?? /^(?:He|She|It) is (?:an? )?(.+?)\.$/.exec(lines[0]);
     const d = d0 ? [d0[0], stripPosture(d0[1])] as const : null; // ("…female hobbit is sitting on the buddy bench.")
     const titleLine = pres ? lines[1] ?? '' : lines[0];
-    const named = /^([A-Z][\w']+)\b.*,\s*(?:male|female) [\w-]+\.?$/.exec(titleLine);
+    // (a wizard's title line has a rank before the name, and may have no gender: "Sensei Lunatari the …, immortal, moonchild.")
+    const wiz = pres && /, presenting /.test(lines[0]) ? whoLine(titleLine.replace(/\.$/, '')) : null, wizard = !!wiz && isImmortal(wiz);
+    const named = wizard ? ['', wiz!.name] : /^([A-Z][\w']+)\b.*,\s*(?:male|female) [\w-]+\.?$/.exec(titleLine);
     const signs = examSigns(lines.join('\n'));
     const strong = signs.reduce((a, x) => a + x.points, 0) >= LIKELY_AT;
     let p: Person | undefined;
     if (named && !NOT_NAMES.has(named[1])) p = this.find(named[1]);
     if (!p && d && playerLike(d[1])) p = this.find(d[1]) ?? this.seen(d[1], roomId, 'examined');
+    if (!p && wizard) p = this.make({ name: wiz!.name, status: 'player', statusWhy: 'a wizard, by their title' });
     // a description a guild has changed from the usual shape, but the examine shows a character
-    if (!p && d && strong && !this.isKnownNpc(descKey(d[1]))) p = this.make({ descs: [descKey(d[1])] });
+    if (!p && d && /^(?:He|She|It) /.test(lines[0]) && strong && !this.isKnownNpc(descKey(d[1]))) p = this.make({ descs: [descKey(d[1])] });
     if (!p) p = this.find(target); // "exa volin"
     if (!p) return undefined;
     if (p.status === 'npc' && (p.statusWhy?.startsWith('marked by') || !strong)) return undefined;
     if (p.status === 'npc') { p.status = 'suspected'; p.statusWhy = undefined; } // set aside by the same-place rule; the examine says otherwise
     if (named && !p.name && !NOT_NAMES.has(named[1]) && !this.isSelf(named[1])) p.name = named[1];
     if (named && p.name === named[1]) this.setTitle(p, titleLine.replace(/\.$/, ''), 'examined');
-    if (d && !p.descs.includes(descKey(d[1])) && (playerLike(d[1]) || strong)) p.descs.push(descKey(d[1]));
+    if (d && !p.descs.includes(descKey(d[1])) && (playerLike(d[1]) || strong || wizard)) p.descs.push(descKey(d[1]));
     for (const x of signs) this.sign(p, x.kind, x.points, x.text);
     this.reassess(p);
     const text = lines.join('\n');
@@ -437,8 +483,10 @@ export class Players {
   setTitle(p: Person, title: string, from: NonNullable<Person['titleFrom']>) {
     const t = title.trim().replace(/\.$/, '');
     if (!t) return;
-    const was = p.title;
+    // ("Helix*", linkdead, is no other title than "Helix")
+    const was = p.title && p.name ? p.title.replace(new RegExp(`\\b${p.name}[*+]+`), p.name) : p.title;
     p.title = t; p.titleAt = this.clock(); p.titleFrom = from;
+    if (p.name && p.status === 'player') this.onTitle(p);
     if (was && was !== t) p.notes.push({ at: this.clock(), kind: 'event', text: `Title changed: was "${was}", now "${t}".`, by: 'auto' });
   }
 
@@ -446,9 +494,28 @@ export class Players {
   whoTitle(name: string, line: string) {
     const p = this.find(name);
     if (!p || this.isSelf(name)) return;
-    // ("Santetra+": the + after a name in the list marks something about them, not part of the title)
-    this.setTitle(p, line.replace(new RegExp(`\\b${name}\\+`), name), 'who');
+    // ("Santetra+": the + or * after a name in the list marks something about them, not part of the title)
+    this.setTitle(p, line.replace(new RegExp(`\\b${name}[*+]+`), name), 'who');
     this.notify();
+  }
+
+  /**
+   * Those of the who list he knows, by name and whole title: each a player for certain, so one who has no file yet gets
+   * one. Returns them.
+   */
+  whoKnows(list: { name: string; title: string }[]): Person[] {
+    const out: Person[] = [];
+    for (const { name, title } of list) {
+      // (your own line: your entry's title comes from Character, which reads the same line)
+      if (this.isSelf(name)) { const me = this.me; if (me) { me.lastOnline = this.clock(); out.push(me); } continue; }
+      const p = this.find(name) ?? this.make({ name, descs: [] });
+      p.lastOnline = this.data.who[name] = this.clock();
+      this.setStatus(p, 'player', 'in the who list');
+      this.setTitle(p, title, 'who');
+      out.push(p);
+    }
+    if (out.length) this.notify();
+    return out;
   }
 
   /** The names `who` listed: players for certain. */
@@ -566,7 +633,7 @@ export class Players {
     if (!a || !b) throw new Error('Both people must be in the Codex\'s Players.');
     if (a === b) return b;
     b.descs = [...new Set([...b.descs, ...a.descs])];
-    b.name ??= a.name; b.title ??= a.title; b.affiliations ??= a.affiliations;
+    b.name ??= a.name; b.title ??= a.title; b.affiliations ??= a.affiliations; b.face ??= a.face;
     const byAt = <T extends { at: string }>(x: T[], y: T[]) => [...x, ...y].sort((p, q) => p.at.localeCompare(q.at));
     b.looks = byAt(b.looks, a.looks); b.notes = byAt(b.notes, a.notes); b.sightings = byAt(b.sightings, a.sightings);
     b.firstSeen = a.firstSeen < b.firstSeen ? a.firstSeen : b.firstSeen;
@@ -580,7 +647,27 @@ export class Players {
     return b;
   }
 
+  /** Their portrait's own features: given once, unlike anyone else's, and kept. */
+  faceOf(p: Person, make: (id: string, taken: NonNullable<Person['face']>[]) => NonNullable<Person['face']>): NonNullable<Person['face']> {
+    if (!p.face) { p.face = make(p.id, this.all.flatMap(x => (x.face ? [x.face] : []))); this.notify(); }
+    return p.face;
+  }
+
   remove(id: string) { const p = this.find(id); if (p) { this.data.people = this.all.filter(x => x !== p); this.notify(); } }
+
+  /** What an older Codex, or an old log, has on someone and this one hasn't: their descriptions, looks and notes put back, in order. */
+  restore(name: string, was: Pick<Person, 'descs' | 'looks' | 'notes'>): Person {
+    const p = this.find(name) ?? this.make({ name, descs: [] });
+    p.descs = [...new Set([...p.descs, ...was.descs])];
+    const back = <T extends { at: string; text: string }>(have: T[], old: T[]) => [...have, ...old.filter(x => !have.some(y => y.text === x.text))].sort((a, b) => a.at.localeCompare(b.at));
+    p.looks = back(p.looks, was.looks); for (const l of was.looks) for (const x of examSigns(l.text)) this.sign(p, x.kind, x.points, x.text);
+    this.reassess(p);
+    p.notes = back(p.notes, was.notes);
+    const first = [...p.looks, ...p.notes].map(x => x.at).filter(Boolean).sort()[0];
+    if (first && first < p.firstSeen) p.firstSeen = first;
+    this.notify();
+    return p;
+  }
 
   /** Rooms merged or deleted on the map. */
   remapRoom(fromId: string, toId: string | null) {
@@ -594,6 +681,8 @@ export class Players {
 export function dossierFromCommand(P: Players, cmd: string, reply: string, roomId: string | undefined, by: 'claude' | 'player', place: string) {
   const c = cmd.trim();
   const exa = /^(?:exa|examine|x|look at|l at|look|l)\s+(?!at\b)(.+)$/i.exec(c);
+  // (yourself: Players.own keeps that)
+  if (exa && (/^(?:me|myself)$/i.test(exa[1]) || exa[1].toLowerCase() === (P.self() ?? P.me?.name)?.toLowerCase())) return;
   if (exa && P.examined(exa[1], reply, roomId, by)) return;
   if (exa || /^(?:read|mread|browse|study)\b/i.test(c)) P.mentionsIn(reply, `"${c}" in ${place}`, roomId);
 }
@@ -625,11 +714,9 @@ export class PlayerWatcher {
       return;
     }
     if (this.whoKnown) {
-      // "Proctor Cotillion the Rope, male human": find a name we know, else the word before " the "
-      const known = P.all.find(p => p.name && new RegExp(`\\b${p.name}\\b`).test(l));
-      const guess = /\b([A-Z][a-z']+)\+?\s+the\b/.exec(l)?.[1];
-      const n = known?.name ?? guess;
-      if (n && /,\s*(?:male|female|neuter)?\s*[\w -]+$/.test(l)) { P.whoListed([n]); P.whoTitle(n, l); }
+      // "Proctor Cotillion the Rope, male human"
+      const w = whoLine(l);
+      if (w) { P.whoListed([w.name]); P.whoTitle(w.name, l); }
       return;
     }
 

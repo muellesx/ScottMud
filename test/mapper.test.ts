@@ -2060,3 +2060,101 @@ test('space opened for a new room never pushes rooms onto ones they are not join
   const seen = new Set(Object.values(m.data.rooms).map(r => `${r.x},${r.y}`));
   assert.equal(seen.size, Object.keys(m.data.rooms).length, 'no two rooms on one square');
 });
+
+test('every exit has a map direction beside its command: its own, learnt, from where it leads, or as the player sets it', () => {
+  const { m } = mk();
+  m.roomSeen({ name: 'Street', desc: 'A street.', exits: ['north', 'south', 'climb up', 'enter hut'] });
+  const street = m.current!;
+  assert.equal(m.exitWay(street, 'north'), 'north');
+  assert.equal(m.exitWay(street, 'climb up'), 'up');
+  assert.equal(m.exitWay(street, 'enter hut'), 'east', 'nobody has been: a free way');
+  // set by hand: typing it sends the command, and the room found there is placed that way
+  assert.equal(m.setExitWay(street.id, 'enter hut', 'east'), true);
+  assert.equal(m.setExitWay(street.id, 'enter hut', 'sideways'), false);
+  assert.equal(specialExitFor(street, 'e', m.data.rooms), 'enter hut');
+  m.roomSeen({ name: 'Hut', desc: 'A hut.', exits: ['leave hut'] }, 'enter hut');
+  const hut = m.current!;
+  if (hut.zone === street.zone) assert.deepEqual([hut.x - street.x, hut.y - street.y, hut.z - street.z], [1, 0, 0]);
+  // one with a direction in its words goes only the way it's set
+  m.setExitWay(street.id, 'climb up', 'west');
+  assert.equal(specialExitFor(street, 'up', m.data.rooms), null);
+  assert.equal(specialExitFor(street, 'w', m.data.rooms), 'climb up');
+  // taken back, one Undo each
+  m.setExitWay(street.id, 'climb up', null);
+  assert.equal(m.exitWay(street, 'climb up'), 'up'); assert.deepEqual(street.wayByPlayer, ['enter hut']);
+  m.undo();
+  assert.equal(m.exitWay(m.data.rooms[street.id], 'climb up'), 'west');
+});
+
+test('an exit nothing tells the direction of is given a free one, and the room found there is put that way', () => {
+  const { m } = mk();
+  m.roomSeen({ name: 'On the deck', desc: 'A deck.', exits: ['east', 'cabin', 'fore', 'disembark'] });
+  const deck = m.current!;
+  deck.transit = { disembark: { dests: [], arrivals: {} } } as never;
+  assert.deepEqual(['cabin', 'fore', 'disembark'].map(e => m.exitWay(deck, e)), ['west', 'south', null], 'each its own; a ship none');
+  assert.equal(m.exitMeant(deck, 'w'), 'cabin');
+  assert.equal(m.exitMeant(deck, 'e'), null, 'the room has that one itself');
+  assert.equal(m.exitMeant(deck, 'n'), null);
+  assert.equal(m.exitMeant(deck, 'look'), null);
+  m.roomSeen({ name: 'Cabin', desc: 'A snug cabin.', exits: ['out'] }, 'cabin');
+  const cabin = m.current!;
+  assert.deepEqual([cabin.x - deck.x, cabin.y - deck.y, cabin.zone === deck.zone], [-1, 0, true]);
+  assert.equal(m.exitWay(deck, 'cabin'), 'west', 'the same once he has been');
+  assert.equal(m.exitWay(cabin, 'out'), 'east');
+  assert.equal(m.exitWay(deck, 'fore'), 'south', 'and the other keeps its own');
+});
+
+test('a room left by "deck" is where "cabin" leads: linked on loading, and the way the map draws it works', () => {
+  const { m } = mk();
+  m.roomSeen({ name: 'On the deck', desc: 'A deck.', exits: ['cabin', 'hatch'] });
+  const deck = m.current!;
+  m.roomSeen({ name: "The captain's cabin", desc: 'Rather plain.', exits: ['deck'] }, 'cabin');
+  const cabin = m.current!;
+  assert.equal(cabin.exits.deck, deck.id, 'the way back, by the name');
+  const saved = JSON.parse(JSON.stringify(m.data));
+  saved.rooms[deck.id].exits.cabin = null; saved.rooms[cabin.id].x = deck.x - 1; saved.rooms[cabin.id].y = deck.y - 1;
+  const again = new Mapper(saved, DEFAULT_SETTINGS.mapper), d2 = again.data.rooms[deck.id];
+  assert.equal(d2.exits.cabin, cabin.id);
+  assert.equal(d2.exits.hatch, null);
+  assert.equal(again.exitWay(d2, 'cabin'), 'northwest');
+  assert.equal(again.exitMeant(d2, 'nw'), 'cabin');
+});
+
+test('a way "out" the player set is not relearnt by walking in', () => {
+  const { m } = mk();
+  m.roomSeen({ name: 'Street', desc: 'A street.', exits: ['north', 'south'] });
+  m.roomSeen({ name: 'Bakery', desc: 'Inside a warm bakery.', exits: ['out'] }, 'south');
+  const bakery = m.current!;
+  m.setExitWay(bakery.id, 'out', 'up');
+  m.roomSeen({ name: 'Street', desc: 'A street.', exits: ['north', 'south'] }, 'out');
+  m.roomSeen({ name: 'Bakery', desc: 'Inside a warm bakery.', exits: ['out'] }, 'south');
+  assert.equal(m.exitWay(m.data.rooms[bakery.id], 'out'), 'up');
+});
+
+test('a command deleted from a room is off its list and off the exits that send it; one Undo brings it back', () => {
+  const { m } = mk();
+  m.roomSeen({ name: 'Gate', desc: 'A gate.', exits: ['east'] });
+  const id = m.current!.id, r = () => m.data.rooms[id];
+  m.setPrereq(id, 'east', ['open lock', 'knock gate'], false); m.setFallback(id, 'east', ['knock gate']);
+  m.removeCommand(id, 'knock gate', true);
+  assert.deepEqual(r().prereq, { east: ['open lock'] }); assert.equal(r().fallback, undefined);
+  assert.equal(r().commands![0].off, true);
+  m.undo();
+  assert.deepEqual(r().prereq, { east: ['open lock', 'knock gate'] }); assert.deepEqual(r().fallback, { east: ['knock gate'] }); assert.equal(r().commands, undefined);
+  // one added by hand and never tried: simply gone; and put in other words
+  m.setCommand(id, 'strat here', { result: { is: 'starts' } });
+  assert.equal(m.renameCommand(id, 'strat here', 'start here'), true);
+  assert.deepEqual([r().commands!.length, r().commands![0].cmd, r().commands![0].result], [1, 'start here', { is: 'starts' }]);
+  m.removeCommand(id, 'start here', false);
+  assert.equal(r().commands, undefined);
+});
+
+test('bulk buy: a shop\'s own number, set, undone and cleared', () => {
+  const m = new Mapper(null, DEFAULT_SETTINGS.mapper);
+  m.roomSeen({ name: 'Inn', desc: 'An inn.', exits: ['east'] });
+  const id = m.current!.id, n = () => m.data.rooms[id].bulkBuy;
+  assert.equal(m.setBulkBuy(id, 6), true); assert.equal(n(), 6);
+  assert.equal(m.setBulkBuy(id, 0), false); assert.equal(m.setBulkBuy(id, 500), false); assert.equal(n(), 6);
+  m.undo(); assert.equal(n(), undefined);
+  m.setBulkBuy(id, 8); m.setBulkBuy(id, null); assert.equal(n(), undefined);
+});

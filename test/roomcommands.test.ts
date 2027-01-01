@@ -46,7 +46,7 @@ test('commands: dependent ones, each on something that can be checked: a ship, t
 });
 
 test('conditions: told from how the room stands, or not at all where it can\'t be', () => {
-  const s = (o: Partial<Record<'present' | 'ship' | 'night' | 'refused', boolean>>) => ({ present: () => o.present, shipIn: () => o.ship, night: () => o.night, refused: () => o.refused });
+  const s = (o: Partial<Record<'present' | 'ship' | 'night' | 'refused' | 'holding', boolean>>) => ({ present: () => o.present, shipIn: () => o.ship, night: () => o.night, refused: () => o.refused, holding: () => o.holding });
   assert.equal(holds(undefined, s({})), true);
   assert.equal(holds({ on: 'present', what: 'captain' }, s({ present: false })), false);
   assert.equal(holds({ on: 'ship' }, s({ ship: true })), true);
@@ -62,10 +62,10 @@ test('commands: listing commands come first, with what they list', () => {
 
 test('commands: the player\'s word: added by hand, what it depends on, none of the room\'s; Claude\'s gives way to it', () => {
   const r = room();
-  assert.equal(setCommand(r, ' Knock  Gate ', { when: { on: 'present', what: 'The Sleepy Guard' }, note: 'opens the gate' }, 'player'), true);
+  assert.equal(setCommand(r, ' Knock  Gate ', { when: { on: 'present', what: 'The Sleepy Guard' }, result: { is: 'opens', exit: 'east' } }, 'player'), true);
   assert.equal(setCommand(r, 'knock gate', { when: { on: 'day' } }, 'claude'), false);
   let c = roomCommands(r, []);
-  assert.deepEqual([c[0].cmd, c[0].source, c[0].when, c[0].note], ['knock gate', 'player', { on: 'present', what: 'sleepy guard' }, 'opens the gate']);
+  assert.deepEqual([c[0].cmd, c[0].source, c[0].when, c[0].result], ['knock gate', 'player', { on: 'present', what: 'sleepy guard' }, { is: 'opens', exit: 'east' }]);
   // (static again, the note kept)
   setCommand(r, 'knock gate', { when: null }, 'player');
   assert.equal(roomCommands(r, [])[0].when, undefined);
@@ -111,4 +111,14 @@ test('commands: one that only sometimes works is settled from the times themselv
   const c = roomCommands(r, [{ cmd: 'ring bell', reply: 'Ding.', here: ['bell-ringer'] }, { cmd: 'ring bell', reply: 'Ding.', here: ['bell-ringer'] }, { cmd: 'ring bell', reply: 'What?', here: [] }], { spread: new Map([['ring', 1]]) })[0];
   assert.deepEqual(c.when, { on: 'present', what: 'bell-ringer' }); assert.equal(c.unsettled, undefined);
   assert.match(whenText(c), /^While the bell-ringer is here \(worked out from 2 times it worked and 1 it didn't\)$/);
+});
+
+test('Must Hold: worked out from the game naming the key it used, by its Codex name; refused without it, not known yet (Scar\'s logs)', () => {
+  const used = { cmd: 'start here', reply: 'You notice that the small wooden key crumbles to dust in your hand. Suddenly you are confident that you will start here the next time you enter the game.' }, no = { cmd: 'start here', reply: "You don't have the key you need!" };
+  const get = (es: { cmd: string; reply: string }[], object?: (n: string) => string | undefined, r: Parameters<typeof roomCommands>[0] = { exits: {} }) => roomCommands(r, es, { object }).find(c => c.cmd === 'start here')!;
+  assert.deepEqual(get([used, no], n => (n === 'small wooden key' ? 'wooden key' : undefined)).when, { on: 'holding', what: 'wooden key' });
+  assert.equal(whenText(get([used])), 'Must Hold: small wooden key');
+  assert.deepEqual([get([no]).when, get([no]).unsettled], [undefined, true]);
+  const r: CommandRoom = { exits: {} }; setCommand(r, 'start here', { when: { on: 'holding', what: 'The Wooden Key' } }, 'player');
+  assert.deepEqual(get([no], undefined, r).when, { on: 'holding', what: 'wooden key' });
 });

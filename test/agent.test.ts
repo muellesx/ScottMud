@@ -91,7 +91,7 @@ test('MCP server: handshake, tool list, and calls forwarded to the client', asyn
     assert.match(init.result.instructions, /describe this room/);
     c.notify('notifications/initialized');
     const list = await c.call('tools/list');
-    assert.deepEqual(list.result.tools.map((t: any) => t.name), ['status', 'send_command', 'get_room', 'search_map', 'get_transcript', 'nearest_unexplored', 'test_exits', 'get_output', 'record_finding', 'save_book', 'list_books', 'get_book', 'find_connections', 'link', 'update_link', 'add_question', 'answer_question', 'list_questions', 'offer_quests', 'locate_clue', 'list_suggestions', 'find_name', 'walk_to', 'take_me_to', 'board_ship', 'wait_for_game', 'list_zones', 'name_zone', 'exit_needs', 'move_to_outer_map', 'make_submap', 'list_players', 'get_player', 'note_player', 'update_player', 'list_conversations', 'get_conversation', 'file_conversation', 'save_lore', 'game_command', 'list_lore', 'npc_is_player', 'set_player_affiliations', 'offer_chat_shortcut', 'list_areas', 'define_area', 'leave_out_of_areas', 'remove_area', 'list_art_areas', 'get_art_area', 'set_art_style', 'supply_status', 'note_supplier', 'grind_status', 'inventory_check', 'herbs', 'take_herb', 'stash_herbs', 'sell_here', 'grind_start', 'find_npc', 'get_npc', 'note_npc', 'rename_template', 'place_submap_tile', 'place_room', 'delete_room', 'flag_room', 'set_listing_command', 'probe_exits', 'set_room_short', 'set_room_summary', 'list_quests', 'get_quest', 'save_quest', 'add_quest_lead', 'list_quest_completions', 'attach_quest_completion', 'block_quest', 'unblock_quest', 'remove_quest_lead', 'save_quest_source']);
+    assert.deepEqual(list.result.tools.map((t: any) => t.name), ['status', 'send_command', 'get_room', 'search_map', 'get_transcript', 'nearest_unexplored', 'test_exits', 'get_output', 'record_finding', 'save_book', 'list_books', 'get_book', 'find_connections', 'link', 'update_link', 'add_question', 'answer_question', 'list_questions', 'offer_quests', 'locate_clue', 'list_suggestions', 'find_name', 'walk_to', 'take_me_to', 'board_ship', 'wait_for_game', 'list_zones', 'name_zone', 'exit_needs', 'move_to_outer_map', 'make_submap', 'list_players', 'get_player', 'note_player', 'update_player', 'list_conversations', 'get_conversation', 'file_conversation', 'save_lore', 'game_command', 'list_lore', 'npc_is_player', 'list_guilds', 'set_guild', 'set_player_affiliations', 'offer_chat_shortcut', 'list_areas', 'define_area', 'leave_out_of_areas', 'remove_area', 'list_art_areas', 'get_art_area', 'set_art_style', 'supply_status', 'note_supplier', 'grind_status', 'inventory_check', 'herbs', 'take_herb', 'stash_herbs', 'sell_here', 'grind_start', 'find_npc', 'get_npc', 'note_npc', 'rename_template', 'place_submap_tile', 'place_room', 'delete_room', 'flag_room', 'set_listing_command', 'set_room_commands', 'probe_exits', 'set_room_short', 'set_room_summary', 'list_quests', 'get_quest', 'find_guides', 'get_guide', 'post_guide', 'save_quest', 'add_quest_lead', 'list_quest_completions', 'attach_quest_completion', 'block_quest', 'unblock_quest', 'remove_quest_lead', 'save_quest_source']);
     const sent = await c.call('tools/call', { name: 'send_command', arguments: { command: 'exa altar' } });
     assert.equal(sent.result.isError, undefined);
     assert.match(sent.result.content[0].text, /^> exa altar\nA block of grey stone\./);
@@ -1304,4 +1304,23 @@ test('map placement: a tent put straight under its track room, and "d"/"u" then 
   await assert.rejects(agent.handle('place_room', { room_id: tent.id, beside: tent.id, direction: 'down' }), /beside itself/);
   await assert.rejects(agent.handle('add_portal', { from_room: track.id, command: 'enter tent', to_room: tent.id }));
   assert.equal(mapper.data.rooms[track.id].portals, undefined);
+});
+
+test('set_room_commands: a sign\'s commands saved in one go without sending any, one Undo; the player\'s word stays', async () => {
+  const { agent, mapper, sent } = probeRig({ A: { listed: ['north', 'south'], real: {} } });
+  const r = () => mapper.current!, n = sent.length;
+  // the foyer of Bree's Equestrian Society, 2026-12-30: "If you <join now>… typing <crop me> here… and <abandon society>."
+  const got = await agent.handle('set_room_commands', { commands: [{ command: '<join now>', result: 'joins' }, { command: 'crop me', result: 'gives' }, { command: 'abandon society', result: 'leaves', depends_on: { on: 'present', what: 'the steward' } }] }) as { saved: string[] };
+  assert.deepEqual(got.saved, ['join now', 'crop me', 'abandon society']);
+  assert.equal(sent.length, n, 'nothing sent to the game');
+  assert.deepEqual(r().commands!.map(c => [c.cmd, c.by, c.result?.is, c.when]), [['join now', 'claude', 'joins', undefined], ['crop me', 'claude', 'gives', undefined], ['abandon society', 'claude', 'leaves', { on: 'present', what: 'steward' }]]);
+  mapper.undo();
+  assert.equal(mapper.data.rooms[r().id].commands, undefined);
+  // one the player deleted isn't put back; an exit, and a condition nothing could check, are refused
+  mapper.removeCommand(r().id, 'crop me', true);
+  assert.deepEqual(await agent.handle('set_room_commands', { commands: [{ command: 'crop me' }, { command: 'join now' }] }), { ok: true, room: r().id, saved: ['join now'], kept_as_the_player_set: ['crop me'] });
+  await assert.rejects(agent.handle('set_room_commands', { commands: [{ command: 'n' }] }), /is an exit/);
+  await assert.rejects(agent.handle('set_room_commands', { commands: [{ command: 'ring bell', depends_on: { on: 'sometimes' } }] }), /depends_on needs/);
+  await assert.rejects(agent.handle('set_room_commands', { commands: [{ command: 'learn axe', result: 'trains' }] }), /isn't on record/);
+  await assert.rejects(agent.handle('set_room_commands', { commands: [{ command: 'start here', depends_on: { on: 'holding', what: 'wooden key' } }] }), /isn't in the Codex/);
 });

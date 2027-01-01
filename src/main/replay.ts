@@ -7,6 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { sessionEvents, sessionStart, type ReplayEvent } from './replaysource';
 
 /** The stores rebuilt by a replay: what was measured in play. Only these are written, and only to the replay's folder. */
@@ -14,7 +15,7 @@ export const MEASURED = ['fights', 'npc-codex', 'equipment', 'xp', 'players'] as
 /** The files the cutover takes out of the data folder (the measured stores as they were, their seeds, old backups). */
 export const RETIRED = ['combat.json', 'npcs.json', 'equipment.json', 'xp.json', 'players.json', 'fights.json', 'npc-codex.json', 'combat-seed.json', 'xp-seed.json', 'permanent-seed.json'];
 /** What a replay reads from the data folder as it is (never written): the map, quests, the library and the like. */
-const REFERENCE = new Set(['character', 'quests', 'quest-aliases', 'library', 'lore', 'links', 'artstyles', 'verbs', 'roomfixed', 'roomcontents', 'guild']);
+const REFERENCE = new Set(['character', 'quests', 'quest-aliases', 'library', 'guides', 'lore', 'links', 'artstyles', 'verbs', 'roomfixed', 'roomcontents', 'guild']);
 
 export interface ReplayReport {
   at: string; sessions: number; events: number; commands: number; gmcp: number; lines: number;
@@ -23,15 +24,37 @@ export interface ReplayReport {
   summary?: unknown;
 }
 
+/** ScottMud itself is running (not a replay, nor a preview): its newest session is still being written. */
+export function liveRunning(): boolean {
+  try {
+    const ps = execFileSync('ps', ['-axo', 'command'], { encoding: 'utf8', maxBuffer: 16e6 });
+    return ps.split('\n').some(l => /genesis-client\/node_modules\/electron\/dist\/Electron\.app\/Contents\/MacOS\/Electron\b/.test(l) && !/--replay|--preview|dist-replay|dist-preview/.test(l));
+  } catch { return true; } // (not known: taken as running, so a session half written is never read)
+}
+
 export class Replay {
   private stamps: string[];
   private next = 0;
   readonly report: ReplayReport;
-  constructor(private dataDir: string, readonly outDir: string, only?: string) {
-    const dir = path.join(dataDir, 'logs');
-    this.stamps = fs.readdirSync(dir).filter(f => f.endsWith('.raw')).map(f => f.slice(0, -4)).filter(s => !only || s.startsWith(only)).sort();
+  private done = new Set<string>();
+  /** wait: ScottMud may be running. Every finished session is replayed, then it waits for ScottMud to quit and replays what was played meanwhile (`--replay-wait`). */
+  constructor(private dataDir: string, readonly outDir: string, private only?: string, private wait = false) {
+    this.stamps = this.list();
+    if (wait && liveRunning()) this.stamps.pop(); else this.wait = false; // (the newest is the one being played)
     fs.mkdirSync(outDir, { recursive: true });
     this.report = { at: new Date().toISOString(), sessions: 0, events: 0, commands: 0, gmcp: 0, lines: 0, untimed: [], misaligned: [], failed: [], stores: {} };
+  }
+  private list() { return fs.readdirSync(path.join(this.dataDir, 'logs')).filter(f => f.endsWith('.raw')).map(f => f.slice(0, -4)).filter(s => (!this.only || s.startsWith(this.only)) && !this.done.has(s)).sort(); }
+  /** With `wait`: at the last finished session, holds until ScottMud has quit, then takes in the sessions since. */
+  async ready(): Promise<void> {
+    if (!this.wait || this.next < this.stamps.length) return;
+    process.stdout.write('replay: caught up. Waiting for ScottMud to quit.\n');
+    while (liveRunning()) await new Promise(r => setTimeout(r, 2000));
+    await new Promise(r => setTimeout(r, 3000)); // (its last lines written)
+    this.wait = false;
+    const more = this.list();
+    this.stamps.push(...more);
+    process.stdout.write(`replay: ScottMud has quit: ${more.length} more session${more.length === 1 ? '' : 's'}.\n`);
   }
   get total() { return this.stamps.length; }
 
@@ -52,6 +75,7 @@ export class Replay {
   nextSession(): { stamp: string; start: number; index: number; total: number; events: ReplayEvent[] } | null {
     while (this.next < this.stamps.length) {
       const stamp = this.stamps[this.next++];
+      this.done.add(stamp);
       const base = path.join(this.dataDir, 'logs', stamp);
       try {
         const start = sessionStart(stamp);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bootOf, due, planVisit, sizingKind } from '../src/renderer/discovery';
+import { bootOf, due, planVisit, sizingKind, sameOne } from '../src/renderer/discovery';
 
 test('discovery: the game\'s start, from "date"', () => {
   assert.equal(bootOf('Local time    : Fri Dec 25 23:57:09 2026\nStart time    : Tue Dec 15 10:10:14 2026\nUp time       : 10 days'), 'Tue Dec 15 10:10:14 2026');
@@ -31,4 +31,22 @@ test('sizing up: a kind read three times and never more than a class apart is st
   assert.equal(sizingKind([5, 6]), 'volatile');
   assert.equal(sizingKind([9, 6, 7, 8]), 'volatile');
   assert.equal(sizingKind([]), 'volatile');
+});
+
+test('sizing up: the very one read here since the game started is not asked about again', () => {
+  const at = (m: number) => new Date(Date.UTC(2026, 11, 30, 22, m)).toISOString();
+  const r = (m: number, cls: number, boot = 'B', roomId = 'inn', alone = true) => ({ at: at(m), cls, boot, roomId, alone });
+  const o = { roomId: 'inn', boot: 'B', resident: true, killedAt: 0 };
+  // (Funohed: what he read as before the game started again says nothing of him now)
+  assert.equal(sameOne([r(1, 7, 'A'), r(2, 7, 'A'), r(3, 4)], o), 2);
+  assert.equal(sameOne([r(1, 7, 'A')], o), -1, 'the game started again');
+  assert.equal(sameOne([r(3, 4)], { ...o, boot: null }), -1);
+  assert.equal(sameOne([r(3, 4, 'B', 'street')], o), -1, 'read elsewhere');
+  assert.equal(sameOne([r(3, 4)], { ...o, killedAt: Date.parse(at(5)) }), -1, 'killed since');
+  // (one that may be another of the same words: two that agree)
+  const any = { ...o, resident: false };
+  assert.equal(sameOne([r(3, 4)], any), -1);
+  assert.equal(sameOne([r(3, 4), r(9, 5)], any), 1);
+  assert.equal(sameOne([r(3, 10), r(9, 15)], any), -1, 'a wanderer: another each time');
+  assert.equal(sameOne([r(3, 6, 'B', 'inn', false), r(9, 6, 'B', 'inn', false)], any), -1, 'one of several');
 });

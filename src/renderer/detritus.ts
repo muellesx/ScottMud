@@ -19,3 +19,10 @@ export function isDetritus(name: string, wanted: (name: string) => boolean = () 
 
 /** Is this coins ("nine copper coins", "a gold coin")? */
 export const isCoins = (name: string) => /\bcoins?\b/i.test(name);
+
+/** A corpse's body parts, "leftovers" to the game: always its race and the part (std/leftover.c, leftover_init: "human tooth",
+ *  "dark elf jaw"; the parts as std/corpse.c and the creatures give them). Food, never sold, and taken by no bag's "fill". */
+const LEFTOVER = /^(?:(?:an?|the|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a dozen|many|\d+)\s+)?(?:(?:dark|half|high|wood|black)[ -])?(?!dried|cooked|roast(?:ed)?|raw|smoked|salted|shortcake)[a-z-]+\s+(?:tooth|teeth|skulls?|thighbones?|kneecaps?|jaws?|ribs?|ears?|eyes?|noses?|scalps?|fingers?|toes?|nails?|hearts?|kidneys?|intestines?|meats?)$/i;
+/** Is this a leftover ("four human teeth", "a kroug heart")? They're left behind (the player's wish, 2026-12-31): one command drops them all. */
+export const isLeftover = (name: string) => LEFTOVER.test(name.trim());
+export const DROP_LEFTOVERS = 'drop leftovers';

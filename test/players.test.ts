@@ -225,3 +225,25 @@ test('the who list keeps a known player\'s whole title, and a changed one is not
   P.whoTitle('Santetra', 'Chancellor Santetra the Keeper of Genesis, female imp');
   assert.ok(s.notes.some(n => n.text.startsWith('Title changed')));
 });
+
+const LUNATARI = `Lunatari is a pale shadowy moonchild wizard, presenting himself as:
+Sensei Lunatari the Assassin of Players and Dedicated Follower of Santetra, immortal, moonchild.
+He has scars on his left leg, nose, forehead, left cheek and right cheek.
+He has pale skin.
+He has intense ember red eyes.`;
+test('a wizard examined, by name and with no gender (2026-12-16: Lunatari, lost in the rebuild of the 19th)', () => {
+  const P = new Players(null), p = P.examined('lunatari', LUNATARI, 'r1')!;
+  assert.equal(p.name, 'Lunatari'); assert.equal(p.status, 'player');
+  assert.deepEqual(p.descs, ['pale shadowy moonchild wizard']);
+  assert.equal(p.title, 'Sensei Lunatari the Assassin of Players and Dedicated Follower of Santetra, immortal, moonchild');
+  assert.equal(p.looks.length, 1);
+  // (an NPC that presents itself the same way still gets no entry)
+  assert.equal(P.examined('nygel', "Nygel is an entertaining dark-eyed human, presenting himself as:\nNygel icu Atrei, the Mummer of Sybarus, Sybarite, male human.\nHe has scars on his nose.\nHe has the air of one who is experienced in many things."), undefined);
+});
+
+test('put back from an older Codex: what is missing, once', () => {
+  const P = new Players(null); P.whoKnows([{ name: 'Lunatari', title: 'Sensei Lunatari the Assassin of Players, immortal, moonchild' }]);
+  const was = { descs: ['pale shadowy moonchild wizard'], looks: [{ at: '2026-12-16T18:23:47.813Z', text: LUNATARI, possessions: [] }], notes: [{ at: '2026-12-16T17:49:34.764Z', kind: 'interaction' as const, text: 'Asked whether Scar was a bot.', by: 'claude' as const }] };
+  const p = P.restore('Lunatari', was); P.restore('Lunatari', was);
+  assert.equal(P.all.length, 1); assert.equal(p.looks.length, 1); assert.equal(p.notes.length, 1); assert.equal(p.firstSeen, '2026-12-16T17:49:34.764Z');
+});

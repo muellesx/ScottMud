@@ -32,10 +32,10 @@
 /* the room's name: on the board above the game panel, level with the toolbar beside it */
 #right-col { flex: 1 1 0; min-width: 360px; display: flex; flex-direction: column; gap: var(--board-gap); padding: var(--board-pad) var(--board-pad) var(--board-pad) 0; box-sizing: border-box; }
 #right { --gbar: 0px; }
-/* (the name stays in the middle; Middle-earth's time keeps its whole width at the right, a long name gives way) */
+/* (the name stays in the middle; the land's time keeps its whole width at the right, a long name gives way) */
 #game-bar { flex: 0 0 34px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr); column-gap: 16px; align-items: center; padding: 0 16px; box-sizing: border-box; }
-#game-bar #me-time { grid-column: 3; justify-self: end; white-space: nowrap; font: 400 14px Georgia, serif; font-variant-numeric: tabular-nums lining-nums; color: #cdbf9a; text-shadow: 0 1px 3px #000; cursor: default; }
-#game-bar #me-time[hidden] { display: none; }
+#game-bar #land-time { grid-column: 3; justify-self: end; white-space: nowrap; font: 400 14px Georgia, serif; font-variant-numeric: tabular-nums lining-nums; color: #cdbf9a; text-shadow: 0 1px 3px #000; cursor: default; }
+#game-bar #land-time[hidden] { display: none; }
 #game-bar #room-name { grid-column: 2; margin: 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 17px Georgia, serif; color: #f2e6c4; text-shadow: 0 1px 3px #000; letter-spacing: 0.03em; text-transform: none; }
 #hud { position: absolute; left: 12px; top: calc(var(--gbar) + 10px); z-index: 5; display: grid; grid-template-columns: 10px 90px 250px; column-gap: 10px; row-gap: 6px; align-items: start; }
 #hud-portrait { grid-row: 1; grid-column: 2; width: 84px; height: 84px; border-radius: 50%; padding: 0; cursor: pointer; border: 3px solid #c9a227; box-shadow: 0 0 0 2px #000, 0 2px 10px rgba(0,0,0,0.8); background: #2a231b 24% 1% / 400% no-repeat; /* (his picture is the whole figure: shown here is his head and shoulders, the top quarter) */ color: #c9a227; font: 700 34px Georgia, serif; }
@@ -113,10 +113,13 @@
    swords over it; the others fighting him glow red; a click on any other turns his attack on it (the sword cursor). */
 #hud-fight { left: auto; right: 12px; bottom: 12px; width: 380px; /* (room at its left for the swords) */ padding-left: 48px; align-items: flex-start; }
 #hud-fight .enc { width: 100%; max-height: 100%; }
-/* (beside his own frame, not down the right edge: left of it his frame (12px in, 10 + 90 + 250 wide, gaps 10 + 10:
-   370), then 12px, then the swords' 48px; level with his portrait at the top, so the map keeps the corner; the
-   player's wish, 2026-12-27) */
-#hud-fight { left: calc(12px + 370px + 12px + 100px); /* (+100: a third of its width further over, the player's wish) */ right: auto; top: calc(var(--gbar) + 10px); width: 300px; } /* (300: clear of the map in the corner) */
+/* (centred left to right in the game panel, the player's wish, 2026-12-31: the cards themselves, the swords hanging out
+   at their left. Level with his portrait where there's room between his bars and the middle; in a narrower panel, under
+   his frame, his horse's and his team's. 1150: twice his bars' end, 382, a gap, the swords' 48 and half a card, 126) */
+#stage { container: stage / inline-size; }
+#hud { anchor-name: --hud; }
+#hud-fight { left: 50%; right: auto; translate: -50% 0; box-sizing: border-box; width: 252px; padding-left: 0; top: calc(var(--gbar) + 10px); }
+@container stage (width < 1150px) { #hud-fight { top: calc(anchor(--hud bottom, 190px) + 2px); } }
 .enc-col { display: flex; flex-direction: column; gap: 12px; width: 100%; padding: 14px 0; box-sizing: border-box; } /* (not scrolled: a scroller would clip the glow) */
 .enc-mob { position: relative; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 10px; border-radius: 12px; background: rgba(8, 6, 6, 0.5); }
 .enc-mob-side { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -226,12 +229,57 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #character :is(#my-inventory, .pack-body) .here-card .here-thumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 3px; }
 
 /* ---------------------------------------------------------------- the control bar */
-#control-bar { flex: 0 0 74px; position: relative; z-index: 25; min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 2px; background: none; border: none; box-shadow: none; }
-#control-bar > #skill-grid { flex: 0 1 auto; min-width: 0; grid-template-columns: repeat(10, minmax(24px, 34px)); gap: 3px; height: auto; margin: 0; padding: 0; background: none; border: none; box-shadow: none; }
+#bar-left, #bar-mid, #bar-right { min-width: 0; display: flex; align-items: center; gap: 8px; }
+#bar-right { justify-content: flex-end; }
+#control-bar { container: bar / inline-size; flex: 0 0 74px; position: relative; z-index: 25; min-width: 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: 10px; padding: 0 2px; background: none; border: none; box-shadow: none; }
+#control-bar #skill-grid { flex: 0 1 auto; min-width: 0; grid-template-columns: repeat(10, minmax(16px, 34px)); gap: 3px; height: auto; margin: 0; padding: 0; background: none; border: none; box-shadow: none; }
 /* (every slot shows, filled or not: a row of sockets) */
-#control-bar > #skill-grid .skill-slot:not(:has(.skill-icon)) { background: #0e0c09 !important; border-color: #3a2e1e !important; box-shadow: inset 0 0 4px #000 !important; }
-#control-bar > #spell-bar { display: none !important; }
-#control-bar > #claude-control { flex: 1 1 60px; min-width: 0; min-height: 0; margin: 0; padding: 0 4px; background: none; border: none; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+#control-bar #skill-grid .skill-slot:not(:has(.skill-icon)) { background: #0e0c09 !important; border-color: #3a2e1e !important; box-shadow: inset 0 0 4px #000 !important; }
+/* the attack button's panel: the button alone; in a fight it opens to both sides, his skills for one in it (app.ts renderCombatPanel) */
+#attack-panel { position: relative; width: 100%; display: flex; align-items: center; justify-content: center; }
+#attack-panel > #attack-btn { position: relative; z-index: 1; }
+/* (a side each way from behind the button, which stays where it is: what does damage to the right, the rest to the left) */
+.combat-side { position: absolute; top: 50%; translate: 0 -50%; display: flex; align-items: center; gap: 7px; box-sizing: border-box; height: var(--attack-size, 64px); max-width: 0; overflow: hidden; opacity: 0; transition: max-width 220ms ease-out, opacity 160ms;
+  background: linear-gradient(180deg, #14100b, #221a12); box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.75), inset 0 0 0 1px #6b5432; }
+#combat-harm { left: 50%; border-radius: 0 999px 999px 0; padding: 0 12px 0 calc(var(--attack-size, 64px) / 2 + 8px); }
+#combat-help { right: 50%; flex-direction: row-reverse; border-radius: 999px 0 0 999px; padding: 0 calc(var(--attack-size, 64px) / 2 + 8px) 0 12px; }
+#attack-panel.open > .combat-side:not(:empty) { max-width: 50%; opacity: 1; }
+.combat-side .skill-slot { flex: 0 1 auto; min-width: 0; width: calc(var(--attack-size, 64px) * 0.66); height: auto; aspect-ratio: 1; border-radius: 50%; }
+.combat-side .skill-slot.auto::after { content: none; }
+.combat-side .skill-slot .skill-badge { right: 0; left: 0; bottom: 2px; text-align: center; }
+.combat-side .skill-slot.dim .skill-icon { filter: grayscale(0.7) brightness(0.65); }
+/* (the skills' buttons, round and square, stand out of the panel, lit from above; pressed in while one is going off, and out again once it has. --glow: a square one's rim of light, being cast) */
+.combat-side .skill-slot, #skill-grid .skill-slot:has(.skill-icon) { box-shadow: 0 0 0 1px #000, 0 3px 4px rgba(0, 0, 0, 0.85), var(--glow, 0 0 0 0 transparent); transition: scale 90ms ease-out, translate 90ms ease-out, box-shadow 90ms; }
+.combat-side .skill-slot::before, #skill-grid .skill-slot:has(.skill-icon)::before { content: ''; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none; transition: box-shadow 90ms;
+  box-shadow: inset 0 2px 2px rgba(255, 244, 220, 0.5), inset 0 -4px 5px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.35); }
+.combat-side .skill-slot.pressed, .combat-side .skill-slot:active:not(.disabled), #skill-grid .skill-slot:has(.skill-icon).pressed, #skill-grid .skill-slot:has(.skill-icon):active:not(.disabled) { scale: 0.92; translate: 0 1px; box-shadow: 0 0 0 2px #000, 0 1px 0 2px rgba(255, 230, 180, 0.16), var(--glow, 0 0 0 0 transparent); }
+.combat-side .skill-slot.pressed::before, .combat-side .skill-slot:active:not(.disabled)::before, #skill-grid .skill-slot:has(.skill-icon).pressed::before, #skill-grid .skill-slot:has(.skill-icon):active:not(.disabled)::before { box-shadow: inset 0 5px 7px rgba(0, 0, 0, 0.85), inset 0 0 5px rgba(0, 0, 0, 0.6), inset 0 -1px 1px rgba(255, 244, 220, 0.22); }
+/* (no yellow rims, on or not: the player's wish, 2026-12-31. A spell that goes by itself keeps its corner) */
+#skill-grid .skill-slot.active:not(.casting), #skill-grid .skill-slot:has(.skill-icon):hover:not(.casting) { border-color: #6b5432; }
+/* (a square one held in, on until it's clicked again, and no other: a pale green light behind the icon, its own ground left out; and round the inside of a painted one, which has none. The combat panel's round ones keep their own colours: the player's wish, 2026-12-31) */
+#skill-grid .skill-slot:has(.skill-icon).held { background: radial-gradient(circle at 50% 50%, #b9e6b4, #6f9f6d 55%, #35523a 100%); }
+#skill-grid .skill-slot.held .skill-icon > svg > rect:first-of-type { fill: transparent; }
+#skill-grid .skill-slot.held:has(.skill-pic) .skill-icon::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 9px 2px rgba(185, 230, 180, 0.75); }
+#skill-grid .skill-slot.casting { --glow: 0 0 8px rgba(224, 64, 44, 0.6); }
+#skill-grid .skill-slot.casting.good { --glow: 0 0 8px rgba(90, 190, 80, 0.6); }
+/* the attack button: round, a little under the height of the two rows of skills beside it (its size follows theirs: app.ts) */
+#attack-btn { flex: 0 0 auto; width: var(--attack-size, 64px); height: var(--attack-size, 64px); min-width: 0; margin: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+  background: radial-gradient(circle at 50% 35%, #8a2f22, #4a1712 60%, #260b09); border: 2px solid #c9a227; box-shadow: inset 0 2px 3px rgba(255, 220, 170, 0.28), inset 0 -4px 8px rgba(0, 0, 0, 0.55), 0 0 0 1px #000, 0 2px 4px rgba(0, 0, 0, 0.7); }
+#attack-btn svg { width: 76%; height: 76%; display: block; filter: drop-shadow(0 1px 1px #000); }
+#attack-btn:hover:not([aria-disabled="true"]) { border-color: #f3cf74; background: radial-gradient(circle at 50% 35%, #a83a2a, #5c1d16 60%, #330f0c); }
+#attack-btn:active:not([aria-disabled="true"]) { translate: 0 1px; box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.8), 0 0 0 1px #000; }
+#attack-btn[aria-disabled="true"], #attack-btn[aria-disabled="true"]:hover { cursor: default; translate: none; border-color: #3a2e1e; background: #0e0c09; box-shadow: inset 0 0 6px #000; }
+#attack-btn[aria-disabled="true"] svg { filter: grayscale(1) brightness(0.45); }
+/* (no coloured rims on the round buttons, whatever their state: the player's wish, 2026-12-31) */
+#attack-panel .skill-slot, #attack-panel .skill-slot:hover, #attack-panel > #attack-btn, #attack-panel > #attack-btn:hover { border-color: #17120c !important; }
+/* (out while he's at peace; in a fight, held in and lit red (not pink), whether or not there's another to turn on) */
+#attack-btn { transition: scale 110ms ease-out, translate 110ms ease-out, box-shadow 110ms; }
+#attack-btn:not([aria-disabled="true"]) { box-shadow: inset 0 3px 3px rgba(255, 225, 185, 0.5), inset 0 -6px 9px rgba(0, 0, 0, 0.6), 0 0 0 1px #000, 0 4px 5px rgba(0, 0, 0, 0.85); }
+#attack-btn:active:not([aria-disabled="true"]), #attack-panel.open > #attack-btn, #attack-panel.open > #attack-btn[aria-disabled="true"], #attack-panel.open > #attack-btn[aria-disabled="true"]:hover { scale: 0.94; translate: 0 1px; border-color: #8a6a20;
+  background: radial-gradient(circle at 50% 50%, #e8382b, #b8211a 55%, #5e100d 100%); box-shadow: inset 0 7px 10px rgba(0, 0, 0, 0.9), inset 0 0 6px rgba(0, 0, 0, 0.7), inset 0 -1px 2px rgba(255, 225, 185, 0.25), 0 0 0 2px #000, 0 1px 0 2px rgba(255, 230, 180, 0.18); }
+#attack-panel.open > #attack-btn svg, #attack-panel.open > #attack-btn[aria-disabled="true"] svg { filter: brightness(0.82) drop-shadow(0 1px 0 #000); opacity: 1; }
+#control-bar #spell-bar { display: none !important; }
+#control-bar #claude-control { flex: 1 1 60px; min-width: 0; min-height: 0; margin: 0; padding: 0 4px; background: none; border: none; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
 #control-bar #cc-row { display: none !important; }
 #control-bar #cc-status { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; line-height: 1.3; }
 /* room actions: one centred row in the band below the room panel (half a card high, just above the control bar) */
@@ -243,9 +291,16 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #room-actions #ctx-buttons > button, #room-actions #room-ship .ship-btn { width: auto; margin: 0; padding: 5px 14px; font-size: 13px; font-weight: 600; white-space: nowrap; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.6); }
 #room-actions #ctx-buttons > button { border: 1px solid #6f5a2a; background: rgba(23,19,14,0.88); color: #f0e6d0; }
 #room-actions #ctx-buttons > button:hover { background: rgba(60,48,28,0.92); }
-/* the panels' buttons: a block of icons two rows high, Close all standing at its right */
-/* the panels' buttons: one row, half again the size of the bar's other icons, flush right (before the coins) */
+/* the panels' buttons: one row, half again the size of the bar's other icons, flush right */
 #panel-buttons { flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 4px; margin-left: auto; }
+/* (a third too narrow for one row of them: two rows, smaller) */
+@container bar (width < 1500px) {
+  #panel-buttons { display: grid; grid-template-rows: repeat(2, 35px); grid-auto-flow: column; grid-auto-columns: 35px; }
+  #panel-buttons .panel-btn { width: 35px; height: 35px; border-radius: 5px; }
+  #panel-buttons .panel-btn-icon { font-size: 20px; }
+  #panel-buttons .panel-btn-icon svg { width: 25px; height: 25px; }
+  #panel-buttons .panel-btn-pic { width: 29px; height: 29px; }
+}
 /* (keys like the Codex buttons (styles.css --key-*): a glassy split gradient, a lit top edge, a shadow under; in the
    bar's bronze and brown. Pressed in, gold-edged, while their panel is open) */
 .panel-btn { width: 51px; height: 51px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 7px; border: 1px solid #120d07; color: #d8cfb8; cursor: pointer;
@@ -261,8 +316,8 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 /* (every panel's title bar alike, whatever element it is) */
 #character > .side-card > .win-head { min-height: 24px; padding: 4px 30px 4px 10px; font: 700 12px/16px -apple-system, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; display: flex; align-items: center; gap: 8px; box-sizing: border-box; }
 
-/* the money, at the control bar's right end: the bank and what he carries, in platinum and gold */
-#money { flex: 0 0 auto; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; margin-left: 6px; padding: 0 2px 0 10px; cursor: default; }
+/* the money, at the left of that panel: the bank and what he carries, in platinum and gold */
+#money { flex: 0 0 auto; align-self: stretch; display: flex; align-items: center; padding: 0 4px; cursor: default; }
 #money #finances-body { padding: 0; display: grid; grid-template-columns: auto auto; gap: 3px 10px; font: 12px -apple-system, sans-serif; }
 #money .fin-label { color: #a59f94; }
 #money .fin-value { text-align: right; color: #f2d77a; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -300,10 +355,18 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 #shop-card .shop-value { font-size: 11px; color: #a59f94; }
 #shop-card .shop-price { flex: 0 0 auto; font: 600 12.5px -apple-system, sans-serif; color: #f2d77a; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #shop-card .shop-buy { flex: 0 0 auto; padding: 4px 14px; font-weight: 600; }
+#shop-card .shop-buy-many { padding: 4px 8px; min-width: 58px; margin-left: -4px; }
+#shop-card .shop-bulk-label { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: #a59f94; }
+#shop-card .shop-bulk { width: 46px; padding: 2px 4px; }
 #shop-card .shop-heading { margin: 8px 4px 2px; font: 600 11px -apple-system, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: #c9a860; }
 #shop-card .shop-heading:first-child { margin-top: 2px; }
 #shop-card .shop-none { padding: 10px; }
 #character > #shop-card > .shop-sort { flex: 0 0 auto; overflow: visible; display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid #3a2e1e; background: rgba(0,0,0,0.2); }
+#character > #shop-card > .shop-sort[hidden], #character > #shop-card > .shop-tabs[hidden] { display: none; }
+#character > #shop-card > .shop-tabs { flex: 0 0 auto; overflow: visible; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid #3a2e1e; background: rgba(0,0,0,0.2); }
+#shop-card .shop-tabs button { padding: 4px 10px; }
+#shop-card .shop-tabs button.active { border-color: var(--accent); color: var(--accent); }
+#shop-card .shop-tabs .count { margin-left: 5px; font-size: 11px; color: var(--muted); }
 #shop-card .shop-sort-label { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: #a59f94; margin-right: 4px; }
 #shop-card .shop-sort-btn { padding: 2px 10px; font-size: 11.5px; border-radius: 10px; }
 #shop-card .shop-sort-btn.on { background: #6f5a2a; border-color: #e0b050; color: #fff3c4; }
@@ -370,10 +433,10 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 .sb-btn.sb-item { text-align: left; }
 
 /* grind mode in the command bar: a red pill between the skill slots and the panel buttons, its home room under it */
-#control-bar > #grind-banner { flex: 0 0 auto; margin-left: auto; /* (with the panel buttons' own auto margin: centred in the space between) */ width: auto; max-width: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 6px 12px; border: 1px solid #b3402e; border-radius: 8px; background: linear-gradient(#7d2222, #5a1818); box-shadow: 0 0 8px rgba(200, 30, 20, 0.45), inset 0 1px 0 rgba(255,255,255,0.12); color: #f6e9e2; font: 600 12px -apple-system, sans-serif; line-height: 1.25; text-align: center; cursor: pointer; }
-#control-bar > #grind-banner:hover { background: linear-gradient(#933026, #6b1d1d); }
-#control-bar > #grind-banner[hidden] { display: none; }
-#control-bar > #grind-banner .gb-sub { font-weight: 400; font-size: 10.5px; opacity: 0.85; max-width: 166px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#control-bar #grind-banner { flex: 0 1 auto; min-width: 0; overflow: hidden;  width: auto; max-width: 190px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 6px 12px; border: 1px solid #b3402e; border-radius: 8px; background: linear-gradient(#7d2222, #5a1818); box-shadow: 0 0 8px rgba(200, 30, 20, 0.45), inset 0 1px 0 rgba(255,255,255,0.12); color: #f6e9e2; font: 600 12px -apple-system, sans-serif; line-height: 1.25; text-align: center; cursor: pointer; }
+#control-bar #grind-banner:hover { background: linear-gradient(#933026, #6b1d1d); }
+#control-bar #grind-banner[hidden] { display: none; }
+#control-bar #grind-banner .gb-sub { font-weight: 400; font-size: 10.5px; opacity: 0.85; max-width: 166px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* The board (the window's brown) holds four panels: Claude, the game's output and the input stacked at the left, the
    game at the right. Each is a medium brown plate raised off the board (its top edge lit, its lower edge in shade,
    a shadow under it), its corners barely rounded. Set into each left panel is a black console; set into the game panel is the stage (the room's picture, which
@@ -408,3 +471,79 @@ body.shift-held .here-card[data-mob], body.shift-held .here-card[data-mob] *, .e
 /* (which one is being typed to: Claude's in its purple, just inside the inset; waiting to be sent, amber) */
 #left > #input-row.claude-active::after { box-shadow: inset 0 0 0 1px #a07ce0, inset 0 2px 6px rgba(0, 0, 0, 0.6); }
 #left > #input-row.claude-active:has(#claude-input.armed)::after { box-shadow: inset 0 0 0 1px #e0b84c, inset 0 2px 6px rgba(0, 0, 0, 0.6); }
+
+/* the numbers (numbersview.ts): one table a thing, and the Numbers window */
+.num-table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+.num-table th { text-align: left; font-size: 11px; font-weight: 600; color: var(--muted); padding: 4px 14px 4px 0; white-space: nowrap; }
+.num-table td { padding: 3px 14px 3px 0; border-top: 1px solid var(--border); white-space: nowrap; }
+.num-table .num-name { white-space: normal; }
+.num-off, .num-from, .num-none { color: var(--muted); }
+.num-acc { min-width: 120px; }
+.num-bar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; vertical-align: middle; margin-right: 8px; }
+.num-fill { display: block; height: 100%; }
+.num-fill.num-good { background: #5cd68a; } .num-fill.num-mid { background: #e0b13a; } .num-fill.num-low { background: #e07a5f; }
+span.num-good:not(.num-fill) { color: #5cd68a; } span.num-mid:not(.num-fill) { color: #e0b13a; } span.num-low:not(.num-fill) { color: #e07a5f; }
+#numbers-dlg-body { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+.num-tabs { display: flex; gap: 6px; align-items: center; }
+.num-tabs .num-tab.on { outline: 1px solid var(--accent, #c9a227); }
+.num-tabs input { flex: 1; min-width: 80px; }
+.num-sum { display: flex; gap: 16px; font-size: 12px; }
+.num-body { flex: 1; min-height: 0; overflow: auto; }
+.num-wide { width: 100%; }
+.num-wide tr:first-child th { position: sticky; top: 0; background: var(--panel, #1d1712); z-index: 1; }
+.num-sort, .num-open { cursor: pointer; }
+.num-open:hover { text-decoration: underline; }
+.num-wide .num-name { min-width: 170px; }
+:is(#item-dlg-body, #npc-dlg-body, #equipment-dlg-body, #npcs-dlg-body) .num-table { margin-bottom: 12px; }
+
+/* the songbook (songbookview.ts): the spellbook's look, with his standing at its head */
+#songbook-body { padding: 6px 8px 8px; overflow: auto; font-size: 12.5px; }
+#songbook-card { min-width: 330px; }
+.so-ways { display: flex; }
+.so-ways .sb-btn { border-radius: 0; margin-left: -1px; }
+.so-ways .sb-btn.on { color: #f0d48a; border-color: #b89a50; position: relative; }
+.so-standing { display: grid; grid-template-columns: auto 1fr 90px; gap: 3px 10px; align-items: center; margin-top: 8px; }
+.so-label { color: var(--muted, #aaa); font-size: 11.5px; }
+.so-value { min-width: 0; }
+.so-bar { height: 5px; border-radius: 3px; background: rgba(0, 0, 0, .4); overflow: hidden; }
+.so-bar.none { visibility: hidden; }
+.so-bar i { display: block; height: 100%; background: #b89a50; }
+.so-fold > summary { cursor: pointer; }
+.so-find { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
+
+/* the third column: a stack of panels beside the game panel, each a plate raised off the board like the others. In a
+   window too narrow for all three it gives way first */
+#right-col { padding-right: 0; flex: 1 1 800px; } /* (what the control bar needs: down to that, it's the third column that narrows) */
+#stack-size { flex: 0 0 var(--board-gap); position: relative; cursor: ew-resize; }
+#stack-size::before { content: ''; position: absolute; inset: 0 -4px; z-index: 40; }
+#stack-size::after { content: ''; position: absolute; top: 50%; left: 2px; width: 2px; height: 44px; margin-top: -22px; border-radius: 1px; background: rgba(255, 226, 175, 0.28); }
+#stack-size:hover::after, #stack-size.dragging::after { top: calc(var(--board-pad) + 34px + var(--board-gap)); bottom: var(--board-pad); height: auto; margin-top: 0; background: #c9a227; }
+#stack { flex: 0 1000 var(--stack-w, 300px); min-width: 170px; /* (his money) */ overflow: hidden; box-sizing: border-box; padding: var(--board-pad) var(--board-pad) var(--board-pad) 0; display: flex; flex-direction: column; gap: var(--board-gap); }
+/* whom the who list includes, each a button that stays pushed in: on the board above its panel, a 34px bar like the others', so the panels' tops are level */
+#who-filters { flex: 0 0 34px; display: flex; align-items: center; gap: 6px; }
+#who-filters button { flex: 1 1 0; min-width: 0; height: 26px; margin: 0; padding: 0 2px; font-size: 12px; text-align: center; white-space: nowrap; overflow: hidden; box-sizing: border-box; }
+#who-filters button[aria-pressed="true"], #who-filters button[aria-pressed="true"]:hover { translate: 0 1px; border-color: #0a0907; background: linear-gradient(180deg, #0d0b08, #1b1712); color: #e6c766;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.9), inset 0 0 0 1px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 226, 175, 0.16); }
+#stack > .stack-panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; padding: var(--panel-pad); gap: 8px; border-radius: 4px;
+  background: linear-gradient(180deg, rgba(255, 226, 175, 0.05), rgba(255, 226, 175, 0) 40px) var(--surface);
+  box-shadow: inset 0 1px 0 rgba(255, 226, 175, 0.24), inset 1px 0 0 rgba(255, 226, 175, 0.10), inset -1px 0 0 rgba(0, 0, 0, 0.30), inset 0 -2px 1px rgba(0, 0, 0, 0.38),
+    0 0 0 1px rgba(0, 0, 0, 0.55), 0 3px 5px rgba(0, 0, 0, 0.6); }
+/* (its height the control bar's and the plate's edge around it, so the two are level top and bottom) */
+#stack > #side-bar { flex: 0 0 calc(74px + 2 * var(--panel-pad)); flex-direction: row; align-items: center; }
+#who-body { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.who-part { display: flex; flex-direction: column; gap: 6px; }
+.who-part-head { font: 600 14px Georgia, serif; color: #f2e6c4; text-shadow: 0 1px 3px #000; letter-spacing: 0.03em; }
+.who-card { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px; text-align: left; border: 1px solid #3a2e1e; border-radius: 4px; background: #0e0c09; color: inherit; }
+.who-card:hover { border-color: #c9a227; background: #17130e; }
+.who-pic { flex: 0 0 52px; width: 52px; height: 52px; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #2a231b; color: #c9a227; font: 700 24px Georgia, serif; }
+.who-pic img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; display: block; }
+.who-side { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.who-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.who-level { flex: 0 0 auto; font: italic 400 12px Georgia, serif; color: #c9a227; white-space: nowrap; }
+.who-name { min-width: 0; font: 700 14px Georgia, serif; color: #f2e6c4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-title { font-size: 11.5px; line-height: 1.3; color: #b9ae97; padding-left: 8px; text-indent: -8px; } /* (one that wraps: its second line set in) */
+.who-card.offline, .who-lone.offline { opacity: 0.55; }
+.who-lone { padding: 1px 8px; font: 14px Georgia, serif; color: #f2e6c4; }
+.who-lone.linkdead { color: #a59f94; }
+.who-card.linkdead .who-pic { filter: grayscale(1); }
+.who-card.linkdead .who-name { color: #a59f94; }

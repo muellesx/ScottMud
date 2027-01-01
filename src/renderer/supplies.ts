@@ -152,6 +152,8 @@ export interface SupplyData {
   spells?: Record<string, import('./spells').Spell>;
   /** His spellbook, from "read spellbook" (spellbook.ts). */
   spellbook?: import('./spellbook').Spellbook;
+  /** Him as a Minstrel: his songbook, instrument, voice, reputation and music skills (minstrel.ts). */
+  minstrel?: import('./minstrel').MinstrelData;
   /** The backpack Scar carries (null: none; undefined: not known yet), and what examining it said about using it. */
   pack?: { name: string; help?: string } | null;
   /** The steed he rides, with its saddlebag ("haughty sorrel horse"), from "You mount the …" / "You are riding a …". */
@@ -823,8 +825,8 @@ export class Supplies {
 
   /**
    * His steed: "You mount the haughty sorrel horse." / "You are riding a haughty sorrel horse." (Bree's stable, a
-   * domain steed, not in the mudlib: seen live 2026-12-25). Its saddlebag is filled and emptied with "fill pack on
-   * horse" and "empty pack on horse" (the player's word; "hpack" lists it).
+   * domain steed, not in the mudlib: seen live 2026-12-25). Its saddlebag is filled and emptied with "fill saddlebag on
+   * horse" and "empty saddlebag on horse" ( "hpack" lists it).
    */
   steedLine(t: string): boolean {
     const m = /^You (?:mount the|dismount the|(?:start|stop) leading the|are riding an?) ([a-z][a-z' -]*?(?:horse|pony|steed|mare|stallion|gelding|warhorse|charger|mule))\.$/i.exec(t)
@@ -845,7 +847,9 @@ export class Supplies {
     const s = this.data.steed;
     if (!s) return null;
     const noun = s.name.split(' ').pop()!;
-    return { fill: `fill pack on ${noun}`, empty: `empty pack on ${noun}` };
+    // ("pack" was understood only while he carried a haversack; without one, "Fill what with what?", 2026-12-31. "saddlebag"
+    // worked both ways: 61 fills and 37 emptyings in his logs)
+    return { fill: `fill saddlebag on ${noun}`, empty: `empty saddlebag on ${noun}` };
   }
 
   /** Examining the backpack: how to put things in and get them out (packs differ a little). */

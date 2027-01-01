@@ -29,7 +29,7 @@ test('room picture: its area\'s look and picture to match, what\'s around it, on
   assert.match(p, /Grey stone huts/);
   assert.match(p, /attached picture is of the whole area this place is in/);
   assert.match(p, /Around it .*west: a; east: c/);
-  assert.match(p, /from the middle of this place/);
+  assert.match(p, /facing one way/);
   assert.doesNotMatch(picturePrompt(r, ''), /attached picture/, 'no area picture: nothing attached');
 });
 

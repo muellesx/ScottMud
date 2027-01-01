@@ -418,6 +418,19 @@ export class ClaudePanel {
     this.spokeSinceMark = true;
   }
 
+  /** A quest guide's entry, word for word and with its own line breaks. */
+  postGuide(title: string, text: string) {
+    const el = document.createElement('div');
+    el.className = 'claude-guide';
+    const head = document.createElement('div'); head.className = 'claude-guide-title'; head.textContent = title;
+    const pre = document.createElement('pre'); pre.textContent = text;
+    el.append(head, pre);
+    this.lookingNote = null;
+    this.sink().append(el);
+    this.spokeSinceMark = true;
+    this.scroll();
+  }
+
   /** The last line written was a guide-mode "Looking for clues…" (so a run of look-ups shows it once). */
   private lookingNote: HTMLElement | null = null;
 
@@ -602,6 +615,7 @@ export function describeTool(name: string, input: Record<string, unknown> = {}):
     case 'save_book': return `📖 Filed "${s('title') || s('book_id')}"${s('domain') ? ` under ${s('domain')}${s('subject') ? ` › ${s('subject')}` : ''}` : ''}${input.append === true ? ' (more pages)' : ''}`;
     case 'list_books': return s('query') ? `· Searching the library for "${s('query')}"` : '· Checking the library';
     case 'get_book': return `· Reading ${s('book_id')} from the library`;
+    case 'set_room_commands': return `· Room commands saved: ${(Array.isArray(input?.commands) ? input.commands as { command?: unknown }[] : []).map(c => String(c?.command ?? '')).join(', ')}`;
     case 'set_listing_command': return `· Listing command saved: ${s('command')}`;
     case 'flag_room': return input.clear === true ? '· Removed the room\'s interest flag' : `◆ Flagged as interesting: ${s('reason')}`;
     case 'offer_quests': return `◆ Picked ${Array.isArray(input.quests) ? input.quests.length : ''} quests for you to choose from`;
@@ -621,6 +635,9 @@ export function describeTool(name: string, input: Record<string, unknown> = {}):
     case 'get_transcript': return '· Reading recorded game text';
     case 'nearest_unexplored': return '· Looking for rooms not yet described';
     case 'list_quests': return '· Checking the quest list';
+    case 'find_guides': return s('query') ? `· Searching the quest guides for "${s('query')}"` : '· Checking the quest guides';
+    case 'get_guide': return `· Reading the guide ${s('guide_id')}`;
+    case 'post_guide': return '· Posting the guide';
     case 'get_quest': return `· Reading quest ${s('quest_id')}`;
     case 'save_quest': return `⚑ Quest ${s('quest_id') || `${s('zone')} #${s('number') || s('name')}`.trim()}${s('status') ? ` (${s('status')})` : ''}${s('hint') ? ' + hint' : ''}`;
     case 'add_quest_lead': return `⚑ Lead for ${s('quest_id')}: ${s('text').slice(0, 80)}`;

@@ -25,11 +25,15 @@ const DRAWN: [RegExp, () => string][] = [
     // (a grinning shadow)
     `<path d="M18 4.5c7.6 0 11.5 5.6 11.5 12.4c0 5.6-1.6 8.3-1.2 14.1l-3.5-2.8l-3.2 3.3l-3.6-3.3l-3.6 3.3l-3.2-3.3l-3.5 2.8c.4-5.800-1.200-8.500-1.200-14.100C6.500 10.100 10.400 4.500 18 4.500z" fill="#0b0d08" stroke="#a9cf45" stroke-width="1.200"/><path d="M10.500 12.500l6 3.200c-1.200 2.600-5.400 2-6-3.200zM25.500 12.500l-6 3.200c1.200 2.600 5.400 2 6-3.200z" fill="#d8ff62"/><path d="M10.800 20.200c4.400 2.600 10 2.600 14.400 0c-.8 5.200-13.600 5.200-14.400 0z" fill="#d8ff62"/><path d="M14.600 21.500v2.300M18 22v2.200M21.400 21.500v2.300" stroke="#0b0d08" stroke-width="1.100"/>`)],
   [/\bprismatic|multicolou?red|\brainbow/, () => art('prism', '#30365c', '#0b0d1c',
-    // (from the caster's hand, low at the left, a beam fanning into its colours)
+    // (a glass prism in the middle: a hair of white light in at its left face, out of its right one as a spray of colours)
     (() => {
-      const from = [5, 31], ends = [[8, 0], [15.5, 0], [23, 0], [30.5, 0], [36, 5], [36, 12.500], [36, 20]], hue = ['#ff4b4b', '#ff9d3a', '#ffe24a', '#4fdc6a', '#46b7ff', '#a566ff'];
-      return hue.map((c, i) => `<path d="M${from}L${ends[i]}${i === 3 ? 'L36 0' : ''}L${ends[i + 1]}z" fill="${c}"/>`).join('')
-        + '<circle cx="5" cy="31" r="7" fill="#fff" fill-opacity="0.35"/><circle cx="5" cy="31" r="4" fill="#fff"/>';
+      const hue = ['#ff4b4b', '#ff9d3a', '#ffe24a', '#4fdc6a', '#46b7ff', '#a566ff'], n = hue.length, face = (y: number) => 18 + 6.2 * (y - 12) / 11;
+      const near = (i: number) => 16.2 + i * 2.6 / n, far = (i: number) => 11.5 + i * 16 / n; // (each colour's edge at the glass, and at the icon's)
+      return hue.map((c, i) => `<path d="M${face(near(i)).toFixed(2)} ${near(i).toFixed(2)}L36 ${far(i).toFixed(2)}V${far(i + 1).toFixed(2)}L${face(near(i + 1)).toFixed(2)} ${near(i + 1).toFixed(2)}z" fill="${c}"/>`).join('')
+        + '<path d="M18 12L24.200 23H11.800z" fill="#bcd8ff" fill-opacity="0.2"/>'
+        + `<path d="M14.900 17.500L${face(near(0)).toFixed(2)} ${near(0)}L${face(near(n)).toFixed(2)} ${near(n).toFixed(2)}z" fill="#fff" fill-opacity="0.5"/>`
+        + '<path d="M18 12L24.200 23H11.800z" fill="none" stroke="#eaf4ff" stroke-width="1.100" stroke-linejoin="round"/>'
+        + '<path d="M0 21.500L14.900 17.500" stroke="#fff" stroke-width="0.700"/>';
     })())],
   [/\begg\b/, () => art('egg', '#8a4a17', '#231004',
     // (the white egg, its strength going up from it)

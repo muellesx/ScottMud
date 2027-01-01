@@ -35,6 +35,12 @@ export interface ShopWare {
   category?: string;
   /** Off a menu, pricelist or sign: as many as he likes, one price, and no "list <it>" or "show <it>" to ask about it. */
   menu?: boolean;
+  /** The menu's heading it stands under ("DRINKS"). */
+  section?: string;
+  /** A room for the night: the command that rents it, where it's known. */
+  rent?: string;
+  /** Its price isn't known (a room only offered in words). */
+  unpriced?: boolean;
   /** The command whose reply listed it, where a room has several lists. */
   list?: string;
 }
@@ -69,7 +75,7 @@ export function parseShopList(text: string): ShopListing {
   const by = new Map<string, ShopWare>();
   let truncated = false;
   const add = (rawName: string, cc: number, count = 1, category?: string) => {
-    const name = rawName.replace(/^(?:an?|the)\s+/i, '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const name = rawName.replace(/\s*\.{2,}\s*:?\s*$/, '').replace(/^(?:an?|the)\s+/i, '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
     if (!name || count <= 0) return;
     const w = by.get(name);
     if (w) { w.count += count; w.cc = Math.min(w.cc, cc); w.maxCc = Math.max(w.maxCc, cc); }
@@ -102,7 +108,7 @@ export function parseShopList(text: string): ShopListing {
       const name = cells.find(c => /[a-z]{2}/i.test(c) && !coinCell.test(c) && !fourCell.test(c));
       if (!priced || !name) continue;
       const qi = cells.findIndex((c, i) => i !== hashCol && /^\d+$/.test(c));
-      add(name.replace(/\.{2,}$/, ''), cc, qi >= 0 ? Number(cells[qi]) : 1);
+      add(name.replace(/\s*\.{2,}:?$/, ''), cc, qi >= 0 ? Number(cells[qi]) : 1);
       continue;
     }
     if (/^\s*Qty\s+.*\bName\s+PC\s+GC\s+SC\s+CC\b/i.test(line)) { paired = true; continue; }
@@ -138,12 +144,13 @@ const COIN_CC: Record<string, number> = { p: 1728, g: 144, s: 12, c: 1 };
  */
 export function parseMenu(text: string): ShopListing {
   const by = new Map<string, ShopWare>();
-  let last = '';
+  let last = '', section: string | undefined;
   for (const raw of text.split('\n')) {
     // (the box around it: rules, stars and corners at either side)
     const line = raw.replace(/^[\s>|*+]+/, '').replace(/[\s|*+\\]+$/, ''), before = last;
     last = line;
     const m = MENU_PRICE.exec(line);
+    { const h = /^[^A-Za-z]*([A-Z][A-Za-z '&-]{2,28}?)\s*(:?)[\s.=_-]*$/.exec(line); if (h && !m && (h[2] || /^[A-Z '&-]+$/.test(h[1]))) section = h[1].trim(); }
     if (!m) continue;
     const bullet = /^-\s+/.test(line);
     let name = m[1].replace(/^(?:-+\s+|\d+[.)]\s*)/, '').replace(/^[A-Z][A-Za-z ]*:\s+(?=\S)/, '');
@@ -158,7 +165,7 @@ export function parseMenu(text: string): ShopListing {
     const prices = each ? [...each[1].split('/').filter(x => x.trim()), each[2]].map(n => Number(n) * COIN_CC[each[3].toLowerCase()])
       : [[...m[2].matchAll(/(\d+)\s*([pgsc])/gi)].reduce((a, c) => a + Number(c[1]) * COIN_CC[c[2].toLowerCase()], 0)];
     const lo = Math.min(...prices), hi = Math.max(...prices), had = by.get(name);
-    if (had) { had.cc = Math.min(had.cc, lo); had.maxCc = Math.max(had.maxCc, hi); } else by.set(name, { name, count: 1, cc: lo, maxCc: hi, menu: true });
+    if (had) { had.cc = Math.min(had.cc, lo); had.maxCc = Math.max(had.maxCc, hi); } else by.set(name, { name, count: 1, cc: lo, maxCc: hi, menu: true, ...(section ? { section } : {}) });
   }
   return { wares: [...by.values()], truncated: false, empty: false };
 }
@@ -202,3 +209,29 @@ export function coinsShort(cc: number): string {
   const p = Math.floor(cc / 1728), g = Math.floor((cc % 1728) / 144), s = Math.floor((cc % 144) / 12), c = cc % 12;
   return [p && `${p}p`, g && `${g}g`, s && `${s}s`, c && `${c}c`].filter(Boolean).join(' ');
 }
+
+// ---- several at once
+/** How many a Buy 10 asks for, until a shop says it's too many. */
+export const BULK = 10;
+const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+// "You cannot buy more than 6 items at a time!" (the Silver Swan), "You can't buy more than 20 at a time.", "… can only fix a
+// maximum of 10 items at a time." (a marble inn), "You cannot buy more than 20 meals or drinks at a time." (lib/pub.c)
+const TOO_MANY = /\b(?:(?:can't|cannot|can not|may not) (?:buy|order|purchase) more than|(?:only|at) [\w ]{0,30}?(?:maximum of|most)) (\w+)\b[^.!]{0,40}?\bat (?:a time|once)\b/i;
+/** The most a shop sells in one go, by its own words in a reply: null where it doesn't say. */
+export function saidLimit(reply: string): number | null {
+  const m = TOO_MANY.exec(reply.replace(/\s+/g, ' '))?.[1].toLowerCase();
+  if (!m) return null;
+  const n = /^\d+$/.test(m) ? Number(m) : NUMBERS.indexOf(m);
+  return n > 0 ? n : null;
+}
+/** The same, by the last thing it said of it: refusing an order, or on its menu or sign. */
+export function shopLimit(replies: readonly { cmd: string; reply: string }[]): number | null {
+  for (let i = replies.length - 1; i >= 0; i--) {
+    if (!/^(?:\[claude\]\s*)?(?:buy|order|list|read|exa|examine)\b/i.test(replies[i].cmd.trim())) continue;
+    const n = saidLimit(replies[i].reply);
+    if (n) return n;
+  }
+  return null;
+}
+/** How many to ask for: what the player set for the shop, else ten, and never more than it says it sells. */
+export const bulkOf = (set: number | undefined, limit: number | null) => Math.max(1, Math.min(set ?? BULK, limit ?? Infinity));

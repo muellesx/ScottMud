@@ -12,11 +12,13 @@ import { Consoles } from './consoles';
 import { herbFindChance } from './mechanics'; // (first: a replay's clock is in place before anything sets a timer)
 import { Daytime } from './daytime';
 import { herbSurvey, needsHerbCheck } from './herbsurvey';
+import { LOOT_AREAS, lootRun, REFILL_MS, type LootProgress } from './lootrun';
 import { MiddleEarthClock, showTime, type Anchor } from './metime';
+import { KaladClock, inKalad, showKalad, type KaladKept } from './kaladtime';
 import { isPasserBy, movedLine } from './passerby';
 import { sellLoads, timeToBank, stepsBetween } from './saleloads';
-import { parseSaddlebag, steedNeedLine, steedNeedFill, STEED_NEEDS, steedWatchLine, steedWatchEntered, steedWatchTick, type SteedNeed, type SteedWatch, type SteedEvent } from './steed';
-import { SkillBar, COLS, type Skill, type SkillState } from './skillbar';
+import { parseSaddlebag, steedNeedLine, steedNeedFill, STEED_NEEDS, steedWatchLine, steedWatchEntered, steedWatchTick, steedWatchClosed, steedStabled, type SteedNeed, type SteedWatch, type SteedEvent } from './steed';
+import { SkillBar, drawSkill, press, skillSig, skillTip, COLS, type Press, type Skill, type SkillState } from './skillbar';
 import { readHerb, bracketName, namesForLook, whichHerb, herbLabel, HERB_GROUPS, herbStat, type HerbUse, herbsOnlyPossible, searchesAllHerbs } from './herbs';
 import { parseSpellList, parseSpellHelp, learnedLine, isCombatSpell, isComponent, isShard, SHARD_BOX, isShatterSpell, gemMakes, shatterLine, nothingToShatter, specialLine, type Spell } from './spells';
 import { effectOf, herbOwnLine, measured, jarEffect, observedAverage, COOLDOWN_READY, type EffectKind } from './herbeffects';
@@ -37,7 +39,7 @@ import { chime, askTone, arrivedTone, alarm, celebrate, chaChing } from './sound
 import { RoomDetails } from './roomdetails';
 import { Links, refKind, refId } from './links';
 import { Correlator, scanAllAsync } from './correlate';
-import { Places } from './places';
+import { lodging, LODGED, Places } from './places';
 import { yes, known, said, textOf, placeDef, SALES, TRADES, type SaleId } from './roomfacts';
 import { singular, Supplies, STOMACH, HUNGRY_AT, PACK, HERB_BOX, HERB_KEY, oneOf as oneOfSupply } from './supplies';
 import { ConnectionsView } from './connectionsview';
@@ -45,11 +47,11 @@ import { PAGER_RE, isAttackLine, LOOK_ONLY } from './agent';
 import { TextEditor, isEditorPrompt } from './texteditor';
 import { pickWord, headNoun, ORDINALS } from './pickword';
 import { SHIP_IN, travel, VoyageIO } from './voyage';
-import { Players, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
+import { Players, SELF, PlayerWatcher, Person, descKey, splitContents, dossierFromCommand, PlayerLinker, playerLike } from './players';
 import { Conversations, Lore } from './conversations';
 import { thingWord, thingNumber, livingAt, livingIndex, orderFrom, THING_ORDERS, type StackPart, type ThingOrder } from './pickword';
-import { Npcs, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
-import { Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob, ungender } from './combat';
+import { Npcs, callsItself, APPRAISE_NEXT, examinedDesc, looksLiving, ownerIn, GENERATED, rankOfCompare, rankOf, foeStats, comparedName, isCompared, classOf, className, rankLevel, RANK_LABELS, spreadText, type StatBands } from './npcs';
+import { TURN_TO, healthWord, Encounter, Foe, foeWord, YOU_HIT, HEALTH_REPLY, YOU_ATTACK, YOU_ASSIST, judgeCompare, counted, sameMob, ungender } from './combat';
 import { Team, type Mate } from './team';
 import { GamePanels, type PanelGroup } from './panels';
 import { EncounterView, healthFill, manaBar, vitalBar, type RosterMob } from './encounterview';
@@ -64,21 +66,35 @@ import { CombatModel } from './combatmodel';
 import { Equipment, skillLevel, ARMOUR_COMPARE, Item, LOOT, notAPickup, COMPARE_REPLY, OFFER, NOT_INTERESTING, coinsToCc } from './equipment';
 import { EquipmentView, type EquipmentViewDeps } from './equipmentview';
 import { readHerbSale } from './herbsale';
-import { parseShopList, joinListings, menuWords, coinsShort as ccShort, type ShopWare } from './shop';
+import { wareKinds, herbTest } from './warekinds';
+import { scarFigures, npcFigures, itemFigures, type Figure } from './numbers';
+import { NumbersView } from './numbersview';
+import { fromBand, type Estimate } from './estimate';
+import { parseShopList, bulkOf, saidLimit, shopLimit, joinListings, menuWords, coinsShort as ccShort, type ShopWare } from './shop';
 import { askList, listingCommand, listsKind, tidyCmd, usualCommands } from './listings';
 import { ListingDialog } from './listingdlg';
-import { roomCommands, verbSpread, whenText, holds, type CommandInfo, type RoomState } from './roomcommands';
-import { bootOf, planVisit, due as askDue, sizingKind, Visit, TIMED, type Kind } from './discovery';
+import { roomCommands, verbSpread, whenText, holds, captainOf, KEY_USED, type CommandInfo, type RoomState } from './roomcommands';
+import { resultText, resultChoices, type Has } from './commandresult';
+import { bootOf, planVisit, due as askDue, sizingKind, sameOne, Visit, TIMED, type Kind } from './discovery';
 import { ShopView } from './shopview';
 import { NpcsView } from './npcsview';
-import { PlayersView } from './playersview';
+import { PlayersView, type PlayersViewDeps } from './playersview';
+import { Guilds, guildBook } from './guilds';
+import { GuildsView, type GuildsViewDeps } from './guildsview';
 import { MapView, ScarMarker } from './mapview';
 import { Vitals, vitalFill, vitalLadder, INTOX_LADDER, loadColor, HEALTH_LADDER } from './vitals';
 import { completionText } from './completion';
 import { SettingsDialog } from './settings';
 import { Agent, AgentState } from './agent';
 import { Transcriber } from './transcript';
-import type { XpGuild } from './xpmeter';
+import { guildJoined, type XpGuild } from './xpmeter';
+import { SongbookView } from './songbookview';
+import { pickHerb, LASTING_EATEN, LASTING_MS, type HerbChoice } from './autoherb';
+import { described, newFace, portraitPrompt, selfPerson, type Face } from './playerpicture';
+import { parseWho, whoCards, whoLine, WhoView, WHO_FILTER, type WhoFilter, type WhoState } from './wholist';
+import { nextAuto, songRestMs, Toggles, type AutoSkill } from './autocast';
+import { minstrelLine, minstrelSkills, parseSongbook, songCommand, joinedMinstrels, copiedSong, songBegun, isHealing, songHealed, songFailed, SONG_LANDS, songNote, powerWay, songForCombat, songsAbout, wantsFoe, type MinstrelData } from './minstrel';
+import { HealRates, chooseHeal, type HealChoice } from './healing';
 import { learnWords, emptyLearnt, itemNoun, type ItemWordsLearnt } from './itemwords';
 import { thingCommands } from './thingcmds';
 import { gotten, itemNouns, mayAnswer, nth, pluralName, sameThing, splitOrdinal } from './naming';
@@ -86,11 +102,12 @@ import { MapSearch } from './search';
 import { ClaudePanel } from './claudepanel';
 import { QuestBook, questKnowhow } from './quests';
 import { Library } from './library';
+import { Guides } from './guides';
 import { LibraryView } from './libraryview';
 import { RoomPictures, artGroup, setStretchGroup } from './pictures';
 import { skillGate, staleWhy } from './staleness';
 import { questItemsIn, nounsIn, wantedThings } from './inquiry';
-import { isDetritus, isCoins } from './detritus';
+import { isDetritus, isCoins, isLeftover, DROP_LEFTOVERS } from './detritus';
 import { QuestView } from './questview';
 import type { QuestExtras, Quest } from './quests';
 import { byId, openPop, isOpen, PopName } from './popouts';
@@ -292,7 +309,7 @@ function tell(text: string) {
 const toldEarly: string[] = [];
 const playerLinker = new PlayerLinker(() => players);
 output.linker = t => playerLinker.find(t);
-output.onPerson = id => { openPop('players', 'players-dlg'); playersView?.reveal(id); };
+output.onPerson = id => showPlayer(id);
 /** The consoles above the main one (consoles.ts): lines their filters take move to them. */
 const consoles = new Consoles($('left'), $('output-wrap'), output, $('output'));
 // (the encounter is declared further down: read only once the file has loaded)
@@ -325,9 +342,9 @@ function askScarHealth() { askHealth(null); }
  * One check of everyone's health: "health all" answers with his own ("You are physically … and mentally …") and then
  * everyone's he can see in the room, his foes all among them (cmd/live/state.c health: "all" is display_self and then
  * parse_this "[the] %l", each "The <name> is <word>.", in the room's order). So his own and every foe's in one command,
- * for what used to be "health" and "health enemy" each. Only when the one he struck has a look-alike here is it
- * "health enemy" (the game's own word for the one he fights): "health all" names two alike the same, and which is
- * which can't be told. Asked at most every 1.5 s, quietly but ahead of the queue, under one "Assessing Health" fold a fight.
+ * for what used to be "health" and "health enemy" each. Only while the one he's on has a look-alike here, and which of
+ * them it is isn't known yet, is it "health enemy" (the game's own word for the one he fights): "health all" names two
+ * alike the same, and what "health enemy" said tells which of its lines is his (Encounter.healthAll). Asked at most every 1.5 s, quietly but ahead of the queue, under one "Assessing Health" fold a fight.
  */
 let healthT = 0, healthFoe: Foe | null = null;
 let healthFold: { fold: ReturnType<Output['fold']>; roomId?: string; at: number } | null = null;
@@ -339,10 +356,10 @@ function askHealth(f: Foe | null) {
   const foe = healthFoe && encounter.list.includes(healthFoe) ? healthFoe : null;
   healthFoe = null;
   selfHealthAt = healthAskedAt = Date.now();
-  const here = mapper.current?.id ? livingCounts(mapper.current.id) : undefined;
-  const alike = !!foe && [...(here ?? new Map<string, number>())].filter(([d]) => sameMob(d, foe.desc)).reduce((t, [, n]) => t + n, 0) > 1;
+  const alike = !!foe && Math.max(encounter.here(foe.desc) ?? 0, encounter.count(foe.desc)) > 1;
   if (foe) healthAsk = { desc: foe.desc, at: Date.now() };
-  const cmd = foe && alike ? `health ${target(foe)}` : 'health all';
+  if (foe && encounter.here(foe.desc) === 1 && encounter.count(foe.desc) === 1) foe.copy = 1; // (the only one of its kind here)
+  const cmd = foe && alike && !foe.copy ? `health ${target(foe)}` : 'health all';
   // (one fold for the fight's checks, or for a check out of a fight, while he stays where he is)
   // ("Monitoring battle with the grim male orc", every foe of the fight named as they join it)
   const foes = [...new Set(encounter.list.map(x => x.desc))];
@@ -405,19 +422,21 @@ function renderLoadMeter() {
 // The steed and its commands are a domain's (Bree's stable), not the mudlib's: "hpack" lists the saddlebag as a boxed
 // table ("| augmented mail hauberk | Torso | 2 |"), or "The leather saddlebag (open) is empty."; "hglance" says
 // "Your steed is very thirsty." / "…hungry." / "…not tired." (steed.ts).
-let steedAskAt = 0, steedBagT = 0;
+let steedAskAt = 0, steedBagT = 0, steedLinkAt = 0; // (steedLinkAt: when the link last opened)
 let steedRefused: { extra: number; at: number } | null = null;
 /** Where his steed is, as the game's own lines say (steed.ts): kept over a reload. */
 let steedWatch: SteedWatch = (() => { try { return JSON.parse(localStorage.getItem('steedWatch') ?? '') as SteedWatch; } catch { return { how: 'unknown' }; } })();
 /** A room in a few words: its short name, or the start of its first sentence. */
 const steedRoomName = (r: Room) => { const t = (r.short || r.name.split(/[.!?]/)[0]).replace(/\s+/g, ' ').trim(); return t.length > 48 ? `${t.slice(0, 46).replace(/\s+\S*$/, '')}…` : t; };
+/** "in Edoras", but "on a grassy plain" as it is. */
+const steedRoomIn = (r: Room) => { const n = steedRoomName(r); return /^(?:on|in|at|before|inside|outside|under|near|by|along|beside)\b/i.test(n) ? n[0].toLowerCase() + n.slice(1) : `in ${n}`; };
 function steedSet(next: { state: SteedWatch; event?: SteedEvent } | SteedWatch) {
   const st = 'state' in next ? next.state : next, ev = 'state' in next ? next.event : undefined;
   if (st === steedWatch && !ev) return;
   steedWatch = st; localStorage.setItem('steedWatch', JSON.stringify(st));
   const s = supplies?.data.steed?.name;
   if (ev && s) {
-    const at = st.roomId ? mapper.data.rooms[st.roomId] : undefined, where = at ? ` in ${steedRoomName(at)}` : '';
+    const at = st.roomId ? mapper.data.rooms[st.roomId] : undefined, where = at ? ` ${steedRoomIn(at)}` : '';
     // (it didn't follow: said loudly, at once, since nothing in the game says so; walked away from: said once, quietly)
     if (ev === 'behind') { alarm(); output.warn(`[ScottMud] The ${s} did not follow: it was left${where}.`); claudePanel?.note(`The ${s} did not follow Scar: it was left${where}. Click its card to walk back.`, 'error'); }
     else claudePanel?.note(`The ${s} is not being led: it stays${where}.`);
@@ -442,6 +461,7 @@ function steedNeed(need: SteedNeed, word: string) {
 function steedCardLine(t: string) {
   const s = supplies?.data.steed?.name;
   if (!s) return;
+  if (steedStabled(t)) { supplies!.steedGone(); steedSet({ how: 'unknown' }); renderSteed(); return; }
   const nl = steedNeedLine(t);
   if (nl) steedNeed(nl.need, nl.word); // ("hglance", typed or asked quietly)
   // (anything put in or taken from the saddlebag: the bag listed again, a moment later)
@@ -478,6 +498,9 @@ function steedBagRead(reply: string) {
 function steedAsk() {
   const s = supplies?.data.steed?.name;
   if (!s || !connected || !steedHere() || quiet || quietQueue.length || claudeBusy() || sellingNow) return;
+  // (logged in again: the room he's in isn't known until the game has listed it. Asked before that, "What?" had the horse
+  // he quit on forgotten, and where it stood, 2026-12-30)
+  { const id = mapper.current?.id; if (steedLinkAt && !(Date.parse((id && lastContents.get(id)?.at) || '') > steedLinkAt)) return; }
   if (!supplies!.data.steedBag) steedBagSoon(); // (its bag not listed yet: once)
   if (Date.now() - steedAskAt < (encounter.active ? TIMED.steedVitals.fighting : TIMED.steedVitals.every)) return;
   steedAskAt = Date.now();
@@ -491,7 +514,7 @@ function steedAsk() {
       quietly('hpack', bag => {
       if (parseSaddlebag(bag)) { steedBagRead(bag); return; }
       const id = mapper.current?.id;
-      if (!(id && (lastContents.get(id)?.parts ?? []).some(p => counted(p).desc.toLowerCase() === s))) { supplies?.steedGone(); steedSet({ how: 'unknown' }); renderSteed(); claudePanel.note(`No ${s.replace(/^(?:an?|the) /i, '')} any more ("hglance" is "What?"): its card is gone.`); }
+      if (!(id && (lastContents.get(id)?.parts ?? []).some(p => counted(p).desc.toLowerCase() === s))) { const was = steedWatch.roomId ? mapper.data.rooms[steedWatch.roomId] : undefined; supplies?.steedGone(); steedSet({ how: 'unknown' }); renderSteed(); claudePanel.note(was ? `The ${s} is no longer ${steedRoomIn(was)}, where it was left: its card is gone.` : `No ${s.replace(/^(?:an?|the) /i, '')} any more ("hglance" is "What?"): its card is gone.`); }
       }, false, gagFold(`Assessing the ${s.replace(/^(?:an?|the) /i, '')}`));
       return;
     }
@@ -525,11 +548,11 @@ function renderSteed() {
   const pic = document.createElement('div'); pic.className = 'steed-portrait';
   const url = mobPicture(s.name);
   if (url) pic.style.backgroundImage = `url("${url}")`; else pic.textContent = '🐎';
-  pic.title = `${s.name}${here ? '' : stands ? ` (${steedWatch.behind ? 'it did not follow: left' : 'left'} in ${steedRoomName(stands)}: click to walk there)` : ' (not here)'}`;
+  pic.title = `${s.name}${here ? '' : stands ? ` (${steedWatch.behind ? 'it did not follow: left' : 'left'} ${steedRoomIn(stands)}: click to walk there)` : ' (not here)'}`;
   const side = document.createElement('div'); side.className = 'steed-vitals';
   const name = document.createElement('div'); name.className = 'enc-top-name'; name.textContent = s.name.replace(/\b\w/g, c => c.toUpperCase());
   side.append(name);
-  if (stands) { const w = document.createElement('div'); w.className = 'steed-where'; w.textContent = `${steedWatch.behind ? 'Left behind' : 'Left'} in ${steedRoomName(stands)}`; side.append(w); }
+  if (stands) { const w = document.createElement('div'); w.className = 'steed-where'; w.textContent = `${steedWatch.behind ? 'Left behind' : 'Left'} ${steedRoomIn(stands)}`; side.append(w); }
   // (tired, thirsty, hungry, top to bottom: each full when it's not at all, draining as the need grows)
   const COLOR: Record<SteedNeed, string> = { tired: '#e0a526', thirsty: '#4aa3d9', hungry: '#b9853e' };
   const when = v?.at ? ` (hglance, ${new Date(v.at).toLocaleTimeString()})` : '';
@@ -595,6 +618,8 @@ const territories = new Map<string, { key: string; name: string; sec?: string } 
 /** Create herb run, going: how far it has got, and whether he has asked it to stop. */
 let herbSurveying: { stop: boolean; checked: number; spots: number } | null = null;
 let herbRun: { zone?: string; visited: Set<string>; stop: boolean; found: number; searched: number } | null = null;
+/** A loot run, going (lootrun.ts): where, how far it has got, and why it was told to stop. */
+let looting: { area: string; stop: string | null; p?: LootProgress } | null = null;
 let wantedCache: { at: number; map: Map<string, string[]> } | null = null;
 const COMPONENT_LOW = 3;
 /** A herb-panel redraw the spells asked for, waiting for the next tick (see renderSpells). */
@@ -618,6 +643,7 @@ let statsSaveTimer: number | undefined;
 let growthSaveTimer: number | undefined;
 let questView: QuestView;
 let library: Library;
+let guides = new Guides(null);
 let links: Links;
 let correlator: Correlator;
 let connView: ConnectionsView | undefined;
@@ -635,7 +661,7 @@ let players: Players;
 let conversations: Conversations | undefined;
 let lore: Lore | undefined;
 let convSaveTimer: number | undefined;
-let playersView: PlayersView | undefined;
+let playersView: PlayersView | undefined, whoView: WhoView | undefined;
 let npcs: Npcs | undefined;
 let npcsView: NpcsView | undefined;
 let latencyView: LatencyView | undefined;
@@ -665,7 +691,7 @@ const recentPlay: { t: number; cmd?: string; line?: string; room?: string }[] = 
 function notePlay(e: { cmd?: string; line?: string }) {
   if (e.cmd) { possessionsCommand(e.cmd); herbCommand(e.cmd); }
   if (e.cmd && /^\s*sell\b/i.test(e.cmd)) sellRecheck();
-  if (e.cmd) { seenCommand(e.cmd); packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); searchSent(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); supplies?.steedLine(e.line.replace(/^(?:>\s*)+/, '').trim()); steedCardLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); meTimeLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); hotSignLine(e.line); herbSearchLine(e.line); spellLine(e.line); effectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
+  if (e.cmd) { seenCommand(e.cmd); packPutCommand(e.cmd); growth?.onCommand(e.cmd); supplies?.onCommand(e.cmd); finances?.onCommand(e.cmd); gemBankCommand(e.cmd); herbTyped(e.cmd); if (herbUsePending && !/^\s*(?:eat|apply|chew|smoke|inhale|drink|open|get|close)\b/i.test(e.cmd)) herbUsePending.moved = true; /* (a command after the herb: what follows is its reply, not the herb's) */ herbSearchCommand(e.cmd); searchSent(e.cmd); herbShowCommand(e.cmd); { const c = /^\s*cast\s+(\w+)\s*$/i.exec(e.cmd); const sp = c ? supplies?.data.spells?.[c[1].toLowerCase()] : undefined; if (sp && isCombatSpell(sp)) combatLog?.specialCast(sp.name); } } else if (e.line) { fareLine(e.line.replace(/^(?:>\s*)+/, '').trim()); packFillLine(e.line.replace(/^(?:>\s*)+/, '').trim()); supplies?.steedLine(e.line.replace(/^(?:>\s*)+/, '').trim()); steedCardLine(e.line.replace(/^(?:>\s*)+/, '').trim()); possessionsLine(e.line.replace(/^(?:>\s*)+/, '').trim()); skillsLine(e.line); xpMeter?.line(e.line); packCapacityLine(e.line); supplies?.qlistLine(e.line); herbLine(e.line); landTimeLine(e.line); gearHarmLine(e.line); const blow = combatLog?.line(e.line, { foeKey: fightFoeKey, armourAt, wielded: () => supplies?.data.wielded ?? [], fight: fightNow }); if (combatLog?.lastKind) output.markRecent(e.line, combatLog.lastKind === 'mine' ? 'blow-mine' : 'blow-theirs'); if (blow || combatLog?.lastKind) consoles.moveRecent(e.line); customBlow(); if (/^(?:>\s*)*You killed\b/.test(e.line)) combatLog?.flush(); growth?.onLine(e.line); stoneLine(e.line); grindLine(e.line); daytime.line(e.line); herbEffectLine(e.line); herbVerbLine(e.line); herbIdentifyLine(e.line); herbShopLine(e.line); meditateLine(e.line); hotSignLine(e.line); herbSearchLine(e.line); spellLine(e.line); effectLine(e.line); encounterLine(e.line); equipLoot(e.line); itemSources(e.line); keepBought(e.line); lootLine(e.line); const a = APPRAISE_NEXT.exec(e.line.trim()); if (a) appraiseNext = a[1].toLowerCase(); const o = /^Appraise object\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (o) objectNext = o[1].toLowerCase(); const tr = /^Trading\s+(?:\d+ [pgsc]\s+)*\s*([a-z]+ [a-z]+)\s{2,}[a-z]+ [a-z]+\s*$/i.exec(e.line.trim()); if (tr) tradingNext = tr[1].toLowerCase(); }
   recentPlay.push({ t: Date.now(), room: mapper?.current?.id, ...e });
   const cut = Date.now() - 3 * 60_000;
   while (recentPlay.length && (recentPlay[0].t < cut || recentPlay.length > 1500)) recentPlay.shift();
@@ -908,6 +934,7 @@ function processLine(raw: string, isPrompt: boolean) {
   // Scar died: his stats shrank, mostly inside their steps (std/player/death_sec.c): meditation's readings of them no longer hold
   if (!isPrompt && /^You (?:die|are dead)\b/.test(plain.replace(/^(?:>\s*)+/, '').trim()) && Date.now() > replayingUntil) stats?.died();
   if (lampEv) onLampEvent(lampEv);
+  if (lampEv === 'inventory') roomDetails?.refresh(); // (a command that needs something held)
   if (!isPrompt && plain.trim()) { notePlay({ line: plain }); if (/^(?:>\s*)*You feel more experienced!\s*$/.test(plain.trim())) questSolved(); }
   for (const c of trig.commands) sendCommand(c, true);
 }
@@ -1039,6 +1066,7 @@ function fightPanels() {
 }
 /** Whether the Codex counts this description as a mob (not an NPC that's only maybe one, never a player). */
 /** Scar's own steed (its description as the room gives it): never sized up, fought or taken for a mob. */
+encounter.here = desc => { const id = mapper.current?.id; return id ? [...livingCounts(id)].reduce((t, [d, n]) => t + (sameMob(d, desc) ? n : 0), 0) : undefined; };
 function isSteed(desc: string): boolean { const s = supplies?.data.steed?.name; return !!s && desc.toLowerCase() === s; }
 function isMobDesc(desc: string, roomId: string): boolean {
   if (players?.find(desc) || !npcs || isSteed(desc)) return false;
@@ -1059,7 +1087,10 @@ function fightRoster(): RosterMob[] {
     for (const f of foes.filter(x => sameMob(desc, x.desc) && x.copy && x.copy <= n && !slots[x.copy - 1])) slots[f.copy! - 1] = f;
     for (const f of foes.filter(x => sameMob(desc, x.desc) && !slots.includes(x))) { const i = slots.indexOf(null); if (i < 0) break; slots[i] = f; }
     for (const f of slots) if (f) foes.splice(foes.indexOf(f), 1);
-    slots.forEach((f, k) => out.push({ desc, copy: k + 1, foe: f, picture: mobPicture(desc) }));
+    // (which place is whose, once it's known: every foe's own, or all but one, which has the place left)
+    const unsure = slots.filter(f => f && !f.copy).length;
+    const sure = n > 1 && (!unsure || (unsure === 1 && slots.every(Boolean)));
+    slots.forEach((f, k) => out.push({ desc, copy: k + 1, ...(sure ? { nth: ORDINALS[k] } : {}), foe: f, picture: mobPicture(desc) }));
   }
   for (const f of foes) out.push({ desc: f.desc, copy: out.filter(m => m.desc === f.desc).length + 1, foe: f, picture: mobPicture(f.desc) });
   return out;
@@ -1353,7 +1384,14 @@ function npcWord(desc: string): string {
   const here = mapper.current?.id ? livingCounts(mapper.current.id) : undefined;
   return here?.has(desc) ? pickWord(desc, 1, here, creatureNouns) : creatureNouns(desc)[0];
 }
-let healthBurst: { desc: string; n: number; at: number } | null = null;
+/** The lines of a "health all" as they come, by description: taken together once the last is in (Encounter.healthAll). */
+let healthBurst: { lines: Map<string, string[]>; t: number } | null = null;
+function healthBurstDone() {
+  const b = healthBurst;
+  if (!b) return;
+  window.clearTimeout(b.t); healthBurst = null;
+  for (const [d, lines] of b.lines) encounter.healthAll(d, lines);
+}
 function askFoeHealth(f: Foe) {
   if (!connected || REPLAY || !encounter.list.includes(f)) return;
   askHealth(f); // ("health all": his own and every foe's at once)
@@ -1394,6 +1432,7 @@ function finishCompare() {
   const c = compareAsk;
   compareAsk = null;
   if (!c) return;
+  if (!isCompared(c.lines.join('\n'), c.desc)) c.lines = []; // (someone else was compared)
   const f = encounter.list.find(x => x.desc === c.desc) ?? { desc: c.desc, since: c.at }; // (killed meanwhile: still worth a picture for next time)
   const text = c.lines.join('\n').trim();
   if (f && text) { f.compare = text; f.size = judgeCompare(text); encounterView?.render(); }
@@ -1440,15 +1479,14 @@ window.setInterval(() => {
 /** A combat line: the aggro list, and after a blow on a foe, how it's holding up. */
 function encounterLine(line: string) {
   const t = line.replace(/^(?:>\s*)+/, '').trim();
-  if (healthAsk && Date.now() - healthAsk.at < 3000 && encounter.health(healthAsk.desc, t)) { healthAsk = null; return; }
-  // anyone's health in the game's words while fighting (his own "health all" too): two of the same
-  // description answer in turn (the first about the one he's fighting, the next about the other)
+  // "health all": his own line, then everyone's in the room's order, two of a kind named the same. All of them are
+  // taken together. A line on its own is "health enemy"'s, the one he's on.
+  if (encounter.active && HEALTH_SELF.test(t)) { healthBurstDone(); healthBurst = { lines: new Map(), t: window.setTimeout(healthBurstDone, 80) }; }
   const hr = encounter.active ? HEALTH_REPLY.exec(t) : null;
-  if (hr) {
-    const d = hr[1].toLowerCase();
-    const nth = healthBurst && healthBurst.desc === d && Date.now() - healthBurst.at < 1500 ? healthBurst.n + 1 : 0;
-    if (encounter.health(d, t, nth)) { healthBurst = { desc: d, n: nth, at: Date.now() }; return; }
-  }
+  if (hr && healthBurst && healthWord(t)) { const d = hr[1].toLowerCase(); healthBurst.lines.set(d, [...(healthBurst.lines.get(d) ?? []), t]); return; }
+  if (t && !HEALTH_SELF.test(t)) healthBurstDone();
+  if (healthAsk && Date.now() - healthAsk.at < 3000 && encounter.health(healthAsk.desc, t)) { healthAsk = null; return; }
+  if (hr && encounter.health(hr[1], t)) return;
   // the compare reply: what comes back in the moment after asking, other than the fight's own blows
   if (compareAsk && !compareAsk.closed && t && !YOU_HIT.test(t) && !/^(?:You (?:attack|killed|feel)|The [\w' -]+ (?:attacks|died|hits|misses))\b/.test(t)) compareAsk.lines.push(t);
   const attacked = YOU_ATTACK.exec(t) ?? YOU_ASSIST.exec(t);
@@ -1458,6 +1496,7 @@ function encounterLine(line: string) {
   const atk = /^(?:The |An? )?([a-z][\w' -]{2,60}?) attacks you!?$/.exec(t);
   if (atk && npcs && !encounter.list.some(f => f.desc === atk[1].toLowerCase())) { const n = npcs.find(atk[1]) ?? npcHere(atk[1], mapper.current?.id); if (n) npcs.markAggressive(n.id); }
   encounter.onLine(line);
+  if (attacked || TURN_TO.test(t)) attackBegun();
   if (attacked) { const f = encounter.list.find(x => x.desc === attacked[1].replace(/^(?:the|an?)\s+/i, '').replace(/[.!]+$/, '').toLowerCase()); if (f) compareFoe(f); }
   const hit = YOU_HIT.exec(t);
   // his blow has taken it into a lower health word than the game last said: ask (not if that blow killed it)
@@ -1754,7 +1793,6 @@ const scarStatsNow = (): StatBands => Object.fromEntries((stats?.ranges() ?? [])
 // The combat model (combatmodel.ts): what the fights say of weapons, foes and Scar. Kept apart from the window so it
 // can be tested by itself; these names are how the rest of the app asks it.
 const combatModel = new CombatModel({ log: () => combatLog, equipment: () => equipment, npcs: () => npcs, stat: k => statBounds(k) });
-const measuredPen = (name: string) => combatModel.measuredPen(name);
 const foeHpEstimate = (foe: string, except?: string) => combatModel.foeHp(foe, except);
 const blowsToKill = (foe: string, gear: string) => combatModel.blowsToKill(foe, gear);
 const weaponFights = (it: Item) => combatModel.weaponFights(it);
@@ -1762,6 +1800,24 @@ const weaponFights = (it: Item) => combatModel.weaponFights(it);
 function fightFoeKey(desc: string): string { const n = npcs ? npcHere(desc, mapper.current?.id) : undefined; return n ? npcs!.kindKey(n) : desc; }
 function foeLabel(key: string): string { const n = npcs?.get(key); return n ? (n.descs[0] ?? n.kind) : npcs?.kindLabel(key) ?? key; }
 let equipmentView: EquipmentView | undefined;
+let numbersView: NumbersView | undefined;
+/** Scar's own hidden numbers (numbers.ts), from what each part of the app knows of him now. */
+function scarNumbers(): Figure[] {
+  const place = (key: string): [number, number] | null => {
+    const w = vitalWord(key), l = vitalLadder(key), i = w ? l.indexOf(w.trim().toLowerCase()) : -1;
+    return i < 0 ? null : [i, l.length];
+  };
+  return scarFigures({
+    ranges: stats?.ranges() ?? [], vital: place, encumbrance: vitalWord('encumbrance') ?? undefined, carried: carriedKg(),
+    brute: xpMeter?.data.brute ?? null, tax: xpMeter?.tax ?? null, skills: equipment?.data.skills ?? {},
+    ac: (['head', 'body', 'left arm', 'right arm', 'legs'] as const).map(where => {
+      const worn = armourAt(where).map(x => { const it = equipment?.find(x); return it ? combatModel.armour(it) : null; }).filter((e): e is Estimate => !!e);
+      return { place: where, measured: combatLog?.myAcAt(where, armourAt(where)) ?? null, worn: worn.length ? { ...worn[0], value: worn.reduce((t, e) => t + e.value, 0), sd: Math.hypot(...worn.map(e => e.sd)) } : null };
+    }),
+  });
+}
+const scarHpEstimate = (): Estimate | null => { const con = statBounds('constitution'); return con ? fromBand(maxHp(con.lo), maxHp(con.hi), 'mudlib') : null; };
+function itemNumbers(it: Item): Figure[] { const str = statBounds('strength'); return itemFigures(equipment!, combatModel, it, str ? fromBand(str.lo, str.hi, 'mudlib') : null); }
 /** One item's entry, in a card over the main window (clicking an item anywhere): the Objects screen without its list. */
 let itemCard: EquipmentView | undefined;
 let itemCardDeps: EquipmentViewDeps | undefined;
@@ -1813,7 +1869,7 @@ function effectLine(line: string) {
   if (!selfLook) return;
   selfLook.lines.push(t);
   window.clearTimeout(selfLook.t);
-  selfLook.t = window.setTimeout(() => { const s = selfLook; selfLook = null; if (s) { effects.selfExamined(s.lines); miniCombat?.(fightingInSelfLook(s.lines.join('\n'))); } }, 700);
+  selfLook.t = window.setTimeout(() => { const s = selfLook; selfLook = null; if (s) { effects.selfExamined(s.lines); if (character) players?.own(character.data, { lines: s.lines, roomId: mapper.current?.id }); miniCombat?.(fightingInSelfLook(s.lines.join('\n'))); } }, 700);
   if (selfLook.lines.length > 40) { window.clearTimeout(selfLook.t); effects.selfExamined(selfLook.lines); selfLook = null; }
 }
 /**
@@ -1834,6 +1890,50 @@ function selfExamDue(force = false) {
   quietly('exa me', () => {});
 }
 window.setInterval(() => selfExamDue(), 60_000);
+// ---- who's in the game (wholist.ts): "who f", asked now and then while he's at the keys, folded away in the Claude window
+let whoNow: WhoState | null = null, whoAskedAt = 0;
+/** Whom the Who panel includes, as he left its buttons. */
+const whoFilter: WhoFilter = { ...WHO_FILTER };
+try { Object.assign(whoFilter, JSON.parse(localStorage.getItem('whoInclude') ?? '{}')); } catch { /* as they start */ }
+for (const b of document.querySelectorAll<HTMLButtonElement>('#who-filters button')) {
+  const k = b.dataset.f as keyof WhoFilter, show = () => b.setAttribute('aria-pressed', String(whoFilter[k]));
+  b.onclick = () => { whoFilter[k] = !whoFilter[k]; localStorage.setItem('whoInclude', JSON.stringify(whoFilter)); show(); whoView?.render(); };
+  show();
+}
+/** A "who f" answered, his or ScottMud's: those he knows on file, and who is on now. */
+function whoReply(reply: string) {
+  const w = players && parseWho(reply);
+  if (!w) return;
+  const on = new Map(w.known.map(k => [k.name, k.linkdead]));
+  whoNow = { total: w.total, online: new Map(), unknown: w.unknown };
+  for (const p of players.whoKnows(w.known)) whoNow.online.set(p.id, { linkdead: !!on.get(p.name!) });
+  whoAskedAt = Date.now();
+  whoView?.render();
+  void paintWho();
+}
+/** Everyone in the Who panel of whom there's a description but no picture yet: painted, one at a time, once each (the player's wish, 2026-12-31). */
+let paintingWho = false;
+const whoPaintTried = new Set<string>(); // (one that couldn't be painted isn't asked for again until ScottMud is reloaded)
+async function paintWho() {
+  if (paintingWho || REPLAY || !players) return;
+  paintingWho = true;
+  try {
+    for (const { p } of whoCards(players, whoNow)) {
+      if (whoPaintTried.has(p.id) || !described(p)) continue;
+      if (await herePic(playerPicKey(p))) continue;
+      whoPaintTried.add(p.id);
+      await codexPlayerPortrait(p);
+    }
+  } finally { paintingWho = false; }
+}
+function whoDue() {
+  if (!connected) { if (whoNow) { whoNow = null; whoAskedAt = 0; whoView?.render(); } return; }
+  if (REPLAY || !players || !inGame || encounter.active || Date.now() < replayingUntil || Date.now() - steedLinkAt < 10_000) return;
+  if (Date.now() - whoAskedAt < TIMED.who.every || (whoAskedAt && Date.now() - lastTypedAt > TIMED.who.idleAfter)) return;
+  whoAskedAt = Date.now();
+  quietly('who f', whoReply, false, gagFold('Checking players online'));
+}
+window.setInterval(whoDue, 5_000);
 
 /** After any "sell" (typed, Claude's or the shop run's): what's carried and in each container read again once the shop has answered, so the inventory is right whatever words the shop used. */
 let sellRecheckT: number | undefined;
@@ -1904,6 +2004,7 @@ function foldTakes(cmd: string, t: string, askedIn: string | undefined): boolean
   if (!t) return true; // (a blank line or the prompt that ends it)
   if (askedIn !== mapper.current?.id) return false;
   const c = cmd.trim().toLowerCase();
+  if (c === 'who f') return !!whoLine(t) || /^There are \d+ players in the game\b|^You are the only player\b|^Players in the realms\b|^\* linkdead\b|^[A-Z][a-z']+[*+]*(?:\s+[A-Z][a-z']+[*+]*)*$/.test(t);
   if (c === 'drink from bottle') return /^You (?:drink|can(?:no|')t|don't|have)\b|\bbottle\b|\b(?:empty|drunk|sober|intoxicated|tipsy)\b|^What\?/i.test(t);
   if (/^exa(?:mine)? bottle$/.test(c)) return !/\b(?:says|asks|shouts|tells you|exclaims):/i.test(t) && !isPasserBy(t);
   if (c === 'hglance') return /^Your (?:steed|horse|pony|mount)\b/i.test(t) || !!steedNeedLine(t) || /^You (?:are not|aren't) (?:riding|leading)\b|^You have no\b|^What\?$/i.test(t);
@@ -2055,6 +2156,9 @@ function finishQuiet() {
   if (BUSY.test(reply) && (q.tries ?? 0) < 8) { quietQueue.unshift({ cmd: q.cmd, done: q.done, mine: q.mine, tries: (q.tries ?? 0) + 1 }); window.setTimeout(nextQuiet, 2000); return; }
   // (remembered only if nothing changed while it was out, and it was answered)
   { const k = infoKey(q.cmd); if (k && reply && q.epoch === possessionsEpoch) infoKnown.set(k, { reply, epoch: q.epoch, at: Date.now() }); }
+  // (the inventory is filed before whoever asked for it goes on: its prompt comes here first, so they went by the one
+  // before, and a key just handed over "isn't something Scar holds", 2026-12-30)
+  if (infoKey(q.cmd) === 'i') { const ev = supplies?.onLine(''); if (ev) onLampEvent(ev); roomDetails?.refresh(); }
   try { q.done(reply); } finally { window.setTimeout(nextQuiet, 300); }
 }
 /** A line while a quiet command is out: part of its reply (hidden), unless it's plainly the fight or someone talking. */
@@ -2073,6 +2177,8 @@ function quietLine(plain: string, isPrompt: boolean): boolean {
   // isn't someone leaving)
   if (/^[|+]/.test(t)) { quiet.lines.push(t); return true; }
   if (YOU_HIT.test(t) || /\b(?:attacks you|hits you|died|You killed|tells you|says:|shouts:)\b/.test(t)) return false;
+  // (a wizard's title can read like someone coming: "Lord Ormath arrives precisely when he means to, male Istari")
+  if (quiet.cmd === 'who f' && whoLine(t)) { quiet.lines.push(t); return true; }
   // (someone coming or going isn't part of the reply either: it still shows, a check being gagged)
   if (isPasserBy(t)) return false;
   quiet.lines.push(t);
@@ -2442,6 +2548,8 @@ window.setInterval(() => { if (tradeQueue.length && !encounter.active && !claude
 function equipFromReply(cmd: string, reply: string) {
   if (!equipment) return;
   const c = cmd.trim();
+  // (a room's key handed over, or used up: neither says so in words the inventory follows, so it's read again)
+  if (connected && (LODGED.test(reply) || KEY_USED.test(reply))) quietly('i', () => {});
   const ap = /^(?:appraise|ap)\s+(.+)$/i.exec(c);
   if (ap && !/^(?:enemy|stats)\b/i.test(ap[1])) { const it = equipment.appraised(ap[1], reply); if (it) ownWear(it.name, reply); supplies?.keepFromText(it?.name ?? ap[1].toLowerCase(), reply); if (it && connected && ownsSpare(it)) compareWithMine(it); return; }
   // (a shop's ware asked to be shown: lib/shop.c do_show appraises it, as appraise would: not his own)
@@ -2491,18 +2599,42 @@ let sellStage: SellStage = 'none';
 const daytime = new Daytime();
 /** Middle-earth's clock and calendar (metime.ts), kept right by every answer to `time`. */
 const meClock = new MiddleEarthClock();
-function meTimeLine(line: string) { if (!REPLAY && meClock.line(line, Date.now())) { void mud.saveStore('metime', meClock.anchor); renderMeTime(); } }
-/** Middle-earth's time, at the right of the room's name: only where that is the time (other lands keep their own). */
-function renderMeTime() {
-  const el = $('me-time'), here = mapper?.current;
-  const shown = !REPLAY && !!here && /^middle[ -]?earth$/i.test(domainOfRoom(here.id) ?? '');
+/** Kalad's (kaladtime.ts): set by the game's up time at each login, kept right by Kabal's bell; its watches learned from `time`. */
+const kaladClock = new KaladClock();
+/** A line that may tell the time. (Not the session shown again after a reload: that was said earlier.) */
+function landTimeLine(line: string) {
+  if (REPLAY || Date.now() < replayingUntil) return;
+  if (meClock.line(line, Date.now())) { void mud.saveStore('metime', meClock.anchor); renderLandTime(); }
+  if (/^\s*Up time\s*:/.test(line)) kaladStarted(line);
+  else if (hereInKalad() && kaladClock.line(line, Date.now())) { void mud.saveStore('kaladtime', kaladClock.kept); renderLandTime(); }
+}
+/** The reply to `date`: how long the game has been up sets Kalad's clock. */
+function kaladStarted(reply: string) { if (kaladClock.started(reply, Date.now())) { void mud.saveStore('kaladtime', kaladClock.kept); renderLandTime(); } }
+let kaladAsked: { id: string; yes: boolean } | null = null;
+/** Whether he is in Kalad: by its own name, or on the land it shares with Cirath, by what the rooms about him say. */
+function hereInKalad(): boolean {
+  const id = mapper?.current?.id, domain = id ? domainOfRoom(id) ?? '' : '';
+  if (!id || !/^(?:kalad|cirath)$/i.test(domain)) return false;
+  if (/^kalad$/i.test(domain)) return true;
+  if (kaladAsked?.id !== id) {
+    kaladAsked = { id, yes: inKalad(id, mapper.data.rooms) };
+  }
+  return kaladAsked.yes;
+}
+/** The time in the land he is in, at the right of the room's name: only where its clock is known (Middle-earth, Kalad). */
+function renderLandTime() {
+  const el = $('land-time'), here = mapper?.current, now = Date.now();
+  const inMe = !REPLAY && !!here && /^middle[ -]?earth$/i.test(domainOfRoom(here.id) ?? '');
+  const shown = inMe || (!REPLAY && hereInKalad());
   el.hidden = !shown;
   if (!shown) return;
-  const now = Date.now(), t = meClock.at(now), text = showTime(t);
-  if (el.textContent === text) return; // (a minute there is six seconds here)
+  const t = meClock.at(now), k = kaladClock.at(now), text = inMe ? showTime(t) : showKalad(k);
+  if (el.textContent === text) return;
   el.textContent = text;
-  const night = t.word === 'night', mins = Math.max(1, Math.round((meClock.next(night ? 6 : 20, now) - now) / 60_000));
-  el.title = `Middle-earth: ${t.word}. ${night ? 'Dawn' : 'Nightfall'} in about ${mins} minute${mins === 1 ? '' : 's'} of our time.`;
+  const inMin = (at: number) => { const n = Math.max(1, Math.round((at - now) / 60_000)); return `in about ${n} minute${n === 1 ? '' : 's'} of our time`; };
+  const night = t.word === 'night';
+  el.title = inMe ? `Middle-earth: ${t.word}. ${night ? 'Dawn' : 'Nightfall'} ${inMin(meClock.next(night ? 6 : 20, now))}.`
+    : `Kalad: ${k.offHours ? 'off-hours' : 'the city is awake'}. ${k.offHours ? 'It wakes' : 'Off-hours begin'} ${inMin(kaladClock.nextChange(now))}.`;
 }
 let sellStoppedExplore = false;
 function setSellStage(s: SellStage) { sellStage = s; if (s !== 'waiting') sellStoppedExplore = false; renderClaudeControl(); renderGrindChoice(); }
@@ -2557,7 +2689,7 @@ function setLootMode(on: boolean) {
 const LOAD_LADDER = ['unencumbered', 'lightly burdened', 'burdened', 'encumbered', 'loaded', 'heavily loaded', 'over taxed', 'collapsing under your load'];
 const LOADED_AT = LOAD_LADDER.indexOf('over taxed'); // farm on until "over taxed", then it's time to sell
 /** Verbs a shop run sends without asking; the second list even though they're on the refused list. */
-const SHOPRUN_VERBS = ['sell', 'deposit', 'drop', 'get', 'take', 'put', 'wear', 'remove', 'fillpack', 'emptypack', 'i', 'inventory', 'list', 'value', 'keep', 'appraise', 'compare', 'minimize', 'exa', 'examine', 'look', 'l'];
+const SHOPRUN_VERBS = ['sell', 'deposit', 'drop', 'get', 'take', 'put', 'wear', 'remove', 'fillpack', 'emptypack', 'i', 'inventory', 'list', 'value', 'keep', 'appraise', 'compare', 'exa', 'examine', 'look', 'l'];
 const SHOPRUN_OVERRIDE = ['sell', 'drop', 'put', 'get', 'take', 'wear', 'remove', 'value', 'deposit'];
 
 function grindStart(roomId: string) {
@@ -2634,54 +2766,6 @@ function stoneLine(line: string) {
   }
 }
 
-/**
- * Teeth (hydrokine's component) kept at 30: after a kill, while he has fewer than that in his qarraba (and loose, on
- * their way in), "cut tooth from corpse" until it fails. "You cut a tooth from the corpse of a mean female orc." /
- * "There's no such thing to get from the corpse of a mean female orc." (Scar's logs). The loose ones then go into the
- * qarraba with the other components (stashComponentsSoon).
- */
-const TEETH_KEEP = 30;
-const TOOTH = /\b(?:tooth|teeth)\b/i;
-function teethHeld(): number {
-  const sp = supplies;
-  if (!sp) return 0;
-  let k = 0;
-  for (const [box, b] of Object.entries(sp.data.containers ?? {})) if (box === HERB_KEY) for (const c of b.contents) if (TOOTH.test(c.name)) k += c.count;
-  for (const c of sp.data.carried ?? []) if (TOOTH.test(c.name)) k += c.count;
-  return k;
-}
-async function cutTeeth() {
-  if (!connected || !supplies?.herbBox() || REPLAY) return;
-  let have = teethHeld(), cut = 0;
-  if (have >= TEETH_KEEP) return;
-  // (all of it, the cutting and the putting away, folded in the Claude window under "Harvesting teeth")
-  const fold = gagFold('Harvesting teeth');
-  const act_ = (cmd: string) => act(cmd, fold);
-  while (have < TEETH_KEEP && connected) {
-    const r = await act_('cut tooth from corpse');
-    if (!/^\s*(?:>\s*)*You cut an? \w+ from\b/im.test(r)) break;
-    have++; cut++;
-  }
-  if (!cut) return;
-  fold.add([{ text: `[ScottMud] cut ${cut} from the corpse (${have} now${have >= TEETH_KEEP ? ', enough' : ''})`, style: {} }], null, 'echo');
-  for (const n of [...componentStashTried]) if (TOOTH.test(n)) componentStashTried.delete(n);
-  // (into the qarraba now, before the next fight: grinding, the next one starts at once, and the stash that waits for a
-  // quiet moment never got one; Scar's log of 2026-12-20 ends the session with four orc teeth loose). "put teeth"
-  // takes every loose tooth, of whatever kind, and none from the qarraba ("put teeth in qarraba": seven kroug teeth)
-  // (the herb jar takes herbs only: teeth stay loose with it, supplies.ts HERB_BOX)
-  if (!herbBusy && !castBusy && supplies?.herbBoxHoldsParts()) {
-    herbBusy = true;
-    try {
-      await act_(`open ${hbw()}`);
-      const r = await act_(`put teeth in ${hbw()}`);
-      if (!/^\s*(?:>\s*)*You put\b/im.test(r)) await act_(`put tooth in ${hbw()}`);
-      await act_(`close ${hbw()}`);
-    } finally { herbBusy = false; }
-    await relist(cmd => new Promise<string>(res => quietly(cmd, res, false, fold)));
-  }
-  await new Promise<string>(res => quietly('i', res, false, fold));
-  stashComponentsSoon();
-}
 /** A line of game text while grinding: a kill (loot it), or loot too heavy to carry. */
 function grindLine(line: string) {
   if (!connected) return;
@@ -2693,13 +2777,12 @@ function grindLine(line: string) {
     const next = () => { if (grind.active) { window.setTimeout(attackNext, 300); window.setTimeout(grindAssess, 1200); } };
     // (a draconian gone to stone: the weapon back in hand before anything else: stoneLine)
     const after = (f: () => void) => window.setTimeout(() => { if (stone.recovery) void stone.recovery.finally(f); else f(); }, 600);
-    // (then teeth, for hydrokine, grinding or not: cutTeeth)
     // (the looting and the packing after, folded in the Claude window under "Autolooting corpse of a grim male orc")
     const who = /^You killed (?:the |an? )?(.+?)\.?$/.exec(t)?.[1]?.toLowerCase();
     const fold = () => (lootFold = gagFold(`Autolooting corpse of ${who ? `${/^[aeiou]/.test(who) ? 'an' : 'a'} ${who}` : 'the kill'}`));
     const done = () => { lootFold = null; next(); };
-    if (lootMode) after(() => { fold(); void lootKill().then(cutTeeth).finally(done); });
-    else after(() => { void cutTeeth().finally(done); }); // (Loot off: nothing taken, the corpse not looked in: the player's wish, 2026-12-27)
+    if (lootMode) after(() => { fold(); void lootKill().finally(done); });
+    else after(done); // (Loot off: nothing taken, the corpse not looked in: the player's wish, 2026-12-27)
     return;
   }
   if (/\b(?:too heavy|can(?:no|')t carry|carrying too much|you are (?:too )?(?:heavily )?(?:loaded|encumbered)|is too much for you to carry)\b/i.test(t)) lootHeavy = true;
@@ -2718,12 +2801,14 @@ let groundAt = '';
  * never the room's fixed things or litter; then packs it. Not in a fight, and not while
  * travel is walking him somewhere (it'd get in the walk's way).
  */
+const maybePlayer = (d: string) => playerDesc(d) || (/^[A-Z][a-z'-]+$/.test(d.trim()) && !npcs?.find(d));
 async function groundLoot(roomId: string, parts: string[], living: string[]) {
+  if (looting) return; // (a loot run picks up for itself)
   if (!lootMode || !connected || encounter.active || walk.active || voyage || agent?.walkingTo || claudePanel?.running || sellingNow) return;
   if (sellStage !== 'none') return; // (the Loot button stands for the sale: nothing more is picked up)
   if (mapper.current?.id !== roomId) return;
   // (someone's there who may be a player, or anyone with a name: their things may be theirs)
-  if (living.some(d => playerDesc(d) || (/^[A-Z][a-z'-]+$/.test(d.trim()) && !npcs?.find(d)))) return;
+  if (living.some(maybePlayer)) return;
   const key = `${roomId}|${parts.join(',')}`;
   if (key === groundAt) return; // (the same room as just looked at: once)
   groundAt = key;
@@ -2734,7 +2819,7 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
     const c = counted(part);
     // (never a ship at a pier: "get large merchant ship" was "You have got to be kidding!", and ships move on, so no
     // one room's refusal kept it from being tried at the next)
-    if (living.includes(c.desc) || livingGuess(part, roomId) || /\bcorpses?\b/i.test(part) || isFixed(roomId, part) || VEHICLE.test(c.desc)) continue;
+    if (living.includes(c.desc) || livingGuess(part, roomId) || /\bcorpses?\b/i.test(part) || isFixed(roomId, part) || VEHICLE.test(c.desc) || (isLeftover(part) && !questWants(c.desc) && !gear(oneOfItem(c.desc)))) continue;
     if (isCoins(c.desc)) { const r = await step('get coins'); if (/^You (?:get|take|pick up)\b/im.test(r)) took.push(part); continue; }
     const name = oneOfItem(c.desc);
     if (junk(part) || groundRefused.has(`${roomId}|${name}`) || cantTake.has(name)) continue;
@@ -2751,6 +2836,8 @@ async function groundLoot(roomId: string, parts: string[], living: string[]) {
 /** A kill looted: everything off the corpse, packed. */
 /** The fold a kill's looting goes under while it's under way (grindLine), else none. */
 let lootFold: ReturnType<Output['fold']> | null = null;
+/** Whether a "get all" brought body parts up with the rest. */
+const tookLeftovers = (reply: string) => /\bYou (?:get|take)\s+([^.]+?)(?:\s+from\b[^.]*)?\./i.exec(reply.replace(/\s*\n\s*/g, ' '))?.[1].split(/,\s*|\s+and\s+/).some(isLeftover) ?? false;
 async function lootKill() {
   if (!connected || sellStage !== 'none') return; // (time to sell, or selling: corpses are left alone)
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res, false, lootFold ?? undefined));
@@ -2765,13 +2852,17 @@ async function lootKill() {
       if (mine.has(full(name))) continue;
       await itemCmd(step, n_ => `get ${n_}`, name, { ground: true });
     }
-  } else await step('get all from corpse');
+  } else {
+    // (body parts come with it, and are left behind: the player's wish, 2026-12-31)
+    const r = await step('get all from corpse');
+    if (tookLeftovers(r)) await step(DROP_LEFTOVERS);
+  }
   await packAway(step);
 }
 /** A steed's saddlebag refusing (no steed here, he isn't with it): words of the game's parser and of not finding it. */
 const STEED_REFUSED = /^\s*(?:>\s*)*(?:What\s?\?|Fill what|Empty what|You find no|There is no|You (?:do not|don't) (?:have|see)|You can(?:'|no)t\b|\w[\w ]* (?:is|isn't) not here)/im;
 /**
- * What he picked up, put away: in his steed's saddlebag when he has one ("fill pack on horse"), which holds more than
+ * What he picked up, put away: in his steed's saddlebag when he has one ("fill saddlebag on horse"), which holds more than
  * his pack; in his pack when he has no steed, or it isn't with him.
  */
 async function packAway(step: (cmd: string) => Promise<string>): Promise<boolean> {
@@ -3008,7 +3099,7 @@ function bottleLine(t: string) {
     window.setTimeout(() => quietly('exa bottle', () => {}), 1200);
   }
 }
-/** Right-click on the Intox bar: keep him drunk from the bottle, or not. */
+/** Auto-drink, on or off: its skill, or a right-click on the Intox bar or the bottle. */
 document.getElementById('scar-vitals')?.addEventListener('contextmenu', ev => {
   const bar = (ev.target as HTMLElement).closest<HTMLElement>('.vital');
   if (!bar || !/^Intox/i.test(bar.title)) return;
@@ -3020,8 +3111,11 @@ function toggleBottle() {
   renderSlots();
   const tk = intoxTick();
   tell(bottleOn
-    ? `Bottle: on. When Scar sobers below the level his own drinking last took him to${intoxTarget !== null ? ` ("${INTOX_LADDER[intoxTarget]}")` : ''}, he drinks from his bottle.${tk ? ` A tick (one intox word) takes about ${tk} seconds.` : ''}${bottleState ? ` The bottle: ${bottleState.says}.` : ''}`
-    : 'Bottle: off. Scar won\'t drink from his bottle by himself.');
+    ? `Auto-drink is on: when Scar sobers below the level his own drinking last took him to${intoxTarget !== null ? ` ("${INTOX_LADDER[intoxTarget]}")` : ''}, he drinks from his bottle.${tk ? ` A tick (one intox word) takes about ${tk} seconds.` : ''}${bottleState ? ` The bottle: ${bottleState.says}.` : ''}`
+    : 'Auto-drink is off: Scar leaves his bottle alone until you turn it on again.');
+  // (turned on when he's already below the level kept: he drinks now, not at the next word)
+  const i = intoxNow();
+  if (bottleOn && i !== null && intoxTarget !== null && i < intoxTarget) void drinkFromBottle(INTOX_LADDER[i]);
 }
 
 // ------------------------------------------------------------------ herbs: the qarraba
@@ -3174,7 +3268,9 @@ function shopPanel(): ShopView | null {
     equipment: () => equipment ?? undefined,
     picture: name => herePic(`obj:${name}`),
     detail: (box, w) => shopDetail(box, w),
-    buy: w => shopBuy(w),
+    buy: (w, n) => shopBuy(w, n),
+    bulk: () => { const r = mapper.current, limit = r ? shopLimitOf(r.id) : null; return { n: bulkOf(r?.bulkBuy, limit), set: !!r?.bulkBuy, limit }; },
+    setBulk: n => { if (mapper.current) mapper.setBulkBuy(mapper.current.id, n); },
     relist: () => void shopList(true),
     buys: () => isShop(mapper.current?.id) || herbBuyerHere(),
     herbStacks: () => (herbBuyerHere() ? sellableStacks().length : null),
@@ -3212,14 +3308,28 @@ function savedShopList(id: string): SavedLists | null {
 function showWares(id: string, lists: SavedLists['lists'], note?: string) {
   const v = shopPanel(), r = mapper.data.rooms[id];
   if (!v || !r) return;
-  const kinds = new Map(askList(sellsBy(r)).map(x => [x.cmd, x.ids.map(k => placeDef(k).label.replace(/^Sells /, '')).join(', ')]));
-  v.show(roomTitle(r).replace(/\.$/, ''), joinListings(lists), note, new Map(lists.map(l => [l.cmd, kinds.get(l.cmd) || 'For sale'])));
+  const served = new Map(askList(sellsBy(r)).map(x => [x.cmd, x.ids])), l = joinListings(lists);
+  const isHerb = herbTest([...Object.values(supplies?.data.herbInfo ?? {}).map(h => h.trueName ?? ''), ...Object.keys(supplies?.data.herbJar ?? {}).map(h => bracketName(h) ?? ''), ...herbStock().map(h => bracketName(h.name) ?? '')].filter(Boolean));
+  const kindsOf = () => wareKinds(l.wares, c => served.get(c ?? '') ?? [], n => equipment?.named(n)?.slot, isHerb);
+  let kinds = kindsOf();
+  // (a room for the night: rented by the command the inn goes by; and one offered only on a sign or by the keeper is
+  // for sale too)
+  const bed = places.is(r, 'lodging') ? lodging(r, transcriber?.roomEntries(id) ?? []) : undefined;
+  if (bed?.cmd) {
+    const listed = l.wares.filter(w => kinds.get(w.name) === 'lodging');
+    for (const w of listed) w.rent = bed.cmd;
+    if (!listed.length && l.wares.length) { l.wares.push({ name: 'room for the night', count: 1, cc: bed.cc ?? 0, maxCc: bed.cc ?? 0, menu: true, rent: bed.cmd, ...(bed.cc ? {} : { unpriced: true }) }); kinds = kindsOf(); }
+  }
+  v.show(roomTitle(r).replace(/\.$/, ''), l, note, kinds);
   gamePanels?.toggle('shop', true); // (open, and in front)
 }
+/** Whether the player took a listing command off the room. */
+const listingOff = (r: Room, cmd: string | null | undefined) => !!cmd && !!r.commands?.some(k => k.off && k.cmd === cmd);
 /** What a room sells, each with its listing command: null, not found yet; '', looked for in vain (listings.ts). */
 function sellsBy(r: Room): Partial<Record<SaleId, string | null>> {
   const out: Partial<Record<SaleId, string | null>> = {}, es = transcriber?.roomEntries(r.id) ?? [];
   for (const id of SALES) if (places.is(r, id) || (id === 'herbs' && r.id === mapper.current?.id && herbBuyerHere())) out[id] = listingCommand(r, id, es);
+  for (const id of SALES) if (listingOff(r, out[id])) out[id] = ''; // (taken off the room by the player: not asked)
   return out;
 }
 const agoText = (iso: string) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
@@ -3251,6 +3361,8 @@ window.setInterval(() => { if (!REPLAY && mapper && transcriber) shopWatch(); },
 let listRun = 0;
 /** When the game last started, from "date" at each login: null until read this session (what's kept stands meanwhile). */
 let gameBoot: string | null = null;
+/** The start as last read, in this session or one before. */
+const bootKnown = () => gameBoot ?? localStorage.getItem('gameBoot');
 /**
  * Everything the room he's in has for sale, asked for quietly and shown as one list: each listing command once, however
  * many of the room's flags it serves (listings.ts). A flag whose command isn't known has the usual ones tried, and what
@@ -3315,8 +3427,33 @@ function commandSpread(): Map<string, number> {
   return spreadMemo.spread;
 }
 /** The commands that work in a room: its listing commands, what its exits need, what has worked there, and what's said of them. */
+const roomHas = (r: Room): Has => id => (id === 'meditate' ? canMeditate(r) : places.is(r, id));
+/** Who and what has been seen in a room, the ones here now first: its contents, who was there as he typed, the Codex, its ships' captains. */
+function metIn(r: Room): string[] {
+  const out = new Set<string>(), add = (d: string) => { const t = d.toLowerCase().replace(/^(?:the|an?) /, ''); if (t && t !== '(ship)' && !/[.!?:;]/.test(t) && !playerDesc(t) && !isSteed(t) && !/\bcorpses?\b/.test(t)) out.add(t); };
+  for (const [d, n] of livingNow(r.id)) if (n > 0) add(d);
+  for (const p of lastContents.get(r.id)?.parts ?? []) add(counted(p).desc);
+  for (const e of transcriber?.roomEntries(r.id) ?? []) for (const d of e.here ?? []) add(d);
+  for (const n of npcs?.all ?? []) if (n.places.some(p => p.roomId === r.id)) add(n.descs[0] ?? n.name ?? '');
+  const c = captainOf(r); if (c) add(c);
+  return [...out].slice(0, 60);
+}
+/** What Scar holds: carried, worn or wielded, not what's in his containers (the game looks no further for a key). Undefined: not read yet. */
+const heldNames = (): string[] | undefined => supplies?.data.carried && [...supplies.data.carried.map(c => c.name), ...(supplies.data.worn ?? []), ...(supplies.data.wielded ?? [])].map(oneOfItem);
+/** Whether he holds an object: by its Codex names, or the shorter or longer one the game lists it by. */
+function holdsObject(what: string): boolean | undefined {
+  const held = heldNames(), it = equipment?.named(what);
+  if (!held || !connected) return undefined;
+  const names = [what.toLowerCase(), ...(it ? [it.name, ...(it.variants ?? [])] : [])];
+  return held.some(h => names.some(n => n === h || (h.includes(' ') && n.endsWith(` ${h}`)) || (n.includes(' ') && h.endsWith(` ${n}`))));
+}
+/** The Codex's objects by name, those he holds now first. */
+function objectNames(): string[] {
+  const all = (equipment?.all ?? []).map(i => i.name).sort(), mine = new Set((heldNames() ?? []).map(n => equipment?.named(n)?.name));
+  return [...all.filter(n => mine.has(n)), ...all.filter(n => !mine.has(n))];
+}
 function commandsOf(r: Room): CommandInfo[] {
-  return roomCommands(r, transcriber?.roomEntries(r.id) ?? [], { listings: askList(sellsBy(r)), spread: commandSpread(), aliases: (settings.aliases ?? []).map(a => a.pattern), night: at => (meClock.anchor && Date.parse(at) ? meClock.at(Date.parse(at)).word === 'night' : undefined) });
+  return roomCommands(r, transcriber?.roomEntries(r.id) ?? [], { listings: askList(sellsBy(r)), lodging: places.is(r, 'lodging') ? lodging(r, transcriber?.roomEntries(r.id) ?? [])?.cmd : undefined, spread: commandSpread(), has: roomHas(r), object: n => equipment?.named(n)?.name, aliases: (settings.aliases ?? []).map(a => a.pattern), night: at => (meClock.anchor && Date.parse(at) ? meClock.at(Date.parse(at)).word === 'night' : undefined) });
 }
 /** A ship seen coming in or leaving, by room, since its contents were last read. */
 const shipAt = new Map<string, boolean>();
@@ -3354,6 +3491,7 @@ function roomState(r: Room): RoomState {
   return {
     present: what => (here ? has(t => t.toLowerCase().includes(what.toLowerCase())) : undefined),
     shipIn: () => (here ? shipAt.get(r.id) ?? has(t => SHIP_WORD.test(t)) : undefined),
+    holding: holdsObject,
     night: () => (meClock.anchor ? meClock.at(Date.now()).word === 'night' : undefined),
     // (a door or gate says how it stands each time the room is read: "There is a closed great gate leading north.")
     refused: exit => (here ? (doorAt.get(r.id)?.[exit.toLowerCase()] !== undefined ? doorAt.get(r.id)![exit.toLowerCase()] !== 'open' : !!r.blocked?.[exit]) : undefined),
@@ -3393,8 +3531,8 @@ function askListing(roomId: string, ids: SaleId[], why: string) {
 }
 const listingDlg = new ListingDialog({
   room: id => mapper.data.rooms[id],
-  command: (r, id) => listingCommand(r, id, transcriber?.roomEntries(r.id) ?? []),
-  save: (r, id, cmd) => { mapper.setListing(r.id, [id], cmd || null); roomChanged(); },
+  command: (r, id) => { const c = listingCommand(r, id, transcriber?.roomEntries(r.id) ?? []); return listingOff(r, c) ? '' : c; },
+  save: (r, id, cmd) => { if (listingOff(r, cmd)) mapper.setCommand(r.id, cmd, null); mapper.setListing(r.id, [id], cmd || null); roomChanged(); },
   why: r => mapper.current?.id !== r.id ? 'Scar isn\'t there now.' : !connected ? 'Not connected.' : encounter.active ? 'Scar is fighting.' : claudePanel?.running ? 'Claude is busy.' : '',
   ask: cmd => quietStep(cmd),
   find: (r, id) => { if (r.listings?.[id]?.by === 'player') mapper.setListing(r.id, [id], null); findListing(r, [id], []); }, // (his own given up for Claude's: one Undo brings it back)
@@ -3407,29 +3545,59 @@ function saleTicked(r: Room, id: SaleId) {
 }
 /** Something about a room was changed by hand: the map, and the Shop panel, go by it. */
 function roomChanged() { places.refresh(); shopSeen = null; mapView.draw(); renderRoom(); }
-/** Buy one (as typed, so the shop's answer shows), then the list again if it's a stock that goes down. */
-async function shopBuy(w: ShopWare) {
-  if (!connected) return;
+/** The most this shop says it sells in one go. */
+const shopLimitOf = (id: string) => shopLimit(transcriber?.roomEntries(id) ?? []);
+/** Something bought as typed, so the shop's answer shows: its reply, or '' if none came (or he left). */
+async function buyStep(cmd: string, id: string): Promise<string> {
+  const t0 = new Date().toISOString();
+  sendCommand(cmd);
+  for (let i = 0; i < 40; i++) {
+    await new Promise(r => window.setTimeout(r, 150));
+    if (!connected || mapper.current?.id !== id) return '';
+    const reply = transcriber.roomEntries(id).find(e => e.cmd === cmd && e.at >= t0)?.reply;
+    if (reply) return reply;
+  }
+  return '';
+}
+/**
+ * Buy one, or several, then the list again if it's a stock that goes down. A pub's menu and a herbalist take a number
+ * ("buy 10 beer"); any other shop sells one a command (sys/formulas.h F_MAX_BUY_OBJECTS; its sign: "you will never buy more
+ * than one item at a time"), so it's asked again and again, and stops at the first refusal. A shop that says how many it
+ * sells at most is asked for that many instead.
+ */
+async function shopBuy(w: ShopWare, n = 1) {
   const id = mapper.current?.id;
-  if (!w.menu) {
-    const word = herbBuyerHere() ? w.name : await wareWord(w.name); // (a herbalist goes by the herb's whole name: "buy grey willow")
-    if (!word) { tell(`Not bought: ScottMud couldn't tell which of the shop's things is the ${w.name}.`); return; }
-    sendCommand(`buy ${word}`);
-    await new Promise(r => window.setTimeout(r, 1500));
-    void shopList(true);
+  if (!connected || !id) return;
+  if (w.rent) { await buyStep(w.rent, id); return; }
+  const herbs = !w.menu && herbBuyerHere();
+  if (!w.menu && !(herbs && n > 1)) {
+    let got = 0;
+    for (; got < n; got++) {
+      if (encounter.active) break;
+      // (which one it is, asked anew each time: with one gone from the shelf, the others have moved up)
+      const word = herbs ? w.name : await wareWord(w.name); // (a herbalist goes by the herb's whole name: "buy grey willow")
+      if (!word) { if (!got) tell(`Not bought: ScottMud couldn't tell which of the shop's things is the ${w.name}.`); break; }
+      if (!connected || mapper.current?.id !== id) return;
+      if (!/\bYou (?:pay|bought|get)\b/.test(await buyStep(`buy ${word}`, id))) break;
+    }
+    if (n > 1 && got < n) tell(`Bought ${got} of the ${n} (${w.name}).`);
+    if (connected && mapper.current?.id === id) void shopList(true);
     return;
   }
+  /** Asked for by a word: a number too many for the shop is asked again with the most it sells. */
+  const ask = async (word: string) => {
+    const reply = await buyStep(`buy ${n > 1 ? `${n} ` : ''}${word}`, id), most = n > 1 ? saidLimit(reply) : null;
+    if (!most || most >= n) return reply;
+    n = most;
+    shopView?.render();
+    return buyStep(`buy ${n > 1 ? `${n} ` : ''}${word}`, id);
+  };
+  if (herbs) { await ask(w.name); if (connected && mapper.current?.id === id) void shopList(true); return; }
   // (a menu's names aren't always what the keeper goes by: "buy beer" for a nice cold beer. A word he doesn't know costs nothing)
-  const NOT_THAT = /\bin stock\b|\bon the menu\b|\bcheck the menu\b|\bisn't on it\b|\bI have no\b|\bwe don't have\b|^\W*(?:Buy|Order) what\?|^\W*What\?/im;
+  const NOT_THAT = /\bin stock\b|\bon the menu\b|\bcheck the menu\b|\bisn't on it\b|\bI have no\b|\bwe don't have\b|\bdon't understand what you want\b|^\W*(?:Buy|Order) what\?|^\W*What\?/im;
   for (const word of menuWords(w.name, shopView?.wares().map(x => x.name) ?? [])) {
-    const cmd = `buy ${word}`, t0 = new Date().toISOString();
-    sendCommand(cmd);
-    let reply = '';
-    for (let i = 0; i < 40 && !reply; i++) {
-      await new Promise(r => window.setTimeout(r, 150));
-      if (!connected || mapper.current?.id !== id || !id) return;
-      reply = transcriber.roomEntries(id).find(e => e.cmd === cmd && e.at >= t0)?.reply ?? '';
-    }
+    const reply = await ask(word);
+    if (!connected || mapper.current?.id !== id) return;
     if (!reply || !NOT_THAT.test(reply)) return;
   }
   tell(`The ${w.name} wasn't bought: the keeper goes by some other word for it.`);
@@ -3629,7 +3797,8 @@ async function sellHere(): Promise<SellResult> {
       tell(`Selling: ${coinKg().toFixed(0)} kg of coins weigh Scar down, with ${waiting} thing${waiting === 1 ? '' : 's'} still to sell. To the bank (${bank.steps} step${bank.steps === 1 ? '' : 's'}) and back. Esc stops it.`);
       const stopped = (where: string) => { bankWhy = `The bank trip stopped ${where} (Scar is in ${mapper.current ? roomTitle(mapper.current) : 'a room not known'}). What's left is still in the saddlebag: sell again in a shop.`; return false; };
       if (!await walkThere(bank.id)) return stopped('on the way to the bank');
-      await act('minimize coins'); // (only some banks change coins)
+      // (deposited as they are: a deposit is free, while "minimize coins" costs the bank's fee, 9 to 33% of what's changed;
+      // that's for the player to ask for: his word, 2026-12-31)
       const d = await act('deposit coins');
       if (!/\bYou deposited\b/i.test(d)) { bankWhy = `The bank didn't take Scar's coins ("${d.trim().split('\n')[0]}").`; if (!await walkThere(roomId)) return stopped('on the way back'); return false; }
       if (!await walkThere(roomId)) return stopped('on the way back to the shop');
@@ -4058,6 +4227,7 @@ let headingCache: { key: string; v: { dx: number; dy: number } | null } = { key:
 function claudeControl(): string | null {
   if (claudePanel?.running) return null; // (a run: the button already says Stop)
   if (!!askResolve || !!claudePanel?.picking) return null;
+  if (looting) return looting.p?.doing === 'selling' ? `selling what he gathered at ${looting.area}` : `on a loot run of ${looting.area}`;
   const tripDest = agent?.walkingTo ?? (travelMode && (walk.active || walk.queue.length > 0 || !!voyage) ? travelDest : null);
   if (tripDest) { const r = mapper.data.rooms[tripDest]; return `taking Scar to ${r ? roomTitle(r) : 'somewhere'}`; }
   if (boardWait && dockCommand()) return 'waiting for the ship to board it';
@@ -4068,6 +4238,7 @@ function claudeControl(): string | null {
 
 /** The button's Stop: everything Claude has going with Scar ends, and he's yours. */
 function stopClaudeControl() {
+  stopLooting('you stopped it');
   if (walk.active || walk.queue.length || voyage) walk.stop();
   travelMode = null;
   agent?.stopTrip();
@@ -4089,6 +4260,7 @@ function scarMarkerBase(): ScarMarker {
   const heading = travelHeading();
   const claudeTravel = !!agent?.walkingTo || (!!travelMode && (walk.active || walk.queue.length > 0 || !!voyage));
   const job = claudePanel?.running ? claudePanel.job : null; // (any work, the background kind too: purple means Claude is active)
+  if (looting) return heading ? { color: 'purple', shape: 'arrow', heading } : { color: 'purple', shape: 'checklist' };
   const checking = (loginCheck && Date.now() - checkStartedAt < 15_000) || job === 'shoprun';
   if (agent?.guiding) return { color: 'purple', shape: 'arrow', heading: heading ?? lastMove ?? { dx: 0, dy: -1 }, cap: true };
   if (claudeTravel && heading && !(isAboard() || (voyage && dockCommand()))) return { color: 'purple', shape: 'arrow', heading };
@@ -4175,11 +4347,6 @@ const playerSent = new Map<number, string>();
 /** Fallback commands sent after a refused move: if they don't move you, the walk stops there. */
 const fallbackSent = new Set<number>();
 
-/** Depositing at the bank: "minimize coins" first, so the coins go in as few (and the heaviest denominations) as can be. */
-function minimizeBeforeDeposit(cmd: string) {
-  if (/^deposit\b/i.test(cmd.trim())) { lampLast = { cmd: '', at: 0 }; claudeSend('minimize coins'); }
-}
-
 /** When a step last went out: what can wait (the room's panels) waits until he stops (renderRoom). */
 let lastStepAt = 0;
 function sendCommand(cmd: string, echo = true): number {
@@ -4188,7 +4355,7 @@ function sendCommand(cmd: string, echo = true): number {
   if (editor.open && !serverEchoes) { editorRefused(cmd); return -1; }
   if (/^\s*quit\s*$/i.test(cmd)) quitting();
   aimFromCommand(cmd);
-  minimizeBeforeDeposit(cmd);
+  attackSent(cmd);
   // A prompt still sitting unfinished on screen belongs to earlier output: close it before this command.
   if (promptWaiting()) onPrompt();
   // A plain direction the room doesn't have, standing for a special exit that goes that way on the map ("u" -> "climb up").
@@ -4302,7 +4469,8 @@ function rarityClass(name: string | undefined): string {
 }
 /** Fights already warned about (hard or deadly), this session. */
 const riskTold = new Set<string>();
-function firstMobHere(): string | null {
+/** The room's first mob (as the room lists them); `beaten`: the first of a kind he has killed before. */
+function firstMobHere(beaten = false): string | null {
   const id = mapper.current?.id;
   if (!id || !npcs) return null;
   for (const d of roomPeople.get(id) ?? []) {
@@ -4310,9 +4478,127 @@ function firstMobHere(): string | null {
     if (players?.find(d)) continue;
     const n = npcs.find(d) ?? npcHere(d, id) ?? copyOfMob(d);
     if (!n || npcs.classify(n).cls !== 'mob') continue;
+    if (beaten && !n.fights.some(f => f.outcome === 'won')) continue;
     return d;
   }
   return null;
+}
+
+// ---- the attack button, left of the skills: lit while a kind of mob he has killed before is here. A click turns
+// auto-herb on (it goes off by itself when the fight ends) and attacks the first of them.
+let attackBusy = false, attackSig = '', attackAt = 0;
+const attackable = () => (connected && inGame && !REPLAY ? firstMobHere(true) : null);
+function renderAttack() {
+  const b = document.getElementById('attack-btn');
+  if (!b || !mapper) return; // (the map isn't read yet)
+  // (worked out again when who's here changes, and now and then for what the Codex has learnt since)
+  const id = mapper.current?.id ?? '', sig = `${connected}|${inGame}|${id}|${(roomPeople.get(id) ?? []).join()}|${[...(livingCount.get(id) ?? [])].join()}`;
+  if (sig === attackSig && Date.now() - attackAt < 3_000) return;
+  attackSig = sig; attackAt = Date.now();
+  const mob = attackable();
+  b.setAttribute('aria-disabled', String(!mob));
+  b.dataset.tip = mob ? `Attack the ${mob}, with auto-herb on.` : 'Attack: no mob here that Scar has killed before.';
+}
+/**
+ * In a fight the attack button's panel opens to both sides, a round button for each of his skills for one (Skill.combat), the
+ * same skills as on the bar: what one shows and what a click does are its own. Out of a fight, the attack button alone.
+ */
+function renderCombatPanel() {
+  const panel = document.getElementById('attack-panel');
+  if (!panel) return;
+  const open = encounter.active && connected;
+  panel.classList.toggle('open', open);
+  for (const side of ['harm', 'help'] as const) renderCombatSide(document.getElementById(`combat-${side}`)!, side, open);
+}
+/**
+ * The skills he has clicked that haven't gone yet, on the bar or beside the attack button: held in until they do. (One
+ * for a fight switched on: until its next cast is over; a spell: until it's cast; a herb: until it's taken. `cast`: its
+ * cast has been seen to begin.)
+ */
+const pressedIn = new Map<string, { at: number; cast: boolean }>();
+const isHerbSkill = (sk: Skill) => sk.id === 'herb-smart' || sk.group === 'Herbs';
+/** What a click only turns on and off (a mode, a stance, the lamp): in for as long as it's on, as the attack button is in a fight. */
+const isSwitch = (sk: Skill) => sk.group === 'Modes' || sk.group === 'Stances' || sk.id === 'item:lamp';
+/** A click on a skill that goes off at some moment after it. */
+function skillClicked(sk: Skill) { if (isHerbSkill(sk) || sk.group === 'Spells' || sk.combat || sk.kind === 'Song of Power') pressedIn.set(sk.id, { at: Date.now(), cast: false }); }
+/** A skill's button in or out: in while it's being cast, queued, or clicked and not gone yet, out once it has fired; a switch, held in while it's on. */
+function isPressed(sk: Skill, st: SkillState): Press {
+  if (isSwitch(sk) && st.active) return 'held';
+  if (st.casting || st.queued) { const p = pressedIn.get(sk.id); if (p && st.casting) p.cast = true; return 'in'; }
+  if (isSwitch(sk)) return false;
+  const p = pressedIn.get(sk.id);
+  if (!p) return false;
+  const gone = p.cast ? true // (cast, and the cast over)
+    : isHerbSkill(sk) ? !!st.cooldown || Date.now() - p.at > 4000 // (taken: the wait for the next runs. Or refused)
+    : st.auto ? !encounter.active // (on: it waits its turn, in a fight)
+    : !!sk.combat && !st.active || Date.now() - p.at > 6000; // (switched off; or a cast that never began)
+  if (gone) pressedIn.delete(sk.id);
+  return gone ? false : 'in';
+}
+function renderCombatSide(box: HTMLElement, side: 'harm' | 'help', open: boolean) {
+  box.inert = !open;
+  if (!open) return; // (its buttons stay as they were while it closes)
+  const skills = allSkills().filter(x => x.combat === side), had = new Map([...box.children].map(e => [(e as HTMLElement).dataset.id!, e as HTMLElement]));
+  const ids = skills.map(x => x.id);
+  for (const [id, e] of had) if (!ids.includes(id)) e.remove();
+  skills.forEach((sk, i) => {
+    let e = had.get(sk.id);
+    if (!e) {
+      e = document.createElement('div'); e.dataset.id = sk.id; e.setAttribute('role', 'button'); e.setAttribute('aria-label', sk.name);
+      const now = () => allSkills().find(x => x.id === sk.id);
+      e.onclick = () => { const x = now(), st = x?.state(); if (x && !st!.disabled && !st!.blocked) { skillClicked(x); x.use(); } renderCombatPanel(); };
+      e.onmouseenter = () => renderCombatPanel(); // (its information, as it is now)
+      e.oncontextmenu = ev => { ev.preventDefault(); const x = now(); if (x) combatMenu(x, ev); };
+    }
+    if (box.children[i] !== e) box.insertBefore(e, box.children[i] ?? null);
+    const st = sk.state(), sig = skillSig(sk, st);
+    if (e.dataset.sig !== sig) { e.dataset.sig = sig; e.className = 'skill-slot'; e.replaceChildren(); drawSkill(e, sk, st); }
+    press(e, isPressed(sk, st));
+    // (a toggle that's off looks it)
+    e.classList.toggle('dim', !st.active && !st.cooldown && !st.casting && sk.group !== 'Items' && !st.disabled);
+    if (e.matches(':hover') || !e.dataset.tip) e.dataset.tip = skillTip({ ...sk, foot: (sk.foot ?? '').replace(/[;.] drag to move\.$/i, '.') }, st);
+  });
+}
+function combatMenu(sk: Skill, ev: MouseEvent) {
+  document.querySelector('.skill-menu')?.remove();
+  const items = sk.menu?.() ?? [];
+  if (!items.length) return;
+  const m = document.createElement('div'); m.className = 'ctx-menu skill-menu';
+  const t = document.createElement('div'); t.className = 'ctx-title'; t.textContent = sk.name; m.append(t);
+  for (const it of items) { const b = document.createElement('button'); b.type = 'button'; b.textContent = it.label; b.onclick = () => { m.remove(); it.run(); renderCombatPanel(); }; m.append(b); }
+  document.body.append(m);
+  const r = m.getBoundingClientRect(); m.style.left = `${Math.min(ev.clientX, window.innerWidth - r.width - 8)}px`; m.style.top = `${Math.max(8, ev.clientY - r.height)}px`;
+  const close = (e: MouseEvent) => { if (!m.contains(e.target as Node)) { m.remove(); document.removeEventListener('mousedown', close, true); } };
+  window.setTimeout(() => document.addEventListener('mousedown', close, true), 0);
+}
+/**
+ * An attack of his own, however he makes it (the attack button, "kill guard" typed, an alias, a click on a mob's card or
+ * portrait): auto-herb goes on when the game says it has begun, or at once if he's in a fight already. Not Claude's.
+ */
+let ownAttackAt = 0;
+function attackSent(cmd: string) {
+  if (!/^\s*(?:kill|attack|assist)\s+\S/i.test(cmd)) return;
+  ownAttackAt = Date.now();
+  if (encounter.active) herbsForFight();
+}
+function attackBegun() {
+  if (REPLAY) return;
+  const now = Date.now(), claudes = /^\s*(?:kill|attack|assist)\b/i.test(lampLast.cmd) && now - lampLast.at < 15_000;
+  // (words of the game's own for it, an alias it expands: something he typed just before)
+  if (now - ownAttackAt < 15_000 || (now - lastTypedAt < 5_000 && !claudes)) herbsForFight();
+}
+function herbsForFight() {
+  ownAttackAt = 0;
+  if (!autoHerb) setAutoHerb(true, 'Auto-herb is on: Scar takes a herb each time he can and it would help.');
+}
+async function attackFirst() {
+  const mob = attackable();
+  if (!mob || attackBusy) { attackSig = ''; renderAttack(); return; }
+  attackBusy = true;
+  try {
+    // (auto-herb goes on with it, as with any attack of his: attackBegun)
+    await attackMob(mob, 1, w => handleInput(`kill ${w}`));
+  } finally { attackBusy = false; }
 }
 
 function handleInput(line: string) {
@@ -4348,6 +4634,7 @@ function handleInput(line: string) {
   if (line.trim()) lastTypedAt = Date.now();
   if (line.trim()) { agent?.playerCommand(line); if (!LOOK_ONLY.test(line.trim())) agent?.playerTyped(line); }
   // typing takes over from an automatic walk or voyage (but only looking, like examining, doesn't)
+  if (line.trim() && !LOOK_ONLY.test(line.trim())) stopLooting('you typed a command');
   if (!LOOK_ONLY.test(line.trim())) { if (walk.active || voyage) walk.stop(); else if (walk.stoppedOn >= 0) walk.stop(false); }
   const cmds = automation.expand(line);
   // Several moves in one line (speedwalk, "n;n;e"): send them one by one so a refusal stops the rest.
@@ -4911,6 +5198,11 @@ function setStatus(isConnected: boolean, message: string) {
   if (!isConnected && connected && Date.now() - quitAskedAt < 120_000) { quitAskedAt = 0; maintainAfterQuit = true; }
   if (isConnected && !connected && !/still connected after reload/i.test(message)) { inGame = false; recovering = false; equipAtLogin = (supplies?.data.carried ?? []).filter(c => /^(?:worn|wielded)$/i.test(c.category)).map(c => ({ name: c.name, wield: /^wielded$/i.test(c.category) })); }
   if (!isConnected) { editor.reset(); sessionStorage.removeItem(EDITOR_KEY); inGame = false; heldSends.length = 0; window.clearTimeout(loginT); }
+  if (isConnected && !connected) steedLinkAt = Date.now();
+  if (connected && !isConnected && supplies?.data.steed) steedSet(steedWatchClosed(steedWatch, mapper.current?.id));
+  // (the window closed while he was in the saddle: no word of the link closing reached it, so it's told at the next login,
+  // before the map moves on from the room he quit in; 2026-12-31)
+  if (isConnected && !connected && !/still connected after reload/i.test(message) && supplies?.data.steed) steedSet(steedWatchClosed(steedWatch, mapper.current?.id));
   connected = isConnected;
   spellbookView?.render();
   $('status').textContent = message; // (never shown: the button says which, the game's output has the words; kept for whoever reads them)
@@ -5058,7 +5350,7 @@ function onGmcp(pkg: string, data: unknown) {
     window.setTimeout(() => {
       if (Date.now() - linkdeadAt < 20_000) return;
       loginCheck = true; checkStartedAt = Date.now(); quietly('i', () => {});
-      quietly('date', reply => { const b = bootOf(reply); if (b) { if (b !== gameBoot) shopSeen = null; gameBoot = b; localStorage.setItem('gameBoot', b); } }); // (when the game last started: what's kept of its menus and signs is from then, discovery.ts)
+      quietly('date', reply => { kaladStarted(reply); const b = bootOf(reply); if (b) { if (b !== gameBoot) shopSeen = null; gameBoot = b; localStorage.setItem('gameBoot', b); } }); // (when the game last started: what's kept of its menus and signs is from then, discovery.ts)
     }, 5000);
   }
   else if (p === 'char.status') {
@@ -5155,9 +5447,28 @@ function linksChanged() {
   linksSaveTimer = window.setTimeout(() => mud.saveStore('links', links.data), 500);
 }
 
+/** One player's Codex entry, and one guild's, each in a card over the main window: the entry alone, like an NPC's. */
+let playerCard: PlayersView | undefined, guildCard: GuildsView | undefined, guildsView: GuildsView | undefined, guilds: Guilds | undefined;
+const cardDlg = (k: 'player' | 'guild') => document.getElementById(`${k}-dlg`) as HTMLDialogElement | null;
+const cardOpen = (k: 'player' | 'guild') => !!cardDlg(k)?.open;
+/** (the one asked for last on top: a guild from a player's card, a member from a guild's) */
+function showCard(k: 'player' | 'guild') { const d = cardDlg(k); if (!d) return; if (d.open) d.close(); d.showModal(); d.scrollTop = 0; }
+function showPlayer(id: string) { playerCard?.reveal(id); showCard('player'); }
+function showGuild(id: string) { guildCard?.reveal(id); showCard('guild'); }
+let guildsSaveTimer: number | undefined;
+function guildsChanged() {
+  if (guildsView && isOpen('guilds')) guildsView.render();
+  if (cardOpen('guild')) guildCard?.render();
+  if (cardOpen('player')) playerCard?.render();
+  if (REPLAY) return;
+  window.clearTimeout(guildsSaveTimer);
+  guildsSaveTimer = window.setTimeout(() => { if (guilds) void mud.saveStore('guilds', guilds.data); }, 1000);
+}
 function playersChanged() {
   playerLinker.dirty();
   if (playersView && isOpen('players')) playersView.render();
+  if (cardOpen('player')) playerCard?.render();
+  whoView?.render();
   if (npcsView && isOpen('npcs')) npcsView.render();
   window.clearTimeout(playersSaveTimer);
   playersSaveTimer = window.setTimeout(() => mud.saveStore('players', players.data), 500);
@@ -5195,6 +5506,7 @@ function dossierFromReply(e: TranscriptEntry) {
   const where = mapper.data.rooms[e.roomId];
   dossierFromCommand(players, e.cmd, e.reply, e.roomId, e.by === 'claude' ? 'claude' : 'player', where ? where.name : e.roomName);
   npcFromReply(e.cmd, e.reply, e.roomId);
+  if (/^who\s+-?f$/i.test(e.cmd.trim())) whoReply(e.reply);
   spellsFromReply(e.cmd, e.reply);
   objectFromExamine(e);
   describeFollow(e);
@@ -5244,10 +5556,9 @@ function thingBase(roomId: string, stack: StackPart[]): { order: ThingOrder | nu
   const l = thingLearnt.get(roomId);
   return l && l.sig === stackSig(stack) ? l : { order: 'listed', sure: false, ruled: [] };
 }
-/** The living description a compare's reply names, among the room's (the longest that fits: "the strong cityguard"). */
+/** The living description a compare's reply is about, among the room's. */
 function comparedIn(stack: StackPart[], reply: string): string | null {
-  const t = reply.toLowerCase();
-  return stack.filter(p => p.living && t.includes(p.desc)).map(p => p.desc).sort((a, b) => b.length - a.length)[0] ?? null;
+  return stack.find(p => p.living && isCompared(reply, p.desc))?.desc ?? null;
 }
 /** Who place n of the room's count is, as far as it's known (null: a thing, or not known). */
 const thingAtNow = (roomId: string, stack: StackPart[], n: number) => { const o = thingBase(roomId, stack).order; return o ? livingAt(stack, n, o) : null; };
@@ -5287,7 +5598,7 @@ async function attackMob(desc: string, copy: number | undefined, send: (word: st
   const o = splitOrdinal(word), here = roomId ? livingCounts(roomId) : new Map<string, number>();
   if (!o || o.rest === 'thing' || here.size < 2) { send(word); return; }
   const names = [...here.keys()].sort((a, b) => b.length - a.length);
-  const isIt = async (w: string) => { const r = (await quietStep(`compare stats with ${w}`)).replace(/\s*\n\s*/g, ' ').toLowerCase(); return names.find(d => r.includes(d)); };
+  const isIt = async (w: string) => { const r = (await quietStep(`compare stats with ${w}`)); return names.find(d => isCompared(r, d)); };
   const total = [...here].filter(([d]) => creatureNouns(d).includes(o.rest)).reduce((t, [, n]) => t + n, 0);
   const others = Array.from({ length: Math.min(total, 6) }, (_, i) => i + 1).filter(n => n !== o.n);
   for (const n of [o.n, ...others]) {
@@ -5355,9 +5666,17 @@ let sizeUpT = 0, sizingUp = false;
 /** The start of the game in which each kind of creature was last sized up (discovery.ts): a steady kind is sized up once per start. */
 const sizedBoot: Record<string, string> = (() => { try { return JSON.parse(localStorage.getItem('sizedBoot') ?? '{}'); } catch { return {}; } })();
 function sizedNow(id: string | undefined) { if (!id) return; sizedBoot[id] = gameBoot ?? ''; localStorage.setItem('sizedBoot', JSON.stringify(sizedBoot)); }
-/** Whether a kind the Codex has needs no sizing up now: steady, and sized up since the game last started. Its stats then are the Codex's. */
-function sizeKept(n: import('./npcs').Npc | undefined): StatBands | null {
+/**
+ * Whether the one here needs no sizing up now: the very one read in this room before (discovery.ts sameOne), whose reading
+ * stands; or of a steady kind sized up since the game last started, whose stats are the Codex's.
+ */
+function sizeKept(n: import('./npcs').Npc | undefined, roomId: string, of: number): StatBands | null {
   if (!n || !npcs) return null;
+  if (of === 1) {
+    const as = n.appraisals ?? [], killedAt = Math.max(0, ...n.fights.filter(f => f.outcome === 'won' && f.roomId === roomId).map(f => Date.parse(f.at) + (f.ms ?? 0)), ...fallen.filter(f => f.roomId === roomId && npcs!.find(f.desc) === n).map(f => f.at));
+    const i = sameOne(as.map(a => ({ at: a.at, roomId: a.roomId, boot: a.boot, alone: a.alone, cls: classOf(a.stats) })), { roomId, boot: bootKnown(), resident: !!n.name && n.places.length === 1, killedAt });
+    if (i >= 0) return as[i].stats!;
+  }
   const kind = sizingKind((n.appraisals ?? []).filter(a => a.stats).map(a => classOf(a.stats)));
   const kept = sizedBoot[n.id] !== undefined ? { boot: sizedBoot[n.id] } : undefined;
   return kind === 'stable' && !askDue({ cmd: n.id, kind }, kept, gameBoot, false) ? npcs.stats(n) : null;
@@ -5406,8 +5725,8 @@ function sizeUpRoom() {
     // (every one here, in the background, grinding or not: shopkeepers, always-easy kinds and ones the Codex doesn't
     // have yet too, so it has them all; one it doesn't have is examined first, which files it)
     // (each copy asked about once while the room stays as it is: a reply about someone else isn't asked again and again)
-    // (a steady kind sized up since the game started: the Codex's stats are this copy's, and nothing is asked)
-    const kept = sizeKept(n);
+    // (the very one read here before, or a steady kind sized up since the game started: known, and nothing is asked)
+    const kept = sizeKept(n, roomId, of);
     for (let k = 1; k <= Math.min(of, ORDINALS.length); k++) {
       if (sizedHere.copies.has(`${desc}#${k}`) || sizedHere.tried.has(`${desc}#${k}`)) continue;
       if (kept) sizedHere.copies.set(`${desc}#${k}`, { stats: kept, rank0: rankOf(kept, scarStatsNow()) ?? 0, text: '', of, id: n!.id });
@@ -5449,7 +5768,7 @@ function sizeUpRoom() {
             const st = foeStats(reply, scarStatsNow());
             sizedHere.copies.set(`${d.desc}#${d.k}`, { stats: st, rank0: rank, text: reply.trim(), of: d.of, id: n?.id });
             if (d.of === 1 && st) foeRank.set(d.desc, { stats: st, roomId, at: Date.now() });
-            if (n) { npcs!.appraised(n.id, reply, roomId); sizedNow(n.id); }
+            if (n) { npcs!.appraised(n.id, reply, roomId, { boot: bootKnown() ?? undefined, alone: d.of === 1 }); sizedNow(n.id); }
             window.setTimeout(() => go(i + 1), 300);
           };
           if (d.n) { keep(d.n); return; }
@@ -5473,11 +5792,11 @@ function sizeUpRoom() {
       const rank = rankOfCompare(reply);
       if (n && rank === null && NOT_UNDERSTOOD.test(reply)) npcs!.learnWords(n.id, splitOrdinal(word)?.rest ?? word, false); // (not its noun: another next time)
       // (its reply names whom it sized up: only kept if that's the one asked about)
-      if (rank !== null && mapper.current?.id === roomId && reply.toLowerCase().includes(d.desc)) {
+      if (rank !== null && mapper.current?.id === roomId && isCompared(reply, d.desc)) {
         const st = foeStats(reply, scarStatsNow());
         sizedHere.copies.set(`${d.desc}#${d.k}`, { stats: st, rank0: rank, text: reply.trim(), of: d.of, id: n?.id });
         if (d.of === 1 && st) foeRank.set(d.desc, { stats: st, roomId, at: Date.now() });
-        if (n) { npcs!.appraised(n.id, reply, roomId); sizedNow(n.id); }
+        if (n) { npcs!.appraised(n.id, reply, roomId, { boot: bootKnown() ?? undefined, alone: d.of === 1 }); sizedNow(n.id); }
       }
       window.setTimeout(() => go(i + 1), 300);
     }, false, fold);
@@ -5499,8 +5818,11 @@ function rankFoe(desc: string, text: string) {
 
 function fileCompare(reply: string, roomId: string | undefined, justExamined?: import('./npcs').Npc, typed?: string) {
   if (!npcs || !reply.trim() || !/\bthan\b/i.test(reply)) return;
-  const full = (/^The (.+?) (?:is|are|seems?) .*\bthan you\b/im.exec(reply) ?? /\bthan the (.+?)\.?$/im.exec(reply))?.[1]?.toLowerCase();
+  const full = comparedName(reply) ?? undefined;
+  if (full && isSteed(full)) return; // (his horse is no one's reading)
   if (playerDesc(full)) return; // (a player's strength isn't an NPC's reading)
+  // (made-up words several kinds here share, on one not examined yet: whose reading it is isn't known)
+  if (full && !npcs.find(full) && npcs.rolled(full, roomId)) { rankFoe(full, reply); return; }
   const fits = (x: import('./npcs').Npc) => !!full && x.descs.some(d => full.split(' ').filter(w => w !== 'male' && w !== 'female').every(w => d.split(' ').includes(w)));
   const n = (full ? npcs.find(full) : undefined) ?? justExamined ?? (full && roomId && !GENERATED.test(full) ? npcs.all.find(x => x.places.some(p => p.roomId === roomId) && fits(x)) : undefined) ?? (!full && typed ? npcHere(typed, roomId) : undefined);
   if (!n) return;
@@ -5571,7 +5893,8 @@ function npcFromReply(cmd: string, reply: string, roomId: string | undefined) {
   const nearOnes = said ? people.filter(d => fitsWord(d) && near(d)) : [];
   const inRoom = byOrd ?? people.find(d => [...word.split(/\s+/), ...(said ? said.split(' ') : [])].every(w => d.split(' ').includes(w))) ?? (nearOnes.length === 1 ? nearOnes[0] : undefined);
   const asked = encounter.list.find(f => foeWord(f) === short)?.desc ?? inRoom ?? (ord ? '' : short); // ("exa stunted kobold" for the stunted male kobold; never "third dwarf")
-  if (!guessed && (!said || inRoom) && asked.split(' ').length >= 2 && !n.descs.includes(asked)) { n.descs.push(asked); npcsChanged(); } // (the room's "serene swarthy male dwarf" for the examine's "serene swarthy dwarf")
+  if (!guessed && (!said || inRoom) && asked.split(' ').length >= 2 && !n.descs.includes(asked)) { n.descs.push(asked); npcsChanged(); }
+  if (!guessed && (!said || inRoom)) npcs.wears(n, asked, roomId); // (the room's "serene swarthy male dwarf" for the examine's "serene swarthy dwarf")
   for (const d of n.descs) { const p = players.find(d); if (p && p.status !== 'player' && p.status !== 'npc') players.update(p.id, { status: 'npc' }, 'claude'); }
 }
 
@@ -5612,9 +5935,10 @@ function npcHere(words: string, roomId: string | undefined) {
   // (made-up words, "ugly male orc": those exact words in this territory, or the territory's one class known to wear
   // new words each time (npcs.find). Never words contained in another's: "ugly male orc" isn't the Bree camp's
   // "grumpy ugly male orc", and a camp next door is another class)
-  if (GENERATED.test(words.toLowerCase().trim())) return npcs!.all.find(x => x.name?.toLowerCase() === words.toLowerCase()) ?? npcs!.find(words, roomId);
+  if (GENERATED.test(words.toLowerCase().trim()) || npcs!.rolled(words, roomId)) return npcs!.all.find(x => x.name?.toLowerCase() === words.toLowerCase()) ?? npcs!.find(words, roomId);
   const w = words.toLowerCase().split(/\s+/).filter(Boolean);
-  const fits = (x: import('./npcs').Npc) => x.name?.toLowerCase() === words.toLowerCase() || x.descs.some(d => w.every(t => d.split(' ').includes(t))) || (!!x.called && w.every(t => x.called!.includes(t)));
+  const fits = (x: import('./npcs').Npc) => x.name?.toLowerCase() === words.toLowerCase() || x.descs.some(d => w.every(t => d.split(' ').includes(t)) && !(w.length >= 3 && !x.descs.includes(words.toLowerCase()) && GENERATED.test(d) && !npcs!.inTerritory(x, roomId))) || (!!x.called && w.every(t => x.called!.includes(t)));
+  // (full words without a gender aren't those of another territory's kind that has one: npcs.find)
   return npcs!.all.find(x => x.places.some(p => p.roomId === roomId) && fits(x)) ?? npcs!.all.find(fits);
 }
 
@@ -5635,6 +5959,7 @@ function npcFight(desc: string, what: 'joined' | 'killed' | 'fled' | 'lost' | 'e
   }
   const id = fightsOpen.get(desc) ?? find();
   fightsOpen.delete(desc);
+  if (what === 'killed') npcs.died(desc);
   if (!id) return;
   const outcome = what === 'killed' ? 'won' : what === 'fled' ? 'it fled' : what === 'lost' ? 'lost' : 'fled';
   npcs.fight(id, outcome, room, undefined, what === 'killed' ? ms : undefined);
@@ -6282,7 +6607,7 @@ function renderHere() {
       ?? (playerDesc(c.desc) ? players?.find(c.desc) : undefined); // (one not introduced yet, known by description)
     const npc = !person && npcs ? npcs.find(c.desc) ?? npcHere(c.desc, r.id) : undefined;
     const obj = !person && !npc && equipment ? equipment.find(oneOfItem(c.desc)) : undefined;
-    if (person) { kind = 'player'; name = person.name ?? c.desc; key = playerPicKey(person); open = () => { openPop('players', 'players-dlg'); playersView?.reveal(person.id); }; }
+    if (person) { kind = 'player'; name = person.name ?? c.desc; key = playerPicKey(person); open = () => showPlayer(person.id); }
     else if (npc) { kind = 'npc'; name = npc.name ?? c.desc; key = `mob:${c.desc}`; open = () => showNpc(npc.id, c.desc); }
     else if (obj) { kind = 'object'; name = obj.name; key = `obj:${obj.name}`; open = () => { showItem(obj.id); }; }
     card.className = `here-card here-${kind}`;
@@ -6583,35 +6908,58 @@ function describeFollow(e: { cmd: string; reply: string; roomId: string; by: str
 }
 let describingCount = 0;
 /** A player's picture key: by their Players entry (stays the same once they give their name). */
-const playerPicKey = (p: Person) => `player:${p.id}`;
+const playerPicKey = (p: Person) => (p.id === SELF ? `${portraitKey()}:card` : `player:${p.id}`);
+/** Scar himself, as his card's portrait is painted: as his Character panel knows him, in what he wears and wields now. */
+const selfCard = (): Person | null => (character?.data.name ? selfPerson(character.data, wornGear()) : null);
+/** His card's portrait: his face is that of his first portrait (the Character panel's keeps to it too); with none, features of his own, kept. */
+async function selfPicture(p: Person): Promise<{ prompt: string; refs?: string[] }> {
+  p = selfCard() ?? p; // (in what he wears now, not when the card was drawn)
+  for (const k of [`${portraitKey()}:base`, portraitKey()]) if (await herePic(k)) return { prompt: portraitPrompt(p, undefined, true), refs: [k] };
+  const at = `selfFace:${portraitKey()}`, kept = localStorage.getItem(at);
+  const face: Face = kept ? JSON.parse(kept) as Face : newFace(portraitKey(), players.all.flatMap(x => (x.face ? [x.face] : [])));
+  if (!kept) localStorage.setItem(at, JSON.stringify(face));
+  return { prompt: portraitPrompt(p, face) };
+}
 const playerPainting = new Set<string>();
 /**
- * Codex maintenance: a player just examined, with no picture yet: painted once from that examine (their
- * looks and exactly their gear). Never painted again by itself (Gemini costs money).
+ * Codex maintenance: a player just examined, or in the Who panel, with no picture yet: painted once (playerpicture.ts).
+ * Never painted again by itself (Gemini costs money).
  */
 async function codexPlayerPortrait(p: Person) {
-  const key = playerPicKey(p);
-  if (playerPainting.has(key) || await herePic(key)) return;
+  if (!described(p) || await herePic(playerPicKey(p))) return;
   if (!(await mud.geminiHasKey().catch(() => false))) return;
-  const look = p.looks.at(-1);
-  if (!look) return;
-  const who = p.name ?? p.descs[0] ?? 'this adventurer';
+  await paintPlayer(p, 'Codex maintenance: painting');
+}
+/** Paint them now, over any picture they have (kept if this fails): the player's say-so, or codex maintenance's first. */
+async function paintPlayer(p: Person, saying = 'Painting'): Promise<string | null> {
+  const key = playerPicKey(p), who = p.name ?? p.descs[0] ?? 'this adventurer';
+  if (playerPainting.has(key) || REPLAY) return null;
   playerPainting.add(key);
-  tell(`Codex maintenance: painting ${who}…`);
-  const body = look.text.split('\n').filter(l => !look.possessions.includes(l.trim())).join(' ').replace(/\s+/g, ' ').slice(0, 700);
-  const gear = look.possessions.length ? `Their equipment, exactly and only this: ${look.possessions.join(' ')} Give them no other weapon, armour or gear.` : 'They wield, wear and carry nothing at all.';
-  const prompt = [
-    'A painterly fantasy portrait of this adventurer: their whole figure in natural light against a plain muted background. A square picture, the figure centred in it. No text, no lettering, no frames, no other figures.',
-    `Adventurer: ${p.descs[0] ?? who}.`,
-    body ? `What they look like: ${body}` : '',
-    gear,
-  ].filter(Boolean).join('\n\n');
   try {
-    const res = await mud.imageGenerate(key, prompt, settings.pictures?.model ?? '', '1:1');
-    if (res.ok) { herePics.delete(key); tell(`Codex maintenance: a picture of ${who} is ready.`); renderHere(); }
-    else tell(`Codex maintenance: couldn't paint ${who} (${res.error}).`);
-  } catch (e) { tell(`Codex maintenance: couldn't paint ${who} (${e instanceof Error ? e.message : String(e)}).`); }
-  finally { playerPainting.delete(key); }
+    if (!(await mud.geminiHasKey().catch(() => false))) { tell('No Gemini key, so no portrait. Add one in Settings → Pictures.'); return null; }
+    tell(`${saying} ${who}…`);
+    const { prompt, refs } = p.id === SELF ? await selfPicture(p) : { prompt: portraitPrompt(p, players.faceOf(p, newFace)), refs: undefined };
+    const res = await mud.imageGenerate(key, prompt, settings.pictures?.model ?? '', '1:1', refs);
+    if (!res.ok) { tell(`Couldn't paint ${who} (${res.error}).`); return null; }
+    herePics.delete(key); tell(`The portrait of ${who} is ready.`); renderHere(); whoView?.render();
+    return res.dataUrl;
+  } catch (e) { tell(`Couldn't paint ${who} (${e instanceof Error ? e.message : String(e)}).`); return null; }
+  finally { playerPainting.delete(key); playersView?.render(); if (cardOpen('player')) playerCard?.render(); }
+}
+/** Right-click on a card in the Who panel: their portrait painted, or painted again. */
+async function whoMenu(ev: MouseEvent, p: Person) {
+  ev.preventDefault();
+  const has = !!(await herePic(playerPicKey(p))), busy = playerPainting.has(playerPicKey(p));
+  document.getElementById('inv-menu')?.remove();
+  const m = document.createElement('div'); m.id = 'inv-menu'; m.className = 'inv-menu';
+  const b = document.createElement('button'); b.type = 'button'; b.disabled = busy;
+  b.textContent = busy ? 'Painting…' : has ? '↻ Repaint portrait' : '🖌 Paint portrait';
+  b.onclick = () => { m.remove(); void paintPlayer(p); };
+  m.append(b);
+  m.style.left = `${Math.min(ev.clientX, window.innerWidth - 170)}px`; m.style.top = `${Math.min(ev.clientY, window.innerHeight - 60)}px`;
+  document.body.append(m);
+  const away = (e: Event) => { if (!m.contains(e.target as Node)) { m.remove(); window.removeEventListener('mousedown', away, true); } };
+  window.addEventListener('mousedown', away, true);
 }
 /** A description the Players list takes for a player (or a likely one): never filed on an NPC, never painted as one. */
 function playerDesc(desc: string | undefined): boolean { const st = desc ? players?.find(desc)?.status : undefined; return st === 'player' || st === 'likely'; }
@@ -6986,12 +7334,8 @@ function renderCombatEstimate(slots: Partial<Record<Slot, string[]>>) {
     const it = equipment.find(name);
     const row = document.createElement('div'); row.className = 'sc-row';
     const val = document.createElement('span'); val.className = 'sc-val';
-    const split = it ? equipment.weaponSplit(it) : null;
-    const cb = it ? equipment.combat(it) : null;
-    let hit: number | null = null, pen: number | null = null, how = '';
-    if (split) { hit = split.hit; pen = split.pen; how = `split by ${split.compares} compare${split.compares === 1 ? '' : 's'}`; }
-    else if (cb && cb.value > 0) { hit = pen = Math.sqrt(cb.value); how = 'an even split (no compares yet)'; }
-    const meas = measuredPen(name);
+    const cb = it ? equipment.combat(it) : null, known = it ? combatModel.weapon(it) : null;
+    const hit = known ? known.hit.value : null, pen = known ? known.pen.value : null;
     // worn: the pen it hits with now (std/weapon.c query_modified_pen: dullness and corrosion off its pen, by its kind
     // of blow); its hit isn't touched
     const w = it?.wear?.at(-1);
@@ -7002,9 +7346,9 @@ function renderCombatEstimate(slots: Partial<Record<Slot, string[]>>) {
       // in boxes, like the AC's: Hit, then Pen (what it hits with now in parentheses; what fights measured under it)
       val.classList.add('sc-wbox');
       val.innerHTML = `<span class="sc-loc"><span class="sc-loc-name">Hit</span><span class="sc-loc-val">${r1(hit)}</span></span>`
-        + `<span class="sc-loc"><span class="sc-loc-name">Pen</span><span class="sc-loc-val">${r1(pen)}${wornPen !== null ? `<span class="sc-worn"> (${r1(wornPen)})</span>` : ''}</span>${meas ? `<span class="sc-loc-sub sc-meas">fights ${r1(meas.pen)}</span>` : ''}</span>`;
+        + `<span class="sc-loc"><span class="sc-loc-name">Pen</span><span class="sc-loc-val">${r1(pen)}${wornPen !== null ? `<span class="sc-worn"> (${r1(wornPen)})</span>` : ''}</span></span>`;
     }
-    row.title = `${name}${cb ? `\nhit × pen at most ≈ ${r1(cb.value)} (${r1(cb.lo)}–${r1(cb.hi)}), from its worth` : ''}${how ? `; ${how}` : ''}.${wornPen !== null ? `\nWorn (dull ${w!.dull}${w!.corr ? `, corroded ${w!.corr}` : ''}): about ${r1(loss)} pen lost, so it hits at ${r1(wornPen)} now until a smith repairs it (std/weapon.c query_modified_pen).` : ''}${meas ? `\nPen as his fights measured it: ${r1(meas.pen)}, over ${meas.blows} blows.` : ''}`;
+    row.title = `${name}${cb ? `\nhit × pen about ${r1(cb.value)} (${r1(cb.lo)}–${r1(cb.hi)}) by its worth` : ''}${known ? `\nHit ±${r1(known.hit.sd)}, pen ±${r1(known.pen.sd)}: ${known.pen.source === 'measured' ? `with ${known.blows} of his blows` : 'from its worth and comparisons'}` : ''}.${wornPen !== null ? `\nWorn (dull ${w!.dull}${w!.corr ? `, corroded ${w!.corr}` : ''}): about ${r1(loss)} pen lost, so it hits at ${r1(wornPen)} now until a smith repairs it (std/weapon.c query_modified_pen).` : ''}`;
     const n = document.createElement('span'); n.className = 'sc-name'; n.textContent = titleCase(name);
     row.append(n, val);
     parts.push(row);
@@ -7019,7 +7363,7 @@ function renderCombatEstimate(slots: Partial<Record<Slot, string[]>>) {
   for (const [sl, items] of Object.entries(slots) as [Slot, string[]][]) for (const item of items ?? []) {
     const locs = protects(sl, item).filter(l => !seen.has(`${item}|${l}`));
     if (!locs.length) continue;
-    const it = equipment.find(item), cb = it ? equipment.combat(it) : null;
+    const it = equipment.find(item), cb = it ? combatModel.armour(it) ?? equipment.combat(it) : null;
     for (const l of locs) {
       seen.add(`${item}|${l}`);
       if (!cb) { by[l].push(`${item}: not appraised`); unknown = true; continue; }
@@ -7112,7 +7456,7 @@ function bottleCell(): HTMLElement {
       now !== null ? `Intox: ${INTOX_LADDER[now]} (the meter up its side).` : '',
       low ? `▼ Not fully drunk: he's "${INTOX_LADDER[now!]}"${intoxTarget !== null ? `, below "${INTOX_LADDER[intoxTarget]}"` : ', and no level to keep is set yet (drink once yourself to set it)'}.` : now !== null ? `At the level kept ("${INTOX_LADDER[now]}").` : '',
       tk ? `A tick (one intox word) takes about ${tk} seconds.` : '',
-      'Click: drink from it. Right-click: keeping drunk on or off.'].filter(Boolean).join('\n')
+      'Click: drink from it. Right-click: Auto-drink on or off.'].filter(Boolean).join('\n')
     : 'Bottle: none carried. Buy one at a tavern ("For the road") to keep Scar drunk from it.';
   if (name) cell.onclick = () => void sipBottle();
   cell.oncontextmenu = ev => { ev.preventDefault(); toggleBottle(); };
@@ -7189,7 +7533,7 @@ function renderFinances() {
   // coins that aren't money: a sybarun coin (Sybarus's token of a deed done; opens its gates), arena coins
   for (const [n, k] of Object.entries(f.tokens ?? {})) rows.push([titleCase(n.replace(/ coin$/, '')), `${k} ${k === 1 ? 'coin' : 'coins'}`, '', n === 'sybarun coin' ? 'A token granted by Sybarus for a deed well done: it opens the restricted parts of Sybarus. Not money.' : 'A token, not money.']);
   void gt;
-  // (on the control bar, at its right end: the bank and what he carries, each in platinum and gold, rounded up to
+  // (in the panel under the who list: the bank and what he carries, each in platinum and gold, rounded up to
   // the gold; the full sums, his gems and tokens, in its tooltip)
   const short: [string, string][] = [['Bank', f.bank ? goldUp(worth(f.bank.coins)) : '?'], ['Carried', `${exact ? '' : '≈'}${goldUp(worth(h.coins))}`]];
   box.replaceChildren(...short.flatMap(([label, value]) => {
@@ -7544,6 +7888,10 @@ function setHerbCooldown(ms: number, why: string) {
   herbCooldownMs = ms; localStorage.setItem('herbCooldownMs', String(ms));
   tell(`Herb cooldown: ${ms / 1000} seconds now (${why}).`);
 }
+/** The herb ScottMud is having him take, from the jar to its going down. */
+let herbTaking: string | null = null;
+/** When the game last said he could take another. */
+let herbSaidReady = 0;
 let herbPending: { at: number; timer: number } | null = null, herbCoolTimer: number | undefined;
 // (singular: supplies.ts, as the game makes its plurals)
 /** "eat berry", "apply salve": a herb verb on one of his herbs (not food: "eat fresh berries" isn't a herb). */
@@ -7552,7 +7900,8 @@ function isHerbCommand(cmd: string): boolean {
   if (!m || !supplies) return false;
   const want = m[2].toLowerCase().replace(/^(?:a|an|the|one|1)\s+/, '').split(/\s+/).map(singular);
   // (by its look, "green rose", or by its true name, "pawnrose": an identified herb is used by that: herbWord)
-  const names = [...(herbStock()).map(h => h.name), ...supplies.looseHerbs().map(h => h.name)];
+  // (and the one being taken now: the last of its kind is off the jar's list once it's in his hand, 2026-12-31)
+  const names = [...(herbStock()).map(h => h.name), ...supplies.looseHerbs().map(h => h.name), ...(herbTaking ? [herbTaking] : [])];
   const herbs = names.flatMap(n => [herbKey(n), bracketName(n)?.toLowerCase(), supplies!.data.herbInfo?.[herbKey(n)]?.trueName].filter((x): x is string => !!x)).map(n => n.split(/\s+/).map(singular));
   return herbs.some(ws => want[want.length - 1] === ws[ws.length - 1] && want.every(w => ws.includes(w)));
 }
@@ -7574,6 +7923,7 @@ function herbCooldownLine(t: string) {
   // the game's own word that the cooldown is over (std/player.c cooldown_expired_hook): ready now, and the cooldown is
   // the time since the last herb (when that's one this timer saw: not one from before a reload long ago)
   if (/^You feel ready to consume another herb\.$/.test(t)) {
+    herbSaidReady = Date.now();
     const since = Date.now() - herbLastAt;
     if (herbLastAt && since > 5_000 && since < 180_000 && Math.abs(since - herbCooldownMs) >= 2_000) setHerbCooldown(since, 'the game said the cooldown was over');
     if (herbReadyAt > Date.now()) setHerbReady(Date.now());
@@ -7584,14 +7934,14 @@ function herbCooldownLine(t: string) {
     window.clearTimeout(herbPending.timer);
     // refused after the timer ran out, soon enough after the last that it's the cooldown (not a full stomach): longer than that
     const since = herbPending.at - herbLastAt;
-    if (/too much for you/i.test(t) && herbLastAt && herbPending.at >= herbReadyAt && since < herbCooldownMs + 30_000) {
+    if (/too much for you/i.test(t) && herbLastAt && herbSaidReady < herbLastAt && herbPending.at >= herbReadyAt && since < herbCooldownMs + 30_000) {
       setHerbCooldown(Math.ceil(since / 1000) * 1000 + 1000, 'a herb was refused after the timer had run out');
       setHerbReady(herbLastAt + herbCooldownMs);
     }
     herbPending = null;
   }
 }
-function setHerbReady(at: number) { herbReadyAt = at; localStorage.setItem('herbReadyAt', String(at)); renderHerbCooldown(); }
+function setHerbReady(at: number) { herbReadyAt = at; localStorage.setItem('herbReadyAt', String(at)); renderHerbCooldown(); skillBar?.render(); }
 /** The header's countdown: the time left, "0:42", while it runs, "ready" after (nothing until a herb has been taken). */
 function renderHerbCooldown() {
   const el = document.getElementById('herbs-cool');
@@ -7657,12 +8007,12 @@ let herbBusy = false;
  * A click on a herb in the Herbs panel: open the qarraba, take one out, close it, and eat it (or apply, smoke…: the
  * verb chosen for that herb). Refused (too soon after the last, or not understood): it goes back in.
  */
-async function useHerb(rawName: string, loose: boolean) {
+async function useHerb(rawName: string, loose: boolean): Promise<boolean | void> {
   // (measured: herbUseStart, just before it's taken)
   const sp = supplies;
   if (!sp || !connected) { tell('Not connected.'); return; }
   if (herbBusy) return;
-  herbBusy = true; renderHerbs();
+  herbBusy = true; herbTaking = rawName; renderHerbs();
   const step = (cmd: string) => new Promise<string>(res => quietly(cmd, res));
   const name = herbKey(rawName), verb = herbVerb(rawName);
   const first = (r: string) => r.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean).slice(0, 3).join(' ');
@@ -7682,7 +8032,7 @@ async function useHerb(rawName: string, loose: boolean) {
     if (refused) {
       // (still in his hands: back into the qarraba)
       if (!loose) { await step(`open ${hbw()}`); await putHerbsIn(step, () => herbCmd(step, w => `put ${w} in ${hbw()}`, rawName)); await step(`close ${hbw()}`); }
-      return;
+      return false;
     }
     const none = sp.data.herbNoEffect ??= [];
     if (verb === 'eat' && /don't feel any effect/i.test(r)) {
@@ -7690,12 +8040,73 @@ async function useHerb(rawName: string, loose: boolean) {
       tell(`The ${name} did nothing eaten: it may want another verb (right-click it in Herbs to choose one), or there was nothing for it to do.`);
     } else if (none.includes(name)) none.splice(none.indexOf(name), 1);
     sp.touch();
+    return true;
   } finally {
-    herbBusy = false;
+    herbBusy = false; herbTaking = null;
     if (sp.herbBox()) await relist(step);
     renderHere();
   }
 }
+// ---- auto-herb (autoherb.ts): a toggle on the skill bar. While it's on, he takes a herb each time the cooldown runs out
+/** When he last ate a skunk berry (kept over a reload). */
+let lastingAt = Number(localStorage.getItem('lastingHerbAt') ?? 0) || 0;
+let autoHerb = localStorage.getItem('autoHerb') === 'on', autoHerbWait = 0;
+/** When he last pressed a key or clicked in ScottMud (a fight can go by on its buttons, nothing typed). */
+let lastHandAt = 0;
+for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => { lastHandAt = Date.now(); }, true);
+const autoHerbRaised = new Map<string, number>();
+/** The herb that would do him the most good now (autoherb.ts), or null when none he has would. */
+function bestHerb(): HerbChoice | null {
+  const now = Date.now();
+  if (!supplies) return null;
+  // (a raise lasts up to 10 min, std/living/stats.c; constitution's says only "You feel healthier.", so what this took is kept too)
+  const raised = new Set([...statRaises.filter(r => r.sign > 0 && now - r.at < 10 * 60_000).map(r => r.stat.slice(0, 3)), ...[...autoHerbRaised].filter(([, at]) => now - at < 10 * 60_000).map(([t]) => t)]);
+  const none = supplies.data.herbNoEffect ?? [];
+  const herbs = herbStock().map(h => ({ name: h.name, count: h.count, jar: jarOf(h.name) }));
+  const w = vitals.words();
+  return pickHerb(herbs, { health: vitalFill('health', w.health ?? ''), mana: vitalFill('mana', w.mana ?? ''), fatigue: vitalFill('fatigue', w.fatigue ?? '') }, encounter.active, raised, new Set(herbs.map(h => h.name).filter(n => none.includes(herbKey(n)))), now - lastingAt < LASTING_MS);
+}
+function autoHerbDue() {
+  if (!autoHerb || REPLAY || !supplies || !connected || !inGame || herbBusy || herbPending || castBusy || statTestSaid) return;
+  const now = Date.now();
+  if (now < herbReadyAt || now < autoHerbWait || now < replayingUntil) return;
+  // (only while he's at the keys: in a fight, too, it's his doing that it goes on)
+  if (now - Math.max(lastTypedAt, lastHandAt) > 10 * 60_000) return;
+  // (out of a fight, not while something else is using the herb jar: a herb run, a sale)
+  if (herbRun || herbSurveying) return;
+  const pick = bestHerb();
+  if (!pick) return;
+  // (one that didn't go down, his stomach full or the herb not found: a while before the next try)
+  autoHerbWait = now + 5_000;
+  void eatPick(pick).then(ok => { if (!ok) autoHerbWait = Date.now() + 60_000; });
+}
+async function eatPick(pick: HerbChoice): Promise<boolean> {
+  const ok = !!(await useHerb(pick.name, false));
+  if (ok && pick.jar?.section === 'enhance') autoHerbRaised.set(pick.jar.type, Date.now());
+  return ok;
+}
+/** The smart herb button: one taken now, the same as auto-herb would choose. */
+function smartHerb(): Skill {
+  const why = () => (!connected || !inGame ? 'Not connected.' : herbBusy || herbPending ? 'Taking one now.' : bestHerb() ? undefined : 'No herb he has would help now.');
+  return { id: 'herb-smart', name: 'Smart herb', icon: SMARTHERB_ICON, group: 'Items', combat: 'help', foot: 'Click to take it; drag to move.',
+    tip: () => { const p = connected ? bestHerb() : null; return `Takes the best herb he has for what he needs most now${p ? `: ${p.name}` : ''}.`; },
+    state: () => { const no = why(); return { disabled: !!no, why: no, ...(herbReadyAt > Date.now() && herbCooldownMs > 0 ? { blocked: true, why: `Herb cooldown: ${Math.ceil((herbReadyAt - Date.now()) / 1000)} s.`, disabled: false, cooldown: { start: herbReadyAt - herbCooldownMs, total: herbCooldownMs } } : {}) }; },
+    use: () => { const p = bestHerb(); if (p) void eatPick(p); } };
+}
+window.setInterval(autoHerbDue, 1_000);
+/** The fight he was in is over (won, or left): auto-herb goes off with it. Turned on again out of a fight, it stays on until the end of the next. */
+let autoHerbFight = false;
+function autoHerbFights(on: boolean) {
+  if (on) { autoHerbFight = true; return; }
+  if (!autoHerbFight) return;
+  autoHerbFight = false;
+  if (autoHerb) setAutoHerb(false, 'Auto-herb is off: the fight is over.');
+}
+function setAutoHerb(on: boolean, say: string) { autoHerb = on; autoHerbWait = 0; localStorage.setItem('autoHerb', on ? 'on' : 'off'); tell(say); skillBar?.render(); }
+/** Its own picture: a mortar with a pestle, berries and a leaf in it. */
+const AUTOHERB_ICON = '<svg viewBox="0 0 36 36" width="100%" height="100%" aria-hidden="true" style="display:block"><rect width="36" height="36" rx="3" fill="#241a2e"/><path d="M22.5 15 29 4.6a1.9 1.9 0 0 1 3.2 2L26 17z" fill="#d9b98a" stroke="#6d5430" stroke-width=".8"/><path d="M9 15C6 10 8 5.500 13.500 4c2 5 .5 9-2.500 11.500z" fill="#6fbf4b" stroke="#2f6a22" stroke-width=".8"/><path d="M10.300 14.500 12.800 6.500" stroke="#2f6a22" stroke-width=".8"/><circle cx="15.500" cy="13.500" r="3.200" fill="#8e54c9" stroke="#4a2376" stroke-width=".7"/><circle cx="20.500" cy="13.800" r="2.900" fill="#a468de" stroke="#4a2376" stroke-width=".7"/><circle cx="14.700" cy="12.600" r=".8" fill="#e3cbf7"/><path d="M4.500 16h27c0 6-2.700 10-7.500 11.600L25.500 32h-15l1.500-4.400C7.200 26 4.500 22 4.500 16z" fill="#b9b2a6" stroke="#5e584e" stroke-width="1"/><path d="M4 14.800h28v2.800H4z" fill="#d8d1c4" stroke="#5e584e" stroke-width=".8"/></svg>';
+/** The smart herb's: a sprig of leaves. */
+const SMARTHERB_ICON = '<svg viewBox="0 0 36 36" width="100%" height="100%" aria-hidden="true" style="display:block"><rect width="36" height="36" rx="3" fill="#15261a"/><path d="M18 32C18 24 18 16 18.500 9" fill="none" stroke="#2f6a22" stroke-width="2" stroke-linecap="round"/><path d="M18.500 13C14.500 10 15 5.500 18.500 3c3.500 2.500 4 7 0 10z" fill="#8fd968" stroke="#2f6a22" stroke-width=".8"/><path d="M18 20C12 20.500 8 17.500 7 12.500c6-.5 10 2 11 7.500z" fill="#6fbf4b" stroke="#2f6a22" stroke-width=".8"/><path d="M18 24c6 .500 10-2.500 11-7.500-6-.5-10 2-11 7.500z" fill="#7fcf58" stroke="#2f6a22" stroke-width=".8"/></svg>';
 /** Right-click on a herb: how it's taken. */
 function herbMenu(ev: MouseEvent, rawName: string) {
   ev.preventDefault();
@@ -7819,6 +8230,8 @@ function herbUseStart(name: string, verb: string) {
 function herbEffectLine(raw: string) {
   if (REPLAY || !supplies) return;
   const line = raw.replace(/^(?:>\s*)+/, '').trim();
+  // (a skunk berry, whoever had him eat it: its effect is on from now)
+  if (LASTING_EATEN.test(line)) { lastingAt = Date.now(); localStorage.setItem('lastingHerbAt', String(lastingAt)); }
   if (herbUsePending && !herbUsePending.closed && /^You (?:eat|apply|chew|smoke|inhale|drink|rub|swallow)\b/.test(line)) herbUsePending.ate = true;
   const e = effectOf(line);
   // (anything else said to him right after he took it, not a blow: the herb's own effect, kept in its words)
@@ -7945,6 +8358,7 @@ function isSpellComponent(name: string): boolean {
 function spellsFromReply(cmd: string, reply: string) {
   if (!supplies) return;
   spellbookReply(cmd, reply);
+  songbookReply(cmd, reply);
   const c = cmd.trim().toLowerCase();
   if (c === 'spells') {
     const list = parseSpellList(reply);
@@ -8036,6 +8450,139 @@ function spellbookReply(cmd: string, reply: string) {
   if (cast && /What do you wish to target\?/i.test(reply)) { spellbookView?.needsTarget(cast[1]); supplies.touch(); }
   else if (cast && /^Cast what\?/i.test(first)) spellbookView?.say(`${cast[1]} isn't memorised (cmd/live/magic.c: "Cast what?").`);
 }
+// ---- the Minstrels: the songbook (minstrel.ts, songbookview.ts)
+let songbookView: SongbookView | undefined;
+const minstrel = (): MinstrelData => (supplies ? (supplies.data.minstrel ??= {}) : {});
+const songWay = () => minstrel().way ?? 'perform';
+/** Every song he can do. */
+const songsKnown = () => { const b = supplies?.data.minstrel?.book; return b ? [...b.power, ...b.mundane, ...b.ballads] : []; };
+const isPower = (song: string) => !!supplies?.data.minstrel?.book?.power.includes(song);
+/** A Song of Power now: performed, sung or played by the state of his voice and instrument, and why it can't be, if it can't. */
+function powerNow(song: string) {
+  const d = minstrel(), carried = supplies?.data.carried ?? [];
+  // (his instrument looked for only where the inventory has been read)
+  const name = d.instrument?.name, has = !name || !carried.length || carried.some(c => c.name.toLowerCase().includes(name.toLowerCase()));
+  const cant = !connected ? 'Not connected.' : songForCombat(d, song)?.combat && !encounter.active ? 'For combat: Scar has no foe now.' : null;
+  return { ...powerWay(d, has), cant };
+}
+/** A song done: a Song of Power in the way his state calls for, any other in the way picked in the panel. */
+function doSong(song: string) {
+  if (!isPower(song)) { sendCommand(`${songWay()} ${song}`); return; }
+  if (powerNow(song).cant) return;
+  // (a cast going on: it waits for that to land)
+  if (encounter.active && (castingNow() || castBusy)) { songOnce = song; return; }
+  performSong(song);
+}
+/**
+ * What the game says of his Songs of Power, asked where it isn't known: his book when none is in it yet, "songs", and each
+ * song's "songnotes". Out of a fight, and folded away in the Claude window.
+ */
+let songsAskedLink = -1;
+function learnSongs(again = false) {
+  if (!supplies || !connected || REPLAY || !inGame || encounter.active || !isMinstrel()) return;
+  if (!again && songsAskedLink === steedLinkAt) return; // (once a login)
+  songsAskedLink = steedLinkAt;
+  const fold = gagFold('Reading his Songs of Power'), ask = (cmd: string, then: (r: string) => void) => quietly(cmd, then, false, fold);
+  const each = () => {
+    const d = minstrel(), power = d.book?.power ?? [];
+    if (power.some(s => !d.about?.[s])) ask('songs', r => { d.about = { ...d.about, ...songsAbout(r, power) }; supplies?.touch(); songbookView?.render(); });
+    for (const s of power) if (!songNote(d, s) && !songForCombat(d, s)) ask(`songnotes ${s.toLowerCase()}`, r => { if (r.trim()) { (d.notes ??= {})[s] = r.trim(); supplies?.touch(); songbookView?.render(); } });
+  };
+  if (minstrel().book?.power.length) each(); else ask('read songbook', r => { songbookReply('read songbook', r); each(); });
+}
+window.setInterval(() => { if (Date.now() - steedLinkAt > 20_000) learnSongs(); }, 5_000);
+/** Tuning takes a tuning fork ("help minstrels commands"). */
+const cantTune = () => ((supplies?.data.carried ?? []).some(c => /\btuning fork\b/i.test(c.name)) ? null : 'Scar carries no tuning fork.');
+/** His being a Minstrel shows in what he has: the songbook read, or carried. */
+const isMinstrel = () => !!supplies?.data.minstrel?.book || (supplies?.data.carried ?? []).some(c => /minstrel's songbook/i.test(c.name));
+function initSongbook() {
+  const body = document.getElementById('songbook-body'), card = document.getElementById('songbook-card');
+  if (!body || !card || songbookView) return;
+  songbookView = new SongbookView(body, {
+    data: minstrel, titles: () => character?.data.title, connected: () => connected,
+    send: cmd => { sendCommand(cmd); },
+    ask: (cmd, done) => quietly(cmd, r => { spellsFromReply(cmd, r); done(r); }),
+    setWay: w => { minstrel().way = w; supplies?.touch(); },
+    perform: doSong, power: powerNow,
+    onBar: song => !!skillBar?.has(`song:${song}`),
+    toBar: song => skillBar?.place(`song:${song}`),
+    cantTune,
+  });
+  songbookView.render();
+  // (opened: read again if it hasn't been in ten minutes, as the spellbook is)
+  let was = card.classList.contains('open');
+  const opened = () => { const at = supplies?.data.minstrel?.book?.at; if (connected && (!at || Date.now() - Date.parse(at) > 10 * 60_000)) songbookView?.refresh(); else songbookView?.render(); };
+  new MutationObserver(() => { const now = card.classList.contains('open'); if (now && !was) opened(); was = now; }).observe(card, { attributes: true, attributeFilter: ['class'] });
+}
+/** A game line: his instrument, voice, reputation or music skills; or his joining, when the book is read for the first time. */
+function minstrelSaid(raw: string) {
+  if (!supplies) return;
+  if (joinedMinstrels(raw)) { quietly('read songbook', r => songbookReply('read songbook', r)); return; }
+  const copied = copiedSong(raw);
+  if (copied) {
+    const b = minstrel().book;
+    if (b && !b.power.some(x => x.toLowerCase() === copied.toLowerCase())) b.power.push(copied.toLowerCase()); // (on the bar at once; the book has them in small letters)
+    supplies.touch(); songbookView?.render(); skillBar?.render();
+    window.setTimeout(() => learnSongs(true), 1500);
+  }
+  const d = supplies.data.minstrel ?? {};
+  if (minstrelLine(raw, d)) { supplies.data.minstrel = d; supplies.touch(); songbookView?.render(); }
+}
+let voiceLookedAt = 0;
+/** What the game said to a songbook command, typed or sent from the panel. */
+function songbookReply(cmd: string, reply: string) {
+  if (!supplies) return;
+  const c = cmd.trim().toLowerCase(), first = reply.split('\n').map(l => l.replace(/^(?:>\s*)+/, '').trim()).filter(Boolean);
+  if (c === 'read songbook') { const b = parseSongbook(reply); if (b) minstrel().book = b; }
+  else if (c === 'skills') { if (!isMinstrel() || !minstrelSkills(reply, minstrel())) return; }
+  else {
+    const s = songCommand(cmd, supplies.data.minstrel?.book);
+    if (!s) return;
+    const done = (minstrel().done ??= {});
+    done[s.song] = { times: (done[s.song]?.times ?? 0) + 1, said: first.slice(0, 4).join('\n').slice(0, 400) };
+    if (isPower(s.song)) {
+      if (!encounter.active && wantsFoe(reply)) (minstrel().foeless ??= {})[s.song] = first.slice(0, 2).join(' ').slice(0, 200);
+      songAnswered(s.song, reply);
+      // ("songnotes" tells of a song in effect: asked again the first time it's done, out of a fight)
+      if (done[s.song].times === 1 && !encounter.active) quietly(`songnotes ${s.song.toLowerCase()}`, x => { if (x.trim()) { (minstrel().notes ??= {})[s.song] = x.trim(); supplies?.touch(); songbookView?.render(); } }, false, gagFold(`Reading the notes of ${s.song}`));
+      // (a Song of Power strains his voice and instrument: how they are now decides how the next is done. Looked at once a minute at most, a fight having one every few seconds)
+      if (Date.now() - voiceLookedAt > 60_000) { voiceLookedAt = Date.now(); infoKnown.delete('exa me'); quietly('exa me', () => {}, false, gagFold('Checking his voice and instrument')); }
+    }
+  }
+  supplies.touch(); songbookView?.render(); skillBar?.render();
+}
+/** What a toggle that goes by itself in a fight says of itself. */
+const autoTip = (on: boolean) => `A toggle, ${on ? 'on: in a fight it goes as often as it can, taking turns with the others that are on' : 'off'}.`;
+/** His songs and the guild's doings, for the bar. */
+function songSkills(): Skill[] {
+  if (!isMinstrel()) return [];
+  const d = minstrel(), powers = new Set(d.book?.power ?? []), off = () => ({ blocked: !connected, why: connected ? undefined : 'Not connected.' });
+  const out: Skill[] = [
+    { id: 'minstrel:offer', name: 'Offer to perform', icon: '🎤', group: 'Songs', tip: () => 'Offers to perform for the patrons here, for coin and reputation (offer to perform). Taverns and inns take performers.', state: off, use: () => sendCommand('offer to perform') },
+    { id: 'minstrel:tune', name: 'Tune instrument', icon: '🎻', group: 'Songs', tip: () => `Tunes or repairs his ${d.instrument?.name ?? 'instrument'} with a tuning fork.${d.instrument ? ` It's ${d.instrument.state}.` : ''}`,
+      state: () => { const no = cantTune(); return no ? { disabled: true, why: no } : off(); }, use: () => sendCommand(`tune ${d.instrument?.name ?? 'instrument'}`) },
+  ];
+  // (his Songs of Power, and whatever other song he has put on the bar: the slot menu isn't filled with 92 ballads)
+  for (const s of songsKnown()) {
+    const power = powers.has(s);
+    if (!power && !skillBar?.has(`song:${s}`)) continue;
+    const said = () => { const x = d.done?.[s]; return x ? `Done ${x.times} time${x.times === 1 ? '' : 's'}. The game last said:\n${x.said}` : ''; };
+    if (!power) { out.push({ id: `song:${s}`, name: s, icon: '🎵', group: 'Songs', kind: 'Song', tip: () => [`${songWay()} ${s}`, said()].filter(Boolean).join('\n'), state: off, use: () => doSong(s) }); continue; }
+    const mark = (v: boolean) => { (d.forCombat ??= {})[s] = v; supplies?.touch(); songbookView?.render(); skillBar?.render(); };
+    const id = `song:${s}`, combat = !!songForCombat(d, s)?.combat, on = combat && autoCast.on(id);
+    out.push({ id, name: s[0].toUpperCase() + s.slice(1), icon: '🎶', group: 'Songs', kind: 'Song of Power', good: isHealing(d, s), combat: !combat ? undefined : /\b(?:harm|damag|blast|wound|hurt|attack)/i.test(d.about?.[s] ?? '') ? 'harm' : 'help', ...(isHealing(d, s) ? { icon: SOOTHE_ICON } : /^vibrato$/i.test(s) ? { icon: VIBRATO_ICON } : {}), foot: `Click to ${combat ? `turn it ${on ? 'off' : 'on'}` : 'do it'}; right-click for more; drag to move.`,
+      tip: () => { const n = powerNow(s), c = songForCombat(d, s); return [`${n.way} ${s.toLowerCase()}: ${n.why}`, c ? (c.combat ? autoTip(on) : 'Any time.') : 'Whether it\'s for combat isn\'t known yet.', (d.about?.[s] ?? '').replace(/^\|\s*|\s*\|$/g, ''), songNote(d, s), said()].filter(Boolean).join('\n'); },
+      state: () => {
+        const cast = casting?.spell === s.toLowerCase() ? { start: casting.at, total: typicalMs(castTimes, s.toLowerCase(), 6000) } : undefined;
+        // (for combat: a toggle, set whenever he likes; it goes only with a foe)
+        if (combat) return { active: on, auto: on, casting: cast, queued: songOnce === s };
+        const n = powerNow(s); return { disabled: !!n.cant, why: n.cant ?? undefined, casting: cast, queued: songOnce === s, ...(cast && !encounter.active ? { blocked: true, why: 'Under way.' } : {}) };
+      },
+      use: () => { if (combat) flipAuto(id); else doSong(s); },
+      menu: () => [...(combat && !powerNow(s).cant ? [{ label: 'Once, now', run: () => doSong(s) }] : []), ...(combat || isHealing(d, s) ? [] : [{ label: 'For combat: only with a foe', run: () => mark(true) }]), ...(songForCombat(d, s)?.combat === false ? [] : [{ label: 'Any time', run: () => mark(false) }])] });
+  }
+  return out;
+}
 /**
  * What a spell of his book does, noted as it's cast out of a fight: the game's lines to him while it takes effect (a
  * blow in a fight is measured by the combat log). Another command ends it: what follows is that one's.
@@ -8069,6 +8616,9 @@ function seenLine(raw: string) {
 function spellLine(raw: string) {
   castRefusalLine(raw);
   seenLine(raw);
+  minstrelSaid(raw);
+  // (the game's number challenge, "we don't want unattended bots to roam the lands", 2026-12-17: his to answer, never ScottMud's)
+  if (looting && /\bunattended bots\b|\bNUMBER CHALLENGE\b/i.test(raw)) { stopLooting('the game asks for a number, to see that you\'re there: answer it yourself'); alarm(); }
   // (a spell copied into his book: what its runes said of it, and the book read again so it's there)
   const cp = copiedLine(raw);
   if (cp && supplies?.data.spellbook) {
@@ -8087,7 +8637,10 @@ function spellLine(raw: string) {
 // (spells.ts specialLine has each guild's words for it). Guild code, not mudlib: as Scar's logs have them.
 const isSpecialSpell = (s: Spell) => isCombatSpell(s) && /\bat will\b/i.test(s.type ?? '');
 const specialReady = new Map<string, boolean>(); // (not known: taken as ready)
-let specialsAuto = localStorage.getItem('specialsAuto') !== 'off';
+// (each special and combat song is a toggle of its own, as he left it. One he hasn't touched: a special goes by itself, as
+// all did under the one switch there was before; a song doesn't)
+const autoCast = new Toggles(localStorage, 'autoCast', id => id.startsWith('heal:') || id.startsWith('spell:') && localStorage.getItem('specialsAuto') !== 'off');
+function flipAuto(id: string) { if (autoCast.flip(id)) autoSpecials(); renderSpellBar(); skillBar?.render(); }
 let castWatch: { spell: Spell; at: number; retried: boolean } | null = null;
 /**
  * One cast at a time: from "cast X" until its blow lands, any other is "You are too busy casting a spell to
@@ -8113,7 +8666,7 @@ function requestCast(s: Spell) {
 }
 /** The cast is over (its blow landed, or it was refused): the queued one goes, else the special if it's ready. */
 function castDone() {
-  casting = null;
+  casting = null; healFrom = null;
   const q = queued;
   if (q && connected && !specialCooling(q)) { queued = null; window.setTimeout(() => { if (!castingNow()) void castSpell(q); else queued = q; renderSpellBar(); }, 300); }
   else window.setTimeout(autoSpecials, 300);
@@ -8127,6 +8680,14 @@ window.setInterval(() => { if (casting && Date.now() - casting.at > CAST_MAX_MS)
 const specialCastAt = new Map<string, number>();
 /** When each was marked as recovering. */
 const specialSince = new Map<string, number>();
+/** When a special's cast was over, by when it began: its cooldown is counted from the cast, but its tile's sweep starts here. */
+const specialFired = new Map<string, { at: number; fired: number }>();
+function firedAt(name: string, at: number): number {
+  const f = specialFired.get(name);
+  if (f?.at === at) return f.fired;
+  const fired = Date.now(); specialFired.set(name, { at, fired });
+  return fired;
+}
 const specialCooling = (s: Spell) => isSpecialSpell(s) && specialReady.get(s.name) === false;
 /** A special cast (or found not ready): recovering until the game says otherwise. */
 function specialRecovers(name: string, castAt?: number) {
@@ -8164,17 +8725,153 @@ function specialLeft(name: string): number | null {
 }
 // (the badge counts down: redrawn each second while one is cooling)
 window.setInterval(() => { if ([...specialReady.values()].includes(false)) { specialsOverdue(); renderSpellBar(); } }, 1000);
-/** In a fight: each special that's ready, cast. */
+/** When each skill that goes by itself last went, a song asked for once by hand, and the songs the game refused in this fight. */
+const autoLast = new Map<string, number>();
+let songOnce: string | null = null;
+const songRefused = new Map<string, { n: number; until: number }>();
+/** His Songs of Power that are for combat: toggles. */
+const combatSongs = () => (supplies?.data.minstrel?.book?.power ?? []).filter(s => songForCombat(minstrel(), s)?.combat);
+/** A Song of Power begun: it holds up any cast until its blow lands, as a spell does. */
+function performSong(song: string) {
+  autoLast.set(`song:${song}`, Date.now());
+  casting = { spell: song.toLowerCase(), at: Date.now() };
+  // (a healing song lands on him: no blow is awaited)
+  if (isHealing(minstrel(), song)) { healFrom = { at: Date.now(), word: scarHealth.wordIndex }; combatLog?.specialCast(null); }
+  else if (encounter.active) combatLog?.specialCast(song, Date.now(), SONG_LANDS);
+  renderSpellBar();
+  sendCommand(`${powerNow(song).way} ${song.toLowerCase()}`);
+}
+// ---- healing in a fight: a turn for Soothe, or for the attack (healing.ts), by what the fight has shown so far
+const healRates = new HealRates((() => { try { return JSON.parse(localStorage.getItem('healLearnt') ?? '{}'); } catch { return {}; } })(), () => localStorage.setItem('healLearnt', JSON.stringify(healRates.data)));
+/** The heal under way: when it began and his health word then. */
+let healFrom: { at: number; word: number } | null = null;
+let losingSaid = false;
+interface FightTally { secs: number; attackS: number; took: number; lost: number }
+let tally = { at: 0, health: -1, mana: -1, manaLost: 0, heals: 0, secs: 0, kinds: new Map<string, FightTally>(), foes: new Map<object, { kind: string; desc: string; left: number }>() };
+/** The healing song a fight may use, when its toggle is on and the game hasn't just refused it. */
+function healSong(): string | null {
+  const s = (supplies?.data.minstrel?.book?.power ?? []).find(x => isHealing(minstrel(), x));
+  return s && autoCast.on(`heal:${s}`) && Date.now() >= (songRefused.get(s)?.until ?? 0) ? s : null;
+}
+/** His mana, 0 to 1: the middle of its word. */
+function manaFill(): number { const f = vitalFill('mana', vitalWord('mana') ?? ''); return f === null || f >= 1 ? 1 : (f * 10 + 0.5) / 11; }
+/** A foe's kind, for what's learnt of it: by its words, not its Codex id (a rebuild gives those out afresh). */
+function healKind(desc: string): string {
+  const n = npcs ? npcHere(desc, mapper.current?.id) : undefined;
+  if (!n) return lastWord(desc);
+  const key = callsItself(n.looks.at(-1)?.text ?? '')?.title ?? n.descs[0] ?? lastWord(desc);
+  // (never met since this was learnt: how long the Codex's fights with it took)
+  const won = n.fights.filter(f => f.outcome === 'won' && (f.ms ?? 0) > 5000).slice(-6);
+  if (won.length && !healRates.data.kinds?.[key]) { const s = won.reduce((t, f) => t + f.ms!, 0) / 1000; (healRates.data.kinds ??= {})[key] = { s, took: won.length, hs: 0, lost: 0 }; }
+  return key;
+}
+const foeLeft = (f: { gauge?: { est: number }; health?: number }) => Math.max(0.03, f.gauge?.est ?? f.health ?? 1);
+/** Each second of a fight: who took what. */
+function healTick() {
+  if (REPLAY) return;
+  const now = Date.now(), dt = Math.min(3, (now - tally.at) / 1000), first = !tally.secs && !tally.foes.size;
+  tally.at = now;
+  if (!encounter.active) {
+    if (tally.secs) for (const [kind, t] of tally.kinds) { countDead(); healRates.add(kind, t); }
+    if (tally.secs || tally.foes.size) tally = { at: now, health: -1, mana: -1, manaLost: 0, heals: 0, secs: 0, kinds: new Map(), foes: new Map() };
+    losingSaid = false;
+    return;
+  }
+  const hp = scarHealth.wordIndex, mp = Math.round((vitalFill('mana', vitalWord('mana') ?? '') ?? 1) * 10);
+  for (const f of encounter.list) if (!tally.foes.has(f)) tally.foes.set(f, { kind: healKind(f.desc), desc: f.desc, left: foeLeft(f) });
+  countDead();
+  const healing = !!casting && isHealing(minstrel(), casting.spell), lost = tally.health >= 0 ? Math.max(0, tally.health - hp) / 15 : 0;
+  if (!first) {
+    tally.secs += dt;
+    if (tally.mana >= 0) tally.manaLost += Math.max(0, tally.mana - mp) / 11;
+    encounter.list.forEach((f, i) => {
+      const k = tally.foes.get(f)!, t = tallyOf(k.kind), left = foeLeft(f);
+      t.secs += dt; t.lost += lost / encounter.list.length;
+      if (!i && !healing) t.attackS += dt;
+      t.took += Math.max(0, k.left - left); k.left = left;
+    });
+  }
+  tally.health = hp; tally.mana = mp;
+}
+const tallyOf = (kind: string) => { let t = tally.kinds.get(kind); if (!t) tally.kinds.set(kind, t = { secs: 0, attackS: 0, took: 0, lost: 0 }); return t; };
+/** Foes gone from the fight: one that died lost what health it had left. */
+function countDead() {
+  for (const [f, k] of tally.foes) if (!encounter.list.includes(f as never)) {
+    if (fallen.some(x => x.desc === k.desc && Date.now() - x.at < 5000)) tallyOf(k.kind).took += k.left;
+    tally.foes.delete(f);
+  }
+}
+window.setInterval(healTick, 1000);
+/** Heal now, or attack. */
+function healNow(): HealChoice {
+  const foes = encounter.list.map(f => { const kind = tally.foes.get(f)?.kind ?? healKind(f.desc); return { left: foeLeft(f), ...healRates.of(kind, tally.kinds.get(kind)) }; });
+  const heal = healRates.heal, drained = Math.max(0, tally.manaLost - tally.heals * heal.mana);
+  const spray = Object.values(supplies?.data.spells ?? {}).find(x => isSpecialSpell(x) && autoCast.on(`spell:${x.name}`) && specialReady.get(x.name) !== false);
+  const song = combatSongs().find(x => autoCast.on(`song:${x}`)), id = spray?.name ?? song?.toLowerCase();
+  return chooseHeal({ health: scarHealth.bar.est, mana: manaFill(), foes, heal, attackS: id ? typicalMs(castTimes, id, 5500) / 1000 : 2, drain: tally.secs > 20 ? drained / tally.secs : 0 });
+}
+/** The song's healing done: what it gave (his health word a second later, against the one it began on) and how long it took. */
+function healLanded() {
+  const from = healFrom, name = casting?.spell; healFrom = null;
+  if (from) {
+    const secs = (Date.now() - from.at) / 1000, before = encounter.active ? Math.min(from.word, tally.health < 0 ? 99 : tally.health) : from.word, fight = encounter.active;
+    if (fight) tally.heals++;
+    if (name) learnTime(castTimes, name, Date.now() - from.at, 'castTimes');
+    // (one that filled him up may have had more to give: not counted)
+    window.setTimeout(() => { const after = scarHealth.wordIndex; if (after < 14) healRates.healed(Math.max(0, after - before) / 15, secs); }, 1200);
+  }
+  castDone();
+}
+/** The healing song's button in the combat panel: whether the fight may use it. (Its own tile on the bar plays it at once.) */
+function healSkills(): Skill[] {
+  if (!isMinstrel()) return [];
+  return (minstrel().book?.power ?? []).filter(s => isHealing(minstrel(), s)).map((s): Skill => {
+    const id = `heal:${s}`, on = autoCast.on(id), name = s[0].toUpperCase() + s.slice(1);
+    return { id, name, icon: SOOTHE_ICON, group: 'Songs', kind: 'Healing song', combat: 'help', good: true, panelOnly: true, foot: `Click to turn it ${on ? 'off' : 'on'}; right-click to play it once.`,
+      tip: () => `A toggle, ${on ? 'on: played when a turn is better spent healing than attacking.' : 'off.'}${on && encounter.active ? `\n${healNow().why}` : ''}`,
+      state: () => ({ active: on, auto: on, casting: casting?.spell === s.toLowerCase() ? { start: casting.at, total: typicalMs(castTimes, s.toLowerCase(), 7000) } : undefined, queued: songOnce === s }),
+      use: () => flipAuto(id), menu: () => [{ label: 'Once, now', run: () => doSong(s) }] };
+  });
+}
+/** Vibrato: an eighth note, and over it the wavy line that marks a wide vibrato. */
+const VIBRATO_ICON = '<svg viewBox="0 0 36 36" width="100%" height="100%" aria-hidden="true" style="display:block"><rect width="36" height="36" rx="3" fill="#2a1a33"/><g transform="translate(18 18) scale(0.58) translate(-18 -18.500)"><path d="M6 8.500q2-6 4 0t4 0t4 0t4 0t4 0t4 0" fill="none" stroke="#ffcf5e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="15" cy="29" rx="4.600" ry="3.400" transform="rotate(-20 15 29)" fill="#fff3d6"/><path d="M19 28.200V16.500" stroke="#fff3d6" stroke-width="1.800" stroke-linecap="round"/><path d="M18.200 16c.8 4.500 7.300 5 5.600 11.500-.2-4-2.800-5.300-5.600-6z" fill="#fff3d6"/></g></svg>';
+const SOOTHE_ICON = '<svg viewBox="0 0 36 36" width="100%" height="100%" aria-hidden="true" style="display:block"><rect width="36" height="36" rx="3" fill="#10262b"/><path d="M18 30C8 23 5 18 5 13.500 5 9.500 8 7 11.500 7c2.700 0 5 1.400 6.500 4 1.500-2.600 3.800-4 6.500-4C28 7 31 9.500 31 13.500 31 18 28 23 18 30z" fill="#4fb3a0" stroke="#bff0e2" stroke-width="1"/><path d="M15.500 22.500v-9l8-2v8.500" fill="none" stroke="#0c2320" stroke-width="1.800" stroke-linejoin="round"/><ellipse cx="13.700" cy="22.500" rx="2.300" ry="1.800" fill="#0c2320"/><ellipse cx="21.700" cy="20" rx="2.300" ry="1.800" fill="#0c2320"/></svg>';
+/** In a fight, with nothing being cast: what he asked for by hand, else the next of the toggles that are on (autocast.ts). */
 function autoSpecials() {
-  if (!specialsAuto || !supplies || !connected || !encounter.active || castBusy) return;
-  // (one cast at a time: not while one is going on, and a spell queued by hand goes first)
+  if (REPLAY || !supplies || !connected || !encounter.active || castBusy) return;
+  // (one at a time: not while a cast or a song is going on, and what's queued by hand goes first)
   if (castingNow()) return;
   if (queued && !specialCooling(queued)) { castDone(); return; }
-  const s = Object.values(supplies.data.spells ?? {}).find(x => isSpecialSpell(x) && specialReady.get(x.name) !== false && !(x.prep === 'afocus' && focus === 'off'));
-  if (!s) return;
+  if (songOnce) { const s = songOnce; songOnce = null; performSong(s); return; }
+  // (healing or the attack: healing.ts)
+  const heal = healSong(), choice = heal ? healNow() : null;
+  // (said once, when healing can't turn it: too much harm, or no mana left; and not on a fight's first blows)
+  if (heal && choice?.losing && !choice.heal && tally.secs > 15 && !losingSaid) { losingSaid = true; tell(`Scar may not win this fight. ${choice.why}`); }
+  if (heal && choice?.heal) { performSong(heal); return; }
+  const book = new Map(barSpells().map(b => [b.sp.name, b.memorised]));
+  const specials = Object.values(supplies.data.spells ?? {}).filter(x => isSpecialSpell(x) && autoCast.on(`spell:${x.name}`));
+  const next = nextAuto([
+    ...specials.map((x): AutoSkill => ({ id: x.name, kind: 'spell', last: autoLast.get(`spell:${x.name}`) ?? 0,
+      ready: specialReady.get(x.name) !== false && !(x.prep === 'afocus' && focus === 'off') && book.get(x.name) !== false && spellCasts(x) > 0 })),
+    ...combatSongs().filter(x => autoCast.on(`song:${x}`)).map((x): AutoSkill => ({ id: x, kind: 'song', last: autoLast.get(`song:${x}`) ?? 0, ready: Date.now() >= (songRefused.get(x)?.until ?? 0) })),
+  ]);
+  if (!next) return;
+  if (next.kind === 'song') { performSong(next.id); return; }
+  const s = specials.find(x => x.name === next.id)!;
+  autoLast.set(`spell:${s.name}`, Date.now());
   specialRecovers(s.name); // (until the game says it's ready again)
   renderSpellBar();
   void castSpell(s);
+}
+// (a song that was refused, or a turn missed: looked at again)
+window.setInterval(autoSpecials, 2000);
+/** What the game answered to a Song of Power: begun, held up by a cast, or refused; a refused one is left a while. */
+function songAnswered(song: string, reply: string) {
+  if (reply.split('\n').some(l => songBegun(l) === song.toLowerCase())) { songRefused.delete(song); return; }
+  if (!reply.trim() || /\btoo busy casting\b/i.test(reply)) return;
+  const n = (songRefused.get(song)?.n ?? 0) + 1;
+  songRefused.set(song, { n, until: Date.now() + songRestMs(n) });
+  if (casting?.spell === song.toLowerCase()) { combatLog?.specialCast(null); castDone(); }
 }
 function castRefusalLine(raw: string) {
   const t = raw.replace(/^(?:>\s*)+/, '').trim();
@@ -8183,19 +8880,26 @@ function castRefusalLine(raw: string) {
   const busy = /^You are too busy casting a spell to (\w+)/i.exec(t);
   if (busy) {
     const sp = supplies?.data.spells?.[busy[1].toLowerCase()];
-    if (casting?.spell === busy[1].toLowerCase()) casting = { spell: '?', at: castWatch?.at ?? Date.now() }; // (the one going on is an earlier one)
+    // (the one going on is an earlier one; the blow awaited is no longer the refused one's, but one that's known to be under way keeps its own)
+    if (casting?.spell === busy[1].toLowerCase()) { casting = { spell: '?', at: castWatch?.at ?? Date.now() }; combatLog?.specialCast(null); }
     else casting ??= { spell: '?', at: Date.now() };
     if (sp && isSpecialSpell(sp)) { specialReady.set(sp.name, true); specialCastAt.delete(sp.name); }
     else if (sp && !queued) queued = sp;
-    combatLog?.specialCast(null);
     renderSpellBar();
     return;
   }
+  // (a song begun, whoever sent it)
+  const sung = songBegun(t);
+  if (sung) { casting = { spell: sung, at: Date.now() }; if (isHealing(minstrel(), sung)) healFrom ??= { at: Date.now(), word: scarHealth.wordIndex }; else if (encounter.active) combatLog?.specialCast(sung, Date.now(), SONG_LANDS); renderSpellBar(); return; }
+  if (songHealed(t)) { healLanded(); return; }
+  // (a song that failed; a cast or a song he walked, or ran, out of)
+  if (songFailed(t) || /^You have lost concentration while moving!$/.test(t)) { combatLog?.specialCast(null); castDone(); return; }
   // (refused outright: no cast is going on)
   if (/^In order to cast \w+, you have to be|^You need both\b.*\bto utilize the power of/i.test(t) && casting) casting = null;
   const about = specialLine(t, Object.values(supplies?.data.spells ?? {})), of = about && supplies?.data.spells?.[about.name];
   if (about && of && about.is === 'begun') {
     // (a cast under way, whoever sent it: typed by him, it wasn't known of, so neither was its recovering)
+    if (casting?.spell !== of.name && encounter.active && isCombatSpell(of)) combatLog?.specialCast(of.name); // (typed: its blow awaited too, so the next goes when it lands)
     casting = { spell: of.name, at: Date.now() };
     if (isSpecialSpell(of)) specialRecovers(of.name, Date.now());
     renderSpellBar(); return;
@@ -8301,7 +9005,7 @@ function spellHelpSoon() {
   }
 }
 /**
- * Components he carries loose (a tooth, an eye, a herb a spell takes) go into the qarraba, which holds body parts as
+ * Components he carries loose (a herb, or another thing a spell takes) go into the qarraba, which holds body parts as
  * well as herbs, as soon as he's free: open it, put each in, close it. One that won't go in isn't tried again this session.
  */
 let componentStashT = 0;
@@ -8616,9 +9320,9 @@ function allSkills(): Skill[] {
   for (const { sp, memorised } of barSpells()) {
     const special = isSpecialSpell(sp), scroll = scrollOf(sp.name);
     out.push({
-      id: `spell:${sp.name}`, name: cap(sp.name), icon: spellDrawing(sp.desc) ?? spellIcon(sp), group: 'Spells', kind: special ? 'Special attack' : undefined,
-      foot: `${memorised === false ? 'Right-click to memorise it' : memorised ? 'Click to cast; right-click for more' : 'Not from his spellbook. Click to cast'}; drag to move.`,
-      tip: () => spellInfo(sp),
+      id: `spell:${sp.name}`, name: cap(sp.name), icon: spellDrawing(sp.desc) ?? spellIcon(sp), group: 'Spells', kind: special ? 'Special attack' : undefined, combat: memorised !== false && (special || isCombatSpell(sp)) ? 'harm' : undefined, good: !special && !isCombatSpell(sp),
+      foot: `${memorised === false ? 'Right-click to memorise it' : special ? `Click to turn it ${autoCast.on(`spell:${sp.name}`) ? 'off' : 'on'}; right-click for more` : memorised ? 'Click to cast; right-click for more' : 'Not from his spellbook. Click to cast'}; drag to move.`,
+      tip: () => spellInfo(sp) + (special ? `\n\n${autoTip(autoCast.on(`spell:${sp.name}`))}` : ''),
       state: () => {
         // (memorised: lit; not: dark. What only holds for the moment, a spell for a fight out of one, leaves its look be)
         if (memorised === false) return { disabled: true, why: 'Not memorised.' };
@@ -8628,33 +9332,36 @@ function allSkills(): Skill[] {
         // (one aimed at an enemy only in a fight; the rest, on himself or anyone, whenever: lithodermu's stone skin is
         // most wanted in one)
         st.why = !connected ? 'Not connected.' : missing.length ? `Missing ${missing.join(' and ')}.` : isCombatSpell(sp) && !fighting ? 'Ready for a fight.' : sp.prep === 'afocus' && focus === 'off' ? 'Needs elemental focus first.' : undefined;
-        st.blocked = !!st.why;
+        st.blocked = !!st.why && !special; // (a special is a toggle: set whenever he likes)
         if (n !== Infinity) st.badge = `${n}`;
         if (casting?.spell === sp.name) st.casting = { start: casting.at, total: typicalMs(castTimes, sp.name, (scroll?.castS ?? 4) * 1000) };
         if (queued?.name === sp.name) st.queued = true;
         if (special) {
-          st.auto = specialsAuto;
-          if (specialReady.get(sp.name) === false && casting?.spell !== sp.name) {
-            const at = specialCastAt.get(sp.name);
-            st.cooldown = { start: at ?? Date.now(), total: at ? specialCooldown(sp.name) ?? (scroll?.coolS ? scroll.coolS * 1000 : null) : null };
+          st.active = st.auto = autoCast.on(`spell:${sp.name}`);
+          const at = specialCastAt.get(sp.name);
+          // (not while what it takes is being got out, before the cast: it hasn't gone yet)
+          if (specialReady.get(sp.name) === false && casting?.spell !== sp.name && !(castBusy && !at)) {
+            const all = at ? specialCooldown(sp.name) ?? (scroll?.coolS ? scroll.coolS * 1000 : null) : null, from = at ? firedAt(sp.name, at) : specialSince.get(sp.name) ?? 0;
+            st.cooldown = { start: from, total: at && all !== null ? Math.max(500, at + all - from) : null };
           }
         }
         return st;
       },
-      use: () => requestCast(sp),
+      use: () => { if (special) flipAuto(`spell:${sp.name}`); else requestCast(sp); },
       menu: () => [
         ...(memorised === undefined || !connected ? [] : [{ label: memorised ? 'Unmemorise' : 'Memorise', run: () => sendCommand(`${memorised ? 'unmemorise' : 'memorise'} ${sp.name}`) }]),
-        ...(special ? [{ label: `Automatic casting: turn ${specialsAuto ? 'off' : 'on'}`, run: () => { specialsAuto = !specialsAuto; localStorage.setItem('specialsAuto', specialsAuto ? 'on' : 'off'); if (specialsAuto) autoSpecials(); } }] : []),
+        ...(special && fighting && memorised !== false ? [{ label: 'Once, now', run: () => requestCast(sp) }] : []),
       ],
     });
   }
   // the Academy's stance: elemental focus, a toggle
   if (needsFocus()) out.push({
-    id: 'stance:afocus', name: 'Elemental focus', icon: '🧘', group: 'Stances',
+    id: 'stance:afocus', name: 'Elemental focus', icon: '🧘', group: 'Stances', good: true,
     tip: () => { const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null; return `Elemental focus (afocus): ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading' : focus === 'off' ? 'off' : 'not known yet'}.${avg !== null ? ` It lasts about ${avg} min.` : ''}\nA stance: lit while it's held. It can't be taken up in a fight.${grind.active ? '\nGrind mode keeps it up.' : ''}`; },
     state: () => ({ active: focus === 'on' || focus === 'fading', fading: focus === 'fading', disabled: !connected || fighting, ...(focusPrepAt ? { casting: { start: focusPrepAt, total: typicalMs(castTimes, 'afocus', 6000) } } : {}) }),
     use: () => { if (focus === 'on') return; focusing = 0; refocus(true); },
   });
+  out.push(...songSkills());
   // his light
   { const it = (supplies?.data.carried ?? []).find(c => /\b(?:lamp|lantern|torch)\b/i.test(c.name)); const lit = !!supplies?.data.lit;
     out.push({ id: 'item:lamp', name: 'Lamp', icon: lanternIcon(lit), group: 'Items',
@@ -8670,6 +9377,12 @@ function allSkills(): Skill[] {
     out.push({ id: 'job:hint', name: 'Hint', icon: '💡', group: 'Claude', tip: () => (document.getElementById('cc-hint')?.title ?? 'A hint'), state: () => ({ casting: job === 'hint' ? { start: 0, total: null } : undefined, disabled: job === 'hint' }), use: () => click('cc-hint') });
     out.push({ id: 'job:maintain', name: 'Maintain', icon: '🔧', group: 'Claude', tip: () => (document.getElementById('cc-maintain')?.title || 'Maintenance: offline only'), state: () => ({ disabled: connected || (!!job && job !== 'maintain'), active: job === 'maintain' }), use: () => click('cc-maintain') });
   }
+  // the loot run: one of Claude's modes, lit while it goes
+  out.push({ id: 'job:lootrun', name: 'Loot run', icon: '🐎', group: 'Modes',
+    tip: () => (looting ? `Loot run of ${looting.area}: ${looting.p ? `${looting.p.things} things gathered, ${looting.p.trips} trip${looting.p.trips === 1 ? '' : 's'} sold, ${looting.p.cc ? ccToWords(looting.p.cc) : 'nothing'} made so far` : 'starting'}. A click stops it.`
+      : `Loot run: gather what lies in the lower levels of ${LOOT_AREAS[0].name} into the saddlebag (then his pack), walk to the Minas Tirith Arms Shoppe, sell, bank the coins, and go back, until nothing is left. Never fights, and leaves a room alone while another player is in it. Stay at the keyboard: it stops when you're away.${lootingBlocked() ? `\n${lootingBlocked()}` : ''}`),
+    state: () => ({ active: !!looting, disabled: !looting && !!lootingBlocked() }),
+    use: () => void startLootRun() });
   // the herb run (a skill to put on the bar if he wants it: no button of its own)
   { const r = mapper.current; const spots = r ? Object.values(mapper.data.rooms).filter(x => x.zone === r.zone && x.herbs?.spot === 'spot').length : 0;
     out.push({ id: 'job:herbrun', name: 'Herb run', icon: '🌱', group: 'Modes',
@@ -8689,7 +9402,21 @@ function allSkills(): Skill[] {
       : 'Auto-eat: off. ScottMud eats nothing Scar carries, however hungry he gets. A click turns it on.'),
     state: () => ({ active: autoEat }),
     use: () => { autoEat = !autoEat; localStorage.setItem('autoEat', autoEat ? 'on' : 'off'); tell(autoEat ? 'Auto-eat is on: Scar eats when he\'s hungry.' : 'Auto-eat is off: Scar\'s food is left alone until you turn it on again.'); if (autoEat) eatIfHungry(); } });
+  out.push({ id: 'mode:autoherb', name: 'Auto-herb', icon: AUTOHERB_ICON, group: 'Modes',
+    tip: () => (autoHerb ? 'Auto-herb: on. Each time the herb cooldown ends, Scar takes a skunk berry if the last one has worn off, else the herb that restores what he\'s lowest on. Badly hurt, one that heals at once comes first. It turns off when the fight ends. A click turns it off.'
+      : 'Auto-herb: off. Scar takes herbs only when you do. A click turns it on.'),
+    // (between herbs: greyed, the colour sweeping back, as on the herbs' own shortcuts)
+    state: () => ({ active: autoHerb, ...(herbReadyAt > Date.now() && herbCooldownMs > 0 ? { cooldown: { start: herbReadyAt - herbCooldownMs, total: herbCooldownMs } } : {}) }),
+    use: () => setAutoHerb(!autoHerb, autoHerb ? 'Auto-herb is off.' : 'Auto-herb is on: Scar takes a herb each time he can and it would help.') });
+  // drinking by himself, likewise: the bottle's own switch
+  out.push({ id: 'mode:autodrink', name: 'Auto-drink', icon: '🍺', group: 'Modes',
+    tip: () => (bottleOn ? `Auto-drink: on. Scar drinks from his bottle when he sobers below ${intoxTarget !== null ? `"${INTOX_LADDER[intoxTarget]}", the level` : 'the level'} his own drinking last took him to.${bottleName() ? '' : ' He carries no bottle now.'} A click turns it off.`
+      : 'Auto-drink: off. Scar leaves his bottle alone, however sober he gets. A click turns it on.'),
+    state: () => ({ active: bottleOn }),
+    use: toggleBottle });
   // herbs: shortcuts dragged in from the Herbs panel
+  out.push(...healSkills());
+  out.push(smartHerb());
   out.push(...herbSkills());
   // macros
   for (const m of macros) out.push({ id: m.id, name: m.name, icon: m.icon, group: 'Macros', tip: () => `${m.name} (a macro): ${m.cmds.join(' ; ')}`, state: () => ({ disabled: !connected && m.cmds.some(c => !c.startsWith('/')) }), use: () => void runMacro(m),
@@ -8711,14 +9438,22 @@ function startSkillBar() {
     // (each spell put on once, then his to move or take off: spelltips.ts)
     slots => {
       const was = localStorage.getItem('spellsPlaced');
-      const r = spellSlots(slots, COLS, barSpells().map(x => `spell:${x.sp.name}`), id => id === 'stance:afocus' && needsFocus(), was ? JSON.parse(was) as string[] : null);
+      const r = spellSlots(slots, COLS, [...barSpells().map(x => `spell:${x.sp.name}`), ...(supplies?.data.minstrel?.book?.power ?? []).map(s => `song:${s}`)], id => (id === 'stance:afocus' && needsFocus()) || (id.startsWith('song:') && (!supplies?.data.minstrel?.book || songsKnown().includes(id.slice(5)))), was ? JSON.parse(was) as string[] : null);
       if (r.placed) { const now = JSON.stringify(r.placed); if (now !== was) localStorage.setItem('spellsPlaced', now); }
       return r.slots;
     });
   skillBar.external = { type: HERB_DRAG, toId: k => { if (!k) return null; void paintHerb(k); return `herb:${k}`; } };
+  // (the loot run put on once, then his to move or take off)
+  if (localStorage.getItem('lootRunPlaced') !== 'yes') { if (!skillBar.has('job:lootrun')) skillBar.place('job:lootrun'); if (skillBar.has('job:lootrun')) localStorage.setItem('lootRunPlaced', 'yes'); }
   // (shortcuts put on before herbs had pictures: painted too)
   window.setTimeout(() => { for (const id of skillBar?.placed() ?? []) if (id.startsWith('herb:')) void paintHerb(id.slice(5)); }, 15_000);
-  window.setInterval(() => skillBar?.render(), 250);
+  skillBar.clicked = skillClicked; skillBar.pressed = isPressed; skillBar.render();
+  window.setInterval(() => { skillBar?.render(); renderAttack(); renderCombatPanel(); }, 250);
+  { const b = $('attack-btn');
+    b.onmousedown = e => e.preventDefault(); // (the input keeps the keyboard)
+    b.onclick = () => void attackFirst();
+    for (const side of document.querySelectorAll<HTMLElement>('.combat-side')) side.onmousedown = e => e.preventDefault();
+    new ResizeObserver(() => requestAnimationFrame(() => { if (box.offsetHeight) $('attack-panel').style.setProperty('--attack-size', `${Math.round(box.offsetHeight * 0.92)}px`); })).observe(box); }
   window.setInterval(() => { renderLootAll(); renderSellBtn(); }, 1000);
   // (Stop, at the right of Claude's bar: there while Claude works)
   { const row = document.getElementById('claude-input-row');
@@ -8815,7 +9550,7 @@ function spellButton(s: Spell): HTMLElement {
     if (learnt.length) b.title += `\n\nIts blows, learnt from fights:\n${learnt.join('\n')}`;
     if (isSpecialSpell(s)) {
       const cooling = specialReady.get(s.name) === false;
-      b.classList.add('spell-special'); if (specialsAuto) b.classList.add('auto'); if (cooling) b.classList.add('cooling');
+      b.classList.add('spell-special'); const auto = autoCast.on(`spell:${s.name}`); if (auto) b.classList.add('auto'); if (cooling) b.classList.add('cooling');
       const unfocused = s.prep === 'afocus' && (focus === 'off' || focus === 'fading');
       if (unfocused) b.classList.add(focus === 'off' ? 'unfocused' : 'fading');
       if (s.prep === 'afocus') { const avg = focusLasted.length ? Math.round(focusLasted.reduce((a, x) => a + x, 0) / focusLasted.length / 60) : null; b.title += `\nElemental focus: ${focus === 'on' ? 'on' : focus === 'fading' ? 'fading (renewed out of a fight)' : focus === 'off' ? 'off: it can\'t be renewed in a fight, so ScottMud focuses him when the fight ends' : 'not known yet'}${avg !== null ? `; it has lasted about ${avg} min (${focusLasted.length} timed)` : ''}.`; }
@@ -8823,8 +9558,8 @@ function spellButton(s: Spell): HTMLElement {
       // (its countdown, as a badge: seconds till it's ready, by how long it has taken before)
       const left = cooling ? specialLeft(s.name) : null;
       if (cooling) { const k = document.createElement('span'); k.className = 'spell-n spell-cd'; k.textContent = left === null ? '…' : `${left}`; b.append(k); }
-      b.title += `\n\nA special: ${specialsAuto ? 'cast by itself as a fight starts and again each time the game says it\'s ready' : 'automatic casting is off'}. ${cooling ? 'Not ready yet.' : 'Ready.'}\nRight-click: turn automatic casting ${specialsAuto ? 'off' : 'on'}.`;
-      b.oncontextmenu = ev => { ev.preventDefault(); specialsAuto = !specialsAuto; localStorage.setItem('specialsAuto', specialsAuto ? 'on' : 'off'); tell(`Specials: automatic casting ${specialsAuto ? 'on' : 'off'}.`); renderSpellBar(); if (specialsAuto) autoSpecials(); };
+      b.title += `\n\nA special: ${auto ? 'cast by itself in a fight as often as it can be' : 'automatic casting is off'}. ${cooling ? 'Not ready yet.' : 'Ready.'}\nRight-click: turn automatic casting ${auto ? 'off' : 'on'}.`;
+      b.oncontextmenu = ev => { ev.preventDefault(); flipAuto(`spell:${s.name}`); };
     }
     return b;
   }
@@ -8951,6 +9686,108 @@ async function startHerbRun() {
   } finally {
     tell(`Herb run over: ${run.searched} search${run.searched === 1 ? '' : 'es'}, ${run.found} herb${run.found === 1 ? '' : 's'} found.`);
     herbRun = null; renderPad();
+  }
+}
+// ---- a loot run (lootrun.ts): what lies in an area, gathered onto his horse, sold, banked, and back for more
+const lootedAt = new Map<string, number>();
+function stopLooting(why: string) { if (looting && !looting.stop) { looting.stop = why; if (walk.active || walk.queue.length) walk.stop(); } }
+/** Why a loot run can't start now, or null. */
+function lootingBlocked(): string | null {
+  if (!connected || !mapper.current) return 'Not connected.';
+  if (!(steedHere() && supplies?.steedCommands()) && !supplies?.packCommands()) return supplies?.data.steed ? 'The horse isn\'t with Scar: click its card to walk to it.' : 'Scar has no horse with a saddlebag, and no pack. Fetch the horse first.';
+  if (grind.active) return 'Grind mode is on: end it first.';
+  if (herbRun || herbSurveying) return 'A herb run is going: stop it first.';
+  if (claudeBusy()) return 'Claude is busy: stop it first.';
+  if (sellingNow) return 'A sale is under way.';
+  if (encounter.active) return 'Scar is in a fight.';
+  return null;
+}
+async function startLootRun() {
+  if (looting) { stopLooting('you stopped it'); return; }
+  const no = lootingBlocked();
+  if (no) { tell(`Loot run: ${no}`); return; }
+  const area = LOOT_AREAS[0], sp = supplies!, R = mapper.data.rooms;
+  const inArea = (r: Room) => area.rooms.test(r.name) && !yes(r, 'dangerous');
+  const due = (r: Room) => inArea(r) && Date.now() - (lootedAt.get(r.id) ?? 0) >= REFILL_MS;
+  const near = (want: (r: Room) => boolean) => { const c = mapper.current; return c && want(c) ? c : mapper.nearest(want, 1, true)[0]?.room; };
+  const shop = Object.values(R).find(r => area.shop.test(r.name));
+  if (!shop || !near(inArea) || !mapper.pathTo(shop.id, true)) { tell(`Loot run: no way on foot is known from here to ${area.name} and its shop. Take Scar nearer, then start it.`); return; }
+  if (!near(due)) { const wait = Math.ceil((REFILL_MS - (Date.now() - Math.min(...Object.values(R).filter(inArea).map(r => lootedAt.get(r.id) ?? 0)))) / 60_000); tell(`Loot run: every room of ${area.name} was gathered bare just now. Try again in about ${wait} minute${wait === 1 ? '' : 's'}.`); return; }
+  const run: { area: string; stop: string | null; p?: LootProgress } = { area: area.name, stop: null };
+  looting = run;
+  const horse = steedHere() ? sp.steedCommands() : null;
+  const halt = (): string | null => {
+    if (run.stop) return run.stop;
+    if (!connected) return 'not connected';
+    if (encounter.active) return 'a fight';
+    if (horse && steedWatch.behind && !steedHere()) return 'the horse was left behind';
+    if (claudeBusy()) return 'Claude was given something else to do';
+    // (automation only while he's at the keyboard: the game's rule. Claude's own limit, or ten minutes where that's off)
+    const mins = settings.agent.presenceMinutes || 10;
+    if ((agent?.idleMs ?? 0) > mins * 60_000) return `nothing touched in ScottMud for ${mins} minutes, and Genesis doesn't allow automation to run unattended`;
+    return null;
+  };
+  const go = async (id: string): Promise<boolean> => {
+    if (mapper.current?.id === id) return true;
+    if (!R[id] || !mapper.pathTo(id, true)) return false;
+    travelTo(R[id], true);
+    await waitFor(() => !!halt() || !walk.active || travelDest !== id, 20 * 60_000);
+    if (walk.active && travelDest !== id) { run.stop ??= 'you sent Scar somewhere else'; return false; }
+    if (halt()) { if (walk.active) walk.stop(); return false; }
+    return waitFor(() => mapper.current?.id === id, 1800); // (a refusal may turn out to have worked: a moment more)
+  };
+  // (a reply that never comes, the link dropped mid-command, isn't waited for)
+  const ask = (cmd: string) => Promise.race([act(cmd), new Promise<string>(res => window.setTimeout(() => res(''), 20_000))]);
+  tell(`Loot run: gathering at ${area.name}, selling at ${roomTitle(shop)}, and back until nothing is left. Stop, Esc or any command of yours ends it.`);
+  renderPad(); renderClaudeControl();
+  let ended = 'it broke off', p: LootProgress | undefined;
+  try {
+    // his own things kept first: filling the saddlebag takes whatever isn't (his steel knife went in, 2026-12-29)
+    if (sp.herbBox() && sp.looseHerbs().length) await stashHerbs(true);
+    await checkInventory();
+    const mine = (sp.data.carried ?? []).filter(c => /^(?:other|clothes)$/i.test(c.category) && !sp.isKept(c.name)).map(c => c.name);
+    const loose: string[] = [];
+    for (const n of mine) {
+      if (halt()) break;
+      const r = await itemCmd(ask, w => `keep ${w}`, oneOfItem(n));
+      if (/\bSet keep protection on\b|\bAlready kept\b/i.test(r)) sp.setKept([n], true); else loose.push(n);
+    }
+    if (loose.length) tell(`Loot run: the game wouldn't keep ${loose.join(', ')}, so it may go into the saddlebag with the loot.`);
+    const r = await lootRun({
+      next: () => near(due)?.id ?? null, go, act: ask, halt,
+      look: async () => {
+        const id = mapper.current?.id;
+        if (!id) return null;
+        await waitFor(() => !!halt() || (roomSeen.id === id && roomSeen.read), 3000);
+        const c = lastContents.get(id);
+        const living = c?.living ?? [];
+        if (!c || living.some(maybePlayer)) return null;
+        const lies = c.parts.filter(x => { const d = counted(x).desc; return !living.includes(d) && !isSteed(d) && !isFixed(id, x) && !isLeftover(d); });
+        return { corpses: lies.filter(x => /\bcorpses?\b/i.test(x)).reduce((n, x) => n + counted(x).n, 0), any: lies.length > 0 };
+      },
+      fill: horse?.fill ?? null, pack: sp.packCommands()?.fill ?? null,
+      dropTorches: !(sp.data.carried ?? []).some(c => /\btorch/i.test(c.name)),
+      done: id => { lootedAt.set(id, Date.now()); },
+      loaded: () => !!(horse && sp.data.steedBag?.contents.some(c => !sp.isKept(c.name))),
+      sell: async () => {
+        if (!await go(shop.id)) return { cc: 0, stop: halt() ?? `couldn't get to ${roomTitle(shop)}` };
+        const s = await sellHere(), cc = s.totalCc;
+        if (s.packLeft || !s.ok) return { cc, stop: s.note ?? 'the sale didn\'t go through' };
+        // (his coins banked each trip, as he does: their weight is loot he can't lift)
+        const bank = cc ? nearestBank(shop.id) : null;
+        if (bank) {
+          if (!await go(bank.id)) return { cc, stop: halt() ?? 'couldn\'t get to the bank' };
+          if (!/\bYou deposited\b/i.test(await ask('deposit coins'))) tell('Loot run: the bank didn\'t take his coins, so Scar carries them on.');
+        }
+        return { cc };
+      },
+      progress: x => { run.p = x; renderPad(); renderClaudeControl(); },
+    });
+    ended = r.ended; p = r;
+  } catch (e) { ended = e instanceof Error ? e.message : String(e); p = run.p; }
+  finally {
+    looting = null; renderPad(); renderClaudeControl(); mapView?.draw();
+    tell(`Loot run over: ${ended}. ${p ? `${p.things} thing${p.things === 1 ? '' : 's'} gathered, ${p.trips} trip${p.trips === 1 ? '' : 's'} to the shop, ${p.cc ? ccToWords(p.cc) : 'nothing'} made.` : ''}${sp.data.steedBag?.contents.length ? ' There\'s still loot in the saddlebag.' : ''}`);
   }
 }
 /** The rooms selected on the map, when there's more than one: a herb survey keeps to them. */
@@ -9089,7 +9926,7 @@ function replaceIfChanged(box: HTMLElement, rows: HTMLElement[]) {
 // ---- the Herbs and Spell Components panels' own tooltip. The browser's (a title) belongs to the element under the
 // pointer and closes when that element is drawn again, which these panels are as his things change, and doesn't open
 // on a row disabled while a herb is being used; this one follows whatever row is under the pointer.
-const TIP_AREA = '#herbs-body [data-tip], #spells-body [data-tip], #spell-bar [data-tip], #skill-grid [data-tip], #panel-buttons [data-tip]';
+const TIP_AREA = '#herbs-body [data-tip], #spells-body [data-tip], #spell-bar [data-tip], #skill-grid [data-tip], #attack-panel [data-tip], #panel-buttons [data-tip]';
 const panelTip = (() => { const d = document.createElement('div'); d.id = 'panel-tip'; d.hidden = true; document.body.append(d); return d; })();
 let tipAt = { x: 0, y: 0 }, tipT = 0;
 /** A row's title (and its parts') moved into data-tip, for the panels' own tooltip. */
@@ -9798,7 +10635,7 @@ function herbSkills(): Skill[] {
       state: () => {
         // (between herbs: greyed, the colour sweeping back as the cooldown runs out)
         const cool = herbReadyAt > Date.now() && herbCooldownMs > 0;
-        return { disabled: !connected || herbBusy || !st, badge: st ? `${st.count}` : undefined, ...(cool ? { cooldown: { start: herbReadyAt - herbCooldownMs, total: herbCooldownMs }, greyCool: true } : {}) };
+        return { disabled: !connected || herbBusy || !st, badge: st ? `${st.count}` : undefined, ...(cool ? { cooldown: { start: herbReadyAt - herbCooldownMs, total: herbCooldownMs } } : {}) };
       },
       use: () => {
         if (!st) return;
@@ -9853,24 +10690,18 @@ function herbFilter() {
   const box = document.getElementById('herbs-body');
   if (box) new MutationObserver(() => { if (q?.value.trim()) herbFilter(); }).observe(box, { childList: true });
 }
-function renderHerbs() {
-  renderHerbCooldown();
-  try { herbShortcutsPrune(herbStacks()); } catch { /* (the skill grid not up yet) */ }
-  const box = document.getElementById('herbs-body'), card = document.getElementById('herbs-card');
-  if (!box || !card || !supplies) return;
-  // (what a known spell takes is under its spell, at the top, not among the herbs: the spell trumps)
+/**
+ * The Herbs panel's herbs, and how each is drawn: one card for that panel and for the room panel's Herbs tab (roomHerbs).
+ * What a known spell takes is under its spell, not among the herbs: the spell trumps.
+ */
+function herbCards() {
   // (the qarraba holds body parts for spells too: only its herbs here, by its listing's Type)
   // (a component marked sellable is shown with the sellable ones, at the bottom, not among the spell components)
   const inBox = (herbStock()).filter(h => (!h.type || /^herbs?$/i.test(h.type)) && (!isSpellComponent(h.name) || isSellable(h.name)));
-  const loose = supplies.looseHerbs().filter(h => !isSpellComponent(h.name) || isSellable(h.name));
-  if (!herbBusy) for (const k of herbInHand.keys()) if (!supplies.looseHerbs().some(h => herbKey(h.name) === k)) herbInHand.delete(k); // (put away or used: the next that looks so may be another)
-  const jar = supplies.herbBox();
-  card.hidden = false; // (hidden while there was nothing to list, its button did nothing: it opens, and says so)
-  renderIdentifyButton();
-  renderSpells(false);
+  const loose = supplies!.looseHerbs().filter(h => !isSpellComponent(h.name) || isSellable(h.name));
   // (one in the qarraba listed without a bracketed true name isn't identified: the listing is the game's own word on it,
   // and outranks a reading of its description that took "This is a very large berry" for a name)
-  const stored = supplies.data.herbInfo ?? {};
+  const stored = supplies!.data.herbInfo ?? {};
   const boxedUnid = new Set(inBox.filter(h => !bracketName(h.name)).map(h => herbKey(h.name)));
   // (each identified one read again by the rules as they are now: a name or use misread when it was filed is put right;
   // a name the herbalist gave, or the qarraba's brackets, stands)
@@ -9926,9 +10757,10 @@ function renderHerbs() {
   };
   /** One in his hands that the examine has named goes by that name (its commands still by its look). */
   const asKnown = (name: string) => bracketName(name) ? name : herbInHand.get(herbKey(name)) ?? name;
-  const row = (name: string, count: number, note?: string, usable = true) => {
+  /** (inRoom: a find of the room's, the count how many times: shown only, never taken for the one in his hands, and not painted for it) */
+  const row = (name: string, count: number, note?: string, usable = true, inRoom = false) => {
     const r = document.createElement('button'); r.type = 'button'; r.className = 'herb-row'; r.disabled = herbBusy || !connected; r.dataset.herb = herbKey(name); r.dataset.which = name.trim().toLowerCase(); herbFlashOn(r, [r.dataset.which]);
-    const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', as = asKnown(name), hi = herbUnsure(as) ? undefined : info[herbInfoKey(as)];
+    const verb = herbVerb(name), key = herbKey(name), loose = note === 'loose', as = inRoom ? name : asKnown(name), hi = herbUnsure(as) ? undefined : info[herbInfoKey(as)];
     // (the listing's bracket is the game's own word on which herb this is: before anything filed)
     const trueName = bracketName(as)?.toLowerCase() ?? hi?.trueName;
     const flag = supplies!.data.herbNoEffect?.includes(key) ? '\n\nLast time it was eaten, it did nothing.' : '';
@@ -9944,7 +10776,7 @@ function renderHerbs() {
     // (its own picture, painted once if it has none (paintHerbsSoon); the count as a badge on it)
     const i = document.createElement('span'); i.className = 'herb-icon';
     const pic = herbPic(key);
-    if (pic) { const im = document.createElement('img'); im.src = pic; im.alt = ''; i.append(im); i.classList.add('has-pic'); } else { i.textContent = HERB_VERBS[verb] ?? '🌿'; paintHerbsSoon(key); }
+    if (pic) { const im = document.createElement('img'); im.src = pic; im.alt = ''; i.append(im); i.classList.add('has-pic'); } else { i.textContent = HERB_VERBS[verb] ?? '🌿'; if (!inRoom) paintHerbsSoon(key); }
     const badge = document.createElement('span'); badge.className = 'herb-badge'; badge.textContent = `${count}`; i.append(badge);
     const mid = document.createElement('span'); mid.className = 'herb-mid';
     const n = document.createElement('span'); n.className = 'herb-name'; n.textContent = trueName ?? key;
@@ -9968,11 +10800,40 @@ function renderHerbs() {
     const tk = herbTicks(key, name);
     const c = document.createElement('span'); c.className = 'herb-ticks'; c.textContent = tk?.short ?? '';
     if (tk) r.title += `\n\n${tk.long}`;
-    { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()}); this stack ≈ ${ccToWords(pr.each * count)}.`; }
-    if (isSellable(name)) { r.classList.add('sellable'); r.title += '\n\n💰 Marked sellable: sold with the rest where herbs are bought (right-click to unmark).'; }
+    { const pr = herbPrice(name); if (pr) r.title += `\n\nSells for about ${ccToWords(pr.each)} each (${pr.n} sold ${new Date(pr.at).toLocaleDateString()})${inRoom ? '' : `; this stack ≈ ${ccToWords(pr.each * count)}`}.`; }
+    if (isSellable(name) && !inRoom) { r.classList.add('sellable'); r.title += '\n\n💰 Marked sellable: sold with the rest where herbs are bought (right-click to unmark).'; }
     r.append(i, mid, ...(note ? [Object.assign(document.createElement('span'), { className: 'herb-note', textContent: note })] : []), v, c);
     return { el: r, use: useOf(as), sort: (trueName ?? key), strength: strengthOf(as), shown: tk?.value, sellable: isSellable(name), count, each: herbPrice(name)?.each };
   };
+  return { inBox, loose, row };
+}
+/** The herbs found in a room, the Herbs panel's cards with how many times each was found, most often first. */
+function roomHerbs(r: Room): HTMLElement[] {
+  if (!supplies) return [];
+  const { row } = herbCards(), by = new Map<string, { name: string; n: number; last: string }>();
+  // (one herb, found before it was named and after, is one card: by the name and the look the card shows)
+  for (const [name, f] of Object.entries(r.herbs?.found ?? {})) {
+    const k = `${row(name, f.n, undefined, false, true).sort}|${herbKey(name)}`, had = by.get(k);
+    if (!had) by.set(k, { name, n: f.n, last: f.last });
+    else { had.n += f.n; if (f.last > had.last) had.last = f.last; if (bracketName(name)) had.name = name; }
+  }
+  return [...by.values()].map(x => ({ ...x, card: row(x.name, x.n, undefined, false, true) })).sort((a, b) => b.n - a.n || a.card.sort.localeCompare(b.card.sort)).map(x => {
+    const e = x.card.el; e.disabled = false; e.tabIndex = -1;
+    e.title = `Found here ${x.n === 1 ? 'once' : `${x.n} times`}, last on ${new Date(x.last).toLocaleDateString()}.\n\n${e.title}`;
+    return e;
+  });
+}
+function renderHerbs() {
+  renderHerbCooldown();
+  try { herbShortcutsPrune(herbStacks()); } catch { /* (the skill grid not up yet) */ }
+  const box = document.getElementById('herbs-body'), card = document.getElementById('herbs-card');
+  if (!box || !card || !supplies) return;
+  if (!herbBusy) for (const k of herbInHand.keys()) if (!supplies.looseHerbs().some(h => herbKey(h.name) === k)) herbInHand.delete(k); // (put away or used: the next that looks so may be another)
+  const jar = supplies.herbBox();
+  card.hidden = false; // (hidden while there was nothing to list, its button did nothing: it opens, and says so)
+  renderIdentifyButton();
+  renderSpells(false);
+  const { inBox, loose, row } = herbCards();
   const comps = spellComponentRows((name, count, note, usable) => row(name, count, note, usable).el);
   // (two stacks of one name in the qarraba: herbs of two makers that look alike (std/herb.c: a heap merges only with
   // one of the same file and herb name, MASTER + "_" + herb_name). Each kept apart, lettered in the listing's order)
@@ -10274,6 +11135,20 @@ function packFillDue(cn: string) {
   quietly(`appraise ${cn.split(' ').pop()}`, reply => { if (/\bIt is closed\b/i.test(reply) && !/appears to be/i.test(reply)) sessionStorage.setItem(key, String(Date.now() + 50 * 60_000)); renderInventory(); });
 }
 /** What's in a container by weight: the Codex's weights of what's in it (things not weighed yet left out, and counted), and what it holds if learnt. */
+/** What everything he carries weighs, by the Codex (packs' contents and coins with it), and how many things were never weighed. */
+function carriedKg(): { kg: number; unweighed: number } | null {
+  if (!supplies) return null;
+  let kg = 0, unweighed = 0;
+  for (const c of supplies.data.carried ?? []) {
+    const it = equipment?.find(oneOfItem(c.name.replace(/^(?:open|closed)\s+/, '')));
+    const w = it ? equipment!.weight(it) : null;
+    if (w) kg += w.kg * c.count; else unweighed += c.count;
+  }
+  for (const cn of Object.keys(supplies.data.containers ?? {})) { const l = packLoad(cn); kg += l.kg; unweighed += l.unweighed; }
+  const coins = finances?.data.held.coins;
+  if (coins) kg += Object.entries(COIN_GRAMS).reduce((g, [d, w]) => g + (coins[d as keyof typeof coins] ?? 0) * w, 0) / 1000;
+  return { kg, unweighed };
+}
 /**
  * What Scar carries in kg and what he can carry, for the load bar. Carried: everything on him by the Codex's weights
  * (worn and wielded things are in the inventory's list too), what's in each container, and his coins (sys/money.h).
@@ -10285,15 +11160,7 @@ function scarLoad(word: string): { text: string; tip: string } | null {
   const str = statBounds('strength');
   if (!str || !supplies) return null;
   const cap = (capacityKg(str.lo) + capacityKg(str.hi)) / 2;
-  let kg = 0, unweighed = 0;
-  for (const c of supplies.data.carried ?? []) {
-    const it = equipment?.find(oneOfItem(c.name.replace(/^(?:open|closed)\s+/, '')));
-    const w = it ? equipment!.weight(it) : null;
-    if (w) kg += w.kg * c.count; else unweighed += c.count;
-  }
-  for (const cn of Object.keys(supplies.data.containers ?? {})) { const l = packLoad(cn); kg += l.kg; unweighed += l.unweighed; }
-  const coins = finances?.data.held.coins;
-  if (coins) kg += Object.entries(COIN_GRAMS).reduce((g, [d, w]) => g + (coins[d as keyof typeof coins] ?? 0) * w, 0) / 1000;
+  const { kg, unweighed } = carriedKg()!;
   const b = encBand(word);
   const lo = b ? b[0] * capacityKg(str.lo) : null, hi = b ? b[1] * capacityKg(str.hi) : null;
   const fits = lo === null || hi === null || (kg >= lo - 0.5 && kg <= hi + 0.5);
@@ -10405,6 +11272,7 @@ const PANEL_GROUPS: PanelGroup[] = [
   { key: 'map', label: 'Map', icon: '🗺️', tip: 'Map\nThe map around him (its corner button: the whole map, with its tools).\nClick to open or close.', owns: c => c.id === 'mini' },
   { key: 'room', label: 'Room', icon: '🚪', tip: 'Room\nEverything known about the room Scar is in, and it goes with him (right-click a room on the map to see another).\nClick to open or close.', owns: c => c.id === 'room-details' },
   { key: 'spellbook', label: 'Spellbook', icon: '📖', tip: 'Spellbook\nThe spells scribed in his book: memorise, unmemorise, cast, read their details; what he maintains, to dispel.\nClick to open or close.', owns: c => c.id === 'spellbook-card' },
+  { key: 'songbook', label: 'Songbook', icon: '🎼', tip: 'Songbook\nHis songs, to perform or put on the skill bar; his standing with the Minstrels, his instrument and voice.\nClick to open or close.', owns: c => c.id === 'songbook-card' },
 ];
 let gamePanels: GamePanels | null = null;
 function initPanelFolding() {
@@ -10416,10 +11284,20 @@ function initPanelFolding() {
     document.getElementById('hud-portrait')?.addEventListener('click', () => { if (hudDragged) { hudDragged = false; return; } gamePanels?.toggle('character'); });
     initHudCrop();
     gamePanels.setButton('inventory', knapsackIcon());
+    gamePanels.setButton('songbook', dulcimerIcon());
     // (the map became a panel: open, as it always was, until the player closes it)
     if (!localStorage.getItem('mapPanel')) { localStorage.setItem('mapPanel', '1'); gamePanels.toggle('map', true); }
   } else gamePanels.adoptAll();
   void packButton();
+}
+/** The Songbook button's dulcimer: a drawing (a trapezoid of pale ash, two bridges, its strings, the two hammers). */
+function dulcimerIcon(): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 32 32'); svg.setAttribute('width', '34'); svg.setAttribute('height', '34'); svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = '<path d="M9 9h14l6.500 15h-27z" fill="#c9965a" stroke="#4a2e16" stroke-width="1.400" stroke-linejoin="round"/><path d="M10.200 11h11.600l4.700 11h-21z" fill="#e2bd84"/>'
+    + '<path d="M9.500 12.700h13M8.500 15h15M7.500 17.300h17M6.500 19.600h19" stroke="#fff6df" stroke-width=".9"/><path d="M13 11l-2.500 11M19 11l2.500 11" stroke="#7a4a22" stroke-width="1.500"/>'
+    + '<path d="M5 4.500l12 9.500M27 4.500l-9.500 12" stroke="#8a5428" stroke-width="1.700" stroke-linecap="round"/><circle cx="17" cy="14" r="1.700" fill="#e0b050"/><circle cx="17.500" cy="16.700" r="1.700" fill="#e0b050"/>';
+  return svg;
 }
 /** The Inventory button's knapsack: a drawing (brown leather, its flap and buckles, a pocket, the straps). */
 function knapsackIcon(): SVGSVGElement {
@@ -10448,6 +11326,7 @@ async function packButton() {
 }
 window.setTimeout(initPanelFolding, 0); // (at start too: the inventory may have nothing to draw yet)
 window.setTimeout(initSpellbook, 0);
+window.setTimeout(initSongbook, 0);
 /**
  * The Character panel lays itself out by the room it has. The doll always comes first: as big as the panel's width
  * allows, and only once it has that does the picture get room, richest first: the portrait full width over his titles
@@ -10853,6 +11732,7 @@ function roomStale(r: Room): string[] { return staleWhy(r, s => growth?.trained(
 /** The way Scar walked into the room he's in ("north", "enter gate"): which view of it to show. */
 const entry: { roomId: string | null; facing?: string; prev: string | null } = { roomId: null, prev: null };
 window.setInterval(() => {
+  if (!mapper) return; // (still starting: the map isn't loaded yet)
   const cur = mapper.current?.id ?? null;
   if (cur === entry.roomId) return;
   const from = entry.roomId ? mapper.data.rooms[entry.roomId] : undefined;
@@ -11091,7 +11971,7 @@ function renderRoomNow() {
   const heading = longName ? (name.match(/^.{20,}?[.!?](?=\s|$)/)?.[0] ?? name.slice(0, 80) + '…') : name;
   $('room-name').textContent = r ? (r.short || heading) : '—';
   $('room-name').title = r ? name : '';
-  renderMeTime();
+  renderLandTime();
   // the room's name: the Room panel's title (the map no longer carries it)
   $('map-roomname').hidden = true;
   const roomHead = $('room-head');
@@ -11150,7 +12030,7 @@ function setupInput() {
       if (histIdx >= history.length) { histIdx = -1; input.value = ''; } else input.value = history[histIdx];
     } else if (e.key === 'PageUp') { e.preventDefault(); output.page(-1); }
     else if (e.key === 'PageDown') { e.preventDefault(); output.page(1); }
-    else if (e.key === 'Escape') { if (walk.active || walk.queue.length || voyage) walk.stop(); output.scrollToBottom(); }
+    else if (e.key === 'Escape') { stopLooting('you pressed Esc'); if (walk.active || walk.queue.length || voyage) walk.stop(); output.scrollToBottom(); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && input.value === '') {
       e.preventDefault(); tell(undoMap());
     }
@@ -11174,7 +12054,7 @@ function setupInput() {
     if (e.button !== 0 || window.getSelection()?.toString()) return;
     const t = e.target as HTMLElement | null;
     if (!t || !(t instanceof HTMLElement)) return;
-    if (t.closest('#output-wrap, #map-wrap, dialog, .ctx-menu, input, textarea, select, button, a, summary, label, [contenteditable], [tabindex], [onclick], .pane-split, #divider, #divider2, .clickable, .here-fold, .here-fixed-toggle, #cc-question')) return;
+    if (t.closest('#output-wrap, #map-wrap, dialog, .ctx-menu, input, textarea, select, button, a, summary, label, [contenteditable], [tabindex], [onclick], .pane-split, #stack-size, #divider, #divider2, .clickable, .here-fold, .here-fixed-toggle, #cc-question')) return;
     for (let el: HTMLElement | null = t; el; el = el.parentElement) { if (el.onclick || el.oncontextmenu || getComputedStyle(el).cursor === 'pointer') return; }
     const inp = activeInput();
     inp.focus(); inp.select();
@@ -11203,12 +12083,14 @@ function setupSearch() {
 function setupLayout() {
   if (navigator.platform.toLowerCase().includes('mac')) document.body.classList.add('mac');
   // Quests, Library, Players and Connections each open in a window of their own.
-  for (const [btn, name] of [['btn-quests', 'quests'], ['btn-library', 'library'], ['btn-players', 'players'], ['btn-npcs', 'npcs'], ['btn-equipment', 'equipment']] as const) {
+  for (const [btn, name] of [['btn-quests', 'quests'], ['btn-library', 'library'], ['btn-players', 'players'], ['btn-npcs', 'npcs'], ['btn-equipment', 'equipment'], ['btn-numbers', 'numbers'], ['btn-guilds', 'guilds']] as const) {
     $(btn).onclick = () => {
       openPop(name, `${name}-dlg`);
       if (name === 'players') playersView?.render();
       if (name === 'npcs') npcsView?.render();
       if (name === 'equipment') equipmentView?.full();
+      if (name === 'numbers') numbersView?.render();
+      if (name === 'guilds') guildsView?.render();
       if (name === 'quests') questView?.render();
     };
   }
@@ -11245,6 +12127,19 @@ function setupLayout() {
       infoKnown.delete('exa me'); // (the answer now, not one from before the fight)
       quietly('exa me', reply => { asking = false; if (reply) miniCombat?.(fightingInSelfLook(reply)); }, false, postBattleFold());
     }, 1000);
+  }
+  // the third column: its width dragged by the gap beside it, and kept
+  { const stack = $('stack'), split = $('stack-size'), w = localStorage.getItem('stackW');
+    if (w) stack.style.setProperty('--stack-w', w);
+    split.addEventListener('mousedown', ev => {
+      ev.preventDefault();
+      // (the game panel keeps its least)
+      const x0 = ev.clientX, was = stack.getBoundingClientRect().width, most = was + $('right-col').getBoundingClientRect().width - 800;
+      split.classList.add('dragging');
+      const move = (e: MouseEvent) => stack.style.setProperty('--stack-w', `${Math.round(Math.max(170, Math.min(Math.max(170, most), was + x0 - e.clientX)))}px`);
+      const up = () => { split.classList.remove('dragging'); document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); localStorage.setItem('stackW', stack.style.getPropertyValue('--stack-w')); };
+      document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+    });
   }
   let resizeTimer: number | undefined;
   window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { fitColumns(); sendSize(); }, 200); });
@@ -11306,7 +12201,8 @@ async function main() {
   quests.onRecheck = lookAgain;
   growth = new GrowthWatch(() => quests, lookAgain, s => { window.clearTimeout(growthSaveTimer); growthSaveTimer = window.setTimeout(() => mud.saveStore('charstatus', s), 1000); });
   { const a = await mud.loadStore('metime').catch(() => null) as Anchor | null; if (Number.isFinite(a?.lo) && Number.isFinite(a?.hi)) meClock.anchor = { lo: a!.lo, hi: a!.hi }; }
-  window.setInterval(renderMeTime, 1000);
+  kaladClock.restore(await mud.loadStore('kaladtime').catch(() => null) as KaladKept | null);
+  window.setInterval(renderLandTime, 1000);
   growth.restore(await mud.loadStore('charstatus').catch(() => null));
   finances = new Finances(await mud.loadStore('finances').catch(() => null), () => { window.clearTimeout(financesSaveTimer); financesSaveTimer = window.setTimeout(() => mud.saveStore('finances', finances!.data), 1000); renderFinances(); });
   gameVerbs = new GameVerbs(await mud.loadStore('verbs').catch(() => null), () => { window.clearTimeout(gameVerbsSaveTimer); gameVerbsSaveTimer = window.setTimeout(() => mud.saveStore('verbs', gameVerbs!.data), 3000); });
@@ -11320,8 +12216,8 @@ async function main() {
     // his guild (guild.json): when he joined, and its tax if he gave it ("/guildtax"); the meter measures it otherwise
     guildInfo = await mud.loadStore('guild').catch(() => null) as XpGuild | null;
     xpMeter = new XpMeter(raw, () => { xpChanges++; window.clearTimeout(saveT); saveT = window.setTimeout(() => mud.saveStore('xp', xpMeter!.data), 3000); },
-      undefined, () => guildInfo, name => { guildInfo = { name, joined: new Date().toISOString() }; void mud.saveStore('guild', guildInfo); xpChanges++; renderCharacter(); tell(`Joined ${name}: from now on his guild takes its tax off every kill's experience. ScottMud measures the rate from his next kills (or "/guildtax <percent>" if you know it).`); }); }
-  character = new Character(await mud.loadStore('character').catch(() => null), () => { window.clearTimeout(characterSaveTimer); characterSaveTimer = window.setTimeout(() => mud.saveStore('character', character!.data), 1000); renderCharacter(); });
+      undefined, () => guildInfo, (name, layman) => { guildInfo = guildJoined(guildInfo, name, layman, new Date().toISOString()); void mud.saveStore('guild', guildInfo); xpChanges++; renderCharacter(); tell(`Joined ${name}: from now on his guild takes its tax off every kill's experience. ScottMud measures the rate from his next kills (or "/guildtax <percent>" if you know it).`); }); }
+  character = new Character(await mud.loadStore('character').catch(() => null), () => { window.clearTimeout(characterSaveTimer); characterSaveTimer = window.setTimeout(() => mud.saveStore('character', character!.data), 1000); renderCharacter(); players?.own(character!.data); });
   if (growth) character.status(growth.status);
   gameVerbs.self = (character.data.name ?? 'scar').toLowerCase();
   renderCharacter();
@@ -11427,11 +12323,19 @@ async function main() {
     return s.length ? s : undefined;
   };
   library = new Library(await mud.loadStore('library').catch(() => null), libraryChanged);
+  guides = new Guides(await mud.loadStore('guides').catch(() => null));
   { const w = await mud.loadStore('vitals').catch(() => null) as Record<string, string> | null; if (typeof w?.health === 'string') scarHealth.confirm(w.health); vitals.restore(w); }
   let vitalsSaveTimer = 0;
   vitals.onChange = w => { clearTimeout(vitalsSaveTimer); vitalsSaveTimer = window.setTimeout(() => mud.saveStore('vitals', w), 1000); eatIfHungry(); if (tooTired()) eatToRest(); if (encounter.active) encounterView?.render(); };
   links = new Links(await mud.loadStore('links').catch(() => null), linksChanged);
   players = new Players(await mud.loadStore('players').catch(() => null), playersChanged);
+  guilds = new Guilds(await mud.loadStore('guilds').catch(() => null), guildsChanged);
+  players.onTitle = p => guilds?.saw(p.name!, p.title!, p.titleAt);
+  for (const p of players.all) if (p.name && p.status === 'player') {
+    // (the titles they had before, from their notes)
+    for (const n of p.notes) { const was = /^Title changed: was "(.+?)", now "/.exec(n.text)?.[1]; if (was) guilds.saw(p.name, was, n.at); }
+    if (p.title) guilds.saw(p.name, p.title, p.titleAt);
+  }
   const convChanged = () => { window.clearTimeout(convSaveTimer); convSaveTimer = window.setTimeout(() => { if (conversations) void mud.saveStore('conversations', conversations.data); }, 2000); };
   conversations = new Conversations(await mud.loadStore('conversations').catch(() => null), convChanged);
   lore = new Lore(await mud.loadStore('lore').catch(() => null), () => { if (lore) void mud.saveStore('lore', lore.data); });
@@ -11467,6 +12371,7 @@ async function main() {
     return t;
   };
   npcs.sectionsTouch = (a, b) => mapper.sectionsTouch(a, b);
+  npcs.unmix();
   // where a room is: its land (or ship) map and its tile there; a sub-map's rooms stand at the sub-map's tile
   npcs.posOf = id => {
     const r = mapper.data.rooms[id];
@@ -11533,6 +12438,14 @@ async function main() {
       players.mentionsIn(e.reply, `"${e.cmd.trim()}" in ${r ? r.name : e.roomName}`, e.roomId);
     }
   };
+  // people an older Codex or an old log knew more of: put back once, then marked applied
+  { const pb = await mud.loadStore('players-backfill').catch(() => null) as { applied?: boolean; people?: (Pick<Person, 'descs' | 'looks' | 'notes'> & { name: string })[] } | null;
+    if (pb?.people && !pb.applied && !REPLAY) {
+      for (const x of pb.people) players.restore(x.name, x);
+      await mud.saveStore('players-backfill', { ...pb, applied: true });
+      tell(`Codex: put back what was on file of ${pb.people.map(x => x.name).join(', ')}.`);
+    } }
+  if (character) players.own(character.data); // (your own entry, from what's known of you already)
   playerWatcher = new PlayerWatcher(() => players, () => mapper.current?.id);
   correlator = new Correlator({ map: () => mapper.data, quests: () => quests, library: () => library, links: () => links,
     heard: () => { const m = new Map<string, string[]>(); for (const e of transcriber.evidence) if (e.cmd === '(overheard)') { const l = m.get(e.roomId); if (l) l.push(e.reply); else m.set(e.roomId, [e.reply]); } return m; } });
@@ -11540,13 +12453,25 @@ async function main() {
     scanAll: () => scanAllAsync(correlator, links, { map: mapper.data, quests, library }), resolveNow: () => settleConnections(true) });
   links.syncLeads(quests.all); // quest leads that point at a room are links too
   const cx = { connections: (ref: string) => connView?.block(ref) ?? null, connectionCount: (ref: string) => connView?.count(ref) ?? 0 };
-  playersView = new PlayersView($('players-dlg-body'), { players: () => players,
+  const playerDeps: PlayersViewDeps = { players: () => players, guilds, openGuild: showGuild,
     roomName: id => { const r = mapper.data.rooms[id]; return r ? roomTitle(r) : undefined; }, showRoom: showRoomOnMap,
-    picture: p => herePic(playerPicKey(p)) });
-  const npcDeps: import('./npcsview').NpcsViewDeps = { npcs: () => npcs!, facts: n => mobFacts(n), rankFacts: n => mobRankFacts(n), copyStats: d => foeRank.get(d)?.stats ?? null,
+    picture: p => herePic(playerPicKey(p)), paint: p => paintPlayer(p), painting: p => playerPainting.has(playerPicKey(p)) };
+  playersView = new PlayersView($('players-dlg-body'), playerDeps);
+  playerCard = new PlayersView($('player-dlg-body'), playerDeps); playerCard.card = true;
+  const guildDeps: GuildsViewDeps = { guilds: () => guilds!, players: () => players.all.filter(p => p.name && p.status === 'player'), online: p => !!whoNow?.online.has(p.id), book: g => guildBook(g, library),
+    openBook: id => { openPop('library', 'library-dlg'); libraryView?.reveal(id); }, openPlayer: showPlayer };
+  guildsView = new GuildsView($('guilds-dlg-body'), guildDeps);
+  guildCard = new GuildsView($('guild-dlg-body'), guildDeps); guildCard.card = true;
+  for (const k of ['player', 'guild'] as const) { const dlg = cardDlg(k)!;
+    dlg.querySelector<HTMLButtonElement>('.item-close')!.onclick = () => dlg.close();
+    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); }); }
+  whoView = new WhoView($('who-body'), { menu: (ev, p) => void whoMenu(ev, p), players: () => players, now: () => whoNow, filter: () => whoFilter, picture: p => herePic(playerPicKey(p)),
+    open: p => showPlayer(p.id) });
+  whoView.render();
+  const npcDeps: import('./npcsview').NpcsViewDeps = { npcs: () => npcs!, facts: n => mobFacts(n), numbers: n => npcFigures(npcs!, n, mobFacts(n), scarHpEstimate()), rankFacts: n => mobRankFacts(n), copyStats: d => foeRank.get(d)?.stats ?? null,
     unexamined: () => players.all.filter(p => p.status !== 'player' && p.status !== 'npc' && !p.looks.length).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
     roomName: id => { const r = mapper.data.rooms[id]; return r ? roomTitle(r) : undefined; }, showRoom: showRoomOnMap,
-    showPerson: id => { openPop('players', 'players-dlg'); playersView?.reveal(id); },
+    showPerson: id => showPlayer(id),
     domainOf: id => domainOfRoom(id),
     areaOf: id => { const r = mapper.data.rooms[id]; return r ? (mapper.area(r.areaId) ?? mapper.submapArea(r.zone))?.name : undefined; },
     hereArea: () => { const r = mapper.current; return r ? (mapper.area(r.areaId) ?? mapper.submapArea(r.zone))?.name : undefined; },
@@ -11556,6 +12481,10 @@ async function main() {
     repaint: desc => repaintFoe(desc),
     hereDomain: () => (mapper.current ? domainOfRoom(mapper.current.id) : undefined) };
   npcsView = new NpcsView($('npcs-dlg-body'), npcDeps);
+  numbersView = new NumbersView($('numbers-dlg-body'), { scar: scarNumbers, open: (tab, id) => { if (tab === 'npcs') showNpc(id); else showItem(id); },
+    rows: tab => tab === 'npcs'
+      ? npcs!.all.map(n => ({ id: n.id, name: npcs!.label(n), figs: npcFigures(npcs!, n, mobRankFacts(n), scarHpEstimate()) }))
+      : equipment!.all.filter(it => it.slot === (tab === 'weapons' ? 'weapon' : 'armour')).map(it => ({ id: it.id, name: it.name, figs: itemNumbers(it) })) });
   // one NPC's entry in a card over the main window (clicking one anywhere), like an item's
   npcCard = new NpcsView($('npc-dlg-body'), npcDeps);
   npcCard.card = true;
@@ -11574,11 +12503,11 @@ async function main() {
   // shop quotes asked for before this was kept ("value shortsword")
   // shop quotes in the recorded game text ("value vest"), so none is asked for twice (one already kept isn't added again)
   if (equipment) for (const e of transcriber.evidence) if (/^value\s/i.test(e.cmd.trim())) for (const l of e.reply.split('\n')) { const o = OFFER.exec(l.trim()); const cc = o ? coinsToCc(o[1]) : undefined; if (o && cc !== undefined) equipment.quoted(o[2].toLowerCase(), cc, e.roomId, e.at); }
-  equipmentView = new EquipmentView($('equipment-dlg-body'), { equipment: () => equipment!, wielded: () => [...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])], picture: name => herePic(`obj:${name}`), repaint: name => repaintObject(name), combat: () => combatLog, foeLabel, scarStat: k => statBounds(k), measuredPen,
+  equipmentView = new EquipmentView($('equipment-dlg-body'), { equipment: () => equipment!, wielded: () => [...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])], picture: name => herePic(`obj:${name}`), repaint: name => repaintObject(name), combat: () => combatLog, foeLabel, scarStat: k => statBounds(k), weapon: it => combatModel.weapon(it), armour: it => combatModel.armour(it), numbers: itemNumbers,
     // (looted: whether the creature had it on, from what its examine showed it wielding or wearing)
     carriedBy: (item, from) => { const n = npcs?.find(from.replace(/^(?:the|an?)\s+/i, '')); if (!n) return undefined; const words = item.toLowerCase().split(' '); const noun = words[words.length - 1]; for (const l of [...n.looks].reverse()) for (const p of l.possessions) { if (!p.toLowerCase().includes(noun)) continue; return /\bwield/i.test(p) ? 'wielded' : /\bwear/i.test(p) ? 'wore' : /\bhold/i.test(p) ? 'held' : 'carried'; } return undefined; } });
   // (an object's own card: its window, and the Shop panel's right-hand pane)
-  itemCardDeps = { autoPaint: true, equipment: () => equipment!, wielded: () => [...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])], picture: name => herePic(`obj:${name}`), repaint: name => repaintObject(name), combat: () => combatLog, foeLabel, scarStat: k => statBounds(k), measuredPen,
+  itemCardDeps = { autoPaint: true, equipment: () => equipment!, wielded: () => [...(supplies?.data.wielded ?? []), ...(supplies?.data.worn ?? [])], picture: name => herePic(`obj:${name}`), repaint: name => repaintObject(name), combat: () => combatLog, foeLabel, scarStat: k => statBounds(k), weapon: it => combatModel.weapon(it), armour: it => combatModel.armour(it), numbers: itemNumbers,
     // (looted: whether the creature had it on, from what its examine showed it wielding or wearing)
     carriedBy: (item, from) => { const n = npcs?.find(from.replace(/^(?:the|an?)\s+/i, '')); if (!n) return undefined; const words = item.toLowerCase().split(' '); const noun = words[words.length - 1]; for (const l of [...n.looks].reverse()) for (const p of l.possessions) { if (!p.toLowerCase().includes(noun)) continue; return /\bwield/i.test(p) ? 'wielded' : /\bwear/i.test(p) ? 'wore' : /\bhold/i.test(p) ? 'held' : 'carried'; } return undefined; } };
   itemCard = new EquipmentView($('item-dlg-body'), itemCardDeps);
@@ -11612,8 +12541,8 @@ async function main() {
   roomDetails = new RoomDetails({
     isOpen: () => !!gamePanels?.isOpen('room'), setOpen: () => gamePanels?.toggle('room', true),
     mapper: () => mapper, places: () => places, domain: domainChoice, setDomain, deleteExit, meditates: r => canMeditate(r),
-    changed: roomChanged, ticked: saleTicked, commands: commandsOf, holds: (r, c) => holds(c.when, roomState(r)), send: cmd => { sendCommand(cmd); },
-    cantSend: r => mapper.current?.id !== r.id ? 'Scar isn\'t in this room.' : !connected ? 'Not connected.' : encounter.active ? 'Scar is fighting.' : editor.open ? 'The game\'s editor is open.' : '', listing: (r, id) => listingDlg.open(r.id, id),
+    changed: roomChanged, ticked: saleTicked, commands: commandsOf, has: roomHas, met: metIn, objects: objectNames, herbs: roomHerbs, holds: (r, c) => holds(c.when, roomState(r)),
+    listing: (r, id) => listingDlg.open(r.id, id),
     transcript: id => transcriber.forRoom(id, true),
     showRoom: id => { mapView.reveal(id); renderRoom(); },
   });
@@ -11625,6 +12554,7 @@ async function main() {
   mapView.staleWhy = r => roomStale(r);
   // what each room is, for the map's icons (looked over now and then: menus and write-ups come in as you explore)
   mapView.placeRooms = id => places.rooms(id);
+  mapView.steedRoom = () => (supplies?.data.steed && !steedHere() ? steedWatch.roomId ?? null : null);
   window.setTimeout(() => { refreshPlaces(); roomDetails?.refresh(); }, 1500); // (left open when ScottMud was closed: filled now, not at his next step)
   window.setInterval(refreshPlaces, 60_000);
   mapView.marker = r => {
@@ -11674,7 +12604,7 @@ async function main() {
       return per ? { cc: per.cc, partial: per.unvalued > 0, estimated: per.estimated > 0 } : null;
     },
     // (the map's toolbar stays, at its size, with nothing in it yet: the map's tools don't apply to the fight)
-    shown: visible => { if (!visible) { casting = null; queued = null; } renderSpellBar(); if (visible) window.setTimeout(autoSpecials, 500); else { window.setTimeout(refocus, 1500); } if (!visible) for (const k of specialReady.keys()) if (specialReady.get(k) === false && !castWatch) specialReady.delete(k); },
+    shown: visible => { autoHerbFights(visible); if (!visible) { casting = null; queued = null; songOnce = null; songRefused.clear(); } renderSpellBar(); if (visible) window.setTimeout(autoSpecials, 500); else { window.setTimeout(refocus, 1500); } if (!visible) for (const k of specialReady.keys()) if (specialReady.get(k) === false && !castWatch) specialReady.delete(k); },
   }, $('hud-team'));
   // the marker follows what Claude is doing: redraw when it changes
   let lastMarker = '';
@@ -12004,12 +12934,16 @@ async function main() {
     search: (q, limit) => search.search(q, limit),
     keyTerms: (t, limit, except) => search.keyTerms(t, limit, except),
     transcript: roomId => transcriber.forRoom(roomId),
-    commandsOf: r => commandsOf(r).map(c => ({ command: c.cmd, ...(c.lists?.length ? { lists: c.lists } : {}), ...(c.when || c.unsettled ? { depends_on: whenText(c), ...(mapper.current?.id === r.id && c.when ? { holds_now: holds(c.when, roomState(r)) ?? 'cannot tell' } : {}) } : {}), ...(c.note ? { note: c.note } : {}), ...(c.forms ? { seen_as: c.forms.slice(0, 5) } : {}), ...(c.worked ? { worked: c.worked } : {}), ...(c.failed ? { unknown_at_times: c.failed } : {}) })),
+    metIn: r => metIn(r), objectNamed: n => equipment?.named(n)?.name, resultChoices: r => resultChoices(r, roomHas(r)),
+    commandsOf: r => commandsOf(r).map(c => ({ command: c.cmd, ...(c.lists?.length ? { lists: c.lists } : {}), ...(c.when || c.unsettled ? { depends_on: whenText(c), ...(mapper.current?.id === r.id && c.when ? { holds_now: holds(c.when, roomState(r)) ?? 'cannot tell' } : {}) } : {}), ...(c.result ? { expected_result: resultText(c.result, roomHas(r), c.lists) } : {}), ...(c.forms ? { seen_as: c.forms.slice(0, 5) } : {}), ...(c.worked ? { worked: c.worked } : {}), ...(c.failed ? { unknown_at_times: c.failed } : {}) })),
     placesOf: r => places.of(r).map(id => placeDef(id).name ?? placeDef(id).label.toLowerCase()),
     quests: () => quests,
     blockerBaseline: (kind, what) => growth?.baseline(kind, what),
     library: () => library,
+    guides: () => guides,
+    postGuide: g => claudePanel.postGuide(`${g.title} · ${g.section ?? g.zones.join(' and ')}`, g.text),
     players: () => players,
+    guilds: () => guilds,
     endRun: () => claudePanel?.stop(),
     takeMeTo,
     links: () => links,
@@ -12017,7 +12951,6 @@ async function main() {
     send: cmd => {
       if (!connected || REPLAY) return -1;
       if (editor.open && !pagerOpen) throw new Error('Scar is writing in the game\'s text editor (a bug report, a note or a mail): a command sent now would be written into the text. Nothing was sent. What the player types at the game prompt goes into the text as typed; ** on a line of its own finishes it, ~q cancels it.');
-      minimizeBeforeDeposit(cmd);
       if (promptWaiting()) onPrompt();
       const id = mapper.noteCommand(cmd);
       transcriber.sent(id, cmd, 'claude', mapper.current, Object.keys(mapper.current?.exits ?? {}));
@@ -12050,6 +12983,7 @@ async function main() {
     announceDisembark: (port?: string) => announceDisembark(port),
     supplies: () => supplies!,
     npcs: () => npcs!,
+    steedAt: () => { const r = steedWatch.roomId ? mapper.data.rooms[steedWatch.roomId] : undefined; return steedHere() ? { with_scar: true } : { with_scar: false, ...(r ? { left_in: { room_id: r.id, room: roomTitle(r) }, note_where: 'It stands where it was left: walk_to that room to fetch it. The game never says where it is.' } : { left_in: 'not known' }) }; },
     carry: () => vitalTip('encumbrance', vitalWord('encumbrance') ?? ''),
     specials: id => combatLog?.specialsOf(id) ?? [],
     scarStats: () => Object.fromEntries((stats?.ranges() ?? []).map(r => [r.stat, { lo: r.lo, hi: r.hi }])),
@@ -12217,7 +13151,8 @@ async function main() {
   // Claude Control: kept current; Claude's command approvals (Allow / Always / Skip) live in it too
   $('claude-control').append($('agent-ask'));
   claudePanel.onQuestion = () => renderClaudeControl();
-  startSkillBar(); // (the skill grid: its skills need the Claude panel and his supplies)
+  songbookView?.render(); // (left open over a reload: drawn before his data was read)
+  startSkillBar(); songbookView?.render(); /* (which songs are on the bar) */ // (the skill grid: its skills need the Claude panel and his supplies)
   // (his things dragged onto the game panel, anywhere on its picture: dropped here; not onto the control bar, his or a
   // foe's frame, the mini-map or an open panel)
   dropTarget($('right'), GROUND, t => !t.closest('#control-bar, #hud, #hud-fight, #mini, #character .side-card, #game-bar'));
@@ -12258,4 +13193,4 @@ async function main() {
 
 main();
 // (for timing things from the control script)
-(window as unknown as { __scott: unknown }).__scott = { walk: (cmd: string) => offlineWalk(cmd), mapView: () => mapView, herbs: { fromExamine: herbFromExamine, caption: herbSpotCaption, flash: flashHerb, searchName: herbSearchName }, pictures: () => pictures, quietly: (cmd: string) => new Promise<string>(res => quietly(cmd, res)), mapper: () => mapper, npcCard: () => npcCard, showNpc: (id: string) => showNpc(id), npcs: () => npcs, mobFacts: (id: string) => { const n = npcs?.get(id); return n ? mobFacts(n) : null; }, xpFits: () => xpFits(), xpFitsNow: () => xpFitsNow(), mobFactsDirty: () => mobFactsDirty(), bumpXp: () => { xpChanges++; }, shopShow: (name: string, text: string) => { shopPanel()?.show(name, parseShopList(text)); gamePanels?.toggle('shop', true); } };
+(window as unknown as { __scott: unknown }).__scott = { walk: (cmd: string) => offlineWalk(cmd), mapView: () => mapView, herbs: { fromExamine: herbFromExamine, caption: herbSpotCaption, flash: flashHerb, searchName: herbSearchName }, pictures: () => pictures, quietly: (cmd: string) => new Promise<string>(res => quietly(cmd, res)), mapper: () => mapper, npcCard: () => npcCard, showNpc: (id: string) => showNpc(id), npcs: () => npcs, mobFacts: (id: string) => { const n = npcs?.get(id); return n ? mobFacts(n) : null; }, xpFits: () => xpFits(), xpFitsNow: () => xpFitsNow(), mobFactsDirty: () => mobFactsDirty(), bumpXp: () => { xpChanges++; }, shopShow: (id: string, lists: SavedLists['lists']) => showWares(id, lists), numbers: () => numbersView, showItem: (id: string) => showItem(id) };
